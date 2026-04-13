@@ -1,0 +1,147 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { nanoid } from 'nanoid'
+import { sendSmsCode, verifySmsCode, sendEmailCode, verifyEmailCode } from '../services/sms.js'
+import { hashPassword, issueSession, publicUser, rotateSession, verifyPassword } from '../services/auth.js'
+import { env } from '../config/index.js'
+
+const LoginSchema = z.object({
+  method: z.enum(['phone', 'email', 'password']),
+  phone: z.string().optional(),
+  email: z.string().email().optional(),
+  code: z.string().length(6).optional(),
+  password: z.string().min(6).optional()
+})
+
+const RegisterSchema = z.object({
+  phone: z.string().optional(),
+  email: z.string().email().optional(),
+  code: z.string().length(6),
+  password: z.string().min(6).optional(),
+  nickname: z.string().min(1).max(30)
+})
+
+export function registerAuthRoutes(app: FastifyInstance) {
+  app.post('/auth/sms', async (req, reply) => {
+    const body = z.object({ phone: z.string() }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: body.error.issues[0].message })
+    if (/@/.test(body.data.phone)) {
+      await sendEmailCode(body.data.phone)
+    } else {
+      await sendSmsCode(body.data.phone)
+    }
+    return { ok: true }
+  })
+
+  app.post('/auth/register', async (req, reply) => {
+    const parsed = RegisterSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+    const { phone, email, code, password, nickname } = parsed.data
+
+    let verified = false
+    if (phone) verified = await verifySmsCode(phone, code)
+    else if (email) verified = await verifyEmailCode(email, code)
+    if (!verified) return reply.code(400).send({ message: '验证码无效' })
+
+    const existing = await app.prisma.user.findFirst({ where: { OR: [{ phone: phone ?? undefined }, { email: email ?? undefined }] } })
+    if (existing) return reply.code(409).send({ message: '账号已存在，请直接登录' })
+
+    const user = await app.prisma.user.create({
+      data: {
+        username: 'kpbl_' + nanoid(8).toLowerCase(),
+        nickname,
+        phone: phone || null,
+        email: email || null,
+        passwordHash: password ? await hashPassword(password) : null,
+        wallet: { create: {} }
+      }
+    })
+    const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+    reply.setCookie('kpbl_refresh', refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    return { accessToken, user: publicUser(user) }
+  })
+
+  app.post('/auth/login', async (req, reply) => {
+    const parsed = LoginSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+
+    const { method, phone, email, code, password } = parsed.data
+    let user: Awaited<ReturnType<typeof app.prisma.user.findFirst>> = null
+
+    if (method === 'phone') {
+      if (!phone || !code) return reply.code(400).send({ message: '缺少参数' })
+      const ok = await verifySmsCode(phone, code)
+      if (!ok) return reply.code(400).send({ message: '验证码无效' })
+      user = await app.prisma.user.findUnique({ where: { phone } })
+      if (!user) {
+        // auto register on phone+code flow
+        user = await app.prisma.user.create({
+          data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: phone.slice(-4), phone, wallet: { create: {} } }
+        })
+      }
+    } else if (method === 'email') {
+      if (!email || !code) return reply.code(400).send({ message: '缺少参数' })
+      const ok = await verifyEmailCode(email, code)
+      if (!ok) return reply.code(400).send({ message: '验证码无效' })
+      user = await app.prisma.user.findUnique({ where: { email } })
+      if (!user) user = await app.prisma.user.create({
+        data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: email.split('@')[0], email, wallet: { create: {} } }
+      })
+    } else if (method === 'password') {
+      user = email ? await app.prisma.user.findUnique({ where: { email } })
+                   : phone ? await app.prisma.user.findUnique({ where: { phone } }) : null
+      if (!user || !user.passwordHash || !password) return reply.code(401).send({ message: '账号或密码错误' })
+      const ok = await verifyPassword(user.passwordHash, password)
+      if (!ok) return reply.code(401).send({ message: '账号或密码错误' })
+    }
+
+    if (!user) return reply.code(401).send({ message: '登录失败' })
+
+    await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+
+    const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+    reply.setCookie('kpbl_refresh', refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    return { accessToken, user: publicUser(user) }
+  })
+
+  app.post('/auth/refresh', async (req, reply) => {
+    const refresh = req.cookies['kpbl_refresh']
+    if (!refresh) return reply.code(401).send({ message: 'No refresh token' })
+    const r = await rotateSession(refresh)
+    if (!r) return reply.code(401).send({ message: 'Invalid refresh' })
+    const accessToken = app.jwt.sign({ sub: r.user.id, role: r.user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    reply.setCookie('kpbl_refresh', r.refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    return { accessToken }
+  })
+
+  app.post('/auth/logout', async (req, reply) => {
+    const refresh = req.cookies['kpbl_refresh']
+    if (refresh) await app.prisma.session.updateMany({ where: { refreshToken: refresh }, data: { revokedAt: new Date() } })
+    reply.clearCookie('kpbl_refresh', { path: '/' })
+    return { ok: true }
+  })
+
+  app.get('/auth/me', { preHandler: app.authenticate }, async (req) => {
+    const user = await app.prisma.user.findUnique({ where: { id: req.user!.sub } })
+    if (!user) throw app.httpErrors.unauthorized()
+    return publicUser(user)
+  })
+
+  // OAuth placeholder: returns the authorize URL for the given provider.
+  app.get('/auth/oauth/:provider/url', async (req, reply) => {
+    const p = (req.params as any).provider as string
+    const base = env.OAUTH_CALLBACK_BASE
+    const rand = nanoid(12)
+    const map: Record<string, string | null> = {
+      wechat: env.OAUTH_WECHAT_APPID ? `https://open.weixin.qq.com/connect/qrconnect?appid=${env.OAUTH_WECHAT_APPID}&redirect_uri=${encodeURIComponent(base + '/wechat/callback')}&response_type=code&scope=snsapi_login&state=${rand}` : null,
+      qq:     env.OAUTH_QQ_APPID ? `https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=${env.OAUTH_QQ_APPID}&redirect_uri=${encodeURIComponent(base + '/qq/callback')}&state=${rand}` : null,
+      google: env.OAUTH_GOOGLE_ID ? `https://accounts.google.com/o/oauth2/v2/auth?client_id=${env.OAUTH_GOOGLE_ID}&redirect_uri=${encodeURIComponent(base + '/google/callback')}&response_type=code&scope=openid%20email%20profile&state=${rand}` : null,
+      github: env.OAUTH_GITHUB_ID ? `https://github.com/login/oauth/authorize?client_id=${env.OAUTH_GITHUB_ID}&redirect_uri=${encodeURIComponent(base + '/github/callback')}&scope=read:user%20user:email&state=${rand}` : null
+    }
+    const url = map[p]
+    if (!url) return reply.code(404).send({ message: '该 OAuth 通道未启用' })
+    return { url }
+  })
+}

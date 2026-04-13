@@ -1,0 +1,238 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
+
+const CreatePost = z.object({
+  title: z.string().min(1).max(240),
+  excerpt: z.string().max(400).optional(),
+  contentMarkdown: z.string().default(''),
+  cover: z.string().url().optional().nullable(),
+  tags: z.array(z.string()).max(20).default([]),
+  type: z.enum(['article', 'video', 'question', 'announcement']).default('article'),
+  category: z.string().optional(),
+  visibility: z.enum(['public', 'unlisted', 'private']).default('public')
+})
+
+function postToDto(p: any) {
+  return {
+    id: p.id,
+    title: p.title,
+    excerpt: p.excerpt,
+    cover: p.cover,
+    contentMarkdown: p.contentMarkdown,
+    contentHtml: p.contentHtml,
+    author: p.author ? {
+      id: p.author.id, username: p.author.username, nickname: p.author.nickname,
+      avatar: p.author.avatar, bio: p.author.bio
+    } : undefined,
+    tags: p.tags,
+    category: p.category,
+    type: p.type.toLowerCase(),
+    likes: p.likesCount, comments: p.commentsCount, views: p.viewsCount, collects: p.collectsCount,
+    createdAt: p.createdAt, updatedAt: p.updatedAt
+  }
+}
+
+export function registerPostRoutes(app: FastifyInstance) {
+  app.get('/posts', { preHandler: app.optionalAuth }, async (req) => {
+    const q = z.object({
+      page: z.coerce.number().min(1).default(1),
+      pageSize: z.coerce.number().min(1).max(50).default(20),
+      tab: z.enum(['recommend', 'following', 'latest', 'featured']).default('latest'),
+      tag: z.string().optional(),
+      author: z.string().optional(),
+      sort: z.enum(['latest', 'hot', 'featured']).optional()
+    }).parse(req.query)
+
+    const where: any = { deletedAt: null, visibility: 'PUBLIC' }
+    if (q.tag) where.tags = { has: q.tag }
+    if (q.author) where.authorId = q.author
+    if (q.tab === 'featured') where.featured = true
+    if (q.tab === 'following' && req.user?.sub) {
+      const follows = await app.prisma.follow.findMany({ where: { fromUserId: req.user.sub }, select: { toUserId: true } })
+      where.authorId = { in: follows.map((f) => f.toUserId) }
+    }
+
+    const orderBy: any =
+      q.tab === 'recommend' ? [{ score: 'desc' }, { createdAt: 'desc' }] :
+      q.sort === 'hot' ? [{ likesCount: 'desc' }, { createdAt: 'desc' }] :
+      [{ publishedAt: 'desc' }, { createdAt: 'desc' }]
+
+    const [total, items] = await Promise.all([
+      app.prisma.post.count({ where }),
+      app.prisma.post.findMany({
+        where, orderBy,
+        skip: (q.page - 1) * q.pageSize, take: q.pageSize,
+        include: { author: true }
+      })
+    ])
+    return {
+      total, page: q.page, pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map(postToDto)
+    }
+  })
+
+  app.get('/posts/hot', async () => {
+    const cached = await cacheGet<any[]>('posts:hot')
+    if (cached) return cached
+    const list = await app.prisma.post.findMany({
+      where: { deletedAt: null, visibility: 'PUBLIC' },
+      orderBy: [{ score: 'desc' }],
+      take: 10, include: { author: true }
+    })
+    const dto = list.map(postToDto)
+    await cacheSet('posts:hot', dto, 60)
+    return dto
+  })
+
+  app.get('/posts/trending-tags', async () => {
+    const cached = await cacheGet<any[]>('tags:trending')
+    if (cached) return cached
+    const rows = await app.prisma.$queryRaw<Array<{ tag: string; count: bigint }>>`
+      SELECT unnest(tags) AS tag, COUNT(*)::bigint AS count
+      FROM "Post" WHERE "deletedAt" IS NULL AND visibility = 'PUBLIC'
+      GROUP BY tag ORDER BY count DESC LIMIT 16
+    `.catch(() => [])
+    const dto = rows.map((r) => ({ tag: r.tag, count: Number(r.count) }))
+    await cacheSet('tags:trending', dto, 300)
+    return dto
+  })
+
+  app.get('/posts/:id', { preHandler: app.optionalAuth }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const post = await app.prisma.post.findUnique({ where: { id }, include: { author: true } })
+    if (!post || post.deletedAt) throw app.httpErrors.notFound()
+    // Increment view count async
+    app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    const dto = postToDto(post) as any
+    if (req.user?.sub) {
+      const [liked, saved] = await Promise.all([
+        app.prisma.like.findFirst({ where: { userId: req.user.sub, postId: id } }),
+        app.prisma.bookmark.findUnique({ where: { userId_postId: { userId: req.user.sub, postId: id } } })
+      ])
+      dto.isLiked = !!liked
+      dto.isBookmarked = !!saved
+    }
+    return dto
+  })
+
+  app.post('/posts', { preHandler: app.authenticate }, async (req) => {
+    const body = CreatePost.parse(req.body)
+    const excerpt = body.excerpt || body.contentMarkdown.replace(/[#*_`>]/g, '').slice(0, 180)
+    const post = await app.prisma.post.create({
+      data: {
+        authorId: req.user!.sub,
+        title: body.title,
+        excerpt,
+        contentMarkdown: body.contentMarkdown,
+        cover: body.cover || null,
+        tags: body.tags,
+        type: body.type.toUpperCase() as any,
+        category: body.category,
+        visibility: body.visibility.toUpperCase() as any,
+        publishedAt: new Date()
+      },
+      include: { author: true }
+    })
+    await cacheDel('posts:hot', 'tags:trending')
+    return postToDto(post)
+  })
+
+  app.put('/posts/:id', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const body = CreatePost.partial().parse(req.body)
+    const existing = await app.prisma.post.findUnique({ where: { id } })
+    if (!existing || existing.authorId !== req.user!.sub) throw app.httpErrors.forbidden()
+    const post = await app.prisma.post.update({
+      where: { id },
+      data: {
+        ...body,
+        type: body.type ? (body.type.toUpperCase() as any) : undefined,
+        visibility: body.visibility ? (body.visibility.toUpperCase() as any) : undefined
+      },
+      include: { author: true }
+    })
+    await cacheDel('posts:hot')
+    return postToDto(post)
+  })
+
+  app.delete('/posts/:id', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const existing = await app.prisma.post.findUnique({ where: { id } })
+    if (!existing || existing.authorId !== req.user!.sub) throw app.httpErrors.forbidden()
+    await app.prisma.post.update({ where: { id }, data: { deletedAt: new Date() } })
+    await cacheDel('posts:hot')
+    return { ok: true }
+  })
+
+  app.post('/posts/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const existing = await app.prisma.like.findFirst({ where: { userId: req.user!.sub, postId: id } })
+    if (existing) {
+      await app.prisma.$transaction([
+        app.prisma.like.delete({ where: { id: existing.id } }),
+        app.prisma.post.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      ])
+      const updated = await app.prisma.post.findUnique({ where: { id }, select: { likesCount: true } })
+      return { liked: false, likes: updated?.likesCount || 0 }
+    }
+    const [, updated] = await app.prisma.$transaction([
+      app.prisma.like.create({ data: { userId: req.user!.sub, postId: id } }),
+      app.prisma.post.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    ])
+    // Notify author
+    if (updated.authorId !== req.user!.sub) {
+      app.prisma.notification.create({
+        data: { userId: updated.authorId, type: 'LIKE', title: '收到新点赞', body: `有人喜欢了《${updated.title}》`, refUrl: `/post/${id}` }
+      }).catch(() => undefined)
+    }
+    return { liked: true, likes: updated.likesCount }
+  })
+
+  app.post('/posts/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const existing = await app.prisma.bookmark.findUnique({ where: { userId_postId: { userId: req.user!.sub, postId: id } } })
+    if (existing) {
+      await app.prisma.bookmark.delete({ where: { id: existing.id } })
+      await app.prisma.post.update({ where: { id }, data: { collectsCount: { decrement: 1 } } })
+      return { bookmarked: false }
+    }
+    await app.prisma.bookmark.create({ data: { userId: req.user!.sub, postId: id } })
+    await app.prisma.post.update({ where: { id }, data: { collectsCount: { increment: 1 } } })
+    return { bookmarked: true }
+  })
+
+  app.get('/posts/:id/comments', async (req) => {
+    const id = (req.params as { id: string }).id
+    const list = await app.prisma.comment.findMany({
+      where: { postId: id, deletedAt: null, parentId: null },
+      orderBy: { createdAt: 'desc' },
+      include: { author: true, replies: { include: { author: true } } }
+    })
+    return list.map((c) => ({
+      id: c.id, postId: c.postId, content: c.content,
+      likes: c.likesCount, createdAt: c.createdAt,
+      author: c.author ? { id: c.author.id, nickname: c.author.nickname, avatar: c.author.avatar } : undefined,
+      replies: c.replies.map((r) => ({
+        id: r.id, content: r.content, createdAt: r.createdAt,
+        author: r.author ? { id: r.author.id, nickname: r.author.nickname, avatar: r.author.avatar } : undefined
+      }))
+    }))
+  })
+
+  app.post('/posts/:id/comments', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({ content: z.string().min(1).max(2000), parentId: z.string().optional() }).parse(req.body)
+    const comment = await app.prisma.comment.create({
+      data: { postId: id, authorId: req.user!.sub, content: body.content, parentId: body.parentId },
+      include: { author: true }
+    })
+    await app.prisma.post.update({ where: { id }, data: { commentsCount: { increment: 1 } } })
+    return {
+      id: comment.id, postId: comment.postId, content: comment.content,
+      likes: 0, createdAt: comment.createdAt,
+      author: comment.author ? { id: comment.author.id, nickname: comment.author.nickname, avatar: comment.author.avatar } : undefined
+    }
+  })
+}

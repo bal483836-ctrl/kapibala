@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+.DS_Store
+*.log
+.vscode/
+.idea/
+
+# Local data & uploads
+**/uploads/
+*.db
+*.sqlite
+*.sqlite3
+
+# CI / build artefacts
+coverage/
+.stats.html
+
+# Database volume mounts (if dev runs them as host-bind)
+pgdata/
+redisdata/

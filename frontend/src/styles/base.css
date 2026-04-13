@@ -1,0 +1,36 @@
+/* ======================================================
+   kapibala base normalisation + Vue-specific adjustments
+   (prototype.css contains the bulk of the design system)
+   ====================================================== */
+
+html, body { height: 100%; }
+
+/* Explicit font-family for native form widgets */
+input, textarea, select, button { font-family: var(--fn); }
+
+/* Prevent iOS rubber-band scroll on the app shell */
+body { overscroll-behavior: none; }
+
+/* v-cloak fallback */
+[v-cloak] { display: none !important; }
+
+/* Utility: hide scrollbar (for horizontally scrolling pill rows, etc.) */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* Basic focus ring override */
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+/* Vue router transition helper */
+.route-enter-active, .route-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.route-enter-from, .route-leave-to { opacity: 0; transform: translateY(4px); }
+
+/* Marked + KaTeX minor tweaks */
+.md-body pre { background: var(--s2); border: .5px solid var(--bd); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12.5px; }
+.md-body code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.md-body p { line-height: 1.8; color: var(--tx); margin-bottom: 12px; }
+.md-body h1, .md-body h2, .md-body h3 { font-family: var(--fs); color: var(--tx); margin: 14px 0 8px; }
+.md-body a { color: var(--al); }
+.md-body blockquote { border-left: 2px solid var(--amber); padding-left: 12px; color: var(--tx2); margin: 8px 0; }
+.md-body ul, .md-body ol { margin-left: 22px; margin-bottom: 12px; color: var(--tx); }
+.katex-display { overflow-x: auto; overflow-y: hidden; }

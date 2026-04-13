@@ -1,0 +1,104 @@
+# kapibala — production-ish compose file.
+#
+# Topology:
+#   nginx  (80/443)  ──▶ frontend (nginx w/ built SPA)
+#                    └─▶ api (Fastify, cluster mode)
+#
+# Scaling knob: `docker compose up -d --scale api=4` to run 4 API replicas.
+# Rate-limit and WS presence are backed by Redis, so replicas share state.
+
+name: kapibala
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kapibala
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kapibala}
+      POSTGRES_DB: kapibala
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kapibala -d kapibala"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
+      SHADOW_DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala_shadow?schema=public
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-kapibala-prod-jwt-secret-please-change-me-now}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-kapibala-prod-refresh-secret-please-change-me-now}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      RATE_LIMIT_MAX: 240
+      RATE_LIMIT_WINDOW: 1 minute
+      UPLOAD_DIR: /app/uploads
+      AI_DEEPSEEK_KEY: ${AI_DEEPSEEK_KEY:-}
+      AI_OPENAI_KEY:   ${AI_OPENAI_KEY:-}
+      AI_ANTHROPIC_KEY: ${AI_ANTHROPIC_KEY:-}
+      AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-deepseek-v3}
+    volumes:
+      - uploads_data:/app/uploads
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: /api
+        VITE_WS_BASE: /api
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - api
+    ports:
+      - "${PUBLIC_HTTP_PORT:-80}:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - uploads_data:/var/www/uploads:ro
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:
