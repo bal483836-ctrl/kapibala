@@ -8,7 +8,7 @@ import { useUiStore } from '@/stores/ui'
 const router = useRouter()
 const ui = useUiStore()
 
-type FeedTab = 'recommend' | 'following' | 'latest' | 'featured'
+type FeedTab = 'recommend' | 'following' | 'latest' | 'featured' | 'hot' | 'video' | 'video'
 const tab = ref<FeedTab>('recommend')
 const posts = ref<Post[]>([])
 const hot = ref<Post[]>([])
@@ -81,7 +81,8 @@ const hotTopics = computed(() =>
         <div class="ftab" :class="{ on: tab === 'recommend' }" @click="switchTab('recommend')">推荐</div>
         <div class="ftab" :class="{ on: tab === 'following' }" @click="switchTab('following')">关注</div>
         <div class="ftab" :class="{ on: tab === 'latest' }" @click="switchTab('latest')">最新</div>
-        <div class="ftab" :class="{ on: tab === 'featured' }" @click="switchTab('featured')">精选</div>
+        <div class="ftab" :class="{ on: tab === 'featured' }" @click="switchTab('featured')">热门</div>
+        <div class="ftab" :class="{ on: tab === 'video' }" @click="switchTab('video')">视频</div>
         <div style="margin-left:auto; display:flex; gap:6px; align-items:center; padding-right:14px">
           <span class="sec-lbl" style="margin:0">主页白板 · Immersive Feed</span>
         </div>
@@ -109,12 +110,11 @@ const hotTopics = computed(() =>
             <span class="tag" v-for="t in p.tags" :key="t">#{{ t }}</span>
           </div>
           <div class="pstats" @click.stop>
+            <span>👁 {{ p.views }}</span>
             <span @click="toggleLike(p)" :style="{ color: p.isLiked ? 'var(--amber)' : 'var(--tx3)', cursor: 'pointer' }">
-              ♥ {{ p.likes }}
+              👍 {{ p.likes }}
             </span>
             <span>💬 {{ p.comments }}</span>
-            <span>👁 {{ p.views }}</span>
-            <span>⭐ {{ p.collects }}</span>
           </div>
         </article>
 

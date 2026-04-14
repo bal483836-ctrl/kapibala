@@ -400,27 +400,36 @@ function sendComment() {
   gap: 16px;
 }
 .vid-card {
-  background: var(--s1);
+  background: linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.015));
   border: .5px solid var(--bd);
-  border-radius: 12px;
+  border-radius: 16px;
   overflow: hidden;
   cursor: pointer;
-  transition: all .15s;
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
 }
-.vid-card:hover { border-color: var(--bd2); transform: translateY(-2px); }
+.vid-card:hover { transform: translateY(-4px); box-shadow: 0 16px 36px rgba(0,0,0,.24); border-color: rgba(212,132,74,.3); }
 .vid-thumb {
   position: relative;
   aspect-ratio: 16/9;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 40px;
+  font-size: 34px;
   color: #fff;
   overflow: hidden;
+  margin-bottom: 0;
 }
-.vid-topline { position: absolute; top: 10px; left: 10px; display: flex; gap: 4px; z-index: 2; }
+.vid-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0,0,0,.02), rgba(0,0,0,.06) 44%, rgba(0,0,0,.76) 100%);
+}
+.vid-topline { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; z-index: 2; }
 .vid-badge {
-  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
   padding: 0 8px;
   border-radius: 999px;
   background: rgba(17,17,17,.72);

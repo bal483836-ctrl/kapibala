@@ -43,17 +43,12 @@ const todos = ref<TodoItem[]>([
 const showTodoModal = ref(false)
 const newTodoText = ref('')
 const newTodoTime = ref('')
-const showFlower = ref(false)
-const allDone = computed(() => todos.value.every(t => t.done))
+const allDone = computed(() => todos.value.length > 0 && todos.value.every(t => t.done))
 
 function toggleTodo(id: number) {
   const todo = todos.value.find(t => t.id === id)
   if (!todo) return
   todo.done = !todo.done
-  if (allDone.value) {
-    showFlower.value = true
-    setTimeout(() => showFlower.value = false, 3000)
-  }
 }
 function addTodo() {
   if (!newTodoText.value.trim()) return
@@ -99,6 +94,47 @@ const weekStats = [
   { num: '🔥7', label: '连续打卡', color: 'var(--teal)' },
 ]
 
+// ── 日历 ──
+const calYear = ref(new Date().getFullYear())
+const calMonth = ref(new Date().getMonth())
+const calTitle = computed(() => `${calYear.value}年${calMonth.value + 1}月`)
+
+interface CalDay {
+  day: number | null
+  isToday: boolean
+  isOtherMonth: boolean
+}
+
+const calDays = computed((): CalDay[] => {
+  const today = new Date()
+  const y = calYear.value, m = calMonth.value
+  const first = new Date(y, m, 1).getDay()
+  const daysInMonth = new Date(y, m + 1, 0).getDate()
+  const daysInPrev = new Date(y, m, 0).getDate()
+  const cells: CalDay[] = []
+  for (let i = first - 1; i >= 0; i--) {
+    cells.push({ day: daysInPrev - i, isToday: false, isOtherMonth: true })
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const isToday = y === today.getFullYear() && m === today.getMonth() && d === today.getDate()
+    cells.push({ day: d, isToday, isOtherMonth: false })
+  }
+  const remaining = 35 - cells.length
+  for (let d = 1; d <= remaining; d++) {
+    cells.push({ day: d, isToday: false, isOtherMonth: true })
+  }
+  return cells
+})
+
+function calNav(dir: number) {
+  let m = calMonth.value + dir
+  let y = calYear.value
+  if (m < 0) { m = 11; y-- }
+  if (m > 11) { m = 0; y++ }
+  calMonth.value = m
+  calYear.value = y
+}
+
 onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
@@ -127,6 +163,26 @@ onUnmounted(() => clearInterval(clockTimer))
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
+            <!-- 内嵌日历 -->
+            <div class="space-cal">
+              <div class="sc-hd">
+                <button class="sc-nav" @click="calNav(-1)">‹</button>
+                <span class="sc-title">{{ calTitle }}</span>
+                <button class="sc-nav" @click="calNav(1)">›</button>
+              </div>
+              <div class="sc-grid">
+                <div v-for="dow in ['日','一','二','三','四','五','六']" :key="dow" class="sc-dow">{{ dow }}</div>
+                <div
+                  v-for="(cell, i) in calDays"
+                  :key="i"
+                  class="sc-day"
+                  :class="{
+                    today: cell.isToday,
+                    'other-month': cell.isOtherMonth
+                  }"
+                >{{ cell.day }}</div>
+              </div>
+            </div>
           </div>
 
           <!-- 卡片1：快捷入口 -->
@@ -166,7 +222,7 @@ onUnmounted(() => clearInterval(clockTimer))
                 <span v-if="todo.time" class="tdo-time">⏰ {{ todo.time }}</span>
               </div>
             </div>
-            <div v-if="showFlower" class="flower">🌸 今日目标全部完成！</div>
+            <div v-if="allDone" class="flower">🌸 今日目标全部完成！</div>
             <!-- 新建待办弹窗 -->
             <div v-if="showTodoModal" class="todo-modal">
               <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
@@ -354,6 +410,22 @@ onUnmounted(() => clearInterval(clockTimer))
   .dw-5 { grid-column: span 6; }
   .dw-8 { grid-column: span 12; }
 }
+/* ── 内嵌日历 ── */
+.space-cal { margin-top: 10px; }
+.sc-hd { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
+.sc-title { font-size: 11px; color: var(--tx2); font-weight: 500; }
+.sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; font-family: var(--fn); }
+.sc-nav:hover { color: var(--tx); }
+.sc-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.sc-dow { font-size: 9px; color: var(--tx3); text-align: center; padding: 2px 0; font-weight: 500; }
+.sc-day { font-size: 10px; text-align: center; padding: 3px 1px; border-radius: 5px; line-height: 1.4; color: var(--tx2); }
+.sc-day.today {
+  background: var(--amber); color: #1a0e00; font-weight: 700;
+  border-radius: 50%; width: 20px; height: 20px;
+  display: flex; align-items: center; justify-content: center; margin: 0 auto;
+}
+.sc-day.other-month { color: var(--tx3); opacity: 0.35; }
+
 @media (max-width: 760px) {
   .dash-grid { grid-template-columns: 1fr 1fr; }
   .dw, .dw-3, .dw-4, .dw-5, .dw-6, .dw-8, .dw-12 { grid-column: span 2; }

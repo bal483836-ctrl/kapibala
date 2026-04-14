@@ -76,7 +76,7 @@ export interface PostListQuery {
   page?: number
   pageSize?: number
   sort?: 'latest' | 'hot' | 'featured'
-  tab?: 'recommend' | 'following' | 'latest' | 'featured'
+  tab?: 'recommend' | 'following' | 'latest' | 'featured' | 'hot' | 'video'
   tag?: string
   author?: string
 }

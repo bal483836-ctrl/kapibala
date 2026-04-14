@@ -1079,30 +1079,28 @@ function authorColor(name: string): string {
 
 /* ── 底部操作栏 ── */
 .pdbar {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  background: rgba(15,14,12,.97);
+  border-top: .5px solid var(--bd);
   display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
-  background: var(--s1);
-  border: .5px solid var(--bd);
-  border-radius: 10px 10px 0 0;
   padding: 8px 16px;
-  z-index: 100;
-  box-shadow: 0 -4px 20px rgba(0,0,0,.3);
+  z-index: 50;
+  backdrop-filter: blur(10px);
+  flex-shrink: 0;
 }
 
 .pdact {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 6px 16px;
-  border-radius: 6px;
+  gap: 3px;
+  padding: 7px 16px;
+  border-radius: 8px;
   cursor: pointer;
   transition: all .15s;
-  min-width: 56px;
+  min-width: 52px;
 }
 
 .pdact:hover { background: var(--s2); }
@@ -1110,12 +1108,12 @@ function authorColor(name: string): string {
 .pdact.on .pdact-lbl { color: var(--al); }
 
 .pdact-ico {
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
 }
 
 .pdact-lbl {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--tx3);
 }
 
