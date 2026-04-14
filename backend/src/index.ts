@@ -25,6 +25,7 @@ import { registerNoteRoutes } from './routes/note.js'
 import { registerResourceRoutes } from './routes/resources.js'
 import { registerLearnRoutes } from './routes/learn.js'
 import { registerWalletRoutes } from './routes/wallet.js'
+import { registerServiceRoutes } from './routes/services.js'
 import { registerAiRoutes } from './routes/ai.js'
 import { registerSearchRoutes } from './routes/search.js'
 import { registerNotificationRoutes } from './routes/notification.js'
@@ -126,6 +127,7 @@ export async function buildApp() {
     registerResourceRoutes(scoped)
     registerLearnRoutes(scoped)
     registerWalletRoutes(scoped)
+    registerServiceRoutes(scoped)
     registerAiRoutes(scoped)
     registerSearchRoutes(scoped)
     registerNotificationRoutes(scoped)

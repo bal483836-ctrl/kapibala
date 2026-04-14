@@ -86,6 +86,12 @@ model User {
   apiKeys      ApiKey[]
   learnProgress LearnProgress[]
   todos        Todo[]
+  services     Service[]          @relation("ServiceAuthor")
+  buyerOrders  ServiceOrder[]     @relation("OrderBuyer")
+  sellerOrders ServiceOrder[]     @relation("OrderSeller")
+  columns      Column[]           @relation("ColumnAuthor")
+  columnSubs   ColumnSubscription[]
+  resPurchases ResourcePurchase[]
 
   @@index([phone])
   @@index([email])
@@ -701,4 +707,111 @@ model AiUsage {
   createdAt  DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+// ===== Service Market =====
+enum ServiceStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  PAUSED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+model Service {
+  id           String        @id @default(cuid())
+  authorId     String
+  title        String
+  description  String
+  category     String        @default("other")
+  price        Decimal       @db.Decimal(10,2)
+  cover        String?
+  tags         String[]      @default([])
+  status       ServiceStatus @default(PENDING)
+  rating       Decimal       @default(0) @db.Decimal(3,1)
+  reviewsCount Int           @default(0)
+  ordersCount  Int           @default(0)
+  responseTime String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  author       User          @relation("ServiceAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  orders       ServiceOrder[]
+  @@index([authorId])
+  @@index([status, createdAt])
+  @@index([category, status])
+}
+
+model ServiceOrder {
+  id          String      @id @default(cuid())
+  serviceId   String
+  buyerId     String
+  sellerId    String
+  amount      Decimal     @db.Decimal(10,2)
+  status      OrderStatus @default(PENDING)
+  requirement String?
+  deliverable String?
+  rating      Int?
+  review      String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  service     Service     @relation(fields: [serviceId], references: [id])
+  buyer       User        @relation("OrderBuyer",  fields: [buyerId],  references: [id])
+  seller      User        @relation("OrderSeller", fields: [sellerId], references: [id])
+  @@index([buyerId, createdAt])
+  @@index([sellerId, createdAt])
+  @@index([status])
+}
+
+// ===== Column Subscription =====
+model Column {
+  id               String   @id @default(cuid())
+  authorId         String
+  title            String
+  description      String?
+  cover            String?
+  pricing          String   @default("free")
+  price            Decimal  @default(0) @db.Decimal(10,2)
+  frequency        String?
+  subscribersCount Int      @default(0)
+  postsCount       Int      @default(0)
+  status           String   @default("active")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  author           User     @relation("ColumnAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  subscriptions    ColumnSubscription[]
+  @@index([authorId])
+}
+
+model ColumnSubscription {
+  id        String    @id @default(cuid())
+  columnId  String
+  userId    String
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+  column    Column    @relation(fields: [columnId], references: [id])
+  user      User      @relation(fields: [userId], references: [id])
+  @@unique([columnId, userId])
+  @@index([userId])
+}
+
+// ===== Resource Purchase =====
+model ResourcePurchase {
+  id           String   @id @default(cuid())
+  userId       String
+  resourceId   String
+  resourceType String
+  amount       Decimal  @db.Decimal(10,2)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id])
+  @@unique([userId, resourceId, resourceType])
+  @@index([userId])
 }

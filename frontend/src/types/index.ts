@@ -154,7 +154,7 @@ export interface Model {
   id: Id
   name: string
   displayName: string
-  author: UserProfile | { name: string; avatar?: string }
+  author: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
   description: string
   tags: string[]
   license: string
@@ -172,7 +172,7 @@ export interface Model {
 export interface Dataset {
   id: Id
   name: string
-  author: UserProfile | { name: string }
+  author: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
   description: string
   tags: string[]
   size: string
@@ -180,6 +180,8 @@ export interface Dataset {
   format?: string
   license: string
   downloads: number
+  likes?: number
+  createdAt?: ISODate
   updatedAt: ISODate
 }
 
@@ -220,7 +222,7 @@ export interface Tool {
   stars: number
   reviews?: number
   tags: string[]
-  author?: UserProfile | { name: string }
+  author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
 }
 
 export interface Video {
@@ -265,11 +267,12 @@ export interface SkillCard {
   description: string
   category: string
   tags: string[]
-  author?: UserProfile | { name: string }
+  author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
   downloads: number
   likes: number
   prompt?: string
   examples?: string[]
+  createdAt?: ISODate
 }
 
 export interface McpServer {
@@ -279,9 +282,10 @@ export interface McpServer {
   description: string
   url?: string
   capabilities: string[]
-  author?: UserProfile | { name: string }
+  author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
   tags: string[]
   status: 'online' | 'offline' | 'beta'
+  createdAt?: ISODate
 }
 
 export type AiRole = 'user' | 'assistant' | 'system'

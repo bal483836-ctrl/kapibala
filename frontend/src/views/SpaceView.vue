@@ -1,177 +1,362 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
-import { NoteApi } from '@/api/endpoints'
-import type { Note } from '@/types'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
-const auth = useAuthStore()
 const ui = useUiStore()
+const auth = useAuthStore()
 
-const editMode = ref(false)
-const now = ref(new Date())
-const todos = ref<Array<{ id: string; content: string; done: boolean; time?: string }>>([
-  { id: 't1', content: '完成 AI 编辑器 ghost text 预测', done: false, time: '18:00' },
-  { id: 't2', content: '阅读 DeepSeek-V3 技术报告', done: true },
-  { id: 't3', content: '整理本周学习笔记', done: false }
+// ── 时钟 ──
+const clockTime = ref('')
+const clockDate = ref('')
+let clockTimer: ReturnType<typeof setInterval>
+function updateClock() {
+  const now = new Date()
+  clockTime.value = now.toLocaleTimeString('zh-CN', { hour12: false })
+  clockDate.value = now.toLocaleDateString('zh-CN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+}
+
+// ── Token 趋势数据 ──
+const tokenData = ref([
+  { day: '4/8', val: 12400, model: 'DeepSeek-V3', detail: '12,400 tokens' },
+  { day: '4/9', val: 8900, model: 'GPT-4o', detail: '8,900 tokens' },
+  { day: '4/10', val: 15600, model: 'DeepSeek-V3', detail: '15,600 tokens' },
+  { day: '4/11', val: 6200, model: 'Qwen2.5', detail: '6,200 tokens' },
+  { day: '4/12', val: 19800, model: 'DeepSeek-V3', detail: '19,800 tokens' },
+  { day: '4/13', val: 11300, model: 'GPT-4o', detail: '11,300 tokens' },
+  { day: '4/14', val: 14700, model: 'DeepSeek-V3', detail: '14,700 tokens' },
 ])
-const newTodo = ref('')
-const showAddTodo = ref(false)
-const notes = ref<Note[]>([])
+const maxToken = computed(() => Math.max(...tokenData.value.map(d => d.val)))
+const hoveredBar = ref<number | null>(null)
 
-let clockTimer: ReturnType<typeof setInterval> | null = null
+// ── 待办清单 ──
+type TodoItem = { id: number; text: string; done: boolean; time?: string }
+const todos = ref<TodoItem[]>([
+  { id: 1, text: '阅读 GQA 原论文', done: true },
+  { id: 2, text: '完成代码实现', done: true },
+  { id: 3, text: '发布多模态综述', done: false, time: '14:00' },
+  { id: 4, text: '更新 RAG 数据集 v2', done: false },
+  { id: 5, text: '回复评论区问题', done: false },
+])
+const showTodoModal = ref(false)
+const newTodoText = ref('')
+const newTodoTime = ref('')
+const showFlower = ref(false)
+const allDone = computed(() => todos.value.every(t => t.done))
 
-onMounted(async () => {
-  clockTimer = setInterval(() => { now.value = new Date() }, 1000)
-  try { notes.value = (await NoteApi.list()).slice(0, 6) } catch { notes.value = [] }
-})
-onBeforeUnmount(() => { if (clockTimer) clearInterval(clockTimer) })
-
-const timeStr = computed(() => now.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
-const dateStr = computed(() => now.value.toLocaleDateString('zh-CN', { weekday: 'long', month: 'long', day: 'numeric' }))
-
+function toggleTodo(id: number) {
+  const todo = todos.value.find(t => t.id === id)
+  if (!todo) return
+  todo.done = !todo.done
+  if (allDone.value) {
+    showFlower.value = true
+    setTimeout(() => showFlower.value = false, 3000)
+  }
+}
 function addTodo() {
-  if (!newTodo.value.trim()) return
-  todos.value.push({ id: 't' + Date.now(), content: newTodo.value, done: false })
-  newTodo.value = ''
-  showAddTodo.value = false
+  if (!newTodoText.value.trim()) return
+  todos.value.push({ id: Date.now(), text: newTodoText.value.trim(), done: false, time: newTodoTime.value || undefined })
+  newTodoText.value = ''
+  newTodoTime.value = ''
+  showTodoModal.value = false
+  ui.toast('✅ 待办已添加', 'success')
 }
-function toggleTodo(id: string) {
-  const t = todos.value.find((x) => x.id === id)
-  if (t) t.done = !t.done
-}
-const doneCount = computed(() => todos.value.filter((t) => t.done).length)
-const totalTodos = computed(() => todos.value.length)
-const allDone = computed(() => totalTodos.value > 0 && doneCount.value === totalTodos.value)
 
-const progress = ref([
-  { label: 'LLM 课程', value: 0.65, color: '#d4844a' },
-  { label: '论文阅读', value: 0.4, color: '#3db89a' },
-  { label: '项目开发', value: 0.78, color: '#5a9fd4' }
-])
+// ── 快捷入口 ──
+const quickLinks = [
+  { icon: '🤖', label: 'ChatGPT', bg: 'rgba(16,163,127,.18)', action: () => ui.toast('打开 ChatGPT', 'info') },
+  { icon: '✦', label: 'Claude', bg: 'rgba(204,120,92,.18)', action: () => ui.toast('打开 Claude', 'info') },
+  { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', action: () => ui.toast('打开 DeepSeek', 'info') },
+  { icon: '💻', label: 'Cursor', bg: 'rgba(30,30,46,.9)', action: () => ui.toast('打开 Cursor', 'info') },
+  { icon: '📝', label: '笔记', bg: 'var(--ad)', action: () => router.push('/notes') },
+  { icon: '🔑', label: 'API管理', bg: 'var(--gd)', action: () => router.push('/settings?tab=api') },
+  { icon: '💰', label: '钱包', bg: 'var(--pld)', action: () => router.push('/settings?tab=wallet') },
+]
 
-const apiBars = computed(() =>
-  Array.from({ length: 7 }).map((_, i) => ({
-    day: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'][i],
-    height: 18 + Math.round(Math.random() * 60)
-  }))
-)
+// ── 最近文档 ──
+const recentDocs = [
+  { icon: '📄', title: 'GQA 详解', time: '3小时前' },
+  { icon: '📄', title: 'RLHF 实践指南', time: '3小时前' },
+  { icon: '📄', title: '多模态综述（草稿）', time: '昨天' },
+  { icon: '📄', title: 'Flash Attention v3 笔记', time: '2天前' },
+]
+
+// ── 学习进度 ──
+const learningProgress = [
+  { label: 'LLM 系列', pct: 72, color: 'var(--amber)' },
+  { label: 'RAG 实战', pct: 45, color: 'var(--teal)' },
+  { label: '强化学习', pct: 20, color: 'var(--blue)' },
+  { label: '多模态', pct: 55, color: 'var(--purple)' },
+]
+
+// ── 本周数据 ──
+const weekStats = [
+  { num: '2,341', label: '帖子总浏览', color: 'var(--al)' },
+  { num: '128', label: '收到点赞', color: 'var(--green)' },
+  { num: '21h', label: '学习时长', color: 'var(--blue)' },
+  { num: '🔥7', label: '连续打卡', color: 'var(--teal)' },
+]
+
+onMounted(() => {
+  updateClock()
+  clockTimer = setInterval(updateClock, 1000)
+})
+onUnmounted(() => clearInterval(clockTimer))
 </script>
 
 <template>
-  <div id="page-space" class="page on" style="flex-direction:column">
-    <div class="space-scr" :class="{ 'edit-mode': editMode }">
+  <div id="page-space" class="page on" style="flex-direction:column; overflow:hidden">
+    <div class="space-scr">
       <div class="dash-wrap">
-        <!-- 顶部欢迎栏 -->
-        <header class="dash-hd">
-          <div class="ava a44" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0)">{{ auth.user?.nickname?.[0] || 'U' }}</div>
+        <!-- 欢迎栏 -->
+        <div class="dash-hd">
+          <div class="dash-avatar">🐾</div>
           <div>
-            <div style="font-family:var(--fs); font-size:18px; font-weight:600">{{ now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好' }}，{{ auth.user?.nickname || '旅人' }}</div>
-            <div style="font-size:11.5px; color:var(--tx3); margin-top:2px">{{ dateStr }} · 今天又是元气满满的一天</div>
+            <div class="dash-greeting">欢迎回来，{{ auth.user?.nickname || 'Kapy 同学' }} 👋</div>
+            <div class="dash-sub">愿你以渺小启程，以伟大结尾</div>
           </div>
-          <button class="dash-edit-btn" :class="{ active: editMode }" @click="editMode = !editMode">
-            {{ editMode ? '✓ 完成编辑' : '⚙ 布局编辑' }}
-          </button>
-        </header>
+          <button class="btn btn-g btn-sm" style="margin-left:auto" @click="ui.toast('布局编辑功能开发中', 'info')">✏️ 编辑布局</button>
+        </div>
 
+        <!-- 12列仪表盘网格 -->
         <div class="dash-grid">
-          <!-- 时钟 -->
+          <!-- 卡片0：时钟 -->
           <div class="dw dw-3">
-            <div class="dw-drag-handle">⋮⋮</div>
-            <div class="wh"><span class="wi">🕐</span><span class="wt">时钟 / 日历</span></div>
-            <div class="clk">{{ timeStr }}</div>
-            <div class="clk-d">{{ dateStr }}</div>
+            <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
+            <div class="clk">{{ clockTime }}</div>
+            <div class="clk-d">{{ clockDate }}</div>
           </div>
 
-          <!-- 快捷入口 -->
-          <div class="dw dw-3">
-            <div class="dw-drag-handle">⋮⋮</div>
+          <!-- 卡片1：快捷入口 -->
+          <div class="dw dw-4">
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
             <div class="ql-grid">
-              <div class="ql" @click="router.push({ name: 'notes' })"><div class="ql-ico" style="background:rgba(212,132,74,.18); color:var(--amber)">📝</div>笔记</div>
-              <div class="ql" @click="router.push({ name: 'plaza' })"><div class="ql-ico" style="background:rgba(61,184,154,.18); color:var(--teal)">🌐</div>广场</div>
-              <div class="ql" @click="router.push({ name: 'learn' })"><div class="ql-ico" style="background:rgba(90,159,212,.18); color:var(--blue)">📚</div>学习</div>
-              <div class="ql" @click="router.push({ name: 'tools' })"><div class="ql-ico" style="background:rgba(155,92,218,.18); color:var(--purple)">🛠</div>工具</div>
-              <div class="ql" @click="ui.openPublish('article')"><div class="ql-ico" style="background:rgba(212,132,74,.18); color:var(--amber)">✏️</div>写作</div>
-              <div class="ql" @click="router.push({ name: 'profile' })"><div class="ql-ico" style="background:rgba(91,171,110,.18); color:var(--green)">💼</div>钱包</div>
-              <div class="ql ql-add">+</div>
+              <div v-for="ql in quickLinks" :key="ql.label"
+                   class="ql" @click="ql.action()">
+                <div class="ql-ico" :style="{ background: ql.bg }">{{ ql.icon }}</div>
+                {{ ql.label }}
+              </div>
+              <div class="ql ql-add" @click="ui.toast('添加快捷入口', 'info')">＋ 添加</div>
             </div>
           </div>
 
-          <!-- 统计指标 -->
-          <div class="dw dw-6">
-            <div class="dw-drag-handle">⋮⋮</div>
-            <div class="wh"><span class="wi">📊</span><span class="wt">本周指标</span></div>
-            <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px">
-              <div class="ms-card"><div class="ms-num">{{ auth.user?.points || 0 }}</div><div class="ms-lbl">积分</div></div>
-              <div class="ms-card"><div class="ms-num">{{ notes.length }}</div><div class="ms-lbl">笔记</div></div>
-              <div class="ms-card"><div class="ms-num">{{ doneCount }}/{{ totalTodos }}</div><div class="ms-lbl">任务</div></div>
-              <div class="ms-card"><div class="ms-num">{{ auth.user?.followers || 0 }}</div><div class="ms-lbl">粉丝</div></div>
-            </div>
-            <div class="sep"></div>
-            <div class="sec-lbl">学习进度</div>
-            <div v-for="p in progress" :key="p.label" class="prw">
-              <div class="prl">{{ p.label }}</div>
-              <div class="prb"><div class="prf" :style="{ width: (p.value * 100) + '%', background: p.color }"></div></div>
-              <div class="prp">{{ Math.round(p.value * 100) }}%</div>
+          <!-- 卡片2：本周数据 -->
+          <div class="dw dw-5">
+            <div class="wh"><span class="wi">📊</span><span class="wt">本周数据</span></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px">
+              <div v-for="s in weekStats" :key="s.label" class="ms-card">
+                <div class="ms-num" :style="{ color: s.color }">{{ s.num }}</div>
+                <div class="ms-lbl">{{ s.label }}</div>
+              </div>
             </div>
           </div>
 
-          <!-- 待办 -->
-          <div class="dw dw-4">
-            <div class="dw-drag-handle">⋮⋮</div>
+          <!-- 卡片3：待办清单 -->
+          <div class="dw dw-4" style="position:relative">
             <div class="wh">
-              <span class="wi">✅</span><span class="wt">今日待办</span>
-              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="showAddTodo = !showAddTodo">+ 添加</button>
+              <span class="wi">✅</span><span class="wt">待办清单</span>
+              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="showTodoModal = true">＋ 新建</button>
             </div>
-            <div v-if="showAddTodo" class="todo-modal open">
-              <div class="sec-lbl">新增待办</div>
-              <input class="fi" v-model="newTodo" placeholder="写下要做的事" @keydown.enter="addTodo" />
-              <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end">
-                <button class="btn btn-g btn-sm" @click="showAddTodo = false">取消</button>
-                <button class="btn btn-p btn-sm" @click="addTodo">确定</button>
+            <div>
+              <div v-for="todo in todos" :key="todo.id" class="tdo" @click="toggleTodo(todo.id)">
+                <div class="tdc" :class="{ ck: todo.done }">{{ todo.done ? '✓' : '' }}</div>
+                <span class="tdt" :class="{ ck: todo.done }">{{ todo.text }}</span>
+                <span v-if="todo.time" class="tdo-time">⏰ {{ todo.time }}</span>
               </div>
             </div>
-            <div v-for="t in todos" :key="t.id" class="tdo">
-              <div class="tdc" :class="{ ck: t.done }" @click="toggleTodo(t.id)">{{ t.done ? '✓' : '' }}</div>
-              <div class="tdt" :class="{ ck: t.done }">{{ t.content }}</div>
-              <span v-if="t.time && !t.done" class="tdo-time">⏰ {{ t.time }}</span>
-            </div>
-            <div v-if="allDone" class="flower show">🌼 今日清零，真棒！</div>
-          </div>
-
-          <!-- 最近笔记 -->
-          <div class="dw dw-4">
-            <div class="dw-drag-handle">⋮⋮</div>
-            <div class="wh"><span class="wi">📓</span><span class="wt">最近笔记</span>
-              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push({ name: 'notes' })">打开 →</button>
-            </div>
-            <div v-for="n in notes" :key="n.id" class="drow" @click="router.push({ name: 'notes', params: { id: n.id } })">
-              <span>📝</span>
-              <div class="dr-t">{{ n.title || '（无标题）' }}</div>
-              <div class="dr-m">{{ new Date(n.updatedAt).toLocaleDateString() }}</div>
-            </div>
-            <div v-if="!notes.length" style="color:var(--tx3); font-size:11.5px; padding:18px 0; text-align:center">
-              还没有笔记，<a style="color:var(--al); cursor:pointer" @click="router.push({ name: 'notes' })">马上写一篇 →</a>
+            <div v-if="showFlower" class="flower">🌸 今日目标全部完成！</div>
+            <!-- 新建待办弹窗 -->
+            <div v-if="showTodoModal" class="todo-modal">
+              <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
+              <input class="fi" v-model="newTodoText" placeholder="待办事项..." style="margin-bottom:8px" @keydown.enter="addTodo()" />
+              <label class="fl" style="margin-top:0">提醒时间（可选，留空则无闹钟）</label>
+              <input class="fi" type="time" v-model="newTodoTime" style="margin-bottom:10px" />
+              <div style="display:flex; gap:6px; justify-content:flex-end">
+                <button class="btn btn-g btn-xs" @click="showTodoModal = false">取消</button>
+                <button class="btn btn-p btn-xs" @click="addTodo()">添加</button>
+              </div>
             </div>
           </div>
 
-          <!-- API 使用柱状图 -->
-          <div class="dw dw-4">
-            <div class="dw-drag-handle">⋮⋮</div>
-            <div class="wh"><span class="wi">📈</span><span class="wt">本周 Token 使用</span></div>
-            <div style="display:flex; align-items:flex-end; gap:6px; height:110px">
-              <div v-for="b in apiBars" :key="b.day" class="sp-bar-wrap">
-                <div class="sp-bar" :style="{ height: b.height + 'px', background: 'linear-gradient(180deg,var(--amber),rgba(212,132,74,.25))' }"></div>
-                <div class="sp-lbl">{{ b.day }}</div>
+          <!-- 卡片4：最近文档 -->
+          <div class="dw dw-8">
+            <div class="wh"><span class="wi">📂</span><span class="wt">最近文档</span></div>
+            <div>
+              <div v-for="doc in recentDocs" :key="doc.title"
+                   class="drow" @click="router.push('/notes')">
+                <span>{{ doc.icon }}</span>
+                <span class="dr-t">{{ doc.title }}</span>
+                <span class="dr-m">{{ doc.time }}</span>
               </div>
             </div>
-            <div class="pstats" style="margin-top:6px"><span>累计 128,450 tokens</span><span>预算 80%</span></div>
+          </div>
+
+          <!-- 卡片5：学习进度 -->
+          <div class="dw dw-6">
+            <div class="wh"><span class="wi">📈</span><span class="wt">学习进度</span></div>
+            <div>
+              <div v-for="p in learningProgress" :key="p.label" class="prw">
+                <span class="prl">{{ p.label }}</span>
+                <div class="prb">
+                  <div class="prf" :style="{ width: p.pct + '%', background: p.color }"></div>
+                </div>
+                <span class="prp">{{ p.pct }}%</span>
+              </div>
+            </div>
+            <button class="btn btn-g btn-xs" style="margin-top:9px" @click="router.push('/learn')">查看完整路径 →</button>
+          </div>
+
+          <!-- 卡片6：Token 消耗趋势 -->
+          <div class="dw dw-12">
+            <div class="wh">
+              <span class="wi">⚡</span>
+              <span class="wt">Token 消耗趋势（近7天）</span>
+              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings?tab=api')">查看详情</button>
+            </div>
+            <!-- 柱状图 -->
+            <div class="token-chart">
+              <div v-for="(d, i) in tokenData" :key="d.day"
+                   class="token-bar-wrap"
+                   @mouseenter="hoveredBar = i"
+                   @mouseleave="hoveredBar = null">
+                <div class="token-bar-col">
+                  <div class="token-bar-value" v-if="hoveredBar === i">{{ d.detail }}</div>
+                  <div class="token-bar"
+                       :style="{
+                         height: Math.max(4, (d.val / maxToken) * 52) + 'px',
+                         background: hoveredBar === i ? 'var(--amber)' : 'rgba(212,132,74,.45)'
+                       }"></div>
+                </div>
+                <div class="token-bar-label">{{ d.day }}</div>
+              </div>
+            </div>
+            <div style="display:flex; gap:16px; margin-top:8px; font-size:10px; color:var(--tx3)">
+              <span>总计：{{ tokenData.reduce((s,d) => s+d.val, 0).toLocaleString() }} tokens</span>
+              <span>日均：{{ Math.round(tokenData.reduce((s,d) => s+d.val, 0) / tokenData.length).toLocaleString() }} tokens</span>
+              <span style="margin-left:auto; color:var(--amber)">⚡ DeepSeek-V3 主力</span>
+            </div>
           </div>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.space-scr { flex: 1; overflow-y: auto; }
+.dash-wrap { padding: 20px 22px 32px; }
+.dash-hd { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.dash-avatar {
+  width: 38px; height: 38px; border-radius: 9px;
+  background: linear-gradient(135deg, var(--amber), #c46a2a);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 20px; flex-shrink: 0;
+}
+.dash-greeting { font-size: 17px; font-weight: 500; color: var(--tx); margin-bottom: 1px; }
+.dash-sub { font-size: 12px; color: var(--tx3); }
+
+/* ── 12列网格 ── */
+.dash-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
+.dw {
+  background: var(--s1); border: .5px solid var(--bd); border-radius: 14px;
+  padding: 14px 16px; position: relative; transition: border-color .15s;
+}
+.dw:hover { border-color: var(--bd2); }
+.dw-3 { grid-column: span 3; }
+.dw-4 { grid-column: span 4; }
+.dw-5 { grid-column: span 5; }
+.dw-6 { grid-column: span 6; }
+.dw-8 { grid-column: span 8; }
+.dw-12 { grid-column: span 12; }
+.wh { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
+.wi { font-size: 14px; }
+.wt { font-size: 12px; font-weight: 600; color: var(--tx); }
+
+/* ── 时钟 ── */
+.clk { font-size: 28px; font-weight: 700; color: var(--tx); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.clk-d { font-size: 11px; color: var(--tx3); margin-top: 4px; }
+
+/* ── 快捷入口 ── */
+.ql-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.ql {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 8px 4px; border-radius: 8px; cursor: pointer; font-size: 10px;
+  color: var(--tx2); transition: background .12s;
+}
+.ql:hover { background: var(--s2); color: var(--tx); }
+.ql-ico { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.ql-add { color: var(--tx3); font-size: 11px; }
+
+/* ── 数据卡 ── */
+.ms-card { background: var(--s2); border-radius: 8px; padding: 10px 12px; }
+.ms-num { font-size: 18px; font-weight: 700; margin-bottom: 3px; }
+.ms-lbl { font-size: 10px; color: var(--tx3); }
+
+/* ── 待办 ── */
+.tdo { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: .5px solid var(--bd); cursor: pointer; }
+.tdo:first-child { border-top: none; }
+.tdc {
+  width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--bd2);
+  display: flex; align-items: center; justify-content: center; font-size: 9px;
+  color: var(--teal); flex-shrink: 0; transition: all .12s;
+}
+.tdc.ck { background: var(--teal); border-color: var(--teal); color: #fff; }
+.tdt { font-size: 12px; color: var(--tx2); flex: 1; }
+.tdt.ck { text-decoration: line-through; color: var(--tx3); }
+.tdo-time { font-size: 10px; color: var(--tx3); white-space: nowrap; }
+.flower {
+  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+  background: rgba(38,160,123,.15); border: .5px solid rgba(38,160,123,.4);
+  border-radius: 8px; padding: 6px 14px; font-size: 11px; color: var(--teal);
+  white-space: nowrap; animation: fadeIn .3s ease;
+}
+@keyframes fadeIn { from { opacity: 0; transform: translateX(-50%) translateY(4px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+.todo-modal {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  background: rgba(18,16,14,.98); border: .5px solid var(--bd2);
+  border-radius: 0 0 14px 14px; padding: 14px 16px;
+  backdrop-filter: blur(12px); z-index: 10;
+}
+
+/* ── 最近文档 ── */
+.drow { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: .5px solid var(--bd); cursor: pointer; transition: background .12s; }
+.drow:first-child { border-top: none; }
+.drow:hover { background: rgba(255,255,255,.02); }
+.dr-t { flex: 1; font-size: 12px; color: var(--tx2); }
+.dr-m { font-size: 10px; color: var(--tx3); white-space: nowrap; }
+
+/* ── 学习进度 ── */
+.prw { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.prl { font-size: 11px; color: var(--tx2); width: 60px; flex-shrink: 0; }
+.prb { flex: 1; height: 5px; background: var(--s3); border-radius: 3px; overflow: hidden; }
+.prf { height: 100%; border-radius: 3px; transition: width .4s ease; }
+.prp { font-size: 10px; color: var(--tx3); width: 32px; text-align: right; flex-shrink: 0; }
+
+/* ── Token 图表 ── */
+.token-chart { display: flex; align-items: flex-end; gap: 4px; height: 72px; }
+.token-bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+.token-bar-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; flex: 1; width: 100%; position: relative; }
+.token-bar-value {
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  background: rgba(22,20,18,.95); border: .5px solid var(--bd2);
+  border-radius: 5px; padding: 3px 7px; font-size: 9px; color: var(--tx);
+  white-space: nowrap; z-index: 10; margin-bottom: 4px;
+}
+.token-bar { width: 100%; border-radius: 3px 3px 0 0; transition: all .15s; min-height: 4px; }
+.token-bar-label { font-size: 9px; color: var(--tx3); }
+
+/* ── 响应式 ── */
+@media (max-width: 1200px) {
+  .dw-3 { grid-column: span 6; }
+  .dw-4 { grid-column: span 6; }
+  .dw-5 { grid-column: span 6; }
+  .dw-8 { grid-column: span 12; }
+}
+@media (max-width: 760px) {
+  .dash-grid { grid-template-columns: 1fr 1fr; }
+  .dw, .dw-3, .dw-4, .dw-5, .dw-6, .dw-8, .dw-12 { grid-column: span 2; }
+  .ql-grid { grid-template-columns: repeat(4, 1fr); }
+}
+</style>
