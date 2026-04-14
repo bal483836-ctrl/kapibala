@@ -39,6 +39,11 @@ const EnvSchema = z.object({
   RATE_LIMIT_WINDOW: z.string().default('1 minute'),
   ENABLE_SWAGGER: Boolish.optional(),
   ENABLE_IN_PROCESS_NOTE_CONSUMERS: Boolish.default(true),
+  ENABLE_NOTE_SIDE_EFFECT_QUEUE: Boolish.default(true),
+  ENABLE_EMBEDDED_QUEUE_WORKER: Boolish.optional(),
+  NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
+  NOTE_SIDE_EFFECT_JOB_ATTEMPTS: z.coerce.number().int().positive().default(6),
+  NOTE_SIDE_EFFECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(1000),
 
   UPLOAD_DIR: z.string().default('./uploads'),
   UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(50 * 1024 * 1024),
@@ -138,7 +143,8 @@ const parsedEnv = EnvSchema.parse({
 
 export const env = {
   ...parsedEnv,
-  ENABLE_SWAGGER: parsedEnv.ENABLE_SWAGGER ?? parsedEnv.NODE_ENV !== 'production'
+  ENABLE_SWAGGER: parsedEnv.ENABLE_SWAGGER ?? parsedEnv.NODE_ENV !== 'production',
+  ENABLE_EMBEDDED_QUEUE_WORKER: parsedEnv.ENABLE_EMBEDDED_QUEUE_WORKER ?? parsedEnv.NODE_ENV !== 'production'
 }
 
 export const isProd = env.NODE_ENV === 'production'

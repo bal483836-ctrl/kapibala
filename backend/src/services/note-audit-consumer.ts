@@ -38,7 +38,7 @@ async function writeAuditLog(event: NoteEventPayload) {
   })
 }
 
-async function handleNoteEvent(event: NoteEventPayload) {
+export async function processNoteAuditEvent(event: NoteEventPayload) {
   if (!(await shouldProcess(event))) return
   await writeAuditLog(event)
 }
@@ -52,7 +52,7 @@ export async function startNoteAuditConsumer() {
     void (async () => {
       try {
         const event = JSON.parse(raw) as NoteEventPayload
-        await handleNoteEvent(event)
+        await processNoteAuditEvent(event)
       } catch {
         // noop: audit logging must never bring the API down
       }

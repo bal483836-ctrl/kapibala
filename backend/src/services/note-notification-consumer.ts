@@ -91,7 +91,7 @@ async function createOwnerWorkflowNotification(event: NoteEventPayload) {
   return { created: true }
 }
 
-async function handleNoteEvent(event: NoteEventPayload) {
+export async function processNoteNotificationEvent(event: NoteEventPayload) {
   if (event.type === 'note.published' && event.visibility === 'public') {
     await createFollowerNotifications(event)
     return
@@ -111,7 +111,7 @@ export async function startNoteNotificationConsumer() {
     void (async () => {
       try {
         const event = JSON.parse(raw) as NoteEventPayload
-        await handleNoteEvent(event)
+        await processNoteNotificationEvent(event)
       } catch {
         // noop: the event channel should never take the API down
       }

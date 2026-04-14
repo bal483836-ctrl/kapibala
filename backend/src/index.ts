@@ -33,8 +33,11 @@ import { registerWsRoutes } from './routes/ws.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
+import { closeNoteSideEffectQueue, createNoteSideEffectWorker } from './queue/note-side-effects.js'
 
 export async function buildApp() {
+  let noteSideEffectWorker: ReturnType<typeof createNoteSideEffectWorker> | null = null
+
   const app = Fastify({
     logger: {
       level: env.LOG_LEVEL,
@@ -129,14 +132,20 @@ export async function buildApp() {
     registerWsRoutes(scoped)
   }, { prefix: '/api' })
 
-  if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+  if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {
+    noteSideEffectWorker = createNoteSideEffectWorker()
+    await noteSideEffectWorker.waitUntilReady()
+  } else if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
     await startNoteNotificationConsumer()
     await startNoteAuditConsumer()
     await startNoteSearchProjectionConsumer()
   }
 
   app.addHook('onClose', async () => {
-    if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+    if (noteSideEffectWorker) {
+      await noteSideEffectWorker.close()
+      await closeNoteSideEffectQueue()
+    } else if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
       await stopNoteNotificationConsumer()
       await stopNoteAuditConsumer()
       await stopNoteSearchProjectionConsumer()

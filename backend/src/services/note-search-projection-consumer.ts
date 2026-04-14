@@ -92,7 +92,7 @@ async function upsertNoteProjection(noteId: string) {
   })
 }
 
-async function handleNoteEvent(event: NoteEventPayload) {
+export async function processNoteSearchProjectionEvent(event: NoteEventPayload) {
   if (!(await shouldProcess(event))) return
   await upsertNoteProjection(event.noteId)
 }
@@ -106,7 +106,7 @@ export async function startNoteSearchProjectionConsumer() {
     void (async () => {
       try {
         const event = JSON.parse(raw) as NoteEventPayload
-        await handleNoteEvent(event)
+        await processNoteSearchProjectionEvent(event)
       } catch {
         // noop: search projection maintenance should never bring the API down
       }

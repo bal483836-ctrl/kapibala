@@ -6,8 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/dev.ts",
+    "dev:worker": "tsx watch src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node --enable-source-maps dist/index.js",
+    "start:worker": "node --enable-source-maps dist/worker.js",
     "start:cluster": "node --enable-source-maps dist/cluster.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

@@ -1,4 +1,6 @@
+import { env } from '../config/index.js'
 import { redis } from '../db/redis.js'
+import { enqueueNoteSideEffects } from '../queue/note-side-effects.js'
 
 export type NoteEventType =
   | 'note.created'
@@ -23,6 +25,11 @@ export interface NoteEventPayload {
 const NOTE_EVENT_CHANNEL = 'kpbl:note-events'
 
 export async function publishNoteEvent(payload: NoteEventPayload) {
+  if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE) {
+    await enqueueNoteSideEffects(payload)
+    return
+  }
+
   await redis.publish(NOTE_EVENT_CHANNEL, JSON.stringify(payload)).catch(() => undefined)
 }
 

@@ -133,3 +133,9 @@
 数据库层已补齐与真实热点路径对应的复合索引，覆盖 `Post` 公共流与作者统计、`LearnProgress` 用户完成态统计、`DirectMessage` 会话双向读取、`SearchProjection` 公共笔记搜索投影等场景，并已新增可部署 SQL migration。补充的验证工件 `backend/scripts/verify-hot-path-governance.mjs` 已通过执行。
 
 本轮验证结果：`pnpm prisma:generate` 通过，`pnpm build` 通过，`node scripts/verify-hot-path-governance.mjs` 通过。
+
+### A4 异步任务与削峰治理
+
+已完成 Note 领域副作用的异步化基础设施建设：新增 BullMQ 队列边界，`publishNoteEvent` 现优先投递队列，通知、审计、搜索投影三个副作用已抽取为可复用处理函数，并支持由独立 Worker 进程消费。与此同时，后端配置 Schema、环境模板、Compose 部署拓扑与启动入口已同步支持 `ENABLE_NOTE_SIDE_EFFECT_QUEUE`、`ENABLE_EMBEDDED_QUEUE_WORKER` 及队列并发/重试参数，使开发环境可嵌入式运行，生产环境可拆分 API 与 Worker 独立扩展。
+
+本轮验证结果：后端 `pnpm build` 通过。A4 之后，系统已具备“主请求处理”和“后台副作用处理”分离部署能力，可继续承接实时消息、支付回调、文件处理与 AI 异步任务的后续治理。

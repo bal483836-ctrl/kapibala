@@ -87,7 +87,12 @@ services:
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
       TRUST_PROXY: true
       ENABLE_SWAGGER: false
-      ENABLE_IN_PROCESS_NOTE_CONSUMERS: true
+      ENABLE_IN_PROCESS_NOTE_CONSUMERS: false
+      ENABLE_NOTE_SIDE_EFFECT_QUEUE: true
+      ENABLE_EMBEDDED_QUEUE_WORKER: false
+      NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: ${NOTE_SIDE_EFFECT_WORKER_CONCURRENCY:-8}
+      NOTE_SIDE_EFFECT_JOB_ATTEMPTS: ${NOTE_SIDE_EFFECT_JOB_ATTEMPTS:-6}
+      NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost}
       API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost/api}
       DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
@@ -116,6 +121,37 @@ services:
           cpus: "2"
           memory: 1G
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["pnpm", "start:worker"]
+    depends_on:
+      pgbouncer: { condition: service_healthy }
+      postgres:  { condition: service_healthy }
+      redis:     { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      ENABLE_NOTE_SIDE_EFFECT_QUEUE: true
+      ENABLE_EMBEDDED_QUEUE_WORKER: false
+      ENABLE_IN_PROCESS_NOTE_CONSUMERS: false
+      NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: ${NOTE_SIDE_EFFECT_WORKER_CONCURRENCY:-8}
+      NOTE_SIDE_EFFECT_JOB_ATTEMPTS: ${NOTE_SIDE_EFFECT_JOB_ATTEMPTS:-6}
+      NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
+      DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
+      DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-kapibala-prod-jwt-secret-please-change-me-now}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-kapibala-prod-refresh-secret-please-change-me-now}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 768M
+
   frontend:
     build:
       context: ./frontend
@@ -133,6 +169,7 @@ services:
     depends_on:
       - frontend
       - api
+      - worker
     ports:
       - "${PUBLIC_HTTP_PORT:-80}:80"
     volumes:
