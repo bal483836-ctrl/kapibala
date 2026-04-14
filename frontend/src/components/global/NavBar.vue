@@ -3,11 +3,13 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { useInboxStore } from '@/stores/inbox'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
+const inbox = useInboxStore()
 
 const pubMenuOpen = ref(false)
 const avatarMenuOpen = ref(false)
@@ -26,7 +28,9 @@ function go(name: string) {
   router.push({ name })
 }
 
-const unreadCount = computed(() => 3) // TODO: derive from notifications store
+const unreadCount = computed(() => inbox.totalUnread)
+const unreadNotificationCount = computed(() => inbox.unreadNotificationCount)
+const unreadDmCount = computed(() => inbox.unreadDmCount)
 
 function togglePub() { pubMenuOpen.value = !pubMenuOpen.value }
 function publishAs(kind: Parameters<typeof ui.openPublish>[0]) {
@@ -39,8 +43,19 @@ function goProfile(tab: string) {
   avatarMenuOpen.value = false
   router.push({ name: 'profile', params: { tab } })
 }
+async function openInbox(tab: 'notif' | 'dm' = 'notif') {
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
+  await inbox.hydrate()
+  inbox.ensureActive(tab)
+  ui.openMsgDrawer(tab)
+}
+
 function onLogout() {
   avatarMenuOpen.value = false
+  inbox.reset()
   auth.logout()
   router.push({ name: 'home' })
 }
@@ -95,12 +110,15 @@ function initials(text?: string) {
         </div>
       </div>
 
-      <button class="ibt" @click="ui.openMsgDrawer('notif')" aria-label="通知">
+      <button class="ibt" @click="openInbox('notif')" aria-label="通知">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
           <path d="M18 16v-5a6 6 0 10-12 0v5l-2 2h16z" />
           <path d="M10 20a2 2 0 004 0" />
         </svg>
         <span v-if="unreadCount > 0" class="ndot"></span>
+        <span v-if="unreadNotificationCount > 0 || unreadDmCount > 0" class="sr-only">
+          通知未读 {{ unreadNotificationCount }}，私信未读 {{ unreadDmCount }}
+        </span>
       </button>
 
       <template v-if="auth.isLoggedIn">

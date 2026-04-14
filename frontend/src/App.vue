@@ -9,13 +9,16 @@ import SearchOverlay from '@/components/global/SearchOverlay.vue'
 import ToastHost from '@/components/global/ToastHost.vue'
 import DetailRouter from '@/components/modals/DetailRouter.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useInboxStore } from '@/stores/inbox'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const inbox = useInboxStore()
 const ui = useUiStore()
 
 onMounted(async () => {
   await auth.restoreSession()
+  await inbox.hydrate()
   ui.bindGlobalHotkeys()
 })
 </script>

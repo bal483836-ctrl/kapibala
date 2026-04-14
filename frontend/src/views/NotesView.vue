@@ -31,6 +31,35 @@ type SkillPreset = {
   prompt: string
 }
 
+type TreeCreateDraft = {
+  kind: 'folder' | 'note'
+  parentId: string | null
+  value: string
+}
+
+type TreeMenuAction = 'new-child-folder' | 'new-child-note' | 'rename-folder' | 'delete-folder' | 'move-folder-root' | 'open-note' | 'delete-note'
+
+type TreeContextMenuState = {
+  visible: boolean
+  x: number
+  y: number
+  folder?: NoteFolder | null
+  note?: Note | null
+}
+
+type TreeDragPayload = {
+  kind: 'folder' | 'note'
+  id: string
+  parentId?: string | null
+}
+
+type TreeDropPayload = {
+  targetType: 'folder' | 'note' | 'root'
+  targetId?: string
+  targetParentId: string | null
+  targetIndex: number
+}
+
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
@@ -73,6 +102,10 @@ const inlineSelection = ref('')
 const inlineResult = ref('')
 const inlineBusy = ref(false)
 const inlineStyle = ref<Record<string, string>>({})
+const pendingTreeCreate = ref<TreeCreateDraft | null>(null)
+const treeMenu = ref<TreeContextMenuState>({ visible: false, x: 0, y: 0, folder: null, note: null })
+const draggingTreeItem = ref<TreeDragPayload | null>(null)
+const dragOverTreeKey = ref<string | null>(null)
 
 const skillPresets: SkillPreset[] = [
   { key: 'rewrite', label: 'Rewrite', prompt: '请基于当前内容进行润色，保持专业、清晰、紧凑。' },
@@ -86,18 +119,26 @@ let ghostTimer: ReturnType<typeof setTimeout> | null = null
 let outsideClickHandler: ((event: MouseEvent) => void) | null = null
 let cleanupResize: (() => void) | null = null
 
+function sortFoldersByTree(items: NoteFolder[]) {
+  return [...items].sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (a.createdAt || '').localeCompare(b.createdAt || ''))
+}
+
+function sortNotesByTree(items: Note[]) {
+  return [...items].sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+}
+
 const groupedNotes = computed(() => {
-  const pinned = notes.value.filter((item) => item.pinned)
-  const publicNotes = notes.value.filter((item) => item.isPublic && !item.pinned)
-  const drafts = notes.value.filter((item) => !item.isPublic && !item.pinned)
+  const pinned = sortNotesByTree(notes.value.filter((item) => item.pinned))
+  const publicNotes = sortNotesByTree(notes.value.filter((item) => item.isPublic && !item.pinned))
+  const drafts = sortNotesByTree(notes.value.filter((item) => !item.isPublic && !item.pinned))
   return [
     { key: 'pinned', label: '置顶', open: true, items: pinned },
     { key: 'public', label: '公开', open: true, items: publicNotes },
     { key: 'draft', label: '草稿', open: true, items: drafts }
   ].filter((group) => group.items.length > 0)
 })
-const rootFolders = computed(() => folders.value.filter((item) => !item.parentId).sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)))
-const uncategorizedNotes = computed(() => notes.value.filter((item) => !item.folderId))
+const rootFolders = computed(() => sortFoldersByTree(folders.value.filter((item) => !item.parentId)))
+const uncategorizedNotes = computed(() => sortNotesByTree(notes.value.filter((item) => !item.folderId)))
 const folderMap = computed(() => new Map(folders.value.map((item) => [item.id, item] as const)))
 function folderLineage(folderId?: string | null) {
   const lineage: NoteFolder[] = []
@@ -214,13 +255,13 @@ async function openNote(note: Note) {
   }
 }
 
-async function createNote() {
+async function createNote(preferredTitle?: string, folderId?: string | null) {
   const payload: Partial<Note> = {
-    title: '新笔记',
+    title: preferredTitle?.trim() || '新笔记',
     contentMarkdown: '',
     tags: [],
     isPublic: false,
-    folderId: selectedFolderId.value || null
+    folderId: folderId === undefined ? (selectedFolderId.value || null) : folderId
   }
   try {
     const created = await NoteApi.create(payload)
@@ -235,6 +276,7 @@ async function createNote() {
       tags: [],
       isPublic: false,
       pinned: false,
+      folderId: payload.folderId ?? null,
       contentMarkdown: '',
       updatedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
@@ -245,17 +287,48 @@ async function createNote() {
   }
 }
 
-async function createFolder(parentId?: string | null) {
-  const name = window.prompt('请输入目录名称', parentId ? '新子目录' : '新目录')?.trim()
+async function createFolder(parentId?: string | null, preferredName?: string | null) {
+  const name = preferredName?.trim()
   if (!name) return
+  const siblingCount = folders.value.filter((item) => (item.parentId || null) === (parentId ?? null)).length
   try {
-    const folder = await NoteApi.createFolder({ name, parentId: parentId ?? null, orderIndex: folders.value.length })
+    const folder = await NoteApi.createFolder({ name, parentId: parentId ?? null, orderIndex: siblingCount })
     folders.value.push(folder)
     selectedFolderId.value = folder.id
     ui.toast('目录已创建', 'success')
   } catch {
     ui.toast('目录创建失败，请稍后重试', 'error')
   }
+}
+
+function beginTreeCreate(kind: 'folder' | 'note', parentId: string | null = null) {
+  closeTreeMenu()
+  pendingTreeCreate.value = {
+    kind,
+    parentId,
+    value: kind === 'note' ? '新笔记' : '新文件夹'
+  }
+}
+
+function updateTreeCreateValue(value: string) {
+  if (!pendingTreeCreate.value) return
+  pendingTreeCreate.value = { ...pendingTreeCreate.value, value }
+}
+
+function cancelTreeCreate() {
+  pendingTreeCreate.value = null
+}
+
+async function confirmTreeCreate(payload: { kind: 'folder' | 'note'; parentId: string | null }) {
+  const draft = pendingTreeCreate.value
+  if (!draft) return
+  pendingTreeCreate.value = null
+  const value = draft.value.trim() || (payload.kind === 'note' ? '新笔记' : '新文件夹')
+  if (payload.kind === 'note') {
+    await createNote(value, payload.parentId)
+    return
+  }
+  await createFolder(payload.parentId, value)
 }
 
 async function updateActiveFolder() {
@@ -304,6 +377,204 @@ async function removeFolder(folder: NoteFolder) {
   } catch {
     ui.toast('目录删除失败', 'error')
   }
+}
+
+function closeTreeMenu() {
+  treeMenu.value = { visible: false, x: 0, y: 0, folder: null, note: null }
+}
+
+function openFolderMenu(payload: { event: MouseEvent; folder: NoteFolder }) {
+  pendingTreeCreate.value = null
+  treeMenu.value = {
+    visible: true,
+    x: Math.min(window.innerWidth - 220, payload.event.clientX),
+    y: Math.min(window.innerHeight - 220, payload.event.clientY),
+    folder: payload.folder,
+    note: null
+  }
+}
+
+function openNoteMenu(payload: { event: MouseEvent; note: Note }) {
+  pendingTreeCreate.value = null
+  treeMenu.value = {
+    visible: true,
+    x: Math.min(window.innerWidth - 220, payload.event.clientX),
+    y: Math.min(window.innerHeight - 180, payload.event.clientY),
+    folder: null,
+    note: payload.note
+  }
+}
+
+function isFolderDescendant(sourceId: string, candidateParentId?: string | null) {
+  let cursor = candidateParentId ? folderMap.value.get(candidateParentId) : undefined
+  while (cursor) {
+    if (cursor.id === sourceId) return true
+    cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined
+  }
+  return false
+}
+
+function clearTreeDragState() {
+  draggingTreeItem.value = null
+  dragOverTreeKey.value = null
+}
+
+function startTreeDrag(payload: TreeDragPayload) {
+  closeTreeMenu()
+  pendingTreeCreate.value = null
+  draggingTreeItem.value = payload
+}
+
+function handleTreeDragOver(payload: TreeDropPayload) {
+  const source = draggingTreeItem.value
+  if (!source) return
+  if (payload.targetType !== 'root' && payload.targetId === source.id) return
+  dragOverTreeKey.value = payload.targetType === 'root' ? 'root' : `${payload.targetType}:${payload.targetId}`
+}
+
+function applyLocalFolderMove(folderId: string, targetParentId: string | null, targetIndex: number) {
+  const moving = folderMap.value.get(folderId)
+  if (!moving) return
+  const sourceParentId = moving.parentId ?? null
+  const sourceWithout = sortFoldersByTree(folders.value.filter((item) => (item.parentId ?? null) === sourceParentId && item.id !== folderId))
+  const targetWithout = sourceParentId === targetParentId
+    ? sourceWithout
+    : sortFoldersByTree(folders.value.filter((item) => (item.parentId ?? null) === targetParentId && item.id !== folderId))
+  const insertIndex = Math.max(0, Math.min(targetIndex, targetWithout.length))
+  const reorderedTarget = [...targetWithout]
+  reorderedTarget.splice(insertIndex, 0, { ...moving, parentId: targetParentId })
+
+  const updates = new Map<string, Partial<NoteFolder>>()
+  reorderedTarget.forEach((item, index) => {
+    updates.set(item.id, { parentId: targetParentId, orderIndex: index })
+  })
+
+  if (sourceParentId !== targetParentId) {
+    sourceWithout.forEach((item, index) => {
+      updates.set(item.id, { parentId: sourceParentId, orderIndex: index })
+    })
+  }
+
+  folders.value = folders.value.map((item) => updates.has(item.id) ? { ...item, ...updates.get(item.id)! } : item)
+}
+
+function applyLocalNoteMove(noteId: string, targetFolderId: string | null, targetIndex: number) {
+  const moving = notes.value.find((item) => item.id === noteId)
+  if (!moving) return
+
+  const sourceFolderId = moving.folderId ?? null
+  const sourceSorted = sortNotesByTree(notes.value.filter((item) => (item.folderId ?? null) === sourceFolderId))
+  const sourceIndex = sourceSorted.findIndex((item) => item.id === noteId)
+  const sourceWithout = sourceSorted.filter((item) => item.id !== noteId)
+  const targetWithout = sourceFolderId === targetFolderId
+    ? sourceWithout
+    : sortNotesByTree(notes.value.filter((item) => (item.folderId ?? null) === targetFolderId && item.id !== noteId))
+  const rawIndex = sourceFolderId === targetFolderId && sourceIndex >= 0 && sourceIndex < targetIndex
+    ? targetIndex - 1
+    : targetIndex
+  const insertIndex = Math.max(0, Math.min(rawIndex, targetWithout.length))
+  const targetFolder = targetFolderId ? folderMap.value.get(targetFolderId) ?? null : null
+  const reorderedTarget = [...targetWithout]
+  reorderedTarget.splice(insertIndex, 0, { ...moving, folderId: targetFolderId, folder: targetFolder })
+
+  const updates = new Map<string, Partial<Note>>()
+  reorderedTarget.forEach((item, index) => {
+    updates.set(item.id, { folderId: targetFolderId, folder: targetFolder, orderIndex: index })
+  })
+
+  if (sourceFolderId !== targetFolderId) {
+    const sourceFolder = sourceFolderId ? folderMap.value.get(sourceFolderId) ?? null : null
+    sourceWithout.forEach((item, index) => {
+      updates.set(item.id, { folderId: sourceFolderId, folder: sourceFolder, orderIndex: index })
+    })
+  }
+
+  notes.value = notes.value.map((item) => updates.has(item.id) ? { ...item, ...updates.get(item.id)! } : item)
+  if (active.value && updates.has(active.value.id)) {
+    active.value = { ...active.value, ...updates.get(active.value.id)! }
+    selectedFolderId.value = active.value.folderId || ''
+  }
+}
+
+async function moveFolder(folder: NoteFolder, parentId: string | null, targetIndex?: number) {
+  const previousFolders = folders.value.map((item) => ({ ...item }))
+  const insertIndex = targetIndex ?? folders.value.filter((item) => (item.parentId ?? null) === parentId && item.id !== folder.id).length
+  applyLocalFolderMove(folder.id, parentId, insertIndex)
+  try {
+    await NoteApi.reorderFolder({ folderId: folder.id, targetParentId: parentId, targetIndex: insertIndex })
+    ui.toast(parentId ? '目录已移动到目标目录' : '目录已移回根层级', 'success', 1600)
+  } catch {
+    folders.value = previousFolders
+    ui.toast('目录移动失败', 'error')
+  }
+}
+
+async function moveNote(note: Note, targetFolderId: string | null, targetIndex: number) {
+  const previousNotes = notes.value.map((item) => ({ ...item }))
+  const previousActive = active.value ? { ...active.value } : null
+  applyLocalNoteMove(note.id, targetFolderId, targetIndex)
+  try {
+    await NoteApi.reorder({ noteId: note.id, targetFolderId, targetIndex })
+    ui.toast(targetFolderId ? '笔记位置已更新' : '笔记已移动到未归档', 'success', 1600)
+  } catch {
+    notes.value = previousNotes
+    active.value = previousActive
+    if (previousActive) selectedFolderId.value = previousActive.folderId || ''
+    ui.toast('笔记移动失败', 'error')
+  }
+}
+
+async function handleTreeDrop(payload: TreeDropPayload) {
+  const source = draggingTreeItem.value
+  clearTreeDragState()
+  if (!source) return
+  if (payload.targetType !== 'root' && payload.targetId === source.id) return
+
+  if (source.kind === 'folder') {
+    const sourceFolder = folderMap.value.get(source.id)
+    if (!sourceFolder) return
+    if (isFolderDescendant(sourceFolder.id, payload.targetParentId)) {
+      ui.toast('不能把目录移动到自身或子目录下', 'warning')
+      return
+    }
+    await moveFolder(sourceFolder, payload.targetParentId, payload.targetIndex)
+    return
+  }
+
+  const sourceNote = notes.value.find((item) => item.id === source.id)
+  if (!sourceNote) return
+  await moveNote(sourceNote, payload.targetParentId, payload.targetIndex)
+}
+
+async function handleRootTreeDrop() {
+  const source = draggingTreeItem.value
+  clearTreeDragState()
+  if (!source) return
+
+  if (source.kind === 'folder') {
+    const sourceFolder = folderMap.value.get(source.id)
+    if (!sourceFolder || !sourceFolder.parentId) return
+    await moveFolder(sourceFolder, null, rootFolders.value.filter((item) => item.id !== source.id).length)
+    return
+  }
+
+  const sourceNote = notes.value.find((item) => item.id === source.id)
+  if (!sourceNote || !sourceNote.folderId) return
+  await moveNote(sourceNote, null, uncategorizedNotes.value.filter((item) => item.id !== source.id).length)
+}
+
+async function executeTreeMenuAction(action: TreeMenuAction) {
+  const currentFolder = treeMenu.value.folder || null
+  const currentNote = treeMenu.value.note || null
+  closeTreeMenu()
+
+  if (action === 'new-child-folder' && currentFolder) return beginTreeCreate('folder', currentFolder.id)
+  if (action === 'new-child-note' && currentFolder) return beginTreeCreate('note', currentFolder.id)
+  if (action === 'rename-folder' && currentFolder) return renameFolder(currentFolder)
+  if (action === 'delete-folder' && currentFolder) return removeFolder(currentFolder)
+  if (action === 'move-folder-root' && currentFolder) return moveFolder(currentFolder, null, rootFolders.value.filter((item) => item.id !== currentFolder.id).length)
+  if (action === 'open-note' && currentNote) return openNote(currentNote)
+  if (action === 'delete-note' && currentNote) return deleteNote(currentNote)
 }
 
 function pickAttachment() {
@@ -679,6 +950,8 @@ function bindOutsideClick() {
     const target = event.target as HTMLElement
     if (!target.closest('.nai-inp-area')) aiOptionSection.value = null
     if (!target.closest('.inline-ai-popup')) closeInlinePopup()
+    if (!target.closest('.nfs') && !target.closest('.ecb')) closeTreeMenu()
+    if (!target.closest('.nf-new-item') && pendingTreeCreate.value) cancelTreeCreate()
   }
   document.addEventListener('click', outsideClickHandler)
 }
@@ -740,15 +1013,34 @@ onBeforeUnmount(() => {
     >
       <div class="nfs-resizer" @mousedown="startResize('left', $event)"></div>
       <div class="nfs-head">
-        <div class="nfs-title">My Notes</div>
+        <div class="nfs-title">文件</div>
         <div class="nfs-acts">
-          <button class="nfs-btn" title="新建目录" @click="createFolder(selectedFolderId || null)">📁</button>
-          <button class="nfs-btn" title="新建笔记" @click="createNote">＋</button>
+          <button class="nfs-btn" title="新建目录" @click="beginTreeCreate('folder')">📁</button>
+          <button class="nfs-btn" title="新建笔记" @click="beginTreeCreate('note')">📄</button>
           <button class="nfs-btn" title="折叠目录" @click="toggleLeftSidebar">‹</button>
         </div>
       </div>
 
-      <div class="nfs-body">
+      <div
+        class="nfs-body"
+        :style="dragOverTreeKey === 'root' ? { background: 'rgba(212,132,74,.06)' } : undefined"
+        @dragover.prevent="draggingTreeItem ? handleTreeDragOver({ targetType: 'root', targetParentId: null, targetIndex: 0 }) : null"
+        @drop.prevent="handleRootTreeDrop"
+      >
+        <div v-if="pendingTreeCreate && pendingTreeCreate.parentId === null" :class="pendingTreeCreate.kind === 'note' ? 'nf-new-item file' : 'nf-new-item'">
+          <span>{{ pendingTreeCreate.kind === 'note' ? '📄' : '📁' }}</span>
+          <input
+            class="nf-new-input"
+            :value="pendingTreeCreate.value"
+            :placeholder="pendingTreeCreate.kind === 'note' ? '文件名称...' : '文件夹名称...'"
+            autofocus
+            @input="updateTreeCreateValue(($event.target as HTMLInputElement).value)"
+            @keydown.enter.prevent="confirmTreeCreate({ kind: pendingTreeCreate.kind, parentId: null })"
+            @keydown.esc.prevent="cancelTreeCreate()"
+            @blur="confirmTreeCreate({ kind: pendingTreeCreate.kind, parentId: null })"
+          />
+        </div>
+
         <NotesFolderTreeNode
           v-for="folder in rootFolders"
           :key="folder.id"
@@ -757,12 +1049,24 @@ onBeforeUnmount(() => {
           :notes="notes"
           :active-note-id="active?.id"
           :selected-folder-id="selectedFolderId"
+          :pending-create="pendingTreeCreate"
+          :dragged-item="draggingTreeItem"
+          :drag-over-key="dragOverTreeKey"
           @select-folder="selectedFolderId = $event.id"
           @open-note="openNote"
           @rename-folder="renameFolder"
-          @create-child="createFolder($event.id)"
+          @create-child="beginTreeCreate('folder', $event.id)"
           @remove-folder="removeFolder"
           @delete-note="deleteNote"
+          @context-folder="openFolderMenu"
+          @context-note="openNoteMenu"
+          @update-create-value="updateTreeCreateValue"
+          @confirm-create="confirmTreeCreate"
+          @cancel-create="cancelTreeCreate"
+          @drag-start="startTreeDrag"
+          @drag-over="handleTreeDragOver"
+          @drop="handleTreeDrop"
+          @drag-end="clearTreeDragState"
         />
 
         <div v-if="uncategorizedNotes.length" class="nf-folder on">
@@ -770,11 +1074,17 @@ onBeforeUnmount(() => {
           <span>未归档</span>
         </div>
         <div
-          v-for="note in uncategorizedNotes"
+          v-for="(note, index) in uncategorizedNotes"
           :key="note.id"
           class="nf-file"
-          :class="{ on: active?.id === note.id }"
+          :class="{ on: active?.id === note.id, dragging: draggingTreeItem?.kind === 'note' && draggingTreeItem.id === note.id, 'drag-over': dragOverTreeKey === `note:${note.id}` }"
+          draggable="true"
           @click="openNote(note)"
+          @contextmenu.prevent="openNoteMenu({ event: $event, note })"
+          @dragstart="startTreeDrag({ kind: 'note', id: note.id, parentId: null })"
+          @dragover.prevent="handleTreeDragOver({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
+          @drop.prevent="handleTreeDrop({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
+          @dragend="clearTreeDragState"
         >
           <span>📄</span>
           <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
@@ -793,6 +1103,7 @@ onBeforeUnmount(() => {
               class="nf-file"
               :class="{ on: active?.id === note.id }"
               @click="openNote(note)"
+              @contextmenu.prevent="openNoteMenu({ event: $event, note })"
             >
               <span>📄</span>
               <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
@@ -804,6 +1115,25 @@ onBeforeUnmount(() => {
         <div v-if="!notes.length" style="padding:18px 14px; font-size:11px; color:var(--tx3)">
           还没有笔记，点击右上角创建第一篇。
         </div>
+      </div>
+
+      <div
+        v-if="treeMenu.visible"
+        class="ecb"
+        style="position:absolute; z-index:18; min-width:172px; padding:6px; border-radius:12px"
+        :style="{ top: `${treeMenu.y}px`, left: `${treeMenu.x}px` }"
+      >
+        <template v-if="treeMenu.folder">
+          <button class="btn btn-g btn-xs" style="width:100%; justify-content:flex-start; margin-bottom:6px" @click="executeTreeMenuAction('new-child-folder')">新建子目录</button>
+          <button class="btn btn-g btn-xs" style="width:100%; justify-content:flex-start; margin-bottom:6px" @click="executeTreeMenuAction('new-child-note')">新建子笔记</button>
+          <button class="btn btn-g btn-xs" style="width:100%; justify-content:flex-start; margin-bottom:6px" @click="executeTreeMenuAction('rename-folder')">重命名目录</button>
+          <button class="btn btn-g btn-xs" style="width:100%; justify-content:flex-start; margin-bottom:6px" @click="executeTreeMenuAction('move-folder-root')">移回根目录</button>
+          <button class="btn btn-p btn-xs" style="width:100%; justify-content:flex-start" @click="executeTreeMenuAction('delete-folder')">删除目录</button>
+        </template>
+        <template v-else-if="treeMenu.note">
+          <button class="btn btn-g btn-xs" style="width:100%; justify-content:flex-start; margin-bottom:6px" @click="executeTreeMenuAction('open-note')">打开笔记</button>
+          <button class="btn btn-p btn-xs" style="width:100%; justify-content:flex-start" @click="executeTreeMenuAction('delete-note')">删除笔记</button>
+        </template>
       </div>
     </aside>
 

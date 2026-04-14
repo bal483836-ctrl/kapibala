@@ -8,7 +8,8 @@ const NoteBody = z.object({
   tags: z.array(z.string()).default([]),
   isPublic: z.boolean().default(false),
   pinned: z.boolean().default(false),
-  folderId: z.string().nullable().optional()
+  folderId: z.string().nullable().optional(),
+  orderIndex: z.number().int().min(0).max(100000).optional()
 })
 
 const FolderBody = z.object({
@@ -33,6 +34,18 @@ const PublishBody = z.object({
   visibility: z.enum(['public', 'unlisted', 'private']).default('public')
 })
 
+const NoteReorderBody = z.object({
+  noteId: z.string().min(1),
+  targetFolderId: z.string().nullable(),
+  targetIndex: z.number().int().min(0).max(100000)
+})
+
+const FolderReorderBody = z.object({
+  folderId: z.string().min(1),
+  targetParentId: z.string().nullable(),
+  targetIndex: z.number().int().min(0).max(100000)
+})
+
 function getWordCount(contentMarkdown?: string) {
   return (contentMarkdown?.match(/[\u4e00-\u9fa5]|[A-Za-z0-9]+/g) || []).length
 }
@@ -48,6 +61,21 @@ async function assertNoteOwnership(app: FastifyInstance, userId: string, noteId:
   const note = await app.prisma.note.findUnique({ where: { id: noteId } })
   if (!note || note.ownerId !== userId) throw app.httpErrors.forbidden('笔记不存在或无权访问')
   return note
+}
+
+async function assertFolderMoveTarget(app: FastifyInstance, userId: string, folderId: string, targetParentId?: string | null) {
+  if (!targetParentId) return null
+  if (targetParentId === folderId) throw app.httpErrors.badRequest('目录不能移动到自身下方')
+  const target = await app.prisma.noteFolder.findUnique({ where: { id: targetParentId } })
+  if (!target || target.ownerId !== userId) throw app.httpErrors.badRequest('目标目录不存在或无权访问')
+
+  let cursor: typeof target | null = target
+  while (cursor) {
+    if (cursor.id === folderId) throw app.httpErrors.badRequest('目录不能移动到自身或子目录下')
+    cursor = cursor.parentId ? await app.prisma.noteFolder.findUnique({ where: { id: cursor.parentId } }) : null
+  }
+
+  return target
 }
 
 export function registerNoteRoutes(app: FastifyInstance) {
@@ -81,10 +109,8 @@ export function registerNoteRoutes(app: FastifyInstance) {
     const existing = await app.prisma.noteFolder.findUnique({ where: { id } })
     if (!existing || existing.ownerId !== req.user!.sub) throw app.httpErrors.forbidden('目录不存在或无权访问')
 
-    if (body.parentId) {
-      if (body.parentId === id) throw app.httpErrors.badRequest('目录不能移动到自身下方')
-      const parent = await app.prisma.noteFolder.findUnique({ where: { id: body.parentId } })
-      if (!parent || parent.ownerId !== req.user!.sub) throw app.httpErrors.badRequest('父目录不存在或无权访问')
+    if (body.parentId !== undefined) {
+      await assertFolderMoveTarget(app, req.user!.sub, id, body.parentId)
     }
 
     return app.prisma.noteFolder.update({
@@ -95,6 +121,57 @@ export function registerNoteRoutes(app: FastifyInstance) {
         orderIndex: body.orderIndex
       }
     })
+  })
+
+  app.post('/note-folders/reorder', { preHandler: app.authenticate }, async (req) => {
+    const body = FolderReorderBody.parse(req.body)
+    const userId = req.user!.sub
+    const folder = await app.prisma.noteFolder.findUnique({ where: { id: body.folderId } })
+    if (!folder || folder.ownerId !== userId) throw app.httpErrors.forbidden('目录不存在或无权访问')
+    await assertFolderMoveTarget(app, userId, folder.id, body.targetParentId)
+
+    const sourceParentId = folder.parentId ?? null
+    const targetParentId = body.targetParentId ?? null
+
+    await app.prisma.$transaction(async (tx) => {
+      const sourceSiblings = await tx.noteFolder.findMany({
+        where: { ownerId: userId, parentId: sourceParentId },
+        orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }]
+      })
+      const targetSiblings = sourceParentId === targetParentId
+        ? sourceSiblings
+        : await tx.noteFolder.findMany({
+            where: { ownerId: userId, parentId: targetParentId },
+            orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }]
+          })
+
+      const sourceWithout = sourceSiblings.filter((item) => item.id !== folder.id)
+      const targetWithout = targetSiblings.filter((item) => item.id !== folder.id)
+      const insertIndex = Math.max(0, Math.min(body.targetIndex, targetWithout.length))
+      const reorderedTarget = [...targetWithout]
+      reorderedTarget.splice(insertIndex, 0, { ...folder, parentId: targetParentId })
+
+      for (const [index, item] of reorderedTarget.entries()) {
+        await tx.noteFolder.update({
+          where: { id: item.id },
+          data: {
+            parentId: targetParentId,
+            orderIndex: index
+          }
+        })
+      }
+
+      if (sourceParentId !== targetParentId) {
+        for (const [index, item] of sourceWithout.entries()) {
+          await tx.noteFolder.update({
+            where: { id: item.id },
+            data: { orderIndex: index }
+          })
+        }
+      }
+    })
+
+    return { ok: true }
   })
 
   app.delete('/note-folders/:id', { preHandler: app.authenticate }, async (req) => {
@@ -121,7 +198,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
           orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }]
         }
       },
-      orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
+      orderBy: [{ pinned: 'desc' }, { folderId: 'asc' }, { orderIndex: 'asc' }, { updatedAt: 'desc' }],
       take: 200
     })
   })
@@ -150,6 +227,9 @@ export function registerNoteRoutes(app: FastifyInstance) {
   app.post('/notes', { preHandler: app.authenticate }, async (req) => {
     const body = NoteBody.parse(req.body)
     await assertFolderOwnership(app, req.user!.sub, body.folderId)
+    const orderIndex = body.orderIndex ?? await app.prisma.note.count({
+      where: { ownerId: req.user!.sub, folderId: body.folderId ?? null }
+    })
     const created = await app.prisma.note.create({
       data: {
         ownerId: req.user!.sub,
@@ -159,6 +239,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
         isPublic: body.isPublic,
         pinned: body.pinned,
         folderId: body.folderId || null,
+        orderIndex,
         wordCount: getWordCount(body.contentMarkdown)
       },
       include: {
@@ -230,6 +311,56 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
 
     return updated
+  })
+
+  app.post('/notes/reorder', { preHandler: app.authenticate }, async (req) => {
+    const body = NoteReorderBody.parse(req.body)
+    const userId = req.user!.sub
+    const note = await assertNoteOwnership(app, userId, body.noteId)
+    await assertFolderOwnership(app, userId, body.targetFolderId)
+
+    const sourceFolderId = note.folderId ?? null
+    const targetFolderId = body.targetFolderId ?? null
+
+    await app.prisma.$transaction(async (tx) => {
+      const sourceSiblings = await tx.note.findMany({
+        where: { ownerId: userId, folderId: sourceFolderId },
+        orderBy: [{ orderIndex: 'asc' }, { updatedAt: 'desc' }]
+      })
+      const targetSiblings = sourceFolderId === targetFolderId
+        ? sourceSiblings
+        : await tx.note.findMany({
+            where: { ownerId: userId, folderId: targetFolderId },
+            orderBy: [{ orderIndex: 'asc' }, { updatedAt: 'desc' }]
+          })
+
+      const sourceWithout = sourceSiblings.filter((item) => item.id !== note.id)
+      const targetWithout = targetSiblings.filter((item) => item.id !== note.id)
+      const insertIndex = Math.max(0, Math.min(body.targetIndex, targetWithout.length))
+      const reorderedTarget = [...targetWithout]
+      reorderedTarget.splice(insertIndex, 0, { ...note, folderId: targetFolderId })
+
+      for (const [index, item] of reorderedTarget.entries()) {
+        await tx.note.update({
+          where: { id: item.id },
+          data: {
+            folderId: targetFolderId,
+            orderIndex: index
+          }
+        })
+      }
+
+      if (sourceFolderId !== targetFolderId) {
+        for (const [index, item] of sourceWithout.entries()) {
+          await tx.note.update({
+            where: { id: item.id },
+            data: { orderIndex: index }
+          })
+        }
+      }
+    })
+
+    return { ok: true }
   })
 
   app.post('/notes/:id/publish', { preHandler: app.authenticate }, async (req) => {

@@ -143,6 +143,7 @@ export interface Note {
   tags: string[]
   isPublic?: boolean
   pinned?: boolean
+  orderIndex?: number
   attachments?: NoteAttachment[]
   publishLinks?: NotePublishLink[]
   updatedAt: ISODate

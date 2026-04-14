@@ -1,41 +1,61 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useUiStore } from '@/stores/ui'
-import { NotificationApi } from '@/api/endpoints'
-import type { NotificationItem } from '@/types'
+import { useInboxStore } from '@/stores/inbox'
 
 const ui = useUiStore()
-const items = ref<NotificationItem[]>([])
-const activeId = ref<string | null>(null)
+const inbox = useInboxStore()
 const dmDraft = ref('')
 
-async function load() {
-  try { items.value = await NotificationApi.list() } catch { /* offline demo fine */ }
-}
+const filtered = computed(() => ui.msgDrawerTab === 'dm' ? inbox.dmItems : inbox.notificationItems)
+const active = computed(() => {
+  const current = inbox.activeItem
+  if (!current) return null
+  return filtered.value.some((item) => item.id === current.id) ? current : null
+})
 
-onMounted(load)
+watch(() => ui.msgDrawerOpen, async (open) => {
+  if (!open) {
+    dmDraft.value = ''
+    return
+  }
+  await inbox.hydrate()
+  inbox.ensureActive(ui.msgDrawerTab)
+}, { immediate: true })
 
-const filtered = computed(() => items.value.filter((i) => ui.msgDrawerTab === 'dm' ? i.type === 'dm' : i.type !== 'dm'))
-const active = computed(() => items.value.find((i) => i.id === activeId.value))
+watch(() => ui.msgDrawerTab, () => {
+  inbox.ensureActive(ui.msgDrawerTab)
+  dmDraft.value = ''
+})
 
-function select(id: string) {
-  activeId.value = id
+async function select(id: string) {
   ui.msgDrawerExpanded = true
-  NotificationApi.markRead(id).catch(() => undefined)
-  const found = items.value.find((i) => i.id === id)
-  if (found) found.read = true
+  await inbox.select(id, ui.msgDrawerTab)
 }
 
 async function markAll() {
-  await NotificationApi.markAllRead().catch(() => undefined)
-  items.value.forEach((i) => (i.read = true))
-  ui.toast('已全部标记为已读', 'success')
+  await inbox.markAll(ui.msgDrawerTab)
+  inbox.ensureActive(ui.msgDrawerTab)
+  ui.toast(`已将${ui.msgDrawerTab === 'dm' ? '私信' : '通知'}标记为已读`, 'success')
+}
+
+function openReference() {
+  if (!active.value?.refUrl) return
+  window.open(active.value.refUrl, '_blank', 'noopener,noreferrer')
 }
 
 function sendDM() {
-  if (!dmDraft.value.trim()) return
-  ui.toast('已发送', 'success')
+  const message = dmDraft.value.trim()
+  if (!message) return
+  const seed = active.value
+  inbox.appendLocalDm(message, {
+    title: seed?.title || '新私信',
+    avatar: seed?.avatar,
+    refUrl: seed?.refUrl
+  })
+  ui.msgDrawerExpanded = true
   dmDraft.value = ''
+  ui.toast('私信已加入当前会话（本地演示）', 'success')
 }
 </script>
 
@@ -43,8 +63,14 @@ function sendDM() {
   <div class="overlay" :class="{ open: ui.msgDrawerOpen }" @click="ui.closeMsgDrawer()"></div>
   <aside class="side-panel msg-drawer" :class="{ open: ui.msgDrawerOpen, expanded: ui.msgDrawerExpanded }" :data-msg-tab="ui.msgDrawerTab">
     <div class="msg-drawer-tabs">
-      <button class="msg-drawer-tab" :class="{ on: ui.msgDrawerTab === 'notif' }" @click="ui.msgDrawerTab = 'notif'">通知</button>
-      <button class="msg-drawer-tab" :class="{ on: ui.msgDrawerTab === 'dm' }" @click="ui.msgDrawerTab = 'dm'">私信</button>
+      <button class="msg-drawer-tab" :class="{ on: ui.msgDrawerTab === 'notif' }" @click="ui.msgDrawerTab = 'notif'">
+        通知
+        <span v-if="inbox.unreadNotificationCount" class="msg-drawer-tab-badge">{{ inbox.unreadNotificationCount }}</span>
+      </button>
+      <button class="msg-drawer-tab" :class="{ on: ui.msgDrawerTab === 'dm' }" @click="ui.msgDrawerTab = 'dm'">
+        私信
+        <span v-if="inbox.unreadDmCount" class="msg-drawer-tab-badge">{{ inbox.unreadDmCount }}</span>
+      </button>
       <div style="margin-left:auto; display:flex; gap:8px; align-items:center; padding-right:10px">
         <button class="btn btn-g btn-xs" @click="markAll">全部已读</button>
         <button class="btn btn-g btn-xs" @click="ui.closeMsgDrawer()">✕</button>
@@ -57,10 +83,20 @@ function sendDM() {
           <span>{{ filtered.length }}</span>
         </div>
         <div class="msg-drawer-items">
-          <button v-for="it in filtered" :key="it.id"
-                  class="msg-drawer-item"
-                  :class="{ active: activeId === it.id, unread: !it.read }"
-                  @click="select(it.id)">
+          <div v-if="inbox.loading" class="msg-drawer-empty">
+            <div class="msg-drawer-empty-card">
+              <strong>加载中</strong>
+              <p>正在同步{{ ui.msgDrawerTab === 'dm' ? '私信' : '通知' }}数据</p>
+            </div>
+          </div>
+          <button
+            v-for="it in filtered"
+            v-else
+            :key="it.id"
+            class="msg-drawer-item"
+            :class="{ active: inbox.activeId === it.id, unread: !it.read }"
+            @click="select(it.id)"
+          >
             <div class="msg-thread-top" style="display:flex; gap:10px">
               <div class="msg-drawer-ava" :class="{ 'msg-thread-ava': true }">{{ (it.avatar || it.title)[0].toUpperCase() }}</div>
               <div class="msg-thread-copy" style="flex:1; min-width:0">
@@ -74,7 +110,7 @@ function sendDM() {
               </div>
             </div>
           </button>
-          <div v-if="!filtered.length" class="msg-drawer-empty">
+          <div v-if="!inbox.loading && !filtered.length" class="msg-drawer-empty">
             <div class="msg-drawer-empty-card">
               <strong>暂无{{ ui.msgDrawerTab === 'dm' ? '私信' : '通知' }}</strong>
               <p>当有互动发生时会显示在这里</p>
@@ -99,6 +135,7 @@ function sendDM() {
             <div class="msg-drawer-card">
               <div class="msg-drawer-card-title">内容</div>
               <div class="msg-drawer-card-copy">{{ active.body || '（无内容）' }}</div>
+              <button v-if="active.refUrl" class="btn btn-g btn-xs" style="margin-top:12px" @click="openReference">打开关联内容</button>
             </div>
           </div>
           <div v-if="ui.msgDrawerTab === 'dm'" class="msg-drawer-compose" style="display:block">

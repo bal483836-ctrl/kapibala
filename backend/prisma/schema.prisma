@@ -266,6 +266,7 @@ model Note {
   tags            String[]
   isPublic        Boolean  @default(false)
   pinned          Boolean  @default(false)
+  orderIndex      Int      @default(0)
   wordCount       Int      @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -277,7 +278,7 @@ model Note {
 
   @@index([ownerId, updatedAt])
   @@index([folderId])
-  @@index([ownerId, folderId, updatedAt])
+  @@index([ownerId, folderId, orderIndex])
 }
 
 model NoteAttachment {

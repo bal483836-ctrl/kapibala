@@ -1,32 +1,81 @@
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useUiStore } from '@/stores/ui'
 import { useRouter } from 'vue-router'
 import { SearchApi } from '@/api/endpoints'
+
+interface SearchAction {
+  icon: string
+  name: string
+  sub: string
+  cat: string
+  go: () => void
+}
 
 const ui = useUiStore()
 const router = useRouter()
 
 const kw = ref('')
-const results = ref<{ icon: string; name: string; sub: string; go: () => void; cat: string }[]>([])
+const results = ref<SearchAction[]>([])
 const loading = ref(false)
 const input = ref<HTMLInputElement | null>(null)
+const activeIndex = ref(0)
+
+const quickEntries = computed<SearchAction[]>(() => [
+  {
+    icon: '🌐',
+    name: '广场',
+    sub: '浏览最新帖子 / 模型 / 数据集',
+    cat: '快捷入口',
+    go: () => { router.push({ name: 'plaza' }); ui.closeSearch() }
+  },
+  {
+    icon: '🛠',
+    name: 'AI 工具目录',
+    sub: '发现精选 AI 工具',
+    cat: '快捷入口',
+    go: () => { router.push({ name: 'tools' }); ui.closeSearch() }
+  },
+  {
+    icon: '📚',
+    name: '学习路径',
+    sub: '按知识树系统学习',
+    cat: '快捷入口',
+    go: () => { router.push({ name: 'learn' }); ui.closeSearch() }
+  },
+  {
+    icon: '📒',
+    name: '我的笔记',
+    sub: '继续整理目录、检索内容并编辑知识资产',
+    cat: '快捷入口',
+    go: () => { router.push({ name: 'notes' }); ui.closeSearch() }
+  }
+])
+
+const visibleItems = computed(() => kw.value.trim() ? results.value : quickEntries.value)
 
 let timer: ReturnType<typeof setTimeout> | null = null
 
-watch(() => ui.searchOpen, async (v) => {
-  if (v) {
+watch(() => ui.searchOpen, async (open) => {
+  if (open) {
     await nextTick()
     input.value?.focus()
+    activeIndex.value = 0
   } else {
     kw.value = ''
     results.value = []
+    activeIndex.value = 0
   }
 })
 
-watch(kw, () => {
+watch(() => [kw.value, ui.searchScope], () => {
   if (timer) clearTimeout(timer)
-  if (!kw.value.trim()) { results.value = []; return }
+  activeIndex.value = 0
+  if (!kw.value.trim()) {
+    results.value = []
+    loading.value = false
+    return
+  }
   loading.value = true
   timer = setTimeout(doSearch, 180)
 })
@@ -34,10 +83,10 @@ watch(kw, () => {
 async function doSearch() {
   try {
     const data = await SearchApi.global(kw.value.trim(), ui.searchScope)
-    const out: typeof results.value = []
+    const out: SearchAction[] = []
     for (const n of data.notes) {
       const folderLabel = n.payload?.folder?.name ? `目录：${n.payload.folder.name}` : '未归档'
-      const publishLabel = n.payload?.publish ? ` · 已发布` : ''
+      const publishLabel = n.payload?.publish ? ' · 已发布' : ''
       const metaLabel = [folderLabel, n.excerpt].filter(Boolean).join(' · ')
       out.push({
         icon: n.payload?.pinned ? '📌' : '📒',
@@ -47,19 +96,86 @@ async function doSearch() {
         go: () => { router.push({ name: 'notes', query: { noteId: n.id } }); ui.closeSearch() }
       })
     }
-    for (const p of data.posts) out.push({ icon: '📝', name: p.title, sub: p.author.nickname, cat: '帖子', go: () => { router.push({ name: 'post', params: { id: p.id } }); ui.closeSearch() } })
-    for (const u of data.users) out.push({ icon: '👤', name: u.nickname, sub: u.bio || '', cat: '用户', go: () => { router.push({ name: 'author', params: { id: u.id } }); ui.closeSearch() } })
-    for (const t of data.tools) out.push({ icon: '🛠', name: t.name, sub: t.tagline || '', cat: '工具', go: () => { ui.openDetail('tool', t.id); ui.closeSearch() } })
-    for (const m of data.models) out.push({ icon: '🤖', name: m.displayName, sub: m.description, cat: '模型', go: () => { ui.openDetail('model', m.id); ui.closeSearch() } })
-    for (const d of data.datasets) out.push({ icon: '📦', name: d.name, sub: d.size || '', cat: '数据集', go: () => { ui.openDetail('dataset', d.id); ui.closeSearch() } })
+    for (const p of data.posts) {
+      out.push({
+        icon: '📝',
+        name: p.title,
+        sub: p.author.nickname,
+        cat: '帖子',
+        go: () => { router.push({ name: 'post', params: { id: p.id } }); ui.closeSearch() }
+      })
+    }
+    for (const u of data.users) {
+      out.push({
+        icon: '👤',
+        name: u.nickname,
+        sub: u.bio || '',
+        cat: '用户',
+        go: () => { router.push({ name: 'author', params: { id: u.id } }); ui.closeSearch() }
+      })
+    }
+    for (const t of data.tools) {
+      out.push({
+        icon: '🛠',
+        name: t.name,
+        sub: t.tagline || '',
+        cat: '工具',
+        go: () => { ui.openDetail('tool', t.id); ui.closeSearch() }
+      })
+    }
+    for (const m of data.models) {
+      out.push({
+        icon: '🤖',
+        name: m.displayName,
+        sub: m.description,
+        cat: '模型',
+        go: () => { ui.openDetail('model', m.id); ui.closeSearch() }
+      })
+    }
+    for (const d of data.datasets) {
+      out.push({
+        icon: '📦',
+        name: d.name,
+        sub: d.size || '',
+        cat: '数据集',
+        go: () => { ui.openDetail('dataset', d.id); ui.closeSearch() }
+      })
+    }
     results.value = out
+    activeIndex.value = out.length ? 0 : -1
   } finally {
     loading.value = false
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Enter' && results.value.length) results.value[0].go()
+function moveActive(step: number) {
+  if (!visibleItems.value.length) return
+  const length = visibleItems.value.length
+  const next = (activeIndex.value + step + length) % length
+  activeIndex.value = next
+}
+
+function activate(index = activeIndex.value) {
+  const target = visibleItems.value[index]
+  if (!target) return
+  target.go()
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveActive(1)
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveActive(-1)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    activate()
+  }
 }
 </script>
 
@@ -70,8 +186,13 @@ function onKey(e: KeyboardEvent) {
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--tx2)" stroke-width="2">
           <circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" />
         </svg>
-        <input ref="input" class="sinp" v-model="kw" placeholder="搜索笔记、帖子、用户、模型、工具…"
-               @keydown="onKey" />
+        <input
+          ref="input"
+          v-model="kw"
+          class="sinp"
+          placeholder="搜索笔记、帖子、用户、模型、工具…"
+          @keydown="onKey"
+        />
         <div class="stog">
           <button class="stb" :class="{ on: ui.searchScope === 'community' }" @click="ui.searchScope = 'community'">社区</button>
           <button class="stb" :class="{ on: ui.searchScope === 'web' }" @click="ui.searchScope = 'web'">全网</button>
@@ -79,28 +200,20 @@ function onKey(e: KeyboardEvent) {
       </div>
       <div class="srs">
         <template v-if="loading"><div class="slbl">搜索中…</div></template>
-        <template v-else-if="!kw">
-          <div class="slbl">快捷入口</div>
-          <div class="sri" @click="router.push({ name: 'plaza' }); ui.closeSearch()">
-            <div class="sric">🌐</div>
-            <div class="srit"><div class="srit-name">广场</div><div class="srit-sub">浏览最新帖子 / 模型 / 数据集</div></div>
-          </div>
-          <div class="sri" @click="router.push({ name: 'tools' }); ui.closeSearch()">
-            <div class="sric">🛠</div>
-            <div class="srit"><div class="srit-name">AI 工具目录</div><div class="srit-sub">发现精选 AI 工具</div></div>
-          </div>
-          <div class="sri" @click="router.push({ name: 'learn' }); ui.closeSearch()">
-            <div class="sric">📚</div>
-            <div class="srit"><div class="srit-name">学习路径</div><div class="srit-sub">按知识树系统学习</div></div>
-          </div>
-        </template>
-        <template v-else-if="results.length">
-          <div class="slbl">结果</div>
-          <div v-for="(r, i) in results" :key="i" class="sri" @click="r.go()">
-            <div class="sric">{{ r.icon }}</div>
+        <template v-else-if="visibleItems.length">
+          <div class="slbl">{{ kw ? '结果' : '快捷入口' }}</div>
+          <div
+            v-for="(item, index) in visibleItems"
+            :key="`${item.cat}-${item.name}-${index}`"
+            class="sri"
+            :class="{ active: index === activeIndex }"
+            @mouseenter="activeIndex = index"
+            @click="activate(index)"
+          >
+            <div class="sric">{{ item.icon }}</div>
             <div class="srit">
-              <div class="srit-name">{{ r.name }}</div>
-              <div class="srit-sub">{{ r.cat }} · {{ r.sub }}</div>
+              <div class="srit-name">{{ item.name }}</div>
+              <div class="srit-sub">{{ item.cat }} · {{ item.sub }}</div>
             </div>
           </div>
         </template>

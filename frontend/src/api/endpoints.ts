@@ -58,10 +58,14 @@ export const NoteApi = {
   create: (body: Partial<Note>) => apiPost<Note>('/notes', body),
   update: (id: string, body: Partial<Note>) => apiPut<Note>(`/notes/${id}`, body),
   remove: (id: string) => apiDelete<void>(`/notes/${id}`),
+  reorder: (body: { noteId: string; targetFolderId: string | null; targetIndex: number }) =>
+    apiPost<{ ok: boolean }>('/notes/reorder', body),
   listFolders: () => apiGet<NoteFolder[]>('/note-folders'),
   createFolder: (body: Partial<NoteFolder>) => apiPost<NoteFolder>('/note-folders', body),
   updateFolder: (id: string, body: Partial<NoteFolder>) => apiPut<NoteFolder>(`/note-folders/${id}`, body),
   removeFolder: (id: string) => apiDelete<void>(`/note-folders/${id}`),
+  reorderFolder: (body: { folderId: string; targetParentId: string | null; targetIndex: number }) =>
+    apiPost<{ ok: boolean }>('/note-folders/reorder', body),
   addAttachment: (id: string, body: { uploadId: string; kind?: NoteAttachment['kind']; orderIndex?: number }) =>
     apiPost<NoteAttachment>(`/notes/${id}/attachments`, body),
   removeAttachment: (id: string, attachmentId: string) => apiDelete<void>(`/notes/${id}/attachments/${attachmentId}`),
