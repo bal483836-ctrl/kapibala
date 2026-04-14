@@ -336,4 +336,210 @@ export function registerResourceRoutes(app: FastifyInstance) {
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
     return video
   })
+  // ── 创建模型 ──────────────────────────────────────────────────────────────
+  app.post('/models', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      displayName: z.string().min(2).max(200),
+      description: z.string().max(5000),
+      parameters: z.string().optional(),
+      context: z.string().optional(),
+      license: z.string().default('MIT'),
+      repoUrl: z.string().url().optional(),
+      modality: z.string().optional(),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const model = await app.prisma.model.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: model.id }
+  })
+
+  // ── 点赞模型 ──────────────────────────────────────────────────────────────
+  app.post('/models/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:model:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.model.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.model.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 创建数据集 ────────────────────────────────────────────────────────────
+  app.post('/datasets', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      size: z.string().default('unknown'),
+      format: z.string().optional(),
+      license: z.string().default('CC-BY-4.0'),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const dataset = await app.prisma.dataset.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: dataset.id }
+  })
+
+  // ── 点赞数据集 ────────────────────────────────────────────────────────────
+  app.post('/datasets/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:dataset:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    return { liked: true }
+  })
+
+  // ── 创建 Skill ────────────────────────────────────────────────────────────
+  app.post('/skills', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      category: z.string().default('general'),
+      prompt: z.string().optional(),
+      examples: z.array(z.string()).default([]),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const skill = await app.prisma.skill.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: skill.id }
+  })
+
+  // ── 使用 Skill（下载计数）────────────────────────────────────────────────
+  app.post('/skills/:id/use', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    await app.prisma.skill.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
+    const skill = await app.prisma.skill.findUnique({ where: { id } })
+    return { prompt: skill?.prompt, examples: skill?.examples }
+  })
+
+  // ── 点赞 Skill ────────────────────────────────────────────────────────────
+  app.post('/skills/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:skill:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.skill.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.skill.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 创建 MCP Server ───────────────────────────────────────────────────────
+  app.post('/mcp', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      url: z.string().url().optional(),
+      capabilities: z.array(z.string()).default([]),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const server = await app.prisma.mcpServer.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: server.id }
+  })
+
+  // ── 创建工具 ──────────────────────────────────────────────────────────────
+  app.post('/tools', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100),
+      tagline: z.string().max(200).optional(),
+      description: z.string().max(5000),
+      category: z.string().default('general'),
+      pricing: z.enum(['free', 'freemium', 'paid']).default('free'),
+      url: z.string().url(),
+      tags: z.array(z.string()).default([]),
+      cover: z.string().optional(),
+      icon: z.string().optional(),
+    }).parse(req.body)
+    const tool = await app.prisma.tool.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: tool.id }
+  })
+
+  // ── 收藏工具 ──────────────────────────────────────────────────────────────
+  app.post('/tools/:id/star', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `star:tool:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.tool.update({ where: { id }, data: { stars: { decrement: 1 } } })
+      return { starred: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.tool.update({ where: { id }, data: { stars: { increment: 1 } } })
+    return { starred: true }
+  })
+
+  // ── 点赞视频 ──────────────────────────────────────────────────────────────
+  app.post('/videos/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:video:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.video.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.video.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 上传视频 ──────────────────────────────────────────────────────────────
+  app.post('/videos', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      title: z.string().min(2).max(200),
+      description: z.string().max(5000).optional(),
+      cover: z.string().optional(),
+      duration: z.number().int().min(0).default(0),
+      playUrl: z.string().url().optional(),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const video = await app.prisma.video.create({
+      data: {
+        title: body.title,
+        description: body.description,
+        cover: body.cover ?? '',
+        duration: body.duration,
+        playUrl: body.playUrl ?? '',
+        tags: body.tags,
+        authorId: req.user!.sub
+      }
+    })
+    return { id: video.id }
+  })
+
+  // ── 获取用户发布的资源列表 ────────────────────────────────────────────────
+  app.get('/resources/mine', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const [models, datasets, skills, mcps, tools, videos] = await Promise.all([
+      app.prisma.model.count({ where: { authorId: userId } }),
+      app.prisma.dataset.count({ where: { authorId: userId } }),
+      app.prisma.skill.count({ where: { authorId: userId } }),
+      app.prisma.mcpServer.count({ where: { authorId: userId } }),
+      app.prisma.tool.count({ where: { authorId: userId } }),
+      app.prisma.video.count({ where: { authorId: userId } }),
+    ])
+    return { models, datasets, skills, mcps, tools, videos }
+  })
+
 }
