@@ -181,9 +181,12 @@ model Post {
   bookmarks Bookmark[]
 
   @@index([authorId])
+  @@index([authorId, deletedAt])
   @@index([type])
   @@index([publishedAt])
   @@index([score])
+  @@index([visibility, deletedAt, publishedAt, createdAt])
+  @@index([visibility, deletedAt, score, createdAt])
   @@index([tags], type: Gin)
 }
 
@@ -513,6 +516,7 @@ model LearnProgress {
   node LearnNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
 
   @@unique([userId, nodeId])
+  @@index([userId, done])
 }
 
 // ===== Wallet / Payment =====
@@ -641,6 +645,8 @@ model DirectMessage {
 
   @@index([recipientId, read, createdAt])
   @@index([authorId])
+  @@index([authorId, recipientId, createdAt])
+  @@index([recipientId, authorId, createdAt])
 }
 
 model AuditLog {
@@ -677,6 +683,7 @@ model SearchProjection {
   @@index([sourceType, updatedAt])
   @@index([ownerId, updatedAt])
   @@index([visibility, updatedAt])
+  @@index([sourceType, visibility, updatedAt])
   @@index([tags], type: Gin)
 }
 

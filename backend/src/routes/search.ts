@@ -1,11 +1,28 @@
 import type { FastifyInstance } from 'fastify'
+import { cacheGet, cacheSet } from '../db/redis.js'
+import { getSearchCacheKey, normalizeSearchQuery } from '../lib/hot-path.js'
 
 export function registerSearchRoutes(app: FastifyInstance) {
   app.get('/search', async (req) => {
-    const q = (((req.query as { q?: string }).q as string | undefined) || '').trim()
-    if (!q) return { notes: [], posts: [], users: [], tools: [], models: [], datasets: [] }
+    const rawQuery = (((req.query as { q?: string }).q as string | undefined) || '').trim()
+    const normalizedQuery = normalizeSearchQuery(rawQuery)
 
-    const ilike = { contains: q, mode: 'insensitive' as const }
+    if (normalizedQuery.length < 2) {
+      return { notes: [], posts: [], users: [], tools: [], models: [], datasets: [] }
+    }
+
+    const cacheKey = getSearchCacheKey(normalizedQuery)
+    const cached = await cacheGet<{
+      notes: any[]
+      posts: any[]
+      users: any[]
+      tools: any[]
+      models: any[]
+      datasets: any[]
+    }>(cacheKey)
+    if (cached) return cached
+
+    const ilike = { contains: rawQuery, mode: 'insensitive' as const }
     const [notes, posts, users, tools, models, datasets] = await Promise.all([
       app.prisma.searchProjection.findMany({
         where: {
@@ -43,7 +60,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
       })
     ])
 
-    return {
+    const response = {
       notes: notes.map((note: (typeof notes)[number]) => ({
         id: note.sourceId,
         projectionId: note.id,
@@ -110,5 +127,8 @@ export function registerSearchRoutes(app: FastifyInstance) {
         author: { name: '' }
       }))
     }
+
+    await cacheSet(cacheKey, response, 45)
+    return response
   })
 }

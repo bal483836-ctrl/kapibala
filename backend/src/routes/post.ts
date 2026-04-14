@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
+import { getPublicPostsCacheKey, shouldCachePublicPostsQuery } from '../lib/hot-path.js'
 
 const CreatePost = z.object({
   title: z.string().min(1).max(240),
@@ -56,6 +57,8 @@ export function registerPostRoutes(app: FastifyInstance) {
       .parse(req.query)
 
     const where: any = { deletedAt: null, visibility: 'PUBLIC' }
+    const useCache = shouldCachePublicPostsQuery(q, req.user?.sub)
+    const cacheKey = useCache ? getPublicPostsCacheKey(q) : null
     if (q.tag) where.tags = { has: q.tag }
     if (q.author) where.authorId = q.author
     if (q.tab === 'featured') where.featured = true
@@ -75,6 +78,17 @@ export function registerPostRoutes(app: FastifyInstance) {
           ? [{ likesCount: 'desc' }, { createdAt: 'desc' }]
           : [{ publishedAt: 'desc' }, { createdAt: 'desc' }]
 
+    if (cacheKey) {
+      const cached = await cacheGet<{
+        total: number
+        page: number
+        pageSize: number
+        hasMore: boolean
+        items: ReturnType<typeof postToDto>[]
+      }>(cacheKey)
+      if (cached) return cached
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.post.count({ where }),
       app.prisma.post.findMany({
@@ -86,13 +100,16 @@ export function registerPostRoutes(app: FastifyInstance) {
       })
     ])
 
-    return {
+    const response = {
       total,
       page: q.page,
       pageSize: q.pageSize,
       hasMore: q.page * q.pageSize < total,
       items: items.map(postToDto)
     }
+
+    if (cacheKey) await cacheSet(cacheKey, response, 30)
+    return response
   })
 
   app.get('/posts/hot', async () => {

@@ -125,3 +125,11 @@
 已完成数据库连接分流改造：`backend/prisma/schema.prisma` 已将 Prisma datasource 升级为 `DATABASE_URL`（运行时连接）与 `DATABASE_DIRECT_URL`（迁移/管理直连）双通道；`docker-compose.yml` 已新增 `pgbouncer` 服务，并将 API 运行时数据库连接切换到 `pgbouncer:6432`，保留 `postgres:5432` 作为直连地址；`backend/.env.example` 已同步补充 PgBouncer 参数模板与部署说明。
 
 本轮验证结果：`pnpm prisma:generate` 通过，`pnpm build` 通过；由于当前沙箱未提供 Docker CLI，无法执行 `docker compose config -q`，已改用 `scripts/validate_compose_yaml.py` 对 Compose 文件做结构校验并通过。
+
+### A3 数据访问热点与索引/读写路径治理
+
+已完成全局搜索与公共内容流热点治理：`/search` 已接入查询归一化、短查询拦截与 45 秒 Redis 缓存；`/posts` 匿名公共列表已接入 30 秒缓存，且显式排除登录态和 `following` 场景，避免个性化结果污染。与此同时，新增 `backend/src/lib/hot-path.ts` 统一管理搜索缓存键、帖子列表缓存键与缓存适用规则。
+
+数据库层已补齐与真实热点路径对应的复合索引，覆盖 `Post` 公共流与作者统计、`LearnProgress` 用户完成态统计、`DirectMessage` 会话双向读取、`SearchProjection` 公共笔记搜索投影等场景，并已新增可部署 SQL migration。补充的验证工件 `backend/scripts/verify-hot-path-governance.mjs` 已通过执行。
+
+本轮验证结果：`pnpm prisma:generate` 通过，`pnpm build` 通过，`node scripts/verify-hot-path-governance.mjs` 通过。
