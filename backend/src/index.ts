@@ -40,7 +40,7 @@ export async function buildApp() {
       level: env.LOG_LEVEL,
       transport: isProd ? undefined : { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } }
     },
-    trustProxy: true,
+    trustProxy: env.TRUST_PROXY,
     bodyLimit: env.UPLOAD_MAX_BYTES
   })
 
@@ -54,7 +54,7 @@ export async function buildApp() {
   await app.register(cookie)
   await app.register(multipart, { limits: { fileSize: env.UPLOAD_MAX_BYTES } })
   await app.register(sensible)
-  await app.register(jwt, { secret: env.JWT_SECRET, cookie: { cookieName: 'kpbl_refresh', signed: false } })
+  await app.register(jwt, { secret: env.JWT_SECRET, cookie: { cookieName: env.REFRESH_COOKIE_NAME, signed: false } })
   await app.register(websocket)
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX,
@@ -64,7 +64,7 @@ export async function buildApp() {
     keyGenerator: (req) => req.headers['x-forwarded-for'] as string || req.ip
   })
 
-  if (!isProd) {
+  if (env.ENABLE_SWAGGER) {
     await app.register(swagger, {
       openapi: {
         info: { title: 'kapibala 社区 API', version: '1.0.0' },
@@ -74,13 +74,15 @@ export async function buildApp() {
     await app.register(swaggerUi, { routePrefix: '/docs' })
   }
 
-  // Static uploads (for dev/no-S3 mode)
-  const here = path.dirname(fileURLToPath(import.meta.url))
-  await app.register(staticPlugin, {
-    root: path.resolve(here, '..', env.UPLOAD_DIR),
-    prefix: '/uploads/',
-    decorateReply: false
-  })
+  if (env.SERVE_LOCAL_UPLOADS) {
+    // Static uploads (for dev/no-S3 mode)
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    await app.register(staticPlugin, {
+      root: path.resolve(here, '..', env.UPLOAD_DIR),
+      prefix: '/uploads/',
+      decorateReply: false
+    })
+  }
 
   // Shared context
   app.decorate('prisma', prisma)
@@ -127,14 +129,18 @@ export async function buildApp() {
     registerWsRoutes(scoped)
   }, { prefix: '/api' })
 
-  await startNoteNotificationConsumer()
-  await startNoteAuditConsumer()
-  await startNoteSearchProjectionConsumer()
+  if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+    await startNoteNotificationConsumer()
+    await startNoteAuditConsumer()
+    await startNoteSearchProjectionConsumer()
+  }
 
   app.addHook('onClose', async () => {
-    await stopNoteNotificationConsumer()
-    await stopNoteAuditConsumer()
-    await stopNoteSearchProjectionConsumer()
+    if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+      await stopNoteNotificationConsumer()
+      await stopNoteAuditConsumer()
+      await stopNoteSearchProjectionConsumer()
+    }
     await shutdownPrisma()
     await redis.quit()
   })

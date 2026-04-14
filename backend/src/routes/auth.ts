@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { nanoid } from 'nanoid'
 import { sendSmsCode, verifySmsCode, sendEmailCode, verifyEmailCode } from '../services/sms.js'
 import { hashPassword, issueSession, publicUser, rotateSession, verifyPassword } from '../services/auth.js'
-import { env } from '../config/index.js'
+import { env, refreshCookieOptions } from '../config/index.js'
 
 const LoginSchema = z.object({
   method: z.enum(['phone', 'email', 'password']),
@@ -58,7 +58,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     })
     const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
     const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
-    reply.setCookie('kpbl_refresh', refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
     return { accessToken, user: publicUser(user) }
   })
 
@@ -102,12 +102,12 @@ export function registerAuthRoutes(app: FastifyInstance) {
 
     const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
     const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
-    reply.setCookie('kpbl_refresh', refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
     return { accessToken, user: publicUser(user) }
   })
 
   app.post('/auth/refresh', async (req, reply) => {
-    const refresh = req.cookies['kpbl_refresh']
+    const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (!refresh) return reply.code(401).send({ message: 'No refresh token' })
     const r = await rotateSession(refresh)
     if (!r) return reply.code(401).send({ message: 'Invalid refresh' })
@@ -117,9 +117,9 @@ export function registerAuthRoutes(app: FastifyInstance) {
   })
 
   app.post('/auth/logout', async (req, reply) => {
-    const refresh = req.cookies['kpbl_refresh']
+    const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (refresh) await app.prisma.session.updateMany({ where: { refreshToken: refresh }, data: { revokedAt: new Date() } })
-    reply.clearCookie('kpbl_refresh', { path: '/' })
+    reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/', ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}) })
     return { ok: true }
   })
 
