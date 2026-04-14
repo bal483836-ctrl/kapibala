@@ -1,15 +1,62 @@
-# kapibala — production-ish compose file.
-#
-# Topology:
-#   nginx  (80/443)  ──▶ frontend (nginx w/ built SPA)
-#                    └─▶ api (Fastify, cluster mode)
-#
-# Scaling knob: `docker compose up -d --scale api=4` to run 4 API replicas.
-# Rate-limit and WS presence are backed by Redis, so replicas share state.
-
+# ============================================================
+# kapibala — 生产 Docker Compose 配置
+# 服务架构：Nginx → Frontend + API (cluster) + Worker
+#           API/Worker → PgBouncer → PostgreSQL
+#           API/Worker → Redis
+# 支持 1000 并发用户
+# ============================================================
 name: kapibala
 
+# 共用 API 环境变量（api 和 worker 服务共享）
+x-api-env: &api-env
+  NODE_ENV: production
+  PORT: 4000
+  HOST: 0.0.0.0
+  TRUST_PROXY: "true"
+  ENABLE_SWAGGER: "false"
+  ENABLE_IN_PROCESS_NOTE_CONSUMERS: "false"
+  ENABLE_NOTE_SIDE_EFFECT_QUEUE: "true"
+  ENABLE_EMBEDDED_QUEUE_WORKER: "false"
+  NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: ${NOTE_SIDE_EFFECT_WORKER_CONCURRENCY:-8}
+  NOTE_SIDE_EFFECT_JOB_ATTEMPTS: ${NOTE_SIDE_EFFECT_JOB_ATTEMPTS:-6}
+  NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
+  APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost}
+  API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost/api}
+  DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
+  DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:-kapibala-dev-jwt-secret-CHANGE-IN-PRODUCTION}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-kapibala-dev-refresh-secret-CHANGE-IN-PRODUCTION}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+  JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-14d}
+  REFRESH_COOKIE_NAME: ${REFRESH_COOKIE_NAME:-kpbl_refresh}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
+  CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+  RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-240}
+  RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-1 minute}
+  UPLOAD_DIR: /app/uploads
+  SERVE_LOCAL_UPLOADS: ${SERVE_LOCAL_UPLOADS:-true}
+  AI_DEEPSEEK_KEY: ${AI_DEEPSEEK_KEY:-}
+  AI_OPENAI_KEY: ${AI_OPENAI_KEY:-}
+  AI_ANTHROPIC_KEY: ${AI_ANTHROPIC_KEY:-}
+  AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-deepseek-v3}
+  AI_ROUTER_STRATEGY: ${AI_ROUTER_STRATEGY:-builtin}
+  SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+  SMS_ACCESS_KEY: ${SMS_ACCESS_KEY:-}
+  SMS_SECRET_KEY: ${SMS_SECRET_KEY:-}
+  SMS_SIGN_NAME: ${SMS_SIGN_NAME:-}
+  SMS_TEMPLATE: ${SMS_TEMPLATE:-}
+  OAUTH_GITHUB_ID: ${OAUTH_GITHUB_ID:-}
+  OAUTH_GITHUB_SECRET: ${OAUTH_GITHUB_SECRET:-}
+  OAUTH_GOOGLE_ID: ${OAUTH_GOOGLE_ID:-}
+  OAUTH_GOOGLE_SECRET: ${OAUTH_GOOGLE_SECRET:-}
+  OAUTH_CALLBACK_BASE: ${OAUTH_CALLBACK_BASE:-http://localhost/api/auth/oauth}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+
 services:
+  # ── PostgreSQL 主数据库 ────────────────────────────────────
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -17,41 +64,52 @@ services:
       POSTGRES_USER: kapibala
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kapibala}
       POSTGRES_DB: kapibala
-    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB"]
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    command: >
+      postgres
+      -c max_connections=400
+      -c shared_buffers=256MB
+      -c effective_cache_size=768MB
+      -c maintenance_work_mem=64MB
+      -c checkpoint_completion_target=0.9
+      -c wal_buffers=16MB
+      -c default_statistics_target=100
+      -c random_page_cost=1.1
+      -c effective_io_concurrency=200
+      -c work_mem=4MB
+      -c min_wal_size=1GB
+      -c max_wal_size=4GB
+      -c log_min_duration_statement=1000
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kapibala -d kapibala"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2G
 
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
-    volumes:
-      - redis_data:/data
-    ports:
-      - "127.0.0.1:6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
+  # ── PgBouncer 连接池 ───────────────────────────────────────
   pgbouncer:
-    image: bitnami/pgbouncer:1.25.1
+    image: bitnami/pgbouncer:1.22.1
     restart: unless-stopped
     depends_on:
-      postgres: { condition: service_healthy }
+      postgres:
+        condition: service_healthy
     environment:
       POSTGRESQL_HOST: postgres
       POSTGRESQL_PORT: 5432
       POSTGRESQL_USERNAME: kapibala
       POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD:-kapibala}
+      POSTGRESQL_DATABASE: kapibala
       PGBOUNCER_DATABASE: kapibala
       PGBOUNCER_PORT: 6432
       PGBOUNCER_AUTH_TYPE: ${PGBOUNCER_AUTH_TYPE:-scram-sha-256}
@@ -70,88 +128,112 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 10s
 
-  api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+  # ── Redis 缓存/队列/发布订阅 ───────────────────────────────
+  redis:
+    image: redis:7-alpine
     restart: unless-stopped
-    depends_on:
-      pgbouncer: { condition: service_healthy }
-      postgres:  { condition: service_healthy }
-      redis:     { condition: service_healthy }
-    environment:
-      NODE_ENV: production
-      PORT: 4000
-      HOST: 0.0.0.0
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
-      TRUST_PROXY: true
-      ENABLE_SWAGGER: false
-      ENABLE_IN_PROCESS_NOTE_CONSUMERS: false
-      ENABLE_NOTE_SIDE_EFFECT_QUEUE: true
-      ENABLE_EMBEDDED_QUEUE_WORKER: false
-      NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: ${NOTE_SIDE_EFFECT_WORKER_CONCURRENCY:-8}
-      NOTE_SIDE_EFFECT_JOB_ATTEMPTS: ${NOTE_SIDE_EFFECT_JOB_ATTEMPTS:-6}
-      NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
-      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost}
-      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost/api}
-      DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
-      DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
-      SHADOW_DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala_shadow?schema=public
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:-kapibala-prod-jwt-secret-please-change-me-now}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-kapibala-prod-refresh-secret-please-change-me-now}
-      REFRESH_COOKIE_NAME: ${REFRESH_COOKIE_NAME:-kpbl_refresh}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
-      RATE_LIMIT_MAX: 240
-      RATE_LIMIT_WINDOW: 1 minute
-      UPLOAD_DIR: /app/uploads
-      SERVE_LOCAL_UPLOADS: ${SERVE_LOCAL_UPLOADS:-true}
-      AI_DEEPSEEK_KEY: ${AI_DEEPSEEK_KEY:-}
-      AI_OPENAI_KEY:   ${AI_OPENAI_KEY:-}
-      AI_ANTHROPIC_KEY: ${AI_ANTHROPIC_KEY:-}
-      AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-deepseek-v3}
+    command: >
+      redis-server
+      --maxmemory ${REDIS_MAX_MEMORY:-512mb}
+      --maxmemory-policy allkeys-lru
+      --save 900 1
+      --save 300 10
+      --save 60 10000
+      --appendonly yes
+      --appendfsync everysec
     volumes:
-      - uploads_data:/app/uploads
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: 1G
-
-  worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    command: ["pnpm", "start:worker"]
-    depends_on:
-      pgbouncer: { condition: service_healthy }
-      postgres:  { condition: service_healthy }
-      redis:     { condition: service_healthy }
-    environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      ENABLE_NOTE_SIDE_EFFECT_QUEUE: true
-      ENABLE_EMBEDDED_QUEUE_WORKER: false
-      ENABLE_IN_PROCESS_NOTE_CONSUMERS: false
-      NOTE_SIDE_EFFECT_WORKER_CONCURRENCY: ${NOTE_SIDE_EFFECT_WORKER_CONCURRENCY:-8}
-      NOTE_SIDE_EFFECT_JOB_ATTEMPTS: ${NOTE_SIDE_EFFECT_JOB_ATTEMPTS:-6}
-      NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
-      DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
-      DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
-      REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:-kapibala-prod-jwt-secret-please-change-me-now}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-kapibala-prod-refresh-secret-please-change-me-now}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
     deploy:
       resources:
         limits:
           cpus: "1"
           memory: 768M
 
+  # ── 数据库迁移（部署时一次性执行）────────────────────────
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
+      DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
+    command: ["node", "node_modules/.bin/prisma", "migrate", "deploy"]
+
+  # ── API 服务（集群模式，可水平扩展）──────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *api-env
+    volumes:
+      - uploads_data:/app/uploads
+      - logs_data:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+
+  # ── Worker 服务（BullMQ 队列消费者）──────────────────────
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *api-env
+      ENABLE_EMBEDDED_QUEUE_WORKER: "true"
+    volumes:
+      - uploads_data:/app/uploads
+      - logs_data:/app/logs
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 768M
+
+  # ── 前端（Nginx 静态服务）────────────────────────────────
   frontend:
     build:
       context: ./frontend
@@ -159,24 +241,60 @@ services:
       args:
         VITE_API_BASE: /api
         VITE_WS_BASE: /api
+        VITE_APP_TITLE: ${VITE_APP_TITLE:-kapibala 社区}
+        VITE_ENABLE_WEBGPU: ${VITE_ENABLE_WEBGPU:-true}
+        VITE_CDN_URL: ${VITE_CDN_URL:-}
     restart: unless-stopped
     depends_on:
       - api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost/health.txt || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
 
+  # ── Nginx 反向代理（边缘入口）────────────────────────────
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on:
       - frontend
       - api
-      - worker
     ports:
       - "${PUBLIC_HTTP_PORT:-80}:80"
+      - "${PUBLIC_HTTPS_PORT:-443}:443"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/locations.conf:/etc/nginx/conf.d/locations.conf:ro
+      - ./infra/certbot/conf:/etc/nginx/ssl:ro
+      - ./infra/certbot/www:/var/www/certbot:ro
       - uploads_data:/var/www/uploads:ro
+      - nginx_logs:/var/log/nginx
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t 2>/dev/null && wget -qO- http://localhost/health.txt || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
 
 volumes:
   postgres_data:
+    driver: local
   redis_data:
+    driver: local
   uploads_data:
+    driver: local
+  logs_data:
+    driver: local
+  nginx_logs:
+    driver: local

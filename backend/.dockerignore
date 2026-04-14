@@ -8,5 +8,9 @@ dist
 .idea
 coverage
 uploads
+logs
 .DS_Store
 *.log
+scripts
+docs
+README.md
