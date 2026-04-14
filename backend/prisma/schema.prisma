@@ -19,8 +19,21 @@ datasource db {
 
 // ===== Users & Auth =====
 
-enum UserRole { USER CREATOR MODERATOR ADMIN }
-enum AuthProvider { PHONE EMAIL WECHAT QQ GOOGLE GITHUB }
+enum UserRole {
+  USER
+  CREATOR
+  MODERATOR
+  ADMIN
+}
+
+enum AuthProvider {
+  PHONE
+  EMAIL
+  WECHAT
+  QQ
+  GOOGLE
+  GITHUB
+}
 
 model User {
   id           String   @id @default(cuid())
@@ -49,6 +62,9 @@ model User {
   posts        Post[]
   comments     Comment[]
   notes        Note[]
+  noteFolders  NoteFolder[]
+  noteAttachments NoteAttachment[]
+  notePublishLinks NotePublishLink[]
   likes        Like[]
   bookmarks    Bookmark[]
   follows      Follow[] @relation("FollowFromUser")
@@ -59,6 +75,7 @@ model User {
   notifications Notification[]  @relation("NotifRecipient")
   sentMessages DirectMessage[]  @relation("DMAuthor")
   inboxMessages DirectMessage[] @relation("DMRecipient")
+  auditLogs    AuditLog[]       @relation("AuditActor")
   models       Model[]
   datasets     Dataset[]
   tools        Tool[]
@@ -119,8 +136,18 @@ model Follow {
 
 // ===== Content =====
 
-enum PostType { ARTICLE VIDEO QUESTION ANNOUNCEMENT }
-enum Visibility { PUBLIC UNLISTED PRIVATE }
+enum PostType {
+  ARTICLE
+  VIDEO
+  QUESTION
+  ANNOUNCEMENT
+}
+
+enum Visibility {
+  PUBLIC
+  UNLISTED
+  PRIVATE
+}
 
 model Post {
   id              String    @id @default(cuid())
@@ -146,7 +173,8 @@ model Post {
   publishedAt     DateTime?
   deletedAt       DateTime?
 
-  author   User      @relation(fields: [authorId], references: [id])
+  author      User             @relation(fields: [authorId], references: [id])
+  noteSources NotePublishLink[]
   comments Comment[]
   likes    Like[]
   bookmarks Bookmark[]
@@ -209,6 +237,25 @@ model Bookmark {
 
 // ===== Notes =====
 
+model NoteFolder {
+  id         String      @id @default(cuid())
+  ownerId    String
+  parentId   String?
+  name       String
+  orderIndex Int         @default(0)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  owner    User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent   NoteFolder?  @relation("NoteFolderChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children NoteFolder[] @relation("NoteFolderChildren")
+  notes    Note[]
+
+  @@index([ownerId, orderIndex])
+  @@index([parentId])
+  @@unique([ownerId, parentId, name])
+}
+
 model Note {
   id              String   @id @default(cuid())
   ownerId         String
@@ -223,9 +270,51 @@ model Note {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner        User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder       NoteFolder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  attachments  NoteAttachment[]
+  publishLinks NotePublishLink[]
 
   @@index([ownerId, updatedAt])
+  @@index([folderId])
+  @@index([ownerId, folderId, updatedAt])
+}
+
+model NoteAttachment {
+  id         String   @id @default(cuid())
+  ownerId    String
+  noteId     String
+  uploadId   String
+  kind       String   @default("file")
+  orderIndex Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  owner  User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  note   Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  upload Upload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@index([noteId, orderIndex])
+  @@unique([noteId, uploadId])
+}
+
+model NotePublishLink {
+  id         String   @id @default(cuid())
+  ownerId    String
+  noteId     String
+  postId     String   @unique
+  channel    String   @default("post")
+  status     String   @default("published")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  note  Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  post  Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@unique([noteId, postId])
+  @@index([noteId, createdAt])
 }
 
 model Todo {
@@ -426,8 +515,22 @@ model LearnProgress {
 
 // ===== Wallet / Payment =====
 
-enum TxKind { TOPUP WITHDRAW BUY SELL REWARD REFUND SUB }
-enum TxStatus { PENDING SUCCESS FAILED CANCELLED }
+enum TxKind {
+  TOPUP
+  WITHDRAW
+  BUY
+  SELL
+  REWARD
+  REFUND
+  SUB
+}
+
+enum TxStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+}
 
 model Wallet {
   id       String   @id @default(cuid())
@@ -492,12 +595,21 @@ model Upload {
   createdAt  DateTime @default(now())
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  noteAttachments NoteAttachment[]
   @@index([ownerId])
 }
 
 // ===== Messaging =====
 
-enum NotificationType { SYSTEM LIKE COMMENT FOLLOW MENTION ORDER DM }
+enum NotificationType {
+  SYSTEM
+  LIKE
+  COMMENT
+  FOLLOW
+  MENTION
+  ORDER
+  DM
+}
 
 model Notification {
   id         String           @id @default(cuid())
@@ -527,6 +639,43 @@ model DirectMessage {
 
   @@index([recipientId, read, createdAt])
   @@index([authorId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  entityType String
+  entityId   String
+  action     String
+  visibility String?
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([action, createdAt])
+}
+
+model SearchProjection {
+  id         String   @id @default(cuid())
+  sourceType String
+  sourceId    String
+  ownerId     String?
+  title       String
+  excerpt     String?
+  tags        String[] @default([])
+  visibility  String?
+  payload     Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([sourceType, sourceId])
+  @@index([sourceType, updatedAt])
+  @@index([ownerId, updatedAt])
+  @@index([visibility, updatedAt])
+  @@index([tags], type: Gin)
 }
 
 // ===== AI usage tracking =====

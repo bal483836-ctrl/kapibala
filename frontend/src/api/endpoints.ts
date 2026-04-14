@@ -1,7 +1,8 @@
 import { apiDelete, apiGet, apiPost, apiPut } from './client'
 import type {
+  AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
-  Post, PostListQuery, PaginatedResult, Comment, Note, Model, Dataset,
+  Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer,
   WalletBalance, Transaction, PublishPayload, NotificationItem
 } from '@/types'
@@ -47,11 +48,37 @@ export const PostApi = {
 
 // -------- Notes --------
 export const NoteApi = {
+  uploadAttachmentFile: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return apiPost<{ id: string; url: string; size: number }>('/uploads', fd)
+  },
   list: () => apiGet<Note[]>('/notes'),
   detail: (id: string) => apiGet<Note>(`/notes/${id}`),
   create: (body: Partial<Note>) => apiPost<Note>('/notes', body),
   update: (id: string, body: Partial<Note>) => apiPut<Note>(`/notes/${id}`, body),
   remove: (id: string) => apiDelete<void>(`/notes/${id}`),
+  listFolders: () => apiGet<NoteFolder[]>('/note-folders'),
+  createFolder: (body: Partial<NoteFolder>) => apiPost<NoteFolder>('/note-folders', body),
+  updateFolder: (id: string, body: Partial<NoteFolder>) => apiPut<NoteFolder>(`/note-folders/${id}`, body),
+  removeFolder: (id: string) => apiDelete<void>(`/note-folders/${id}`),
+  addAttachment: (id: string, body: { uploadId: string; kind?: NoteAttachment['kind']; orderIndex?: number }) =>
+    apiPost<NoteAttachment>(`/notes/${id}/attachments`, body),
+  removeAttachment: (id: string, attachmentId: string) => apiDelete<void>(`/notes/${id}/attachments/${attachmentId}`),
+  publish: (id: string, body: {
+    title?: string
+    excerpt?: string
+    cover?: string | null
+    tags?: string[]
+    type?: 'article' | 'video' | 'question' | 'announcement'
+    category?: string
+    visibility?: 'public' | 'unlisted' | 'private'
+  } = {}) => apiPost<{
+    ok: boolean
+    postId: string
+    postUrl: string
+    publishLink: NonNullable<Note['publishLinks']>[number]
+  }>(`/notes/${id}/publish`, body),
   ghost: (prompt: string, context: string) => apiPost<{ text: string }>('/ai/ghost', { prompt, context })
 }
 
@@ -102,7 +129,12 @@ export const WalletApi = {
 // -------- Search --------
 export const SearchApi = {
   global: (q: string, scope?: string) => apiGet<{
-    posts: Post[]; users: UserProfile[]; tools: Tool[]; models: Model[]; datasets: Dataset[]
+    notes: NoteSearchResult[]
+    posts: Post[]
+    users: UserProfile[]
+    tools: Tool[]
+    models: Model[]
+    datasets: Dataset[]
   }>('/search', { q, scope })
 }
 
@@ -115,9 +147,12 @@ export const NotificationApi = {
 
 // -------- AI proxy --------
 export const AiApi = {
-  chat: (messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>, model = 'deepseek-v3') =>
-    apiPost<{ text: string }>('/ai/chat', { messages, model }),
+  chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
+    apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),
   completeGhost: (prefix: string, suffix: string, context?: string) =>
-    apiPost<{ text: string }>('/ai/ghost', { prefix, suffix, context }),
+    apiPost<AiGhostResponse>('/ai/ghost', { prefix, suffix, context }),
+  models: () => apiGet<{ items: AiAvailableModel[] }>('/ai/models'),
+  recommendRoute: (prompt: string, scene: AiScene = 'chat') =>
+    apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),
   streamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/ai/chat/stream`
 }

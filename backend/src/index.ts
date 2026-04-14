@@ -30,6 +30,9 @@ import { registerSearchRoutes } from './routes/search.js'
 import { registerNotificationRoutes } from './routes/notification.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
+import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
+import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
+import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
 
 export async function buildApp() {
   const app = Fastify({
@@ -124,7 +127,14 @@ export async function buildApp() {
     registerWsRoutes(scoped)
   }, { prefix: '/api' })
 
+  await startNoteNotificationConsumer()
+  await startNoteAuditConsumer()
+  await startNoteSearchProjectionConsumer()
+
   app.addHook('onClose', async () => {
+    await stopNoteNotificationConsumer()
+    await stopNoteAuditConsumer()
+    await stopNoteSearchProjectionConsumer()
     await shutdownPrisma()
     await redis.quit()
   })

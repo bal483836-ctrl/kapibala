@@ -1,216 +1,1057 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import NotesFolderTreeNode from '@/components/notes/NotesFolderTreeNode.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NoteApi, AiApi } from '@/api/endpoints'
-import type { Note } from '@/types'
+import { AiApi, NoteApi } from '@/api/endpoints'
+import type {
+  AiAvailableModel,
+  AiMessage,
+  AiRouteResolution,
+  AiScene,
+  Note,
+  NoteAttachment,
+  NoteFolder
+} from '@/types'
 import { useUiStore } from '@/stores/ui'
-import { renderMarkdown } from '@/utils/markdown'
+import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
 import { detectWebGPU, generateGhost, gpuSanityCheck } from '@/composables/useWebGPU'
+
+interface AiChatRow {
+  id: string
+  role: 'user' | 'bot'
+  text: string
+  route?: AiRouteResolution | null
+}
+
+type AiOptionSection = 'context' | 'model' | 'skills' | null
+
+type SkillPreset = {
+  key: string
+  label: string
+  prompt: string
+}
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 
 const notes = ref<Note[]>([])
+const folders = ref<NoteFolder[]>([])
 const active = ref<Note | null>(null)
+const selectedFolderId = ref<string>('')
 const title = ref('')
 const content = ref('')
 const saving = ref(false)
-const showPreview = ref(true)
+const publishing = ref(false)
 const ghost = ref('')
+const ghostRoute = ref<AiRouteResolution | null>(null)
+const lastAiRoute = ref<AiRouteResolution | null>(null)
 const webgpuReady = ref(false)
 const webgpuStatus = ref('未检测')
 const editor = ref<HTMLTextAreaElement | null>(null)
+const filePicker = ref<HTMLInputElement | null>(null)
+const leftSidebar = ref<HTMLElement | null>(null)
+const rightPanel = ref<HTMLElement | null>(null)
+const aiMessagesWrap = ref<HTMLElement | null>(null)
+const aiInput = ref('')
+const aiMessages = ref<AiChatRow[]>([])
+const aiModels = ref<AiAvailableModel[]>([])
+const aiLoading = ref(false)
+const aiOptionSection = ref<AiOptionSection>(null)
+const aiOptionFilter = ref('')
+const selectedModel = ref('deepseek-chat')
+const referCurrentFile = ref(true)
+const selectedSkill = ref<string | null>(null)
+const leftCollapsed = ref(false)
+const rightCollapsed = ref(false)
+const leftWidth = ref(200)
+const rightWidth = ref(280)
+const showPreview = ref(false)
+const inlinePopupVisible = ref(false)
+const inlinePrompt = ref('')
+const inlineSelection = ref('')
+const inlineResult = ref('')
+const inlineBusy = ref(false)
+const inlineStyle = ref<Record<string, string>>({})
+
+const skillPresets: SkillPreset[] = [
+  { key: 'rewrite', label: 'Rewrite', prompt: '请基于当前内容进行润色，保持专业、清晰、紧凑。' },
+  { key: 'summarize', label: 'Summarize', prompt: '请总结当前内容的核心观点，并给出结构化摘要。' },
+  { key: 'translate', label: 'Translate', prompt: '请将当前内容翻译为专业中文，保留术语准确性。' },
+  { key: 'expand', label: 'Expand', prompt: '请围绕当前主题继续扩展，补足上下文与细节。' }
+]
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let ghostTimer: ReturnType<typeof setTimeout> | null = null
+let outsideClickHandler: ((event: MouseEvent) => void) | null = null
+let cleanupResize: (() => void) | null = null
+
+const groupedNotes = computed(() => {
+  const pinned = notes.value.filter((item) => item.pinned)
+  const publicNotes = notes.value.filter((item) => item.isPublic && !item.pinned)
+  const drafts = notes.value.filter((item) => !item.isPublic && !item.pinned)
+  return [
+    { key: 'pinned', label: '置顶', open: true, items: pinned },
+    { key: 'public', label: '公开', open: true, items: publicNotes },
+    { key: 'draft', label: '草稿', open: true, items: drafts }
+  ].filter((group) => group.items.length > 0)
+})
+const rootFolders = computed(() => folders.value.filter((item) => !item.parentId).sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)))
+const uncategorizedNotes = computed(() => notes.value.filter((item) => !item.folderId))
+const folderMap = computed(() => new Map(folders.value.map((item) => [item.id, item] as const)))
+function folderLineage(folderId?: string | null) {
+  const lineage: NoteFolder[] = []
+  let cursor = folderId ? folderMap.value.get(folderId) : undefined
+  while (cursor) {
+    lineage.unshift(cursor)
+    cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined
+  }
+  return lineage
+}
+function folderOptionLabel(folder: NoteFolder) {
+  const lineage = folderLineage(folder.id)
+  const prefix = '— '.repeat(Math.max(0, lineage.length - 1))
+  return `${prefix}${lineage.map((item) => item.name).join(' / ')}`
+}
+
+const { html: previewHtml } = useLazyMarkdown(content)
+const wordCount = computed(() => content.value.trim() ? content.value.trim().split(/\s+/).join('').length : 0)
+const charCount = computed(() => content.value.length)
+const activeModelLabel = computed(() => aiModels.value.find((item) => item.id === selectedModel.value)?.label || selectedModel.value)
+const filteredModels = computed(() => {
+  const keyword = aiOptionFilter.value.trim().toLowerCase()
+  if (!keyword) return aiModels.value
+  return aiModels.value.filter((item) => `${item.label} ${item.id} ${item.description}`.toLowerCase().includes(keyword))
+})
+const filteredSkills = computed(() => {
+  const keyword = aiOptionFilter.value.trim().toLowerCase()
+  if (!keyword) return skillPresets
+  return skillPresets.filter((item) => `${item.label} ${item.prompt}`.toLowerCase().includes(keyword))
+})
+const routeBadgeText = computed(() => {
+  if (ghostRoute.value) return `${ghostRoute.value.providerId} · ${ghostRoute.value.model}`
+  if (lastAiRoute.value) return `${lastAiRoute.value.providerId} · ${lastAiRoute.value.model}`
+  return '未触发'
+})
+
+function getSnippet(source: string, max = 140) {
+  if (!source.trim()) return '空白笔记'
+  return source.replace(/\s+/g, ' ').slice(0, max)
+}
+
+async function loadFolders() {
+  try {
+    folders.value = await NoteApi.listFolders()
+  } catch {
+    folders.value = []
+  }
+}
+
+async function loadModels() {
+  try {
+    const response = await AiApi.models()
+    aiModels.value = response.items.filter((item) => item.enabled)
+    if (aiModels.value[0] && !aiModels.value.some((item) => item.id === selectedModel.value)) {
+      selectedModel.value = aiModels.value[0].id
+    }
+  } catch {
+    aiModels.value = [{
+      id: 'deepseek-chat',
+      label: 'DeepSeek Chat',
+      provider: 'deepseek',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+      description: '默认联调模型'
+    }]
+  }
+}
 
 async function loadNotes() {
   try {
     notes.value = await NoteApi.list()
-    const wanted = route.params.id as string
-    if (wanted) {
-      const found = notes.value.find((n) => n.id === wanted)
-      if (found) await openNote(found)
-    } else if (notes.value[0]) {
-      await openNote(notes.value[0])
-    }
   } catch {
-    const demo: Note = {
-      id: 'demo', title: '欢迎使用 kapibala AI 笔记', owner: 'me', tags: ['介绍'],
-      contentMarkdown: '# 你好！\n\n这是一个集成了 **WebGPU 幽灵文本** 的 Markdown + LaTeX 编辑器。\n\n- 在行尾键入任意文字，2 秒后会自动出现灰色续写建议\n- 按下 `Tab` 接受建议，按 `Esc` 忽略\n- 支持 LaTeX：$E=mc^2$ 或 $$\\int_0^\\infty e^{-x^2}dx = \\frac{\\sqrt\\pi}{2}$$\n- 右侧实时预览\n\n## 模型路由\n\n默认使用 DeepSeek-V3，如需高精度推理可在设置中切换到 Claude Sonnet。',
-      updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
-    }
-    notes.value = [demo]
-    await openNote(demo)
+    notes.value = [{
+      id: 'demo',
+      title: 'GQA 深度解析',
+      owner: 'me',
+      tags: ['attention', 'inference'],
+      isPublic: false,
+      pinned: true,
+      contentMarkdown: '# GQA 深度解析\n\n在长上下文推理场景中，**Grouped Query Attention** 通过共享 KV 头显著降低显存占用。\n\n## 为什么它重要\n\n- 减少 KV Cache 大小\n- 提升吞吐\n- 更适合大批量推理\n\n> 接下来需要把它与 MHA、MQA 的差异进一步整理清楚。',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
+    }]
+  }
+
+  const wanted = (route.query.noteId as string | undefined) || (route.params.id as string | undefined)
+  const target = (wanted && notes.value.find((item) => item.id === wanted)) || notes.value[0] || null
+  if (target) {
+    await openNote(target)
   }
 }
 
-async function openNote(n: Note) {
-  active.value = n
-  title.value = n.title
-  content.value = n.contentMarkdown
+async function openNote(note: Note) {
+  active.value = note
+  selectedFolderId.value = note.folderId || ''
+  title.value = note.title
+  content.value = note.contentMarkdown
   ghost.value = ''
-  router.replace({ name: 'notes', params: { id: n.id } })
+  ghostRoute.value = null
+  inlinePopupVisible.value = false
+  aiMessages.value = []
+  aiInput.value = ''
+  router.replace({ name: 'notes', params: { id: note.id }, query: { noteId: note.id } })
+
+  try {
+    const recommendation = await AiApi.recommendRoute(`${note.title}\n${getSnippet(note.contentMarkdown, 240)}`, 'chat')
+    lastAiRoute.value = recommendation.route
+    if (!selectedModel.value || selectedModel.value === 'deepseek-v3') {
+      selectedModel.value = recommendation.route.model
+    }
+  } catch {
+    lastAiRoute.value = null
+  }
 }
 
 async function createNote() {
-  const body: Partial<Note> = { title: '未命名笔记', contentMarkdown: '', tags: [] }
+  const payload: Partial<Note> = {
+    title: '新笔记',
+    contentMarkdown: '',
+    tags: [],
+    isPublic: false,
+    folderId: selectedFolderId.value || null
+  }
   try {
-    const n = await NoteApi.create(body)
-    notes.value.unshift(n)
-    await openNote(n)
+    const created = await NoteApi.create(payload)
+    notes.value.unshift(created)
+    await openNote(created)
+    ui.toast('已创建新笔记', 'success')
   } catch {
-    const n: Note = {
-      id: 'local-' + Date.now(), title: body.title!, contentMarkdown: '', owner: 'me',
-      tags: [], updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
+    const localNote: Note = {
+      id: `local-${Date.now()}`,
+      title: payload.title || '新笔记',
+      owner: 'me',
+      tags: [],
+      isPublic: false,
+      pinned: false,
+      contentMarkdown: '',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
     }
-    notes.value.unshift(n)
-    await openNote(n)
+    notes.value.unshift(localNote)
+    await openNote(localNote)
+    ui.toast('当前处于本地草稿模式', 'warning')
   }
 }
 
-async function deleteNote(n: Note) {
-  try { await NoteApi.remove(n.id) } catch { /* noop */ }
-  notes.value = notes.value.filter((x) => x.id !== n.id)
-  if (active.value?.id === n.id) active.value = notes.value[0] ?? null
+async function createFolder(parentId?: string | null) {
+  const name = window.prompt('请输入目录名称', parentId ? '新子目录' : '新目录')?.trim()
+  if (!name) return
+  try {
+    const folder = await NoteApi.createFolder({ name, parentId: parentId ?? null, orderIndex: folders.value.length })
+    folders.value.push(folder)
+    selectedFolderId.value = folder.id
+    ui.toast('目录已创建', 'success')
+  } catch {
+    ui.toast('目录创建失败，请稍后重试', 'error')
+  }
+}
+
+async function updateActiveFolder() {
+  if (!active.value) return
+  try {
+    const updated = await NoteApi.update(active.value.id, { folderId: selectedFolderId.value || null })
+    active.value = updated
+    const index = notes.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) notes.value[index] = updated
+    ui.toast('已更新归档目录', 'success', 1600)
+  } catch {
+    ui.toast('目录更新失败', 'error')
+  }
+}
+
+async function renameFolder(folder: NoteFolder) {
+  const name = window.prompt('请输入新的目录名称', folder.name)?.trim()
+  if (!name || name === folder.name) return
+  try {
+    const updated = await NoteApi.updateFolder(folder.id, { name })
+    const index = folders.value.findIndex((item) => item.id === folder.id)
+    if (index >= 0) folders.value[index] = updated
+    if (selectedFolderId.value === folder.id) selectedFolderId.value = updated.id
+    ui.toast('目录已重命名', 'success', 1600)
+  } catch {
+    ui.toast('目录重命名失败', 'error')
+  }
+}
+
+async function removeFolder(folder: NoteFolder) {
+  const hasChildren = folders.value.some((item) => item.parentId === folder.id)
+  const hasNotes = notes.value.some((item) => item.folderId === folder.id)
+  const confirmed = window.confirm(hasChildren || hasNotes
+    ? '该目录下仍有子目录或笔记，删除后相关笔记将回到未归档。确定继续吗？'
+    : `确定删除目录“${folder.name}”吗？`)
+  if (!confirmed) return
+  try {
+    await NoteApi.removeFolder(folder.id)
+    folders.value = folders.value
+      .filter((item) => item.id !== folder.id)
+      .map((item) => item.parentId === folder.id ? { ...item, parentId: folder.parentId ?? null } : item)
+    notes.value = notes.value.map((item) => item.folderId === folder.id ? { ...item, folderId: null, folder: null } : item)
+    if (selectedFolderId.value === folder.id) selectedFolderId.value = folder.parentId || ''
+    if (active.value?.folderId === folder.id) active.value = { ...active.value, folderId: null, folder: null }
+    ui.toast('目录已删除', 'success', 1600)
+  } catch {
+    ui.toast('目录删除失败', 'error')
+  }
+}
+
+function pickAttachment() {
+  filePicker.value?.click()
+}
+
+async function handleAttachmentSelect(event: Event) {
+  if (!active.value) return
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const upload = await NoteApi.uploadAttachmentFile(file)
+    const attachment = await NoteApi.addAttachment(active.value.id, { uploadId: upload.id, kind: 'reference', orderIndex: active.value.attachments?.length || 0 })
+    const current = active.value.attachments || []
+    active.value.attachments = [...current, attachment]
+    const index = notes.value.findIndex((item) => item.id === active.value?.id)
+    if (index >= 0) {
+      notes.value[index] = { ...notes.value[index], attachments: active.value.attachments }
+    }
+    ui.toast('附件已上传并绑定', 'success')
+  } catch {
+    ui.toast('附件上传失败，请检查登录状态或稍后重试', 'error')
+  } finally {
+    input.value = ''
+  }
+}
+
+async function removeAttachment(attachment: NoteAttachment) {
+  if (!active.value) return
+  try {
+    await NoteApi.removeAttachment(active.value.id, attachment.id)
+    active.value.attachments = (active.value.attachments || []).filter((item) => item.id !== attachment.id)
+    const index = notes.value.findIndex((item) => item.id === active.value?.id)
+    if (index >= 0) {
+      notes.value[index] = { ...notes.value[index], attachments: active.value.attachments }
+    }
+    ui.toast('附件已移除', 'success', 1600)
+  } catch {
+    ui.toast('附件移除失败', 'error')
+  }
+}
+
+async function publishActiveNote() {
+  if (!active.value) return
+  publishing.value = true
+  try {
+    const result = await NoteApi.publish(active.value.id, {
+      title: title.value,
+      excerpt: content.value.replace(/[#*_`>\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180),
+      tags: active.value.tags || [],
+      visibility: 'public',
+      type: 'article'
+    })
+    if (active.value) {
+      active.value.isPublic = true
+      active.value.publishLinks = active.value.publishLinks || []
+      const existingIndex = active.value.publishLinks.findIndex((item) => item.id === result.publishLink.id)
+      if (existingIndex >= 0) active.value.publishLinks[existingIndex] = result.publishLink as any
+      else active.value.publishLinks.unshift(result.publishLink as any)
+    }
+    const index = notes.value.findIndex((item) => item.id === active.value?.id)
+    if (index >= 0 && active.value) notes.value[index] = { ...notes.value[index], isPublic: true, publishLinks: active.value.publishLinks }
+    ui.toast('笔记已发布到内容流', 'success')
+  } catch {
+    ui.toast('发布失败，请稍后重试', 'error')
+  } finally {
+    publishing.value = false
+  }
+}
+
+async function deleteNote(note: Note) {
+  try {
+    await NoteApi.remove(note.id)
+  } catch {
+    // local fallback
+  }
+
+  notes.value = notes.value.filter((item) => item.id !== note.id)
+  if (active.value?.id === note.id) {
+    const next = notes.value[0] || null
+    if (next) await openNote(next)
+    else {
+      active.value = null
+      title.value = ''
+      content.value = ''
+      router.replace({ name: 'notes' })
+    }
+  }
 }
 
 async function autoSave() {
   if (!active.value) return
   saving.value = true
   try {
-    const updated = { title: title.value, contentMarkdown: content.value }
-    await NoteApi.update(active.value.id, updated)
+    const updated = await NoteApi.update(active.value.id, {
+      title: title.value,
+      contentMarkdown: content.value
+    })
+    active.value = updated
+    const index = notes.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) notes.value[index] = updated
+  } catch {
     if (active.value) {
       active.value.title = title.value
       active.value.contentMarkdown = content.value
       active.value.updatedAt = new Date().toISOString()
     }
-  } catch { /* offline */ } finally { saving.value = false }
+  } finally {
+    saving.value = false
+  }
 }
 
 watch([title, content], () => {
+  if (!active.value) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(autoSave, 900)
   scheduleGhost()
 })
 
+watch(() => [route.params.id, route.query.noteId], async ([id, queryNoteId]) => {
+  const wanted = (queryNoteId as string | undefined) || (id as string | undefined)
+  if (!wanted || !notes.value.length) return
+  if (active.value?.id === wanted) return
+  const found = notes.value.find((item) => item.id === wanted)
+  if (found) await openNote(found)
+})
+
 function scheduleGhost() {
   if (ghostTimer) clearTimeout(ghostTimer)
   ghost.value = ''
+  ghostRoute.value = null
   ghostTimer = setTimeout(runGhost, 1200)
 }
 
 async function runGhost() {
-  if (!editor.value) return
-  const ta = editor.value
-  const selEnd = ta.selectionEnd
-  const prefix = content.value.slice(Math.max(0, selEnd - 120), selEnd)
-  // Prefer backend AI (cheaper/better). Fallback to local WebGPU demo.
+  if (!editor.value || !content.value.trim()) return
+  const textarea = editor.value
+  const selectionEnd = textarea.selectionEnd || 0
+  const prefix = content.value.slice(Math.max(0, selectionEnd - 160), selectionEnd)
+  const suffix = content.value.slice(selectionEnd, selectionEnd + 120)
+
   try {
-    const r = await AiApi.completeGhost(prefix, content.value.slice(selEnd, selEnd + 120))
-    ghost.value = r.text
+    const result = await AiApi.completeGhost(prefix, suffix, active.value?.title)
+    ghost.value = result.text
+    ghostRoute.value = result.route
+    lastAiRoute.value = result.route
     return
-  } catch { /* fallthrough */ }
+  } catch {
+    // backend fallback
+  }
+
   try {
-    const t = await generateGhost({ prefix })
-    ghost.value = t
-  } catch { ghost.value = '' }
+    const local = await generateGhost({ prefix })
+    ghost.value = local
+    ghostRoute.value = {
+      providerId: 'mock',
+      model: webgpuReady.value ? 'webgpu-local' : 'cpu-local',
+      label: webgpuReady.value ? 'WebGPU Local' : 'CPU Local',
+      scene: 'ghost',
+      complexity: 'simple',
+      source: 'fallback',
+      reason: '远端不可用时回退到本地预测。'
+    }
+  } catch {
+    ghost.value = ''
+    ghostRoute.value = null
+  }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Tab' && ghost.value) {
-    e.preventDefault()
-    const ta = editor.value!
-    const pos = ta.selectionEnd
-    content.value = content.value.slice(0, pos) + ghost.value + content.value.slice(pos)
-    nextTick(() => {
-      ta.selectionStart = ta.selectionEnd = pos + ghost.value.length
-      ghost.value = ''
-    })
-  } else if (e.key === 'Escape') {
+function acceptGhost() {
+  if (!ghost.value || !editor.value) return
+  const textarea = editor.value
+  const cursor = textarea.selectionEnd || 0
+  content.value = `${content.value.slice(0, cursor)}${ghost.value}${content.value.slice(cursor)}`
+  nextTick(() => {
+    textarea.focus()
+    textarea.selectionStart = cursor + ghost.value.length
+    textarea.selectionEnd = cursor + ghost.value.length
     ghost.value = ''
+  })
+}
+
+function onEditorKeydown(event: KeyboardEvent) {
+  if (event.key === 'Tab' && ghost.value) {
+    event.preventDefault()
+    acceptGhost()
+    return
   }
+  if (event.key === 'Escape') {
+    ghost.value = ''
+    closeInlinePopup()
+    return
+  }
+  if (event.altKey && (event.key === 'i' || event.key === 'I')) {
+    event.preventDefault()
+    openInlinePopup()
+  }
+}
+
+function appendAiMessage(role: 'user' | 'bot', text: string, routeMeta?: AiRouteResolution | null) {
+  aiMessages.value.push({
+    id: `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    role,
+    text,
+    route: routeMeta || null
+  })
+  nextTick(() => {
+    if (aiMessagesWrap.value) aiMessagesWrap.value.scrollTop = aiMessagesWrap.value.scrollHeight
+  })
+}
+
+function buildAiContext(scene: AiScene): AiMessage[] {
+  const base: AiMessage[] = []
+  if (referCurrentFile.value && active.value) {
+    base.push({
+      role: 'system',
+      content: `当前笔记标题：${title.value || active.value.title}\n当前场景：${scene}\n请保持回答风格与产品原型一致，优先给出可直接执行的内容。`
+    })
+    base.push({
+      role: 'system',
+      content: `当前笔记内容摘要：${getSnippet(content.value, 1800)}`
+    })
+  }
+  return base
+}
+
+async function sendAiMessage() {
+  const prompt = aiInput.value.trim()
+  if (!prompt || aiLoading.value) return
+
+  appendAiMessage('user', prompt)
+  aiInput.value = ''
+  aiLoading.value = true
+
+  const messages: AiMessage[] = [
+    ...buildAiContext('chat'),
+    { role: 'user', content: prompt }
+  ]
+
+  try {
+    const response = await AiApi.chat(messages, selectedModel.value, 'chat')
+    appendAiMessage('bot', response.text, response.route)
+    lastAiRoute.value = response.route
+  } catch {
+    appendAiMessage('bot', '当前远端模型暂不可用，我建议先继续完成结构化整理，我随后会自动回退到本地或备用模型。')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+function applySkill(skill: SkillPreset) {
+  selectedSkill.value = skill.key
+  aiInput.value = skill.prompt
+  aiOptionSection.value = null
+}
+
+function toggleOption(section: Exclude<AiOptionSection, null>) {
+  aiOptionFilter.value = ''
+  aiOptionSection.value = aiOptionSection.value === section ? null : section
+}
+
+function chooseModel(modelId: string) {
+  selectedModel.value = modelId
+  aiOptionSection.value = null
+}
+
+function toggleRefCurrent() {
+  referCurrentFile.value = !referCurrentFile.value
+}
+
+function closeInlinePopup() {
+  inlinePopupVisible.value = false
+  inlinePrompt.value = ''
+  inlineSelection.value = ''
+  inlineResult.value = ''
+}
+
+function openInlinePopup() {
+  const textarea = editor.value
+  if (!textarea) return
+
+  const start = textarea.selectionStart || 0
+  const end = textarea.selectionEnd || 0
+  const selected = content.value.slice(start, end).trim()
+  inlineSelection.value = selected || getSnippet(content.value.slice(Math.max(0, end - 180), end), 180)
+
+  const rect = textarea.getBoundingClientRect()
+  inlineStyle.value = {
+    top: `${Math.min(window.innerHeight - 260, rect.top + 120)}px`,
+    left: `${Math.min(window.innerWidth - 640, rect.left + 80)}px`
+  }
+  inlinePopupVisible.value = true
+  nextTick(() => {
+    const input = document.getElementById('inline-ai-input') as HTMLInputElement | null
+    input?.focus()
+  })
+}
+
+async function submitInlineAi() {
+  if (!inlinePrompt.value.trim() || inlineBusy.value) return
+  inlineBusy.value = true
+  inlineResult.value = ''
+
+  try {
+    const response = await AiApi.chat([
+      ...buildAiContext('inline'),
+      { role: 'user', content: `选中文本：${inlineSelection.value || '（无）'}\n需求：${inlinePrompt.value}` }
+    ], selectedModel.value, 'inline')
+    inlineResult.value = response.text
+    lastAiRoute.value = response.route
+  } catch {
+    inlineResult.value = '当前无法完成内联处理，我建议先保留选中文本，稍后使用右侧 AI 助手继续处理。'
+  } finally {
+    inlineBusy.value = false
+  }
+}
+
+function insertInlineResult() {
+  if (!editor.value || !inlineResult.value) return
+  const textarea = editor.value
+  const end = textarea.selectionEnd || 0
+  const insert = `\n${inlineResult.value}\n`
+  content.value = `${content.value.slice(0, end)}${insert}${content.value.slice(end)}`
+  closeInlinePopup()
+  nextTick(() => textarea.focus())
 }
 
 async function testGpu() {
   webgpuStatus.value = await gpuSanityCheck()
-  const s = await detectWebGPU()
-  webgpuReady.value = s.supported
-  ui.toast(webgpuStatus.value, s.supported ? 'success' : 'warning', 3000)
+  const status = await detectWebGPU()
+  webgpuReady.value = status.supported
+  ui.toast(webgpuStatus.value, status.supported ? 'success' : 'warning', 2800)
 }
 
+function toggleLeftSidebar() {
+  leftCollapsed.value = !leftCollapsed.value
+}
+
+function toggleRightPanel() {
+  rightCollapsed.value = !rightCollapsed.value
+}
+
+function startResize(side: 'left' | 'right', event: MouseEvent) {
+  event.preventDefault()
+  const startX = event.clientX
+  const startWidth = side === 'left' ? leftWidth.value : rightWidth.value
+
+  const onMove = (moveEvent: MouseEvent) => {
+    const delta = moveEvent.clientX - startX
+    if (side === 'left') {
+      leftWidth.value = Math.min(340, Math.max(180, startWidth + delta))
+      leftCollapsed.value = false
+    } else {
+      rightWidth.value = Math.min(480, Math.max(240, startWidth - delta))
+      rightCollapsed.value = false
+    }
+  }
+
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    cleanupResize = null
+  }
+
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+  cleanupResize = onUp
+}
+
+function bindOutsideClick() {
+  outsideClickHandler = (event: MouseEvent) => {
+    const target = event.target as HTMLElement
+    if (!target.closest('.nai-inp-area')) aiOptionSection.value = null
+    if (!target.closest('.inline-ai-popup')) closeInlinePopup()
+  }
+  document.addEventListener('click', outsideClickHandler)
+}
+
+function bindGlobalHotkeys() {
+  const handler = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Escape') {
+      event.preventDefault()
+      const textarea = document.getElementById('naiInput') as HTMLTextAreaElement | null
+      if (document.activeElement === textarea) editor.value?.focus()
+      else textarea?.focus()
+    }
+    if (event.altKey && (event.key === 'i' || event.key === 'I')) {
+      const page = document.getElementById('page-notes')
+      if (!page) return
+      if (document.activeElement === editor.value) {
+        event.preventDefault()
+        openInlinePopup()
+      }
+    }
+  }
+  window.addEventListener('keydown', handler)
+  return () => window.removeEventListener('keydown', handler)
+}
+
+let unbindGlobalHotkeys: (() => void) | null = null
+
 onMounted(async () => {
-  await loadNotes()
-  const s = await detectWebGPU()
-  webgpuReady.value = s.supported
-  webgpuStatus.value = s.supported ? `WebGPU: ${s.adapterName}` : 'WebGPU 不可用（已使用 CPU 模式）'
+  await Promise.all([loadNotes(), loadModels(), loadFolders()])
+  const gpu = await detectWebGPU()
+  webgpuReady.value = gpu.supported
+  webgpuStatus.value = gpu.supported ? `WebGPU: ${gpu.adapterName}` : 'WebGPU 不可用（已使用 CPU 模式）'
+  bindOutsideClick()
+  unbindGlobalHotkeys = bindGlobalHotkeys()
 })
 
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer)
   if (ghostTimer) clearTimeout(ghostTimer)
+  if (outsideClickHandler) document.removeEventListener('click', outsideClickHandler)
+  if (cleanupResize) cleanupResize()
+  if (unbindGlobalHotkeys) unbindGlobalHotkeys()
 })
-
-const previewHtml = computed(() => renderMarkdown(content.value))
 </script>
 
 <template>
-  <div id="page-notes" class="page on" style="flex-direction:row">
-    <!-- 左侧：笔记列表 -->
-    <aside style="width:240px; border-right:.5px solid var(--bd); display:flex; flex-direction:column; flex-shrink:0">
-      <div style="padding:12px 14px; border-bottom:.5px solid var(--bd); display:flex; align-items:center; gap:8px">
-        <div class="sec-lbl" style="margin:0">笔记</div>
-        <button class="btn btn-p btn-xs" style="margin-left:auto" @click="createNote">+ 新建</button>
-      </div>
-      <div style="flex:1; overflow-y:auto; padding:6px 10px">
-        <div v-for="n in notes" :key="n.id" class="prow" style="cursor:pointer"
-             :style="{ background: active?.id === n.id ? 'var(--s2)' : undefined, borderRadius: '6px', padding: '8px 10px' }"
-             @click="openNote(n)">
-          <span style="flex-shrink:0; font-size:13px">📝</span>
-          <div style="flex:1; min-width:0">
-            <div style="font-size:12.5px; color:var(--tx); overflow:hidden; white-space:nowrap; text-overflow:ellipsis">{{ n.title || '（无标题）' }}</div>
-            <div style="font-size:10px; color:var(--tx3); margin-top:2px">{{ new Date(n.updatedAt).toLocaleDateString() }}</div>
-          </div>
-          <button class="btn btn-g btn-xs" @click.stop="deleteNote(n)" style="padding:2px 6px">✕</button>
+  <div
+    id="page-notes"
+    class="page on"
+    :class="{ 'nfs-collapsed': leftCollapsed, 'nai-collapsed': rightCollapsed }"
+  >
+    <div class="nfs-expand-strip" title="展开文件目录" @click="toggleLeftSidebar"></div>
+
+    <aside
+      ref="leftSidebar"
+      class="nfs"
+      :class="{ collapsed: leftCollapsed }"
+      :style="leftCollapsed ? undefined : { width: `${leftWidth}px` }"
+    >
+      <div class="nfs-resizer" @mousedown="startResize('left', $event)"></div>
+      <div class="nfs-head">
+        <div class="nfs-title">My Notes</div>
+        <div class="nfs-acts">
+          <button class="nfs-btn" title="新建目录" @click="createFolder(selectedFolderId || null)">📁</button>
+          <button class="nfs-btn" title="新建笔记" @click="createNote">＋</button>
+          <button class="nfs-btn" title="折叠目录" @click="toggleLeftSidebar">‹</button>
         </div>
-        <div v-if="!notes.length" style="color:var(--tx3); font-size:11.5px; text-align:center; padding:20px">暂无笔记</div>
+      </div>
+
+      <div class="nfs-body">
+        <NotesFolderTreeNode
+          v-for="folder in rootFolders"
+          :key="folder.id"
+          :folder="folder"
+          :folders="folders"
+          :notes="notes"
+          :active-note-id="active?.id"
+          :selected-folder-id="selectedFolderId"
+          @select-folder="selectedFolderId = $event.id"
+          @open-note="openNote"
+          @rename-folder="renameFolder"
+          @create-child="createFolder($event.id)"
+          @remove-folder="removeFolder"
+          @delete-note="deleteNote"
+        />
+
+        <div v-if="uncategorizedNotes.length" class="nf-folder on">
+          <span class="nf-arrow open">›</span>
+          <span>未归档</span>
+        </div>
+        <div
+          v-for="note in uncategorizedNotes"
+          :key="note.id"
+          class="nf-file"
+          :class="{ on: active?.id === note.id }"
+          @click="openNote(note)"
+        >
+          <span>📄</span>
+          <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
+          <button class="mc" style="font-size:12px; color:inherit" @click.stop="deleteNote(note)">×</button>
+        </div>
+
+        <template v-if="!folders.length">
+          <template v-for="group in groupedNotes" :key="group.key">
+            <div class="nf-folder on">
+              <span class="nf-arrow open">›</span>
+              <span>{{ group.label }}</span>
+            </div>
+            <div
+              v-for="note in group.items"
+              :key="note.id"
+              class="nf-file"
+              :class="{ on: active?.id === note.id }"
+              @click="openNote(note)"
+            >
+              <span>📄</span>
+              <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
+              <button class="mc" style="font-size:12px; color:inherit" @click.stop="deleteNote(note)">×</button>
+            </div>
+          </template>
+        </template>
+
+        <div v-if="!notes.length" style="padding:18px 14px; font-size:11px; color:var(--tx3)">
+          还没有笔记，点击右上角创建第一篇。
+        </div>
       </div>
     </aside>
 
-    <!-- 中间：编辑器 -->
-    <section style="flex:1; display:flex; flex-direction:column; min-width:0">
-      <div style="padding:10px 14px; border-bottom:.5px solid var(--bd); display:flex; gap:10px; align-items:center">
-        <input class="fi" v-model="title" placeholder="无标题笔记" style="flex:1; font-size:15px; font-weight:500; border:none; background:transparent; padding:4px 0" />
-        <span style="font-size:11px; color:var(--tx3)">{{ saving ? '保存中…' : '已保存' }}</span>
-        <span class="tag" :class="webgpuReady ? 't-gn' : 't-am'" style="cursor:pointer" @click="testGpu" :title="webgpuStatus">
-          {{ webgpuReady ? '⚡ WebGPU' : '💻 CPU' }}
-        </span>
-        <button class="btn btn-g btn-xs" @click="showPreview = !showPreview">{{ showPreview ? '全屏编辑' : '显示预览' }}</button>
-      </div>
+    <div class="notes-body">
+      <div class="notes-row">
+        <section class="ecent">
+          <div class="ework">
+            <div class="escr">
+              <div class="ein">
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px">
+                  <input
+                    v-model="title"
+                    class="eh1"
+                    style="margin:0; flex:1; background:transparent; border:none; padding:0"
+                    placeholder="无标题笔记"
+                  />
+                  <select v-model="selectedFolderId" class="nselect" style="min-width:132px" @change="updateActiveFolder">
+                    <option value="">未归档</option>
+                    <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folderOptionLabel(folder) }}</option>
+                  </select>
+                  <button class="btn btn-g btn-xs" @click="showPreview = !showPreview">{{ showPreview ? '隐藏预览' : '显示预览' }}</button>
+                  <button class="btn btn-p btn-xs" :disabled="publishing" @click="publishActiveNote">{{ publishing ? '发布中…' : '发布到广场' }}</button>
+                </div>
 
-      <div style="flex:1; display:flex; min-height:0">
-        <div style="flex:1; position:relative; min-width:0; display:flex; flex-direction:column">
-          <textarea
-            ref="editor"
-            v-model="content"
-            @keydown="onKey"
-            placeholder="开始你的创作 — 尝试在行尾停顿 1 秒，AI 会给出灰色续写建议（Tab 接受 / Esc 忽略）"
-            style="flex:1; background:var(--bg); color:var(--tx); border:none; outline:none; padding:18px 22px; font-family:var(--fn); font-size:14px; line-height:1.8; resize:none; width:100%"
-          ></textarea>
-          <!-- 幽灵文本叠层（和光标对齐的 overlay 是复杂实现，这里用底部提示的方式示意） -->
-          <div v-if="ghost" style="padding:6px 22px; background:var(--s1); border-top:.5px solid var(--bd); font-size:12px; color:var(--tx3); font-family:var(--fn)">
-            <span style="color:var(--tx3); font-style:italic">AI 续写：</span>
-            <span style="color:var(--al)">{{ ghost }}</span>
-            <span style="margin-left:12px; color:var(--tx3)">Tab 接受 · Esc 忽略</span>
+                <div class="ghint" style="margin-top:0">
+                  <span>✦</span>
+                  <span>停顿约 1 秒会触发幽灵续写，按 <span class="kbd">Tab</span> 接受，按 <span class="kbd">Alt</span><span class="kbd">I</span> 打开内联 AI。</span>
+                </div>
+
+                <div class="hrow">
+                  <div class="eh2">正文</div>
+                  <div class="hctrl" style="opacity:1">
+                    <span class="hcl">{{ saving ? '保存中…' : '已保存' }}</span>
+                    <button class="hcb" :title="webgpuStatus" @click="testGpu">{{ webgpuReady ? '⚡' : '💻' }}</button>
+                  </div>
+                </div>
+
+                <textarea
+                  ref="editor"
+                  v-model="content"
+                  class="epara"
+                  style="width:100%; min-height:420px; background:transparent; border:none; outline:none; resize:vertical; margin-bottom:0; font-family:var(--fn)"
+                  placeholder="开始你的创作，输入时会自动保存并尝试触发 AI 续写。"
+                  @keydown="onEditorKeydown"
+                ></textarea>
+
+                <div v-if="ghost" class="ghint">
+                  <span>AI 续写</span>
+                  <span class="ghost" style="color:var(--al)">{{ ghost }}</span>
+                  <span style="margin-left:auto; white-space:nowrap">{{ routeBadgeText }}</span>
+                </div>
+
+                <div v-if="showPreview" class="ecb" style="margin-top:16px; padding:0; overflow:hidden">
+                  <div class="ecdl" style="padding:14px 16px 0">Preview</div>
+                  <div class="md-body" style="padding:6px 16px 18px" v-html="previewHtml"></div>
+                </div>
+
+                <div class="ecb" style="margin-top:16px">
+                  <div class="hrow" style="margin-bottom:10px">
+                    <div class="eh2">附件</div>
+                    <div class="hctrl" style="opacity:1">
+                      <input ref="filePicker" type="file" style="display:none" @change="handleAttachmentSelect" />
+                      <button class="btn btn-g btn-xs" @click="pickAttachment">上传附件</button>
+                    </div>
+                  </div>
+                  <div v-if="active?.attachments?.length" style="display:flex; flex-direction:column; gap:8px">
+                    <div v-for="attachment in active.attachments" :key="attachment.id" class="nf-file" style="border-radius:12px">
+                      <span>📎</span>
+                      <a :href="attachment.upload?.url" target="_blank" rel="noreferrer" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; text-decoration:none">
+                        {{ attachment.upload?.key || attachment.upload?.url || attachment.uploadId }}
+                      </a>
+                      <span style="font-size:10px; opacity:.65">{{ attachment.kind }}</span>
+                      <button class="mc" style="font-size:12px; color:inherit" @click="removeAttachment(attachment)">×</button>
+                    </div>
+                  </div>
+                  <div v-else class="ghint" style="margin-top:0">
+                    <span>✦</span>
+                    <span>当前还没有附件，你可以把资料、截图或参考文件直接绑定到这篇笔记。</span>
+                  </div>
+                </div>
+
+                <div v-if="active?.publishLinks?.length" class="ecb" style="margin-top:16px">
+                  <div class="hrow" style="margin-bottom:10px">
+                    <div class="eh2">发布映射</div>
+                    <div class="hctrl" style="opacity:1">已同步到内容流</div>
+                  </div>
+                  <div v-for="link in active.publishLinks" :key="link.id" class="nf-file" style="border-radius:12px">
+                    <span>📰</span>
+                    <RouterLink :to="`/post/${link.postId}`" style="flex:1; color:inherit; text-decoration:none">{{ link.post?.title || active.title }}</RouterLink>
+                    <span style="font-size:10px; opacity:.65">{{ link.channel }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        </section>
 
-        <div v-if="showPreview" style="flex:1; border-left:.5px solid var(--bd); overflow-y:auto; min-width:0">
-          <div class="md-body" style="padding:20px 24px" v-html="previewHtml"></div>
-        </div>
+        <div class="nai-expand-strip" title="展开 AI 助手" @click="toggleRightPanel"></div>
+
+        <aside
+          ref="rightPanel"
+          class="nai"
+          :class="{ collapsed: rightCollapsed }"
+          :style="rightCollapsed ? undefined : { width: `${rightWidth}px`, position: 'relative' }"
+        >
+          <div class="nai-resizer" @mousedown="startResize('right', $event)"></div>
+
+          <div class="nai-head">
+            <div class="nai-title">
+              <span style="color:var(--al)">✦</span>
+              <span>AI 助手</span>
+            </div>
+            <div class="nai-acts">
+              <button class="nai-btn" title="新建对话" @click="aiMessages = []">＋</button>
+              <button class="nai-btn" title="折叠" @click="toggleRightPanel">›</button>
+            </div>
+          </div>
+
+          <div v-if="!aiMessages.length" class="nai-empty">
+            <div class="nai-robot">🤖</div>
+            <div class="nai-hint">
+              你可以直接围绕当前笔记提问，也可以用 <span class="kbd">Alt</span><span class="kbd">I</span> 发起局部处理。
+            </div>
+          </div>
+
+          <div v-else ref="aiMessagesWrap" class="nai-msgs">
+            <div
+              v-for="message in aiMessages"
+              :key="message.id"
+              class="nai-msg"
+              :class="message.role === 'user' ? 'user' : 'bot'"
+            >
+              <div>{{ message.text }}</div>
+              <div v-if="message.route" style="margin-top:6px; font-size:10px; opacity:.7">
+                {{ message.route.providerId }} · {{ message.route.model }} · {{ message.route.scene }}
+              </div>
+            </div>
+          </div>
+
+          <div class="nai-inp-area">
+            <div class="nai-opt-panel" :class="{ show: !!aiOptionSection }">
+              <div v-if="aiOptionSection !== 'context'" class="nai-opt-filter">
+                <input v-model="aiOptionFilter" type="text" placeholder="Filter actions..." />
+              </div>
+
+              <div v-show="aiOptionSection === 'context'" class="nai-opt-section">
+                <div class="nai-opt-label">Context</div>
+                <div class="nai-opt-item" @click="toggleRefCurrent">
+                  <span>📄 引用当前文件</span>
+                  <div class="nai-opt-toggle" :class="{ on: referCurrentFile }"></div>
+                </div>
+                <div class="nai-opt-item" @click="aiMessages = []">
+                  <span>Clear conversation</span>
+                </div>
+              </div>
+
+              <div v-show="aiOptionSection === 'model'" class="nai-opt-section">
+                <div class="nai-opt-label">Model</div>
+                <div
+                  v-for="model in filteredModels"
+                  :key="model.id"
+                  class="nai-opt-item"
+                  :class="{ active: selectedModel === model.id }"
+                  @click="chooseModel(model.id)"
+                >
+                  <span>{{ model.label }}</span>
+                  <span class="nai-opt-item-right">{{ model.provider }}</span>
+                </div>
+              </div>
+
+              <div v-show="aiOptionSection === 'skills'" class="nai-opt-section">
+                <div class="nai-opt-label">Skills</div>
+                <div
+                  v-for="skill in filteredSkills"
+                  :key="skill.key"
+                  class="nai-opt-item"
+                  :class="{ active: selectedSkill === skill.key }"
+                  @click="applySkill(skill)"
+                >
+                  <span>⚡ {{ skill.label }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="nai-composer">
+              <div class="nai-composer-text">
+                <textarea
+                  id="naiInput"
+                  v-model="aiInput"
+                  class="nai-composer-textarea"
+                  rows="2"
+                  placeholder="ctrl esc to focus or unfocus AI..."
+                  @keydown.enter.exact.prevent="sendAiMessage"
+                ></textarea>
+              </div>
+              <div class="nai-composer-divider"></div>
+              <div class="nai-composer-bar">
+                <button class="nai-cb-btn" title="上下文" @click.stop="toggleOption('context')">+</button>
+                <button class="nai-cb-btn" :class="{ active: aiOptionSection === 'skills' }" title="Skills" @click.stop="toggleOption('skills')">⚡ Skills</button>
+                <button class="nai-cb-btn nai-cb-file" :class="{ active: referCurrentFile }" @click.stop="toggleRefCurrent">
+                  <span>📄</span>
+                  <span class="nai-cb-file-name">{{ active?.title || '当前文件' }}</span>
+                </button>
+                <button class="nai-cb-btn" :class="{ active: aiOptionSection === 'model' }" title="切换模型" @click.stop="toggleOption('model')">
+                  <span>{{ activeModelLabel }}</span>
+                  <span style="font-size:8px; opacity:.6">▾</span>
+                </button>
+                <button class="nai-cb-send" :disabled="aiLoading" title="发送" @click="sendAiMessage">↑</button>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
-    </section>
+
+      <div class="ebar">
+        <span>字数: {{ wordCount }}</span>
+        <span>字符: {{ charCount }}</span>
+        <span>模型: {{ activeModelLabel }}</span>
+        <span>路由: {{ routeBadgeText }}</span>
+        <span style="margin-left:auto">{{ webgpuReady ? 'WebGPU Ready' : 'CPU Fallback' }}</span>
+      </div>
+    </div>
+
+    <div
+      class="inline-ai-popup"
+      :class="{ show: inlinePopupVisible }"
+      :style="inlineStyle"
+      @click.stop
+    >
+      <div class="iap-hint">
+        <span>✦</span>
+        <span>基于当前选区发起局部 AI 处理</span>
+      </div>
+      <div class="iap-result">
+        <div class="iap-h2">选中文本</div>
+        <div class="epara">{{ inlineSelection || '未检测到明确选区，将基于当前位置上下文处理。' }}</div>
+        <template v-if="inlineResult">
+          <div class="iap-h2">处理结果</div>
+          <div class="epara">{{ inlineResult }}</div>
+        </template>
+      </div>
+      <div class="iap-bar">
+        <input id="inline-ai-input" v-model="inlinePrompt" class="iap-inp" placeholder="例如：润色这段说明，补成更专业的表达" @keydown.enter.prevent="submitInlineAi" />
+        <span class="iap-tok">{{ inlineBusy ? '处理中…' : activeModelLabel }}</span>
+        <button class="btn btn-g btn-xs" @click="closeInlinePopup">关闭</button>
+        <button class="btn btn-g btn-xs" :disabled="!inlineResult" @click="insertInlineResult">插入</button>
+        <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">执行</button>
+      </div>
+    </div>
   </div>
 </template>

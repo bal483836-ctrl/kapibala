@@ -2,17 +2,28 @@ import type { FastifyInstance } from 'fastify'
 
 export function registerSearchRoutes(app: FastifyInstance) {
   app.get('/search', async (req) => {
-    const q = ((req.query as any).q as string || '').trim()
-    if (!q) return { posts: [], users: [], tools: [], models: [], datasets: [] }
+    const q = (((req.query as { q?: string }).q as string | undefined) || '').trim()
+    if (!q) return { notes: [], posts: [], users: [], tools: [], models: [], datasets: [] }
 
     const ilike = { contains: q, mode: 'insensitive' as const }
-    const [posts, users, tools, models, datasets] = await Promise.all([
-      app.prisma.post.findMany({
+    const [notes, posts, users, tools, models, datasets] = await Promise.all([
+      app.prisma.searchProjection.findMany({
         where: {
-          deletedAt: null, visibility: 'PUBLIC',
+          sourceType: 'note',
+          visibility: 'PUBLIC',
           OR: [{ title: ilike }, { excerpt: ilike }]
         },
-        take: 6, include: { author: true }
+        take: 6,
+        orderBy: { updatedAt: 'desc' }
+      }),
+      app.prisma.post.findMany({
+        where: {
+          deletedAt: null,
+          visibility: 'PUBLIC',
+          OR: [{ title: ilike }, { excerpt: ilike }]
+        },
+        take: 6,
+        include: { author: true }
       }),
       app.prisma.user.findMany({
         where: { OR: [{ nickname: ilike }, { username: ilike }, { bio: ilike }] },
@@ -33,29 +44,69 @@ export function registerSearchRoutes(app: FastifyInstance) {
     ])
 
     return {
-      posts: posts.map((p) => ({
-        id: p.id, title: p.title, excerpt: p.excerpt, tags: p.tags,
-        type: p.type.toLowerCase(), likes: p.likesCount, comments: p.commentsCount,
-        views: p.viewsCount, collects: p.collectsCount, createdAt: p.createdAt,
-        author: p.author ? { id: p.author.id, nickname: p.author.nickname } : { id: '', nickname: '' }
+      notes: notes.map((note: (typeof notes)[number]) => ({
+        id: note.sourceId,
+        projectionId: note.id,
+        title: note.title,
+        excerpt: note.excerpt,
+        tags: note.tags,
+        visibility: note.visibility?.toLowerCase() || 'public',
+        updatedAt: note.updatedAt,
+        payload: note.payload
       })),
-      users: users.map((u) => ({
-        id: u.id, username: u.username, nickname: u.nickname, avatar: u.avatar,
-        bio: u.bio, level: u.level
+      posts: posts.map((post: (typeof posts)[number]) => ({
+        id: post.id,
+        title: post.title,
+        excerpt: post.excerpt,
+        tags: post.tags,
+        type: post.type.toLowerCase(),
+        likes: post.likesCount,
+        comments: post.commentsCount,
+        views: post.viewsCount,
+        collects: post.collectsCount,
+        createdAt: post.createdAt,
+        author: post.author ? { id: post.author.id, nickname: post.author.nickname } : { id: '', nickname: '' }
       })),
-      tools: tools.map((t) => ({
-        id: t.id, name: t.name, tagline: t.tagline, description: t.description,
-        category: t.category, pricing: t.pricing, url: t.url, stars: t.stars,
-        tags: t.tags
+      users: users.map((user: (typeof users)[number]) => ({
+        id: user.id,
+        username: user.username,
+        nickname: user.nickname,
+        avatar: user.avatar,
+        bio: user.bio,
+        level: user.level
       })),
-      models: models.map((m) => ({
-        id: m.id, name: m.name, displayName: m.displayName, description: m.description,
-        tags: m.tags, license: m.license, downloads: m.downloadsCount, likes: m.likesCount,
-        createdAt: m.createdAt, author: { name: '' }
+      tools: tools.map((tool: (typeof tools)[number]) => ({
+        id: tool.id,
+        name: tool.name,
+        tagline: tool.tagline,
+        description: tool.description,
+        category: tool.category,
+        pricing: tool.pricing,
+        url: tool.url,
+        stars: tool.stars,
+        tags: tool.tags
       })),
-      datasets: datasets.map((d) => ({
-        id: d.id, name: d.name, description: d.description, tags: d.tags,
-        size: d.size, license: d.license, downloads: d.downloadsCount, updatedAt: d.updatedAt,
+      models: models.map((model: (typeof models)[number]) => ({
+        id: model.id,
+        name: model.name,
+        displayName: model.displayName,
+        description: model.description,
+        tags: model.tags,
+        license: model.license,
+        downloads: model.downloadsCount,
+        likes: model.likesCount,
+        createdAt: model.createdAt,
+        author: { name: '' }
+      })),
+      datasets: datasets.map((dataset: (typeof datasets)[number]) => ({
+        id: dataset.id,
+        name: dataset.name,
+        description: dataset.description,
+        tags: dataset.tags,
+        size: dataset.size,
+        license: dataset.license,
+        downloads: dataset.downloadsCount,
+        updatedAt: dataset.updatedAt,
         author: { name: '' }
       }))
     }

@@ -7,20 +7,21 @@ export function registerNotificationRoutes(app: FastifyInstance) {
       orderBy: { createdAt: 'desc' },
       take: 60
     })
-    return list.map((n) => ({
-      id: n.id,
-      type: n.type.toLowerCase(),
-      title: n.title,
-      body: n.body,
-      read: n.read,
-      avatar: n.avatar,
-      refUrl: n.refUrl,
-      createdAt: n.createdAt
+
+    return list.map((notification: (typeof list)[number]) => ({
+      id: notification.id,
+      type: notification.type.toLowerCase(),
+      title: notification.title,
+      body: notification.body,
+      read: notification.read,
+      avatar: notification.avatar,
+      refUrl: notification.refUrl,
+      createdAt: notification.createdAt
     }))
   })
 
   app.post('/notifications/:id/read', { preHandler: app.authenticate }, async (req) => {
-    const id = (req.params as any).id as string
+    const id = (req.params as { id: string }).id
     await app.prisma.notification.updateMany({
       where: { id, userId: req.user!.sub },
       data: { read: true }

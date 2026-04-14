@@ -88,16 +88,63 @@ export interface Comment {
   createdAt: ISODate
 }
 
+export interface NoteFolder {
+  id: Id
+  ownerId?: Id
+  name: string
+  parentId?: Id | null
+  orderIndex?: number
+  createdAt?: ISODate
+  updatedAt?: ISODate
+}
+
+export interface NoteAttachment {
+  id: Id
+  noteId?: Id
+  uploadId: Id
+  ownerId?: Id
+  kind: 'file' | 'image' | 'cover' | 'reference'
+  orderIndex?: number
+  createdAt?: ISODate
+  upload?: {
+    id: Id
+    url: string
+    key?: string
+    mimeType?: string
+    size?: number
+    etag?: string | null
+  }
+}
+
+export interface NotePublishLink {
+  id: Id
+  noteId?: Id
+  postId: Id
+  ownerId?: Id
+  channel: string
+  status: string
+  createdAt?: ISODate
+  updatedAt?: ISODate
+  post?: {
+    id: Id
+    title?: string
+    type?: string
+  }
+}
+
 export interface Note {
   id: Id
   title: string
   contentMarkdown: string
   contentHtml?: string
   owner: Id
-  folderId?: Id
+  folderId?: Id | null
+  folder?: NoteFolder | null
   tags: string[]
   isPublic?: boolean
   pinned?: boolean
+  attachments?: NoteAttachment[]
+  publishLinks?: NotePublishLink[]
   updatedAt: ISODate
   createdAt: ISODate
 }
@@ -133,6 +180,29 @@ export interface Dataset {
   license: string
   downloads: number
   updatedAt: ISODate
+}
+
+export interface NoteSearchResult {
+  id: Id
+  projectionId: Id
+  title: string
+  excerpt?: string | null
+  tags: string[]
+  visibility: 'public' | 'private' | 'unlisted'
+  updatedAt: ISODate
+  payload?: {
+    folder?: { id: Id; name: string } | null
+    pinned?: boolean
+    publish?: {
+      id: Id
+      postId: Id
+      channel: string
+      status: string
+      updatedAt: ISODate
+    } | null
+    wordCount?: number
+    attachmentCount?: number
+  } | null
 }
 
 export interface Tool {
@@ -211,6 +281,46 @@ export interface McpServer {
   author?: UserProfile | { name: string }
   tags: string[]
   status: 'online' | 'offline' | 'beta'
+}
+
+export type AiRole = 'user' | 'assistant' | 'system'
+export type AiProviderId = 'deepseek' | 'openai' | 'anthropic' | 'mock'
+export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
+export type AiTaskComplexity = 'simple' | 'complex'
+
+export interface AiMessage {
+  role: AiRole
+  content: string
+}
+
+export interface AiRouteResolution {
+  providerId: AiProviderId
+  model: string
+  label: string
+  scene: AiScene
+  complexity: AiTaskComplexity
+  source: 'hint' | 'scene-default' | 'fallback'
+  reason: string
+}
+
+export interface AiAvailableModel {
+  id: string
+  label: string
+  provider: AiProviderId
+  enabled: boolean
+  kind: 'chat' | 'reasoning' | 'small' | 'fallback'
+  recommendedFor: AiScene[]
+  description: string
+}
+
+export interface AiChatResponse {
+  text: string
+  route: AiRouteResolution
+}
+
+export interface AiGhostResponse {
+  text: string
+  route: AiRouteResolution
 }
 
 export interface WalletBalance {

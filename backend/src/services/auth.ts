@@ -2,7 +2,21 @@ import argon2 from 'argon2'
 import { nanoid } from 'nanoid'
 import { prisma } from '../db/prisma.js'
 import { env } from '../config/index.js'
-import type { User } from '@prisma/client'
+
+type PublicUserInput = {
+  id: string
+  username: string
+  nickname: string
+  email: string | null
+  phone: string | null
+  avatar: string | null
+  bio: string | null
+  tags: string[]
+  level: number
+  points: number
+  role: string | { toLowerCase(): string }
+  createdAt: Date
+}
 
 export async function hashPassword(password: string) {
   return argon2.hash(password)
@@ -38,7 +52,7 @@ export async function rotateSession(refreshToken: string) {
   return { user, refreshToken: newToken }
 }
 
-export function publicUser(u: User) {
+export function publicUser(u: PublicUserInput) {
   return {
     id: u.id,
     username: u.username,

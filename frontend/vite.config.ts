@@ -44,10 +44,25 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
         output: {
-          manualChunks: {
-            'vue-core': ['vue', 'vue-router', 'pinia'],
-            'vendor-chart': ['echarts', 'vue-echarts'],
-            'vendor-markdown': ['marked', 'katex', 'highlight.js', 'dompurify']
+          manualChunks(id) {
+            if (id.includes('node_modules/vue') || id.includes('node_modules/@vue') || id.includes('node_modules/pinia')) {
+              return 'vue-core'
+            }
+            if (id.includes('node_modules/echarts') || id.includes('node_modules/vue-echarts')) {
+              return 'vendor-chart'
+            }
+            if (id.includes('node_modules/marked')) {
+              return 'markdown-marked'
+            }
+            if (id.includes('node_modules/highlight.js')) {
+              return 'markdown-highlight'
+            }
+            if (id.includes('node_modules/katex')) {
+              return 'markdown-katex'
+            }
+            if (id.includes('node_modules/dompurify')) {
+              return 'markdown-sanitize'
+            }
           }
         }
       }

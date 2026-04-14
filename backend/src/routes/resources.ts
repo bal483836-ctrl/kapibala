@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 
-function paginated(q: any) {
+function paginated(q: Record<string, unknown>) {
   return {
     page: Math.max(1, Number(q.page || 1)),
     pageSize: Math.min(50, Math.max(1, Number(q.pageSize || 20))),
@@ -11,179 +11,329 @@ function paginated(q: any) {
 }
 
 export function registerResourceRoutes(app: FastifyInstance) {
-  // ---------- Models ----------
   app.get('/models', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
     if (q.tag) where.tags = { has: q.tag }
-    if (q.kw) where.OR = [{ displayName: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { displayName: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.model.count({ where }),
-      app.prisma.model.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { author: true }, orderBy: { createdAt: 'desc' } })
+      app.prisma.model.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
-      items: items.map((m) => ({
-        id: m.id, name: m.name, displayName: m.displayName, description: m.description,
-        parameters: m.parameters, context: m.context, license: m.license, repoUrl: m.repoUrl,
-        modality: m.modality, tags: m.tags, downloads: m.downloadsCount, likes: m.likesCount,
-        createdAt: m.createdAt,
-        author: m.author ? { id: m.author.id, name: m.author.nickname, nickname: m.author.nickname, avatar: m.author.avatar } : undefined
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((model: (typeof items)[number]) => ({
+        id: model.id,
+        name: model.name,
+        displayName: model.displayName,
+        description: model.description,
+        parameters: model.parameters,
+        context: model.context,
+        license: model.license,
+        repoUrl: model.repoUrl,
+        modality: model.modality,
+        tags: model.tags,
+        downloads: model.downloadsCount,
+        likes: model.likesCount,
+        createdAt: model.createdAt,
+        author: model.author
+          ? { id: model.author.id, name: model.author.nickname, nickname: model.author.nickname, avatar: model.author.avatar }
+          : undefined
       }))
     }
   })
 
   app.get('/models/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const m = await app.prisma.model.findUnique({ where: { id }, include: { author: true } })
-    if (!m) throw app.httpErrors.notFound()
+    const id = (req.params as { id: string }).id
+    const model = await app.prisma.model.findUnique({ where: { id }, include: { author: true } })
+    if (!model) throw app.httpErrors.notFound()
+
     return {
-      id: m.id, name: m.name, displayName: m.displayName, description: m.description,
-      parameters: m.parameters, context: m.context, license: m.license, repoUrl: m.repoUrl,
-      modality: m.modality, tags: m.tags, downloads: m.downloadsCount, likes: m.likesCount,
-      files: m.files, benchmarks: m.benchmarks,
-      author: m.author ? { id: m.author.id, nickname: m.author.nickname, avatar: m.author.avatar } : undefined,
-      createdAt: m.createdAt
+      id: model.id,
+      name: model.name,
+      displayName: model.displayName,
+      description: model.description,
+      parameters: model.parameters,
+      context: model.context,
+      license: model.license,
+      repoUrl: model.repoUrl,
+      modality: model.modality,
+      tags: model.tags,
+      downloads: model.downloadsCount,
+      likes: model.likesCount,
+      files: model.files,
+      benchmarks: model.benchmarks,
+      author: model.author ? { id: model.author.id, nickname: model.author.nickname, avatar: model.author.avatar } : undefined,
+      createdAt: model.createdAt
     }
   })
 
   app.post('/models/:id/download', { preHandler: app.authenticate }, async (req) => {
-    const id = (req.params as any).id as string
+    const id = (req.params as { id: string }).id
     await app.prisma.model.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
     return { url: `/uploads/models/${id}.tar.gz` }
   })
 
-  // ---------- Datasets ----------
   app.get('/datasets', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    if (q.kw) where.OR = [{ name: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.dataset.count({ where }),
-      app.prisma.dataset.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { author: true }, orderBy: { createdAt: 'desc' } })
+      app.prisma.dataset.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
-      items: items.map((d) => ({
-        id: d.id, name: d.name, description: d.description, size: d.size, rows: d.rows,
-        format: d.format, license: d.license, tags: d.tags, downloads: d.downloadsCount,
-        updatedAt: d.updatedAt,
-        author: d.author ? { name: d.author.nickname, avatar: d.author.avatar } : undefined
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((dataset: (typeof items)[number]) => ({
+        id: dataset.id,
+        name: dataset.name,
+        description: dataset.description,
+        size: dataset.size,
+        rows: dataset.rows,
+        format: dataset.format,
+        license: dataset.license,
+        tags: dataset.tags,
+        downloads: dataset.downloadsCount,
+        updatedAt: dataset.updatedAt,
+        author: dataset.author ? { name: dataset.author.nickname, avatar: dataset.author.avatar } : undefined
       }))
     }
   })
 
   app.get('/datasets/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const d = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
-    if (!d) throw app.httpErrors.notFound()
-    return d
+    const id = (req.params as { id: string }).id
+    const dataset = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
+    if (!dataset) throw app.httpErrors.notFound()
+    return dataset
   })
 
-  // ---------- Tools ----------
   app.get('/tools/categories', async () => {
-    const rows = await app.prisma.$queryRaw<Array<{ category: string; count: bigint }>>`
-      SELECT category, COUNT(*)::bigint AS count FROM "Tool" GROUP BY category ORDER BY count DESC
-    `.catch(() => [])
-    return rows.map((r) => ({ key: r.category, name: r.category, count: Number(r.count) }))
+    const rows = await app.prisma
+      .$queryRaw<Array<{ category: string; count: bigint }>>`
+        SELECT category, COUNT(*)::bigint AS count FROM "Tool" GROUP BY category ORDER BY count DESC
+      `
+      .catch(() => [])
+    return rows.map((row: (typeof rows)[number]) => ({ key: row.category, name: row.category, count: Number(row.count) }))
   })
+
   app.get('/tools', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const params = req.query as any
+    const params = req.query as Record<string, unknown>
     if (params.category && params.category !== 'all') where.category = params.category
     if (params.pricing && params.pricing !== 'all') where.pricing = params.pricing
-    if (q.kw) where.OR = [{ name: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.tool.count({ where }),
-      app.prisma.tool.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, orderBy: { stars: 'desc' } })
+      app.prisma.tool.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        orderBy: { stars: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
-      items: items.map((t) => ({
-        id: t.id, name: t.name, slug: t.slug, tagline: t.tagline, description: t.description,
-        category: t.category, pricing: t.pricing, url: t.url, stars: t.stars,
-        reviews: t.reviewsCount, tags: t.tags, cover: t.cover, icon: t.icon
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((tool: (typeof items)[number]) => ({
+        id: tool.id,
+        name: tool.name,
+        slug: tool.slug,
+        tagline: tool.tagline,
+        description: tool.description,
+        category: tool.category,
+        pricing: tool.pricing,
+        url: tool.url,
+        stars: tool.stars,
+        reviews: tool.reviewsCount,
+        tags: tool.tags,
+        cover: tool.cover,
+        icon: tool.icon
       }))
     }
   })
+
   app.get('/tools/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const t = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] } })
-    if (!t) throw app.httpErrors.notFound()
-    return t
+    const id = (req.params as { id: string }).id
+    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+    if (!tool) throw app.httpErrors.notFound()
+    return tool
   })
 
-  // ---------- Skills ----------
   app.get('/skills', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    if (q.kw) where.OR = [{ name: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.skill.count({ where }),
-      app.prisma.skill.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { author: true }, orderBy: { createdAt: 'desc' } })
+      app.prisma.skill.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
-      items: items.map((s) => ({
-        id: s.id, name: s.name, description: s.description, category: s.category, tags: s.tags,
-        prompt: s.prompt, examples: s.examples, downloads: s.downloadsCount, likes: s.likesCount,
-        author: s.author ? { name: s.author.nickname } : undefined
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((skill: (typeof items)[number]) => ({
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        category: skill.category,
+        tags: skill.tags,
+        prompt: skill.prompt,
+        examples: skill.examples,
+        downloads: skill.downloadsCount,
+        likes: skill.likesCount,
+        author: skill.author ? { name: skill.author.nickname } : undefined
       }))
     }
   })
+
   app.get('/skills/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const s = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
-    if (!s) throw app.httpErrors.notFound()
-    return s
+    const id = (req.params as { id: string }).id
+    const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
+    if (!skill) throw app.httpErrors.notFound()
+    return skill
   })
 
-  // ---------- MCP Servers ----------
   app.get('/mcp', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    if (q.kw) where.OR = [{ name: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.mcpServer.count({ where }),
-      app.prisma.mcpServer.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, orderBy: { createdAt: 'desc' } })
+      app.prisma.mcpServer.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        orderBy: { createdAt: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
       items
     }
   })
+
   app.get('/mcp/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const m = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] } })
-    if (!m) throw app.httpErrors.notFound()
-    return m
+    const id = (req.params as { id: string }).id
+    const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+    if (!server) throw app.httpErrors.notFound()
+    return server
   })
 
-  // ---------- Videos ----------
   app.get('/videos', async (req) => {
-    const q = paginated(req.query as any)
+    const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    if (q.kw) where.OR = [{ title: { contains: q.kw, mode: 'insensitive' } }, { description: { contains: q.kw, mode: 'insensitive' } }]
+    if (q.kw) {
+      where.OR = [
+        { title: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
     const [total, items] = await Promise.all([
       app.prisma.video.count({ where }),
-      app.prisma.video.findMany({ where, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { author: true }, orderBy: { publishedAt: 'desc' } })
+      app.prisma.video.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { publishedAt: 'desc' }
+      })
     ])
+
     return {
-      total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total,
-      items: items.map((v) => ({
-        id: v.id, title: v.title, description: v.description, cover: v.cover, duration: v.duration,
-        playUrl: v.playUrl, tags: v.tags, views: v.viewsCount, likes: v.likesCount,
-        publishedAt: v.publishedAt || v.createdAt,
-        author: v.author ? { name: v.author.nickname, nickname: v.author.nickname, avatar: v.author.avatar } : undefined
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((video: (typeof items)[number]) => ({
+        id: video.id,
+        title: video.title,
+        description: video.description,
+        cover: video.cover,
+        duration: video.duration,
+        playUrl: video.playUrl,
+        tags: video.tags,
+        views: video.viewsCount,
+        likes: video.likesCount,
+        publishedAt: video.publishedAt || video.createdAt,
+        author: video.author
+          ? { name: video.author.nickname, nickname: video.author.nickname, avatar: video.author.avatar }
+          : undefined
       }))
     }
   })
+
   app.get('/videos/:id', async (req) => {
-    const id = (req.params as any).id as string
-    const v = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
-    if (!v) throw app.httpErrors.notFound()
+    const id = (req.params as { id: string }).id
+    const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
+    if (!video) throw app.httpErrors.notFound()
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
-    return v
+    return video
   })
 }

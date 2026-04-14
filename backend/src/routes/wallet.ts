@@ -1,10 +1,12 @@
 import type { FastifyInstance } from 'fastify'
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 export function registerWalletRoutes(app: FastifyInstance) {
   app.get('/wallet/balance', { preHandler: app.authenticate }, async (req) => {
     let wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
     if (!wallet) wallet = await app.prisma.wallet.create({ data: { userId: req.user!.sub } })
+
     return {
       points: wallet.points,
       cash: Number(wallet.cashCny),
@@ -20,25 +22,37 @@ export function registerWalletRoutes(app: FastifyInstance) {
       orderBy: { createdAt: 'desc' },
       take: 60
     })
-    return list.map((t) => ({
-      id: t.id, kind: t.kind.toLowerCase(), amount: Number(t.amount), status: t.status.toLowerCase(),
-      description: t.description, createdAt: t.createdAt
+
+    return list.map((transaction: (typeof list)[number]) => ({
+      id: transaction.id,
+      kind: transaction.kind.toLowerCase(),
+      amount: Number(transaction.amount),
+      status: transaction.status.toLowerCase(),
+      description: transaction.description,
+      createdAt: transaction.createdAt
     }))
   })
 
   app.post('/wallet/topup', { preHandler: app.authenticate }, async (req) => {
-    const body = z.object({ amount: z.number().positive().max(100000), channel: z.enum(['alipay', 'wechat', 'stripe']) }).parse(req.body)
-    const tx = await app.prisma.transaction.create({
+    const body = z
+      .object({ amount: z.number().positive().max(100000), channel: z.enum(['alipay', 'wechat', 'stripe']) })
+      .parse(req.body)
+
+    const transaction = await app.prisma.transaction.create({
       data: {
-        userId: req.user!.sub, kind: 'TOPUP', amount: body.amount, channel: body.channel,
-        description: `充值 ¥${body.amount}`, status: 'PENDING',
+        userId: req.user!.sub,
+        kind: 'TOPUP',
+        amount: body.amount,
+        channel: body.channel,
+        description: `充值 ¥${body.amount}`,
+        status: 'PENDING',
         reference: 'kpbl_' + Date.now().toString(36)
       }
     })
-    // In production: call Alipay/WeChat/Stripe SDK to create a real pay URL
+
     return {
-      orderId: tx.id,
-      payUrl: `https://pay.kapibala.example/${body.channel}/${tx.id}?amount=${body.amount}`
+      orderId: transaction.id,
+      payUrl: `https://pay.kapibala.example/${body.channel}/${transaction.id}?amount=${body.amount}`
     }
   })
 
@@ -46,15 +60,27 @@ export function registerWalletRoutes(app: FastifyInstance) {
     const body = z.object({ amount: z.number().positive() }).parse(req.body)
     const wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
     if (!wallet || Number(wallet.cashCny) < body.amount) throw app.httpErrors.badRequest('余额不足')
-    const tx = await app.prisma.$transaction(async (tx) => {
-      await tx.wallet.update({ where: { userId: req.user!.sub }, data: {
-        cashCny: { decrement: body.amount }, frozenCny: { increment: body.amount }
-      }})
-      return tx.transaction.create({
-        data: { userId: req.user!.sub, kind: 'WITHDRAW', amount: -body.amount, status: 'PENDING',
-          description: `提现 ¥${body.amount}` }
+
+    const transaction = await app.prisma.$transaction(async (prismaTx: Prisma.TransactionClient) => {
+      await prismaTx.wallet.update({
+        where: { userId: req.user!.sub },
+        data: {
+          cashCny: { decrement: body.amount },
+          frozenCny: { increment: body.amount }
+        }
+      })
+
+      return prismaTx.transaction.create({
+        data: {
+          userId: req.user!.sub,
+          kind: 'WITHDRAW',
+          amount: -body.amount,
+          status: 'PENDING',
+          description: `提现 ¥${body.amount}`
+        }
       })
     })
-    return { orderId: tx.id }
+
+    return { orderId: transaction.id }
   })
 }

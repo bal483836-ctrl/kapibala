@@ -35,6 +35,18 @@ async function doSearch() {
   try {
     const data = await SearchApi.global(kw.value.trim(), ui.searchScope)
     const out: typeof results.value = []
+    for (const n of data.notes) {
+      const folderLabel = n.payload?.folder?.name ? `目录：${n.payload.folder.name}` : '未归档'
+      const publishLabel = n.payload?.publish ? ` · 已发布` : ''
+      const metaLabel = [folderLabel, n.excerpt].filter(Boolean).join(' · ')
+      out.push({
+        icon: n.payload?.pinned ? '📌' : '📒',
+        name: n.title,
+        sub: `${metaLabel}${publishLabel}`,
+        cat: '笔记',
+        go: () => { router.push({ name: 'notes', query: { noteId: n.id } }); ui.closeSearch() }
+      })
+    }
     for (const p of data.posts) out.push({ icon: '📝', name: p.title, sub: p.author.nickname, cat: '帖子', go: () => { router.push({ name: 'post', params: { id: p.id } }); ui.closeSearch() } })
     for (const u of data.users) out.push({ icon: '👤', name: u.nickname, sub: u.bio || '', cat: '用户', go: () => { router.push({ name: 'author', params: { id: u.id } }); ui.closeSearch() } })
     for (const t of data.tools) out.push({ icon: '🛠', name: t.name, sub: t.tagline || '', cat: '工具', go: () => { ui.openDetail('tool', t.id); ui.closeSearch() } })
@@ -58,7 +70,7 @@ function onKey(e: KeyboardEvent) {
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--tx2)" stroke-width="2">
           <circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" />
         </svg>
-        <input ref="input" class="sinp" v-model="kw" placeholder="搜索帖子、用户、模型、工具…"
+        <input ref="input" class="sinp" v-model="kw" placeholder="搜索笔记、帖子、用户、模型、工具…"
                @keydown="onKey" />
         <div class="stog">
           <button class="stb" :class="{ on: ui.searchScope === 'community' }" @click="ui.searchScope = 'community'">社区</button>

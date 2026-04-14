@@ -5,7 +5,7 @@ import { PostApi } from '@/api/endpoints'
 import type { Post, Comment } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { renderMarkdown } from '@/utils/markdown'
+import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -58,7 +58,8 @@ async function submitComment() {
   } catch { ui.toast('发布失败', 'error') }
 }
 
-const html = computed(() => post.value ? renderMarkdown(post.value.contentMarkdown || '') : '')
+const markdownSource = computed(() => post.value?.contentMarkdown || '')
+const { html } = useLazyMarkdown(markdownSource)
 </script>
 
 <template>

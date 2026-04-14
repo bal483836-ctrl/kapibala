@@ -48,7 +48,13 @@ const EnvSchema = z.object({
   AI_DEEPSEEK_KEY: z.string().optional(),
   AI_OPENAI_KEY: z.string().optional(),
   AI_ANTHROPIC_KEY: z.string().optional(),
+  AI_ROUTER_STRATEGY: z.enum(['builtin', 'custom']).default('builtin'),
   AI_DEFAULT_MODEL: z.string().default('deepseek-v3'),
+  AI_SIMPLE_TASK_MODEL: z.string().optional(),
+  AI_COMPLEX_TASK_MODEL: z.string().optional(),
+  AI_GHOST_MODEL: z.string().optional(),
+  AI_INLINE_MODEL: z.string().optional(),
+  AI_FALLBACK_MODEL: z.string().optional(),
 
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
