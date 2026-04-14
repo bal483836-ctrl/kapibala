@@ -4,7 +4,7 @@ import type {
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer,
-  WalletBalance, Transaction, PublishPayload, NotificationItem
+  WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage
 } from '@/types'
 
 // -------- Auth --------
@@ -142,11 +142,21 @@ export const SearchApi = {
   }>('/search', { q, scope })
 }
 
-// -------- Notifications --------
+// -------- Notifications / Inbox --------
 export const NotificationApi = {
   list: () => apiGet<NotificationItem[]>('/notifications'),
-  markRead: (id: string) => apiPost<void>(`/notifications/${id}/read`),
-  markAllRead: () => apiPost<void>('/notifications/read-all')
+  markRead: (id: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/notifications/${id}/read`),
+  markAllRead: () => apiPost<{ ok: boolean; summary: InboxSummary }>('/notifications/read-all')
+}
+
+export const InboxApi = {
+  bootstrap: (take = 40) => apiGet<InboxBootstrap>('/inbox/bootstrap', { take }),
+  summary: () => apiGet<InboxSummary>('/inbox/summary'),
+  notifications: (take = 60) => apiGet<NotificationItem[]>('/inbox/notifications', { take }),
+  dmThreads: (take = 40) => apiGet<DmThread[]>('/inbox/dm/threads', { take }),
+  dmMessages: (peerId: string, take = 50) => apiGet<DmMessage[]>(`/inbox/dm/threads/${peerId}/messages`, { take }),
+  sendDm: (peerId: string, content: string) => apiPost<{ message: DmMessage; thread: DmThread; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/messages`, { content }),
+  markDmThreadRead: (peerId: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/read`)
 }
 
 // -------- AI proxy --------

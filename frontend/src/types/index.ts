@@ -351,11 +351,48 @@ export interface PublishPayload {
 
 export interface NotificationItem {
   id: Id
-  type: 'system' | 'like' | 'comment' | 'follow' | 'mention' | 'order' | 'dm'
+  type: 'system' | 'like' | 'comment' | 'follow' | 'mention' | 'order'
   title: string
   body?: string
   read: boolean
   avatar?: string
   refUrl?: string
   createdAt: ISODate
+}
+
+export interface InboxSummary {
+  notificationsUnread: number
+  dmUnread: number
+  totalUnread: number
+}
+
+export interface DmThread {
+  id: Id
+  peerId: Id
+  title: string
+  subtitle?: string
+  avatar?: string | null
+  lastMessageId: Id
+  lastMessage: string
+  lastMessageAt: ISODate
+  lastMessageDirection: 'in' | 'out'
+  lastMessageRead: boolean
+  unreadCount: number
+}
+
+export interface DmMessage {
+  id: Id
+  authorId: Id
+  recipientId: Id
+  peerId: Id
+  content: string
+  read: boolean
+  createdAt: ISODate
+  direction: 'in' | 'out'
+}
+
+export interface InboxBootstrap {
+  summary: InboxSummary
+  notifications: NotificationItem[]
+  dmThreads: DmThread[]
 }

@@ -6,13 +6,12 @@ import { useInboxStore } from '@/stores/inbox'
 const ui = useUiStore()
 const inbox = useInboxStore()
 const dmDraft = ref('')
+const sending = ref(false)
 
-const filtered = computed(() => ui.msgDrawerTab === 'dm' ? inbox.dmItems : inbox.notificationItems)
-const active = computed(() => {
-  const current = inbox.activeItem
-  if (!current) return null
-  return filtered.value.some((item) => item.id === current.id) ? current : null
-})
+const filtered = computed(() => ui.msgDrawerTab === 'dm' ? inbox.dmThreads : inbox.notificationItems)
+const activeNotification = computed(() => ui.msgDrawerTab === 'notif' ? inbox.activeNotification : null)
+const activeThread = computed(() => ui.msgDrawerTab === 'dm' ? inbox.activeThread : null)
+const activeMessages = computed(() => ui.msgDrawerTab === 'dm' ? inbox.activeMessages : [])
 
 watch(() => ui.msgDrawerOpen, async (open) => {
   if (!open) {
@@ -21,11 +20,17 @@ watch(() => ui.msgDrawerOpen, async (open) => {
   }
   await inbox.hydrate()
   inbox.ensureActive(ui.msgDrawerTab)
+  if (ui.msgDrawerTab === 'dm' && inbox.activeThread) {
+    await inbox.hydrateThread(inbox.activeThread.peerId)
+  }
 }, { immediate: true })
 
-watch(() => ui.msgDrawerTab, () => {
+watch(() => ui.msgDrawerTab, async () => {
   inbox.ensureActive(ui.msgDrawerTab)
   dmDraft.value = ''
+  if (ui.msgDrawerTab === 'dm' && inbox.activeThread) {
+    await inbox.hydrateThread(inbox.activeThread.peerId)
+  }
 })
 
 async function select(id: string) {
@@ -40,22 +45,23 @@ async function markAll() {
 }
 
 function openReference() {
-  if (!active.value?.refUrl) return
-  window.open(active.value.refUrl, '_blank', 'noopener,noreferrer')
+  if (!activeNotification.value?.refUrl) return
+  window.open(activeNotification.value.refUrl, '_blank', 'noopener,noreferrer')
 }
 
-function sendDM() {
+async function sendDM() {
   const message = dmDraft.value.trim()
-  if (!message) return
-  const seed = active.value
-  inbox.appendLocalDm(message, {
-    title: seed?.title || '新私信',
-    avatar: seed?.avatar,
-    refUrl: seed?.refUrl
-  })
-  ui.msgDrawerExpanded = true
-  dmDraft.value = ''
-  ui.toast('私信已加入当前会话（本地演示）', 'success')
+  const thread = activeThread.value
+  if (!message || !thread || sending.value) return
+  sending.value = true
+  try {
+    await inbox.sendDm(thread.peerId, message)
+    await inbox.hydrateThread(thread.peerId, true)
+    ui.msgDrawerExpanded = true
+    dmDraft.value = ''
+  } finally {
+    sending.value = false
+  }
 }
 </script>
 
@@ -89,27 +95,45 @@ function sendDM() {
               <p>正在同步{{ ui.msgDrawerTab === 'dm' ? '私信' : '通知' }}数据</p>
             </div>
           </div>
-          <button
-            v-for="it in filtered"
-            v-else
-            :key="it.id"
-            class="msg-drawer-item"
-            :class="{ active: inbox.activeId === it.id, unread: !it.read }"
-            @click="select(it.id)"
-          >
-            <div class="msg-thread-top" style="display:flex; gap:10px">
-              <div class="msg-drawer-ava" :class="{ 'msg-thread-ava': true }">{{ (it.avatar || it.title)[0].toUpperCase() }}</div>
-              <div class="msg-thread-copy" style="flex:1; min-width:0">
-                <div class="msg-thread-name" style="font-size:12.5px;color:var(--tx);font-weight:500">{{ it.title }}</div>
-                <div class="msg-thread-preview" style="font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4">
-                  {{ it.body }}
-                </div>
-                <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px">
-                  {{ new Date(it.createdAt).toLocaleString() }}
+          <template v-else-if="ui.msgDrawerTab === 'notif'">
+            <button
+              v-for="it in inbox.notificationItems"
+              :key="it.id"
+              class="msg-drawer-item"
+              :class="{ active: inbox.activeId === it.id, unread: !it.read }"
+              @click="select(it.id)"
+            >
+              <div class="msg-thread-top" style="display:flex; gap:10px">
+                <div class="msg-drawer-ava" :class="{ 'msg-thread-ava': true }">{{ (it.avatar || it.title)[0]?.toUpperCase?.() || 'K' }}</div>
+                <div class="msg-thread-copy" style="flex:1; min-width:0">
+                  <div class="msg-thread-name" style="font-size:12.5px;color:var(--tx);font-weight:500">{{ it.title }}</div>
+                  <div class="msg-thread-preview" style="font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4">{{ it.body }}</div>
+                  <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px">{{ new Date(it.createdAt).toLocaleString() }}</div>
                 </div>
               </div>
-            </div>
-          </button>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="it in inbox.dmThreads"
+              :key="it.id"
+              class="msg-drawer-item"
+              :class="{ active: inbox.activeId === it.id, unread: !!it.unreadCount }"
+              @click="select(it.id)"
+            >
+              <div class="msg-thread-top" style="display:flex; gap:10px">
+                <div class="msg-drawer-ava" :class="{ 'msg-thread-ava': true }">{{ (it.avatar || it.title)[0]?.toUpperCase?.() || 'K' }}</div>
+                <div class="msg-thread-copy" style="flex:1; min-width:0">
+                  <div class="msg-thread-name" style="font-size:12.5px;color:var(--tx);font-weight:500">{{ it.title }}</div>
+                  <div class="msg-thread-preview" style="font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4">{{ it.lastMessage }}</div>
+                  <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px; display:flex; justify-content:space-between; gap:8px">
+                    <span>{{ new Date(it.lastMessageAt).toLocaleString() }}</span>
+                    <span v-if="it.unreadCount">未读 {{ it.unreadCount }}</span>
+                  </div>
+                </div>
+              </div>
+            </button>
+          </template>
           <div v-if="!inbox.loading && !filtered.length" class="msg-drawer-empty">
             <div class="msg-drawer-empty-card">
               <strong>暂无{{ ui.msgDrawerTab === 'dm' ? '私信' : '通知' }}</strong>
@@ -120,35 +144,72 @@ function sendDM() {
       </div>
 
       <section class="msg-drawer-detail">
-        <template v-if="active">
+        <template v-if="ui.msgDrawerTab === 'notif' && activeNotification">
           <div class="msg-drawer-head">
             <div class="msg-drawer-profile">
-              <div class="msg-drawer-ava">{{ (active.avatar || active.title)[0].toUpperCase() }}</div>
+              <div class="msg-drawer-ava">{{ (activeNotification.avatar || activeNotification.title)[0].toUpperCase() }}</div>
               <div>
-                <div class="msg-drawer-name">{{ active.title }}</div>
-                <div class="msg-drawer-meta">{{ new Date(active.createdAt).toLocaleString() }}</div>
+                <div class="msg-drawer-name">{{ activeNotification.title }}</div>
+                <div class="msg-drawer-meta">{{ new Date(activeNotification.createdAt).toLocaleString() }}</div>
               </div>
             </div>
-            <span class="msg-drawer-tag">{{ active.type }}</span>
+            <span class="msg-drawer-tag">{{ activeNotification.type }}</span>
           </div>
           <div class="msg-drawer-body">
             <div class="msg-drawer-card">
               <div class="msg-drawer-card-title">内容</div>
-              <div class="msg-drawer-card-copy">{{ active.body || '（无内容）' }}</div>
-              <button v-if="active.refUrl" class="btn btn-g btn-xs" style="margin-top:12px" @click="openReference">打开关联内容</button>
-            </div>
-          </div>
-          <div v-if="ui.msgDrawerTab === 'dm'" class="msg-drawer-compose" style="display:block">
-            <div class="msg-drawer-compose-box">
-              <textarea v-model="dmDraft" placeholder="输入消息，Enter 发送" @keydown.enter.prevent="sendDM"></textarea>
-              <button class="btn btn-p btn-sm" @click="sendDM">发送</button>
+              <div class="msg-drawer-card-copy">{{ activeNotification.body || '（无内容）' }}</div>
+              <button v-if="activeNotification.refUrl" class="btn btn-g btn-xs" style="margin-top:12px" @click="openReference">打开关联内容</button>
             </div>
           </div>
         </template>
+
+        <template v-else-if="ui.msgDrawerTab === 'dm' && activeThread">
+          <div class="msg-drawer-head">
+            <div class="msg-drawer-profile">
+              <div class="msg-drawer-ava">{{ (activeThread.avatar || activeThread.title)[0].toUpperCase() }}</div>
+              <div>
+                <div class="msg-drawer-name">{{ activeThread.title }}</div>
+                <div class="msg-drawer-meta">{{ activeThread.subtitle || '私信会话' }}</div>
+              </div>
+            </div>
+            <span class="msg-drawer-tag">DM</span>
+          </div>
+          <div class="msg-drawer-body">
+            <div class="msg-drawer-card">
+              <div class="msg-drawer-card-title">会话记录</div>
+              <div v-if="activeMessages.length" style="display:flex; flex-direction:column; gap:10px; margin-top:12px">
+                <div
+                  v-for="message in activeMessages"
+                  :key="message.id"
+                  :style="{
+                    alignSelf: message.direction === 'out' ? 'flex-end' : 'flex-start',
+                    maxWidth: '85%',
+                    background: message.direction === 'out' ? 'rgba(124,92,255,.14)' : 'rgba(255,255,255,.06)',
+                    border: '1px solid rgba(255,255,255,.08)',
+                    borderRadius: '14px',
+                    padding: '10px 12px'
+                  }"
+                >
+                  <div style="white-space:pre-wrap; line-height:1.5">{{ message.content }}</div>
+                  <div style="font-size:10px; color:var(--tx3); margin-top:6px">{{ new Date(message.createdAt).toLocaleString() }}</div>
+                </div>
+              </div>
+              <div v-else class="msg-drawer-card-copy">暂无消息记录</div>
+            </div>
+          </div>
+          <div class="msg-drawer-compose" style="display:block">
+            <div class="msg-drawer-compose-box">
+              <textarea v-model="dmDraft" placeholder="输入消息，Enter 发送" @keydown.enter.prevent="sendDM"></textarea>
+              <button class="btn btn-p btn-sm" :disabled="sending" @click="sendDM">{{ sending ? '发送中...' : '发送' }}</button>
+            </div>
+          </div>
+        </template>
+
         <div v-else class="msg-drawer-empty">
           <div class="msg-drawer-empty-card">
             <strong>选择左侧一条</strong>
-            <p>查看详情或回复</p>
+            <p>{{ ui.msgDrawerTab === 'dm' ? '查看会话记录并继续回复' : '查看通知详情' }}</p>
           </div>
         </div>
       </section>

@@ -28,6 +28,7 @@ import { registerWalletRoutes } from './routes/wallet.js'
 import { registerAiRoutes } from './routes/ai.js'
 import { registerSearchRoutes } from './routes/search.js'
 import { registerNotificationRoutes } from './routes/notification.js'
+import { registerInboxRoutes } from './routes/inbox.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
@@ -128,6 +129,7 @@ export async function buildApp() {
     registerAiRoutes(scoped)
     registerSearchRoutes(scoped)
     registerNotificationRoutes(scoped)
+    registerInboxRoutes(scoped)
     registerUploadRoutes(scoped)
     registerWsRoutes(scoped)
   }, { prefix: '/api' })

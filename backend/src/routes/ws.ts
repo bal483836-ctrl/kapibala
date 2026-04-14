@@ -26,63 +26,101 @@ export function pushToUser(userId: string, payload: Record<string, unknown>) {
   const line = JSON.stringify(payload)
   let sent = 0
   for (const c of set) {
-    try { c.socket.send(line); sent++ } catch { /* swallow */ }
+    try {
+      c.socket.send(line)
+      sent++
+    } catch {
+      // swallow socket errors for single recipient fan-out
+    }
   }
   return sent
 }
 
+/**
+ * Publish a realtime event through Redis so all instances, including the local
+ * one, relay it through the same path. This avoids duplicate delivery when the
+ * sender and recipient are connected to the same node.
+ */
+export async function publishRealtimeEvent(userId: string, payload: Record<string, unknown>) {
+  try {
+    await redis.publish('kpbl:push', JSON.stringify({ userId, payload }))
+  } catch {
+    pushToUser(userId, payload)
+  }
+}
+
 export function registerWsRoutes(app: FastifyInstance) {
-  // Subscribe to cross-instance pub/sub so that scaling out via cluster /
-  // multiple nodes still reaches the right socket. `pushToUser` above only
-  // covers locally-connected sockets; publishing to Redis lets other
-  // workers/nodes relay to their own clients.
   const sub = redis.duplicate()
   sub.subscribe('kpbl:push').catch(() => undefined)
   sub.on('message', (_channel, raw) => {
     try {
       const msg = JSON.parse(raw) as { userId: string; payload: Record<string, unknown> }
       pushToUser(msg.userId, msg.payload)
-    } catch { /* noop */ }
+    } catch {
+      // ignore malformed broadcast messages
+    }
   })
 
   app.get('/ws', { websocket: true }, (connection, req) => {
-    // Authenticate via either Authorization header or ?token=... query string
     const url = new URL(req.url || '/ws', 'http://localhost')
     const token = (req.headers.authorization?.split(' ')[1]) || url.searchParams.get('token') || ''
     let userId = ''
     try {
       const payload = app.jwt.verify(token) as { sub: string }
       userId = payload?.sub || ''
-    } catch { /* anonymous */ }
+    } catch {
+      // anonymous socket allowed for now
+    }
 
     const socket = (connection as any).socket ?? connection
     const client: LiveClient = { userId, socket, joinedAt: Date.now() }
 
     if (userId) {
       addClient(userId, client)
-      try { socket.send(JSON.stringify({ type: 'hello', userId, ts: Date.now() })) } catch { /* noop */ }
+      try {
+        socket.send(JSON.stringify({ type: 'hello', userId, ts: Date.now() }))
+      } catch {
+        // noop
+      }
     } else {
-      try { socket.send(JSON.stringify({ type: 'hello', anonymous: true, ts: Date.now() })) } catch { /* noop */ }
+      try {
+        socket.send(JSON.stringify({ type: 'hello', anonymous: true, ts: Date.now() }))
+      } catch {
+        // noop
+      }
     }
 
     socket.on('message', async (raw: Buffer) => {
       let msg: any = {}
-      try { msg = JSON.parse(raw.toString('utf8')) } catch { return }
+      try {
+        msg = JSON.parse(raw.toString('utf8'))
+      } catch {
+        return
+      }
+
       if (msg?.type === 'ping') {
-        try { socket.send(JSON.stringify({ type: 'pong', ts: Date.now() })) } catch { /* noop */ }
-      } else if (msg?.type === 'dm' && userId) {
-        // { type: 'dm', to: '<userId>', text: 'hi' }
+        try {
+          socket.send(JSON.stringify({ type: 'pong', ts: Date.now() }))
+        } catch {
+          // noop
+        }
+        return
+      }
+
+      if (msg?.type === 'dm' && userId) {
         const to = String(msg.to || '')
         const text = String(msg.text || '').slice(0, 2000)
         if (!to || !text) return
+
         const row = await app.prisma.directMessage.create({
           data: { authorId: userId, recipientId: to, content: text }
         })
+
         const payload = { type: 'dm', id: row.id, from: userId, to, text, ts: row.createdAt.getTime() }
-        // Local delivery + cross-worker broadcast
-        pushToUser(to, payload)
-        pushToUser(userId, { ...payload, self: true })
-        redis.publish('kpbl:push', JSON.stringify({ userId: to, payload })).catch(() => undefined)
+        await Promise.all([
+          publishRealtimeEvent(to, payload),
+          publishRealtimeEvent(userId, { ...payload, self: true })
+        ])
       }
     })
 
@@ -91,7 +129,6 @@ export function registerWsRoutes(app: FastifyInstance) {
     })
   })
 
-  // Lightweight health probe that reports connected users / sockets
   app.get('/ws/stats', async () => {
     let sockets = 0
     for (const set of clients.values()) sockets += set.size

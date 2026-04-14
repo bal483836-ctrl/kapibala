@@ -139,3 +139,9 @@
 已完成 Note 领域副作用的异步化基础设施建设：新增 BullMQ 队列边界，`publishNoteEvent` 现优先投递队列，通知、审计、搜索投影三个副作用已抽取为可复用处理函数，并支持由独立 Worker 进程消费。与此同时，后端配置 Schema、环境模板、Compose 部署拓扑与启动入口已同步支持 `ENABLE_NOTE_SIDE_EFFECT_QUEUE`、`ENABLE_EMBEDDED_QUEUE_WORKER` 及队列并发/重试参数，使开发环境可嵌入式运行，生产环境可拆分 API 与 Worker 独立扩展。
 
 本轮验证结果：后端 `pnpm build` 通过。A4 之后，系统已具备“主请求处理”和“后台副作用处理”分离部署能力，可继续承接实时消息、支付回调、文件处理与 AI 异步任务的后续治理。
+
+### A5 实时消息与通知分发治理（Inbox/DM 域补正）
+
+已按用户确认的推荐方案完成收件箱域拆分：新增 `backend/src/routes/inbox.ts`，提供 Inbox Bootstrap、Summary、通知列表、私信线程列表、会话历史、发送私信、会话已读等基础接口；`backend/src/routes/ws.ts` 与 `backend/src/routes/notification.ts` 已调整为围绕收件箱增量事件和未读数同步进行实时分发，使 WebSocket 不再承担历史消息读取职责。前端方面，`frontend/src/stores/inbox.ts`、`frontend/src/components/global/MessageDrawer.vue`、`frontend/src/App.vue`、`frontend/src/api/endpoints.ts` 与 `frontend/src/types/index.ts` 已同步升级，正式以 Notification + DM 双域模型驱动消息抽屉、顶部未读角标、会话历史与实时更新。
+
+本轮验证结果：前端 `pnpm build` 通过；后端 `pnpm build` 通过。
