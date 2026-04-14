@@ -9,7 +9,14 @@ interface State {
 
 export const useAuthStore = defineStore('auth', {
   state: (): State => ({
-    user: null,
+    user: (() => {
+      // 初始化时尝试从 localStorage 恢复用户数据
+      const cached = localStorage.getItem('kapibala.user')
+      if (cached) {
+        try { return JSON.parse(cached) as UserProfile } catch { /* noop */ }
+      }
+      return null
+    })(),
     accessToken: localStorage.getItem('kapibala.accessToken')
   }),
   getters: {
@@ -20,9 +27,15 @@ export const useAuthStore = defineStore('auth', {
       if (!this.accessToken) return
       try {
         this.user = await AuthApi.me()
+        // 成功后缓存用户数据
+        localStorage.setItem('kapibala.user', JSON.stringify(this.user))
       } catch {
-        this.accessToken = null
-        localStorage.removeItem('kapibala.accessToken')
+        // 如果已有缓存用户数据，保留（离线/后端未启动时仍可使用）
+        if (!this.user) {
+          this.accessToken = null
+          localStorage.removeItem('kapibala.accessToken')
+          localStorage.removeItem('kapibala.user')
+        }
       }
     },
     async login(payload: AuthLoginPayload) {
@@ -30,18 +43,21 @@ export const useAuthStore = defineStore('auth', {
       this.accessToken = resp.accessToken
       this.user = resp.user
       localStorage.setItem('kapibala.accessToken', resp.accessToken)
+      localStorage.setItem('kapibala.user', JSON.stringify(resp.user))
     },
     async register(payload: import('@/types').AuthRegisterPayload) {
       const resp = await AuthApi.register(payload)
       this.accessToken = resp.accessToken
       this.user = resp.user
       localStorage.setItem('kapibala.accessToken', resp.accessToken)
+      localStorage.setItem('kapibala.user', JSON.stringify(resp.user))
     },
     async logout() {
       try { await AuthApi.logout() } catch { /* noop */ }
       this.accessToken = null
       this.user = null
       localStorage.removeItem('kapibala.accessToken')
+      localStorage.removeItem('kapibala.user')
     }
   }
 })

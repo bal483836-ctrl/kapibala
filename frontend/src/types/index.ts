@@ -22,6 +22,9 @@ export interface UserProfile {
   points?: number
   followers?: number
   following?: number
+  followersCount?: number
+  postsCount?: number
+  likesCount?: number
   isFollowing?: boolean
   createdAt?: ISODate
   role?: 'user' | 'creator' | 'moderator' | 'admin'
@@ -63,6 +66,8 @@ export interface Post {
   collects: number
   isLiked?: boolean
   isBookmarked?: boolean
+  isPaid?: boolean
+  commentsCount?: number
   createdAt: ISODate
   updatedAt?: ISODate
 }
