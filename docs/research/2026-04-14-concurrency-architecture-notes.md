@@ -42,3 +42,11 @@ Stripe 官方文档说明，Webhook 事件会通过 HTTPS 发送到应用的回�
 
 [1]: https://www.prisma.io/docs/orm/prisma-client/setup-and-configuration/databases-connections/pgbouncer "Configure Prisma Client with PgBouncer | Prisma Documentation"
 [2]: https://docs.stripe.com/webhooks "Receive Stripe events in your webhook endpoint | Stripe Documentation"
+
+### 3. PgBouncer 容器化部署要点
+
+结合 Bitnami 的 PgBouncer 容器文档，若项目在 `docker-compose.yml` 中正式引入连接池服务，可直接通过环境变量配置其后端数据库连接与池化参数，例如 `POSTGRESQL_HOST`、`POSTGRESQL_PORT`、`POSTGRESQL_USERNAME`、`POSTGRESQL_PASSWORD`、`PGBOUNCER_DATABASE`、`PGBOUNCER_PORT` 以及 `PGBOUNCER_AUTH_TYPE` 等。[3]
+
+这意味着本项目在 A2 模块中可以采用**显式容器化 PgBouncer 服务**，而不是把池化假设仅停留在文档层。更重要的是，Bitnami 镜像已暴露标准化环境变量，便于和现有 `.env.example`、`docker-compose.yml` 以及真实部署环境统一治理。[3]
+
+[3]: https://github.com/bitnami/containers/blob/main/bitnami/pgbouncer/README.md "Bitnami Secure Image for PgBouncer | Bitnami Containers README"

@@ -113,3 +113,15 @@
 - 补充阶段性脚本化测试整理。
 - 形成更明确的提交边界与可回滚检查点。
 - 继续推进后续模块的联调与集成测试。
+
+## 新增进展（A1 / A2 高并发底座）
+
+### A1 环境与配置治理
+
+已完成运行时配置边界收敛：后端环境变量校验、Cookie 安全策略、对象存储开关、进程内消费者开关、Swagger 开关、以及 compose 中的显式运行契约均已统一治理，并已完成前后端构建验证。
+
+### A2 数据库连接与持久化治理
+
+已完成数据库连接分流改造：`backend/prisma/schema.prisma` 已将 Prisma datasource 升级为 `DATABASE_URL`（运行时连接）与 `DATABASE_DIRECT_URL`（迁移/管理直连）双通道；`docker-compose.yml` 已新增 `pgbouncer` 服务，并将 API 运行时数据库连接切换到 `pgbouncer:6432`，保留 `postgres:5432` 作为直连地址；`backend/.env.example` 已同步补充 PgBouncer 参数模板与部署说明。
+
+本轮验证结果：`pnpm prisma:generate` 通过，`pnpm build` 通过；由于当前沙箱未提供 Docker CLI，无法执行 `docker compose config -q`，已改用 `scripts/validate_compose_yaml.py` 对 Compose 文件做结构校验并通过。
