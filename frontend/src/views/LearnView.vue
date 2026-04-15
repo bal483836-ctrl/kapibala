@@ -881,62 +881,72 @@ onUnmounted(() => {
   scrollbar-color: var(--bd2) transparent;
 }
 
-/* ── 热力图 ── */
-.learn-heatmap { margin-bottom: 14px; }
+/* ── 热力图 ── 对齐原型 */
+.learn-heatmap{display:grid;grid-template-columns:repeat(var(--learn-heat-cols,15),9px);grid-template-rows:repeat(2,9px);gap:3px;justify-content:flex-start;margin-bottom:14px}
+.learn-heat-cell{width:9px;height:9px;border-radius:3px;background:#2a2521;border:.5px solid rgba(255,255,255,.04);box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+.learn-heat-cell.lv1{background:#243429;border-color:rgba(116,196,118,.12)}
+.learn-heat-cell.lv2{background:#375b3f;border-color:rgba(116,196,118,.18)}
+.learn-heat-cell.lv3{background:#4f8d58;border-color:rgba(162,233,166,.22)}
+.learn-heat-cell.lv4{background:#7dcb83;border-color:rgba(196,255,198,.28)}
+.learn-heat-cell.off{background:#2a2521;border-color:rgba(255,255,255,.04)}
+.learn-heat-legend{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;font-size:10px;color:var(--tx3)}
+.learn-heat-legend-scale{display:flex;align-items:center;gap:3px}
+.learn-heat-legend-scale span{width:9px;height:9px;border-radius:3px;display:inline-block;background:#2a2521;border:.5px solid rgba(255,255,255,.04)}
+.learn-heat-legend-scale span.lv1{background:#243429;border-color:rgba(116,196,118,.12)}
+.learn-heat-legend-scale span.lv2{background:#375b3f;border-color:rgba(116,196,118,.18)}
+.learn-heat-legend-scale span.lv3{background:#4f8d58;border-color:rgba(162,233,166,.22)}
+.learn-heat-legend-scale span.lv4{background:#7dcb83;border-color:rgba(196,255,198,.28)}
+.learn-streak{display:flex;align-items:center;justify-content:flex-start;gap:6px;color:var(--tx2);font-size:11px;margin-top:10px}
+/* 小工具类，兼容旧类名 */
 .learn-hm-title { font-size: 10px; color: var(--tx3); margin-bottom: 6px; }
 .learn-hm-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
 .learn-hm-cell { height: 10px; border-radius: 2px; }
 
-/* ── 主线列表 ── */
+/* ── 主线列表 ── 对齐原型 */
 .learn-mainline-box { margin-bottom: 14px; }
 .learn-ml-label { font-size: 9.5px; color: var(--tx3); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
-
-.learn-mainline-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.12s;
-  margin-bottom: 2px;
-}
-
-.learn-mainline-item:hover { background: var(--s2); }
-.learn-mainline-item.focused { background: var(--ad); }
-
+.learn-side-label{font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:.12em;margin:0 4px 10px}
+.learn-side-section{margin-top:18px}
+.learn-mainline-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--s1);border:.5px solid var(--bd);cursor:grab;transition:all .18s;margin-bottom:4px}
+.learn-mainline-item:hover{border-color:var(--bd2);background:rgba(255,255,255,.02)}
+.learn-mainline-item.dragging{opacity:.45}
+.learn-mainline-item.focused{border-color:rgba(212,132,74,.55);background:rgba(212,132,74,.08)}
+.learn-mainline-no{width:24px;height:24px;border-radius:8px;background:rgba(212,132,74,.12);color:var(--al);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
+.learn-mainline-copy{flex:1;min-width:0}
+.learn-mainline-copy strong{display:block;font-size:12px;color:var(--tx);font-weight:600}
+.learn-mainline-copy span{display:block;font-size:10px;color:var(--tx3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.learn-mainline-tag{font-size:9px;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--tx3);white-space:nowrap}
+.learn-later-list{display:flex;flex-direction:column;gap:8px}
+.learn-later-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.025);border:.5px dashed var(--bd2);font-size:11.5px;color:var(--tx2);cursor:pointer}
+.learn-later-item .dot{width:8px;height:8px;border-radius:999px;background:var(--amber);box-shadow:0 0 0 4px rgba(212,132,74,.1)}
+.learn-side-btn{width:100%;justify-content:center;height:36px;border-radius:12px;font-size:12.5px;font-weight:600;margin-top:16px}
+.learn-sb-bottom{padding:10px 10px 12px;border-top:.5px solid var(--bd);background:linear-gradient(180deg,rgba(255,255,255,.01),rgba(255,255,255,.015))}
+/* 小工具类，兼容旧类名 */
 .learn-ml-idx { font-size: 9px; color: var(--tx3); width: 14px; flex-shrink: 0; }
 .learn-ml-name { font-size: 11px; color: var(--tx2); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .learn-ml-status { font-size: 9px; color: var(--tx3); white-space: nowrap; }
 
-/* ── 路径列表 ── */
+/* ── 路径列表 ── 对齐原型 */
 .learn-paths { margin-bottom: 14px; }
-
-.learn-path-item {
-  padding: 8px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.12s;
-  margin-bottom: 4px;
-  border: 0.5px solid transparent;
-}
-
+.learn-path-card{background:linear-gradient(180deg,rgba(35,31,28,.94),rgba(22,20,18,.96));border:.5px solid rgba(255,255,255,.05);border-radius:16px;padding:16px 14px 14px;cursor:pointer;transition:all .2s;box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
+.learn-path-card:hover{transform:translateY(-1px);border-color:rgba(212,132,74,.38)}
+.learn-path-card.active{background:linear-gradient(180deg,rgba(64,46,30,.96),rgba(43,31,21,.94));border-color:rgba(212,132,74,.75);box-shadow:0 0 0 1px rgba(212,132,74,.18),0 16px 40px rgba(0,0,0,.22)}
+.learn-path-name{font-size:15px;font-weight:700;color:var(--tx);margin-bottom:8px}
+.learn-path-meta{font-size:11px;color:var(--tx3);margin-bottom:14px}
+.learn-path-progress{height:6px;background:rgba(255,255,255,.06);border-radius:999px;overflow:hidden;margin-bottom:8px}
+.learn-path-progress>span{display:block;height:100%;border-radius:999px}
+.learn-path-value{font-size:11px;color:var(--tx3)}
+/* 小工具类，兼容旧类名 */
+.learn-path-item{padding:8px;border-radius:8px;cursor:pointer;transition:background 0.12s;margin-bottom:4px;border:0.5px solid transparent}
 .learn-path-item:hover { background: var(--s2); }
 .learn-path-item.active { background: var(--ad); border-color: rgba(212, 132, 74, 0.3); }
-
 .learn-pi-name { font-size: 11.5px; color: var(--tx); font-weight: 500; margin-bottom: 2px; }
 .learn-pi-meta { font-size: 9.5px; color: var(--tx3); margin-bottom: 5px; }
 .learn-pi-bar { height: 3px; background: var(--s3); border-radius: 2px; overflow: hidden; }
 .learn-pi-fill { height: 100%; background: var(--amber); border-radius: 2px; }
 
-/* ── 主内容区 ── */
-.learn-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  position: relative;
-}
+/* ── 主内容区 ── 对齐原型 */
+.learn-main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0;position:relative;background:radial-gradient(circle at top,rgba(212,132,74,.08),transparent 36%)}
 
 /* ── 顶部控制栏 ── */
 .learn-topbar {

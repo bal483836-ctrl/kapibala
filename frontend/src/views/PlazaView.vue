@@ -301,50 +301,25 @@ function fmtNum(n: number) {
 </template>
 
 <style scoped>
-.pl-top {
-  flex-shrink: 0;
-  border-bottom: .5px solid var(--bd);
-  display: flex;
-  align-items: center;
-}
-.pltabs { display: flex; padding: 0 16px; gap: 2px; flex: 1; }
-.pltab {
-  padding: 10px 15px;
-  border-radius: 6px 6px 0 0;
-  font-size: 12px;
-  color: var(--tx2);
-  cursor: pointer;
-  border: .5px solid transparent;
-  border-bottom: none;
-  transition: all .15s;
-  margin-bottom: -.5px;
-  white-space: nowrap;
-}
-.pltab.on { background: var(--s1); border-color: var(--bd2); color: var(--tx); font-weight: 500; }
-.pltab:hover:not(.on) { color: var(--tx); }
-.pl-panel { display: flex; flex: 1; overflow: hidden; }
-.pl-sidebar { width: 200px; border-right: .5px solid var(--bd); padding: 12px; overflow-y: auto; flex-shrink: 0; }
-.hf-card {
-  background: var(--s1);
-  border: .5px solid var(--bd);
-  border-radius: 8px;
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: all .15s;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.hf-card:hover { border-color: var(--bd2); background: var(--s2); }
-.hf-name { font-size: 12.5px; font-weight: 500; color: var(--tx); display: flex; align-items: center; gap: 6px; }
-.hf-meta { display: flex; gap: 8px; font-size: 10px; color: var(--tx3); flex-wrap: wrap; align-items: center; }
-.pso { padding: 3px 9px; border-radius: 5px; font-size: 11px; color: var(--tx3); cursor: pointer; transition: all .12s; }
-.pso.on, .pso:hover { background: var(--s2); color: var(--tx); }
-.pso.on { color: var(--amber); }
-.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-.scard { background: var(--s1); border: .5px solid var(--bd); border-radius: 10px; overflow: hidden; cursor: pointer; transition: all .18s; }
-.scard:hover { border-color: var(--bd2); transform: translateY(-1px); }
-.mini-srch { display: flex; align-items: center; gap: 6px; background: var(--s2); border: .5px solid var(--bd2); border-radius: 6px; padding: 5px 10px; color: var(--tx3); }
-.mini-srch input { background: none; border: none; outline: none; font-size: 12px; color: var(--tx); font-family: var(--fn); width: 100%; }
-.mini-srch input::placeholder { color: var(--tx3); }
+/* 完全对齐原型 CSS */
+.pl-top{flex-shrink:0;border-bottom:.5px solid var(--bd);display:flex;align-items:center}
+.pltabs{display:flex;padding:0 16px;gap:2px;flex:1}
+.pltab{padding:10px 15px;border-radius:6px 6px 0 0;font-size:12px;color:var(--tx2);cursor:pointer;border:.5px solid transparent;border-bottom:none;transition:all .15s;margin-bottom:-.5px;white-space:nowrap}
+.pltab.on{background:var(--s1);border-color:var(--bd2);color:var(--tx);font-weight:500}.pltab:hover:not(.on){color:var(--tx)}
+.pl-panel{display:flex;flex:1;overflow:hidden}
+.pl-sidebar{width:200px;border-right:.5px solid var(--bd);padding:12px;overflow-y:auto;flex-shrink:0}
+.hf-card{background:var(--s1);border:.5px solid var(--bd);border-radius:8px;padding:12px 14px;cursor:pointer;transition:all .15s;display:flex;flex-direction:column;gap:4px}
+.hf-card:hover{border-color:var(--bd2);background:var(--s2)}
+.hf-name{font-size:12.5px;font-weight:500;color:var(--tx);display:flex;align-items:center;gap:6px}
+.hf-meta{display:flex;gap:8px;font-size:10px;color:var(--tx3);flex-wrap:wrap;align-items:center}
+.hf-meta span{display:flex;align-items:center;gap:3px}
+.pso{padding:3px 9px;border-radius:5px;font-size:11px;background:var(--s1);border:.5px solid var(--bd);color:var(--tx2);cursor:pointer;transition:all .12s;white-space:nowrap}
+.pso.on{background:var(--ad);border-color:var(--amber);color:var(--al)}
+.pso:hover:not(.on){background:var(--s2);color:var(--tx)}
+.svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:11px}
+.scard{background:var(--s1);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;cursor:pointer;transition:all .18s}
+.scard:hover{border-color:var(--bd2);transform:translateY(-1px)}
+.mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
+.mini-srch input{background:none;border:none;color:var(--tx);font-size:11px;font-family:var(--fn);outline:none;flex:1;min-width:0}
+.mini-srch input::placeholder{color:var(--tx3)}
 </style>

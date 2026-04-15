@@ -1,0 +1,159 @@
+<div class="page" id="page-video" style="flex-direction:column;overflow:hidden">
+<div class="video-topbar">
+<span class="video-topbar-title">🎬 视频专区</span>
+<div class="video-top-tabs">
+<button class="video-chip on">推荐</button>
+<button class="video-chip">前沿</button>
+<button class="video-chip">实战</button>
+<button class="video-chip">Agent</button>
+</div>
+<div class="mini-srch" style="margin-left:auto;width:220px"><span>🔍</span><input placeholder="搜索视频..."/></div>
+</div>
+<div class="video-shell">
+<div class="video-list-view" id="video-list-view">
+<div class="video-feed-spotlight">
+<div class="video-focus-card">
+<div class="video-focus-top">
+<div class="video-focus-kicker">推荐流升级 · 更接近 B 站的连续刷看体验</div>
+<div class="video-focus-title">把视频列表重做成高密度卡片瀑布流，让缩略图、标题、作者和数据成为首屏浏览主角</div>
+<div class="video-focus-desc">新版列表页弱化原本占空间较大的说明区，改为以多列卡片流承载主要内容。每张视频卡片都突出缩略图、时长、播放量与作者信息，并保留你原有暗色主题，让整体观感更接近主流视频平台的首页浏览路径。</div>
+</div>
+<div class="video-focus-actions">
+<button class="btn btn-p btn-sm" onclick="openVideoDetail('lora')">进入热门视频</button>
+<button class="btn btn-g btn-sm" onclick="openVideoDetail('agent')">查看 Agent 专题</button>
+</div>
+</div>
+<div class="video-rank-card">
+<div class="video-rank-title">本周热视频榜</div>
+<div class="video-rank-sub">更紧凑的信息层级，更适合连续浏览</div>
+<div class="video-rank-item" onclick="openVideoDetail('flash')"><div class="video-rank-num">1</div><div class="video-rank-copy"><strong>Flash Attention v3 完整解析与实现</strong><span>8.1k 播放 · 1.2k 点赞</span></div></div>
+<div class="video-rank-item" onclick="openVideoDetail('sd3')"><div class="video-rank-num">2</div><div class="video-rank-copy"><strong>Stable Diffusion 3 本地部署完全指南</strong><span>6.8k 播放 · 456 收藏</span></div></div>
+<div class="video-rank-item" onclick="openVideoDetail('lora')"><div class="video-rank-num">3</div><div class="video-rank-copy"><strong>【实战】用 LoRA 微调 Qwen2.5，10分钟搞定</strong><span>5.2k 播放 · 342 投币</span></div></div>
+<div class="video-rank-item" onclick="openVideoDetail('agent')"><div class="video-rank-num">4</div><div class="video-rank-copy"><strong>从零构建 AI Agent：ReAct 框架实践</strong><span>4.5k 播放 · 312 点赞</span></div></div>
+</div>
+</div>
+<div class="video-feed-toolbar">
+<div class="video-feed-copy">
+<strong>为你推荐</strong>
+<span>采用更像 B 站首页的缩略图优先卡片流结构，适合连续刷看与快速挑选内容。</span>
+</div>
+<div class="video-feed-filters">
+<button class="video-chip on">综合</button>
+<button class="video-chip">最新发布</button>
+<button class="video-chip">播放最多</button>
+<button class="video-chip">收藏优先</button>
+</div>
+</div>
+<div class="vid-grid">
+<div class="vid-card" onclick="openVideoDetail('lora')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#1a2033,#2a3a55)">🎓<div class="vid-topline"><span class="vid-badge">微调实战</span><span class="vid-badge">推荐</span></div><div class="vid-play">▶</div><div class="vid-dur">16:21</div><div class="vid-statbar"><span>5.2k 播放</span><span>342 投币</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:var(--td);font-size:10px">L</div><div class="vid-copy"><div class="vid-author"><span>llmlab_cn</span><span>·</span><span>04-01</span></div><div class="vid-title">【实战】用 LoRA 微调 Qwen2.5，10分钟搞定</div><div class="vid-info"><span>AI 工程</span><span>训练参数</span><span>适合初学者</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('flash')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#1a1028,#2d1a4a)">🧠<div class="vid-topline"><span class="vid-badge">架构解析</span><span class="vid-badge">高能</span></div><div class="vid-play">▶</div><div class="vid-dur">24:35</div><div class="vid-statbar"><span>8.1k 播放</span><span>1.2k 点赞</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0);font-size:10px">D</div><div class="vid-copy"><div class="vid-author"><span>deeplearner_zh</span><span>·</span><span>03-28</span></div><div class="vid-title">Flash Attention v3 完整解析与实现</div><div class="vid-info"><span>性能优化</span><span>CUDA</span><span>进阶向</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('rag')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#1a2810,#2d4a1a)">🔗<div class="vid-topline"><span class="vid-badge">RAG</span><span class="vid-badge">实战</span></div><div class="vid-play">▶</div><div class="vid-dur">12:08</div><div class="vid-statbar"><span>3.4k 播放</span><span>198 收藏</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#5b8f4b;font-size:10px">R</div><div class="vid-copy"><div class="vid-author"><span>rag_lab</span><span>·</span><span>03-25</span></div><div class="vid-title">RAG 全流程实战：从检索到生成</div><div class="vid-info"><span>知识库</span><span>召回链路</span><span>案例演示</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('mcp')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#2a1c00,#1a0e1a)">⚡<div class="vid-topline"><span class="vid-badge">工具链</span><span class="vid-badge">入门</span></div><div class="vid-play">▶</div><div class="vid-dur">08:45</div><div class="vid-statbar"><span>2.1k 播放</span><span>87 投币</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#8b6232;font-size:10px">M</div><div class="vid-copy"><div class="vid-author"><span>mcp_studio</span><span>·</span><span>03-22</span></div><div class="vid-title">MCP 协议入门：5分钟搭建 AI 工具链</div><div class="vid-info"><span>协议角色</span><span>连接器</span><span>快速搭建</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('sd3')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#2d1531,#50306a)">🎨<div class="vid-topline"><span class="vid-badge">AIGC</span><span class="vid-badge">部署指南</span></div><div class="vid-play">▶</div><div class="vid-dur">18:30</div><div class="vid-statbar"><span>6.8k 播放</span><span>456 收藏</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#7b58a6;font-size:10px">S</div><div class="vid-copy"><div class="vid-author"><span>sd_workshop</span><span>·</span><span>03-20</span></div><div class="vid-title">Stable Diffusion 3 本地部署完全指南</div><div class="vid-info"><span>本地部署</span><span>性能优化</span><span>工作流</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('agent')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#0e2531,#18475e)">🤖<div class="vid-topline"><span class="vid-badge">Agent</span><span class="vid-badge">专题</span></div><div class="vid-play">▶</div><div class="vid-dur">32:15</div><div class="vid-statbar"><span>4.5k 播放</span><span>312 点赞</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#1f6d88;font-size:10px">A</div><div class="vid-copy"><div class="vid-author"><span>agent_builders</span><span>·</span><span>03-18</span></div><div class="vid-title">从零构建 AI Agent：ReAct 框架实践</div><div class="vid-info"><span>规划执行</span><span>工具调用</span><span>状态管理</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('flash')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#241533,#3f275f)">📐<div class="vid-topline"><span class="vid-badge">算法拆解</span><span class="vid-badge">热门</span></div><div class="vid-play">▶</div><div class="vid-dur">14:52</div><div class="vid-statbar"><span>7.4k 播放</span><span>289 收藏</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#6a4aa2;font-size:10px">F</div><div class="vid-copy"><div class="vid-author"><span>fast_kernel</span><span>·</span><span>03-16</span></div><div class="vid-title">注意力加速为什么关键：从显存访问到吞吐率提升</div><div class="vid-info"><span>算法可视化</span><span>性能瓶颈</span><span>工程化</span></div></div></div>
+</div>
+<div class="vid-card" onclick="openVideoDetail('rag')">
+<div class="vid-thumb" style="background:linear-gradient(135deg,#153019,#265432)">🗂️<div class="vid-topline"><span class="vid-badge">知识工程</span><span class="vid-badge">案例</span></div><div class="vid-play">▶</div><div class="vid-dur">20:06</div><div class="vid-statbar"><span>3.9k 播放</span><span>166 收藏</span></div></div>
+<div class="vid-meta"><div class="ava a28" style="background:#4f8d64;font-size:10px">K</div><div class="vid-copy"><div class="vid-author"><span>knowledge_ops</span><span>·</span><span>03-14</span></div><div class="vid-title">企业知识库到底怎么做：索引、分块与问答命中率优化</div><div class="vid-info"><span>切片策略</span><span>命中率</span><span>评测方法</span></div></div></div>
+</div>
+</div>
+</div>
+<div class="video-detail" id="video-detail-view">
+<button class="vd-back" onclick="closeVideoDetail()">← 返回视频列表</button>
+<div class="vd-layout">
+<div class="vd-main">
+<div class="vd-player">
+<div class="vd-player-screen" id="vdPlayerScreen"></div>
+<div class="vd-player-overlay">
+<div class="vd-player-chip">▶ 正在播放</div>
+<div class="vd-player-icon" id="vdPlayerIcon">🎓</div>
+<div class="vd-player-bottom">
+<div>
+<div class="vd-player-label" id="vdPlayerAuthor">llmlab_cn</div>
+<div class="vd-player-sub" id="vdPlayerCategory">AI 工程 / 微调实战</div>
+</div>
+<button class="btn btn-g btn-sm" onclick="toast('已切换到全屏播放模式')">⛶ 全屏</button>
+</div>
+</div>
+</div>
+<div class="vd-section">
+<h2 class="vd-title" id="vdTitle">视频标题</h2>
+<div class="vd-meta-row">
+<div class="vd-stats">
+<span id="vdMetaViews">▶ 0 播放</span>
+<span id="vdMetaDanmaku">💬 0 弹幕</span>
+<span id="vdMetaDate">2025-04-01</span>
+<span class="tag t-gn">已审核</span>
+</div>
+<div class="vd-actions">
+<button class="vd-action primary" id="vdLikeBtn" onclick="this.classList.add('primary');toast('👍 已点赞')">👍 点赞 <span id="vdLikeCount">0</span></button>
+<button class="vd-action" onclick="toast('💰 投币成功')">💰 投币 <span id="vdCoinCount">0</span></button>
+<button class="vd-action" onclick="toast('⭐ 已收藏')">☆ 收藏 <span id="vdFavCount">0</span></button>
+<button class="vd-action" onclick="toast('已复制分享链接')">↗ 分享 <span id="vdShareCount">0</span></button>
+</div>
+</div>
+</div>
+<div class="vd-section">
+<div class="vd-author-card">
+<div class="vd-author-main" onclick="gp('author')">
+<div class="ava a44" id="vdAuthorAvatar" style="background:var(--td)">L</div>
+<div class="vd-author-info">
+<strong id="vdAuthorName">llmlab_cn</strong>
+<span id="vdAuthorFans">8.7k 粉丝</span>
+</div>
+</div>
+<div style="display:flex;gap:10px;align-items:center">
+<button class="btn btn-g btn-sm" onclick="toast('已私信 UP 主')">私信</button>
+<button class="btn btn-p btn-sm" onclick="toast('已关注')">+ 关注</button>
+</div>
+</div>
+<div class="vd-desc" id="vdDesc"></div>
+<div class="vd-tag-row" id="vdTags"></div>
+</div>
+<div class="vd-section">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+<div class="vd-side-title" style="margin-bottom:0">评论区</div>
+<div id="vdCommentCount" style="font-size:11px;color:var(--tx3)">0 条评论</div>
+</div>
+<div class="vd-comment-input">
+<input class="fi" placeholder="发一条友善的评论..." style="flex:1"/>
+<button class="btn btn-p btn-sm" onclick="toast('评论已发布')">发送</button>
+</div>
+<div id="vdCommentList"></div>
+</div>
+</div>
+<aside class="vd-side">
+<div class="vd-side-card">
+<div class="vd-side-title">接下来播放</div>
+<div class="vd-upnext" id="vdUpNext"></div>
+</div>
+<div class="vd-side-card">
+<div class="vd-side-title">相关推荐</div>
+<div id="vdRecList"></div>
+</div>
+</aside>
+</div>
+</div>
+</div>
+</div>

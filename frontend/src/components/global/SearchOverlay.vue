@@ -183,19 +183,20 @@ function onKey(event: KeyboardEvent) {
   <div id="so" :class="{ open: ui.searchOpen }" @click.self="ui.closeSearch()">
     <div class="sbox">
       <div class="sbar">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--tx2)" stroke-width="2">
-          <circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" />
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="color:var(--amber);flex-shrink:0">
+          <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+          <line x1="10.2" y1="10.2" x2="14" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
         <input
           ref="input"
           v-model="kw"
           class="sinp"
-          placeholder="搜索笔记、帖子、用户、模型、工具…"
+          placeholder="搜索帖子、资源、工具、用户..."
           @keydown="onKey"
         />
         <div class="stog">
-          <button class="stb" :class="{ on: ui.searchScope === 'community' }" @click="ui.searchScope = 'community'">社区</button>
-          <button class="stb" :class="{ on: ui.searchScope === 'web' }" @click="ui.searchScope = 'web'">全网</button>
+          <button class="stb" :class="{ on: ui.searchScope !== 'ai' }" @click="ui.searchScope = 'community'">关键词</button>
+          <button class="stb" :class="{ on: ui.searchScope === 'ai' }" @click="ui.searchScope = 'ai'">AI搜索</button>
         </div>
       </div>
       <div class="srs">

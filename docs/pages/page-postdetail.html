@@ -1,0 +1,95 @@
+<div class="page" id="page-postdetail">
+<!-- 三列布局层 -->
+<div class="pd-layout">
+<!-- 左侧目录 -->
+<div class="pdtoc scr">
+<div style="margin-bottom:11px"><button class="btn btn-g btn-xs" onclick="gp('home')">← 返回</button></div>
+<div class="sec-lbl" style="margin-bottom:7px">目录</div>
+<div class="toci on">1. 背景与动机</div>
+<div class="toci">2. 核心原理</div>
+<div class="toci toci-h2">2.1 数学推导</div>
+<div class="toci toci-h2">2.2 代码实现</div>
+<div class="toci">3. 实验结果</div>
+<div class="toci">4. 总结</div>
+</div>
+<!-- 中间主内容 -->
+<div class="pdmain" id="pdmain">
+<div class="rbar"><div class="rfill"></div></div>
+<div class="pdin">
+<!-- 标题行：标题 + 标签靠右 -->
+<div class="pdtitle-row">
+<div class="pdtitle">从零实现 LLaMA3 架构：Group Query Attention 深度解析</div>
+<div class="pdtitle-tags">
+<span class="tag">LLM</span>
+<span class="tag">PyTorch</span>
+<span class="tag">Attention</span>
+<span class="tag t-am">付费</span>
+</div>
+</div>
+<!-- 作者元信息（无关注按钮） -->
+<div class="pdmeta">
+<div class="ava a28" onclick="gp('author')" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0);cursor:pointer">D</div>
+<span onclick="gp('author')" style="font-size:12.5px;color:var(--tx);cursor:pointer">deeplearner_zh</span>
+<div class="dot"></div><span style="font-size:10.5px;color:var(--tx3)">2024年4月1日</span>
+<div class="dot"></div><span style="font-size:10.5px;color:var(--tx3)">预计14分钟</span>
+</div>
+<!-- 正文 -->
+<div class="pdbody">
+<h2>1. 背景与动机</h2>
+<p>标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度和批次增大，KV Cache 的显存占用成为主要瓶颈。Group Query Attention (GQA) 通过将多个查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低了显存压力。</p>
+<h2>2. 核心原理</h2>
+<p>设查询头数为 <code>h</code>，KV 头数为 <code>g</code>（g ≤ h），当 g=1 时退化为 MQA，当 g=h 时等价于 MHA。LLaMA3 采用 GQA with g=8。</p>
+<h2>3. 实验结果</h2>
+<p>在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 推理吞吐提升约 <strong style="color:var(--al)">2.3×</strong>，MMLU 基准下降不超过 0.5%。KV Cache 显存从 48GB 降至 6GB。</p>
+</div>
+<!-- 评论区（无作者卡片） -->
+<div class="cmt-sec">
+<div style="font-size:13.5px;font-weight:500;color:var(--tx);margin-bottom:13px">评论 (47)</div>
+<div class="cmtia"><textarea class="cmti" placeholder="写下你的见解... 支持 Markdown"></textarea><div class="cmtacts"><button class="btn btn-p btn-xs" onclick="toast('评论发布成功')">发布</button></div></div>
+<div class="cmtitem" data-reply-id="reply-post-target"><div class="cmtmeta"><div class="ava a22" style="background:linear-gradient(135deg,var(--teal),#0d6e55)">R</div><span style="font-size:12px;color:var(--tx);margin-left:5px">rl_researcher</span><span style="font-size:10.5px;color:var(--tx3);margin-left:4px">1小时前</span></div><div class="cmttxt">非常清晰！请问 repeat_kv 会有额外显存开销吗？</div><div class="cmtba"><span onclick="toast('已点赞')">👍 12</span><span>回复</span></div></div>
+<div class="cmtitem"><div class="cmtmeta"><div class="ava a22" style="background:linear-gradient(135deg,#9b5cda,#5a2a8a)">W</div><span style="font-size:12px;color:var(--tx);margin-left:5px">wangwu_ai</span><span style="font-size:10.5px;color:var(--tx3);margin-left:4px">3小时前</span></div><div class="cmttxt">能补充不同 batch_size 下的对比数据吗？</div><div class="cmtba"><span onclick="toast('已点赞')">👍 8</span><span>回复</span></div></div>
+</div>
+</div>
+</div>
+<!-- 右侧作者栏 -->
+<div class="pdright scr">
+<div class="authprof">
+<div class="authprof-top">
+<div class="ava a36" onclick="gp('author')" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0);cursor:pointer">D</div>
+<div>
+<div style="font-size:12.5px;font-weight:500;color:var(--tx)">deeplearner_zh</div>
+<div style="font-size:10.5px;color:var(--tx3)">12.4k粉丝</div>
+</div>
+</div>
+<div style="font-size:11px;color:var(--tx2);margin-bottom:9px">专注大语言模型架构与高效推理。</div>
+<div style="display:flex;gap:10px;margin-bottom:12px">
+<div style="text-align:center"><div style="font-size:13.5px;font-weight:500;color:var(--tx)">23</div><div style="font-size:9.5px;color:var(--tx3)">文章</div></div>
+<div style="text-align:center"><div style="font-size:13.5px;font-weight:500;color:var(--tx)">8.4k</div><div style="font-size:9.5px;color:var(--tx3)">获赞</div></div>
+<div style="text-align:center"><div style="font-size:13.5px;font-weight:500;color:var(--tx)">12.4k</div><div style="font-size:9.5px;color:var(--tx3)">粉丝</div></div>
+</div>
+<button class="btn btn-p btn-sm" onclick="toast('已关注 deeplearner_zh')" style="width:100%;justify-content:center;margin-bottom:0">关注</button>
+<!-- Ta 的其他文章（从中间移至此处） -->
+<div class="acmore">
+<div class="acmore-t">TA 的其他文章</div>
+<div class="acmi" onclick="gp('postdetail')">Flash Attention v3 全面解析 →</div>
+<div class="acmi" onclick="gp('postdetail')">LLaMA3 完整架构解读 →</div>
+<div class="acmi" onclick="gp('postdetail')">从零实现 Transformer →</div>
+</div>
+</div>
+<div style="margin-bottom:12px"><div class="sec-lbl">相关推荐</div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">→</span><span class="hot-t">Flash Attention v3 全面解析</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">→</span><span class="hot-t">从MHA到MQA：推理效率演进</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">→</span><span class="hot-t">LLaMA3完整架构解读</span></div>
+</div>
+</div>
+</div><!-- /pd-layout -->
+<!-- 底部操作栏（在 page-postdetail 底部，始终可见）-->
+<div class="pdbar" id="pdbar">
+<div class="pdact" id="pdact-like" onclick="likeToggle(this)"><div class="pdact-ico" id="lico">👍</div><div class="pdact-lbl" id="lcnt">891</div></div>
+<div class="pdact" id="pdact-star" onclick="starToggle()"><div class="pdact-ico" id="sico">☆</div><div class="pdact-lbl" id="scnt">收藏</div></div>
+<div class="pdact" onclick="toast('链接已复制')"><div class="pdact-ico">🔗</div><div class="pdact-lbl">分享</div></div>
+<div class="pdact" onclick="toast('打赏功能即将上线')"><div class="pdact-ico">💰</div><div class="pdact-lbl">打赏</div></div>
+<div class="pdact" onclick="toast('举报已提交')" style="color:var(--red)"><div class="pdact-ico">⚑</div><div class="pdact-lbl" style="color:var(--red)">举报</div></div>
+<div class="pdact" onclick="document.getElementById('pdmain').scrollTop=0"><div class="pdact-ico">↑</div><div class="pdact-lbl">顶部</div></div>
+</div>
+</div>

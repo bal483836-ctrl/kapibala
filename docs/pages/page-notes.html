@@ -1,0 +1,261 @@
+<div class="page" id="page-notes">
+<!-- ── 左侧文件目录 / Left File Tree ── -->
+<!-- 折叠后的展开触发条 / Expand strip when collapsed -->
+<div class="nfs-expand-strip" id="nfsExpandStrip" onclick="nfsToggle()" title="展开文件目录 / Expand file tree"></div>
+<div class="nfs" id="nfsSidebar">
+<!-- 拖拽调宽手柄 / Resize handle -->
+<div class="nfs-resizer" id="nfsResizer"></div>
+<!-- 顶部操作栏：新建文件夹、新建文件、折叠 / Header: new folder, new file, collapse -->
+<div class="nfs-head">
+<span class="nfs-title">文件</span>
+<div class="nfs-acts">
+<button class="nfs-btn" onclick="nfsNewFolder()" title="新建文件夹 / New Folder">📁</button>
+<button class="nfs-btn" onclick="nfsNewFile()" title="新建文件 / New File">📄</button>
+<button class="nfs-btn" onclick="nfsToggle()" title="折叠侧栏 / Collapse">‹</button>
+</div>
+</div>
+<!-- 文件树内容（支持拖拽排序）/ File tree body (drag-sort enabled) -->
+<div class="nfs-body" id="nfsBody">
+<!-- 文件夹：LLM 系列 / Folder: LLM Series -->
+<div class="nf-folder on" data-id="folder-llm" draggable="true" onclick="nfsToggleFolder(this)">
+<span class="nf-arrow open">▶</span>
+<span>📁</span>
+<span>LLM 系列</span>
+</div>
+<div class="nf-children" id="nfc-llm">
+<div class="nf-file on" data-id="file-gqa" draggable="true" onclick="nfsOpenFile(this, 'GQA 详解')">📄 GQA 详解</div>
+<div class="nf-file" data-id="file-rlhf" draggable="true" onclick="nfsOpenFile(this, 'RLHF 实践')">📄 RLHF 实践</div>
+<div class="nf-file" data-id="file-fa3" draggable="true" onclick="nfsOpenFile(this, 'Flash Attention v3')">📄 Flash Attention v3</div>
+</div>
+<!-- 文件夹：RAG 实战 / Folder: RAG Practice -->
+<div class="nf-folder" data-id="folder-rag" draggable="true" onclick="nfsToggleFolder(this)">
+<span class="nf-arrow">▶</span>
+<span>📁</span>
+<span>RAG 实战</span>
+</div>
+<div class="nf-children" id="nfc-rag" style="display:none">
+<div class="nf-file" data-id="file-rag-arch" draggable="true" onclick="nfsOpenFile(this, 'RAG 基础架构')">📄 RAG 基础架构</div>
+<div class="nf-file" data-id="file-emb" draggable="true" onclick="nfsOpenFile(this, 'Embedding 选型')">📄 Embedding 选型</div>
+</div>
+<!-- 文件夹：多模态 / Folder: Multimodal -->
+<div class="nf-folder" data-id="folder-mm" draggable="true" onclick="nfsToggleFolder(this)">
+<span class="nf-arrow">▶</span>
+<span>📁</span>
+<span>多模态</span>
+</div>
+<div class="nf-children" id="nfc-mm" style="display:none">
+<div class="nf-file" data-id="file-mm-survey" draggable="true" onclick="nfsOpenFile(this, '多模态综述（草稿）')">📄 多模态综述（草稿）</div>
+</div>
+</div>
+</div>
+<!-- ── 笔记主体（编辑器+AI面板+状态栏）/ Notes body (editor + AI + status bar) ── -->
+<div class="notes-body">
+<!-- 内容行（编辑器+AI面板横向）/ Content row (editor + AI panel horizontal) -->
+<div class="notes-row">
+<!-- ── 编辑器中心区域 / Editor Center ── -->
+<div class="ecent">
+<!-- 编辑器工作区 / Editor workspace -->
+<div class="ework" id="nEditorWork">
+<!-- ── 文章目录（内嵌左侧侧栏）/ Article TOC (inline left sidebar) ── -->
+<div class="ntoc show" id="ntocPanel">
+<div class="ntoc-head">
+<span>目录</span>
+</div>
+<div class="ntoc-body" id="ntocBody">
+<div class="ntoc-item on" onclick="ntocJump(this)">1. 背景与动机</div>
+<div class="ntoc-item h2" onclick="ntocJump(this)">2. 核心实现</div>
+<div class="ntoc-item h2" onclick="ntocJump(this)">3. 实验结果</div>
+<div class="ntoc-item h2" onclick="ntocJump(this)">4. 总结</div>
+</div>
+</div>
+<!-- 编辑器内容区（包含内联AI弹出框和滚动区）/ Editor content area (contains inline AI popup and scroll area) -->
+<div style="flex:1;display:flex;flex-direction:column;overflow:hidden;position:relative">
+<!-- 内联AI弹出框（Alt+I 唤出）/ Inline AI popup (Alt+I to open) -->
+<div class="inline-ai-popup" id="inlineAiPopup">
+<!-- AI输入框 / AI input bar -->
+<div class="iap-bar">
+<span style="font-size:13px;color:var(--al)">✦</span>
+<input class="iap-inp" id="iapInput" onkeydown="iapKey(event)" placeholder="帮我整理成对比表格... (Alt+I 唤醒)"/>
+<span class="iap-tok" id="iapTok">~140 tokens</span>
+<button class="btn btn-p btn-xs" onclick="iapSend()">发送</button>
+</div>
+</div>
+<!-- 编辑器滚动区 / Editor scroll area -->
+<div class="escr" id="nEditorScr">
+<div class="ein" id="nEditorIn">
+<!-- 文章标题 / Article title -->
+<div class="eh1" contenteditable="true" id="nEditorTitle">从零实现 LLaMA3 架构：Group Query Attention 深度解析</div>
+<!-- 章节1 / Section 1 -->
+<div class="hrow">
+<div class="eh2" contenteditable="true">1. 背景与动机</div>
+<div class="hctrl">
+<button class="hcb" onclick="toast('降级标题')">−</button>
+<span class="hcl">H2</span>
+<button class="hcb" onclick="toast('升级标题')">+</button>
+</div>
+</div>
+<div class="epara" contenteditable="true">标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。</div>
+<!-- 章节2 / Section 2 -->
+<div class="hrow">
+<div class="eh2" contenteditable="true">2. 核心实现</div>
+<div class="hctrl">
+<button class="hcb" onclick="toast('降级标题')">−</button>
+<span class="hcl">H2</span>
+<button class="hcb" onclick="toast('升级标题')">+</button>
+</div>
+</div>
+<div class="ecb" contenteditable="true">
+<div class="ecdl">Python · PyTorch</div>
+<span style="color:#c792ea">class</span> <span style="color:#82aaff">GroupQueryAttention</span>(nn.Module):<br/>
+                <span style="color:#c792ea">def</span> <span style="color:#82aaff">__init__</span>(self, d_model, n_heads, n_kv_heads):<br/>
+                    self.n_rep = n_heads // n_kv_heads<br/>
+                    self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)
+          </div>
+<!-- 章节3 / Section 3 -->
+<div class="hrow">
+<div class="eh2" contenteditable="true">3. 实验结果</div>
+<div class="hctrl">
+<button class="hcb" onclick="toast('降级标题')">−</button>
+<span class="hcl">H2</span>
+<button class="hcb" onclick="toast('升级标题')">+</button>
+</div>
+</div>
+<div class="epara" contenteditable="true">在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 <strong style="color:var(--al)">2.3×</strong>，MMLU 基准下降不超过 0.5%。<span class="ghost">此外在批量推理场景中，当 batch_size=32 时 KV Cache 显存从 48GB 降至 6GB，优势更为显著...</span></div>
+</div>
+</div>
+</div><!-- /editor-content-wrap -->
+</div><!-- /ework -->
+</div><!-- /ecent -->
+<!-- 右侧折叠时的展开触发条 / Expand strip when right panel collapsed -->
+<div class="nai-expand-strip" id="naiExpandStrip" onclick="naiToggle()" title="展开AI助手 / Expand AI assistant"></div>
+<!-- ── 右侧AI助手面板 / Right AI Assistant Panel ── -->
+<div class="nai" id="naiPanel" style="position:relative">
+<!-- 拖拽调宽手柄 / Resize handle -->
+<div class="nai-resizer" id="naiResizer"></div>
+<!-- 顶部：标题 + 历史/新建对话按钮 / Header: title + history/new chat buttons -->
+<div class="nai-head">
+<div class="nai-title">
+<span style="color:var(--al)">✦</span>
+<span>AI 助手</span>
+</div>
+<div class="nai-acts">
+<!-- 历史对话 / Chat history -->
+<button class="nai-btn" onclick="naiHistory()" title="历史对话 / Chat History">🕐</button>
+<!-- 新建对话 / New chat -->
+<button class="nai-btn" onclick="naiNew()" style="font-size:15px" title="新建对话 / New Chat">＋</button>
+<!-- 折叠面板 / Collapse panel -->
+<button class="nai-btn" onclick="naiToggle()" title="折叠 / Collapse">›</button>
+</div>
+</div>
+<!-- 对话消息区 / Chat messages area -->
+<div class="nai-msgs" id="naiMsgs">
+<!-- 空状态提示 / Empty state hint -->
+<div class="nai-empty" id="naiEmpty">
+<div class="nai-robot">🤖</div>
+<div class="nai-hint">
+          选中编辑器中的文本，按 <span class="kbd">Alt</span><span class="kbd">I</span> 快速提问<br/>
+          或在下方输入框中直接提问
+        </div>
+</div>
+</div>
+<!-- 大搜索框输入区 / Large search box input area -->
+<div class="nai-inp-area" id="naiInpArea">
+<!-- 选项面板（向上展开）/ Options panel (expand upward) -->
+<div class="nai-opt-panel" id="naiOptPanel">
+<!-- 过滤搜索框 / Filter search box -->
+<div class="nai-opt-filter">
+<input id="naiOptFilter" oninput="naiOptFilterFn(this.value)" placeholder="Filter actions..." type="text"/>
+</div>
+<!-- Context 区域 / Context section -->
+<div class="nai-opt-section" id="naiOptContext">
+<div class="nai-opt-label">Context</div>
+<div class="nai-opt-item" onclick="naiOptAddFile()">
+<span>Attach file...</span>
+</div>
+<div class="nai-opt-item" onclick="naiOptRefCurrent()">
+<span>📄 引用当前文件</span>
+<div class="nai-opt-toggle" id="naiRefToggle" onclick="event.stopPropagation();naiOptToggleRef(this)"></div>
+</div>
+<div class="nai-opt-item" onclick="naiOptClearChat()">
+<span>Clear conversation</span>
+</div>
+</div>
+<!-- Model 区域 / Model section -->
+<div class="nai-opt-section" id="naiOptModel">
+<div class="nai-opt-label">Model</div>
+<div class="nai-opt-item" onclick="naiOptSwitchModel('GPT-4.1')">
+<span>GPT-4.1</span>
+<span class="nai-opt-item-right" id="naiOptModelCurrent">Default (recommended)</span>
+</div>
+<div class="nai-opt-item" onclick="naiOptSwitchModel('Claude 3.5')">
+<span>Claude 3.5</span>
+</div>
+<div class="nai-opt-item" onclick="naiOptSwitchModel('DeepSeek-V3')">
+<span>DeepSeek-V3</span>
+</div>
+<div class="nai-opt-item" onclick="naiOptSwitchModel('Gemini 2.5')">
+<span>Gemini 2.5</span>
+</div>
+<div class="nai-opt-item" onclick="naiOptSwitchModel('Qwen-Max')">
+<span>Qwen-Max</span>
+</div>
+</div>
+<!-- Skills 区域 / Skills section -->
+<div class="nai-opt-section" id="naiOptSkills">
+<div class="nai-opt-label">Skills</div>
+<div class="nai-opt-item" onclick="naiOptSkill('code-review')">⚡ Code Review</div>
+<div class="nai-opt-item" onclick="naiOptSkill('summarize')">⚡ Summarize</div>
+<div class="nai-opt-item" onclick="naiOptSkill('translate')">⚡ Translate</div>
+<div class="nai-opt-item" onclick="naiOptSkill('rewrite')">⚡ Rewrite</div>
+</div>
+</div>
+<!-- 大搜索框主体 / Main search box body -->
+<div class="nai-composer" id="naiComposer">
+<!-- 上部：文字输入区 / Top: text input area -->
+<div class="nai-composer-text">
+<textarea class="nai-composer-textarea" id="naiInput" oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'" onkeydown="naiComposerKey(event)" placeholder="ctrl esc to focus or unfocus AI..." rows="2"></textarea>
+</div>
+<!-- 分隔线 / Divider -->
+<div class="nai-composer-divider"></div>
+<!-- 下部：工具栏 / Bottom: toolbar -->
+<div class="nai-composer-bar">
+<!-- + 添加文件 / + Add file -->
+<button class="nai-cb-btn" onclick="naiOptOpen('context')" title="添加文件 / Add file">+</button>
+<!-- Skills 命令 / Skills -->
+<button class="nai-cb-btn" id="naiSkillsBtn" onclick="naiOptOpen('skills')" title="Skills">⚡ Skills</button>
+<!-- 当前文件引用 / Current file reference -->
+<button class="nai-cb-btn nai-cb-file active" id="naiCurFileBtn" onclick="naiOptToggleRef(document.getElementById('naiRefToggle'))" title="引用当前文件 / Reference current file">
+<span>📄</span>
+<span class="nai-cb-file-name" id="naiCurFileName">GQA 详解</span>
+</button>
+<!-- 选择模型 / Select model -->
+<button class="nai-cb-btn" id="naiModelBtn" onclick="naiOptOpen('model')" title="切换模型 / Switch model">
+<span id="naiModelName">GPT-4.1</span>
+<span style="font-size:8px;opacity:.6">▾</span>
+</button>
+<!-- 发送 / Send -->
+<button class="nai-cb-send" onclick="naiSend()" title="发送 / Send">↑</button>
+</div>
+</div>
+</div>
+<!-- 隐藏元素（保持逻辑兼容）/ Hidden elements (logic compat) -->
+<div id="naiCurFile" style="display:none"></div>
+<div id="naiModelDisplay" style="display:none"></div>
+<button class="nai-tool-btn on" id="naiRefBtn" style="display:none"></button>
+<select id="naiModel" onchange="naiModelChanged(this.value)" style="display:none">
+<option>GPT-4.1</option>
+<option>Claude 3.5</option>
+<option>DeepSeek-V3</option>
+<option>Gemini 2.5</option>
+</select>
+</div><!-- /nai -->
+</div><!-- /notes-row -->
+<!-- 编辑器底部状态栏（在 notes-body 底部，常显不被面板遮挡）/ Editor status bar -->
+<div class="ebar">
+<span>字数: 1,234</span>
+<span>MD</span>
+<span style="color:var(--green)">⚡ 5K/10K</span>
+<span style="margin-left:auto;color:var(--tx3)">Alt+I 唤出 AI</span>
+</div>
+</div><!-- /notes-body -->
+</div>

@@ -572,22 +572,23 @@ onMounted(() => {
 <style scoped>
 /* ── 左侧导航 ── */
 .pnav {
-  width: 180px; flex-shrink: 0; background: #171513;
+  width: 190px; min-width: 190px; flex-shrink: 0; background: var(--s1);
   border-right: .5px solid var(--bd); display: flex; flex-direction: column;
-  padding: 0 0 12px; overflow: hidden;
+  overflow-y: auto; padding-bottom: 12px;
 }
 .pnav-user {
   padding: 14px 10px 16px; border-bottom: .5px solid var(--bd);
   margin-bottom: 5px; text-align: center;
 }
 .pnavi {
-  display: flex; align-items: center; gap: 8px; padding: 9px 14px;
-  font-size: 12.5px; color: var(--tx2); cursor: pointer; transition: all .12s;
-  border-radius: 0; position: relative;
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  margin: 1px 6px; border-radius: 7px;
+  font-size: 12px; color: var(--tx2); cursor: pointer; transition: all .15s;
+  white-space: nowrap;
 }
 .pnavi:hover { background: var(--s2); color: var(--tx); }
-.pnavi.on { background: rgba(212,132,74,.1); color: var(--al); }
-.pnavico { font-size: 14px; }
+.pnavi.on { background: var(--ad); color: var(--al); }
+.pnavico { font-size: 13px; flex-shrink: 0; width: 18px; text-align: center; }
 .pnav-badge {
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
   background: var(--red); color: #fff; border-radius: 999px;
@@ -595,8 +596,9 @@ onMounted(() => {
 }
 
 /* ── 主内容区 ── */
-.pmain { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
-.ppanel { flex: 1; display: flex; flex-direction: column; }
+.pmain { flex: 1; overflow: hidden; display: flex; position: relative; }
+.ppanel { display: none; flex: 1; flex-direction: column; overflow: hidden; min-height: 0; }
+.ppanel.on { display: flex; flex-direction: column; }
 .ppanel-title {
   font-size: 15px; font-weight: 700; color: var(--tx);
   padding-bottom: 14px; border-bottom: .5px solid var(--bd); margin-bottom: 16px;

@@ -1,0 +1,131 @@
+<div class="page" id="page-space">
+<div class="space-scr" id="spaceScr">
+<div class="dash-wrap">
+<!-- 欢迎栏 / Welcome header -->
+<div class="dash-hd">
+<div style="width:38px;height:38px;border-radius:9px;background:linear-gradient(135deg,var(--amber),#c46a2a);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🐾</div>
+<div>
+<div style="font-size:17px;font-weight:500;color:var(--tx);margin-bottom:1px">欢迎回来，Kapy 同学 👋</div>
+<div style="font-size:12px;color:var(--tx3)">愿你以渺小启程，以伟大结尾</div>
+</div>
+<!-- 编辑布局按钮 / Edit layout button -->
+<button class="dash-edit-btn" id="dashEditBtn" onclick="toggleEditMode()">✏️ 编辑布局</button>
+</div>
+<!-- 12列仪表盘网格 / 12-column dashboard grid -->
+<div class="dash-grid" id="dashGrid">
+<!-- 卡片0：时钟 / Widget 0: Clock -->
+<div class="dw dw-3" draggable="false" id="dw0">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
+<div class="clk" id="sclk">--:--:--</div>
+<div class="clk-d" id="scld">加载中...</div>
+<!-- 内嵌日历（宽高达阈值时显示）/ Embedded calendar (shown when widget is large enough) -->
+<div class="space-cal" id="spaceCal">
+<div class="sc-hd">
+<button class="sc-nav" onclick="spaceCalNav(-1)">‹</button>
+<span class="sc-title" id="scCalTitle"></span>
+<button class="sc-nav" onclick="spaceCalNav(1)">›</button>
+</div>
+<div class="sc-grid" id="scCalGrid"></div>
+</div>
+</div>
+<!-- 卡片1：快捷入口 / Widget 1: Quick links -->
+<div class="dw dw-4" draggable="false" id="dw1">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
+<div class="ql-grid">
+<div class="ql" onclick="toast('打开 ChatGPT')"><div class="ql-ico" style="background:rgba(16,163,127,.18)">🤖</div>ChatGPT</div>
+<div class="ql" onclick="toast('打开 Claude')"><div class="ql-ico" style="background:rgba(204,120,92,.18)">✦</div>Claude</div>
+<div class="ql" onclick="toast('打开 DeepSeek')"><div class="ql-ico" style="background:var(--bld)">🔍</div>DeepSeek</div>
+<div class="ql" onclick="toast('打开 Cursor')"><div class="ql-ico" style="background:rgba(30,30,46,.9)">💻</div>Cursor</div>
+<div class="ql" onclick="gp('notes')"><div class="ql-ico" style="background:var(--ad)">📝</div>笔记</div>
+<div class="ql" onclick="apanel('api')"><div class="ql-ico" style="background:var(--gd)">🔑</div>API管理</div>
+<div class="ql" onclick="apanel('wallet')"><div class="ql-ico" style="background:var(--pld)">💰</div>钱包</div>
+<div class="ql ql-add" onclick="toast('添加快捷入口')">＋ 添加</div>
+</div>
+</div>
+<!-- 卡片2：本周数据 / Widget 2: Weekly stats -->
+<div class="dw dw-5" draggable="false" id="dw2">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">📊</span><span class="wt">本周数据</span></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+<div class="ms-card"><div class="ms-num" style="color:var(--al)">2,341</div><div class="ms-lbl">帖子总浏览</div></div>
+<div class="ms-card"><div class="ms-num" style="color:var(--green)">128</div><div class="ms-lbl">收到点赞</div></div>
+<div class="ms-card"><div class="ms-num" style="color:var(--blue)">21h</div><div class="ms-lbl">学习时长</div></div>
+<div class="ms-card"><div class="ms-num" style="color:var(--teal)">🔥7</div><div class="ms-lbl">连续打卡</div></div>
+</div>
+</div>
+<!-- 卡片3：待办清单 / Widget 3: Todo list
+             - 完成项有小红花 / Completed items trigger flower
+             - 定时项显示闹钟徽章 / Timed items show alarm badge
+             - 非定时项无闹钟样式 / Untimed items have no alarm -->
+<div class="dw dw-4" draggable="false" id="dw3" style="position:relative">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh">
+<span class="wi">✅</span><span class="wt">待办清单</span>
+<button class="btn btn-g btn-xs" onclick="document.getElementById('todoModal').classList.add('open')" style="margin-left:auto">＋ 新建</button>
+</div>
+<div id="goalList">
+<!-- 已完成（有闹钟但无时间 = 非定时） / Done, no time = untimed -->
+<div class="tdo"><div class="tdc ck" onclick="toggleTodo(this)">✓</div><span class="tdt ck">阅读 GQA 原论文</span></div>
+<!-- 已完成 / Done -->
+<div class="tdo"><div class="tdc ck" onclick="toggleTodo(this)">✓</div><span class="tdt ck">完成代码实现</span></div>
+<!-- 未完成，定时 / Pending, timed -->
+<div class="tdo"><div class="tdc" onclick="toggleTodo(this)"></div><span class="tdt">发布多模态综述</span><span class="tdo-time" onclick="event.stopPropagation();setReminder(this)">⏰ 14:00</span></div>
+<!-- 未完成，非定时 / Pending, untimed -->
+<div class="tdo"><div class="tdc" onclick="toggleTodo(this)"></div><span class="tdt">更新 RAG 数据集 v2</span></div>
+<!-- 未完成，非定时 / Pending, untimed -->
+<div class="tdo"><div class="tdc" onclick="toggleTodo(this)"></div><span class="tdt">回复评论区问题</span></div>
+</div>
+<!-- 全部完成小红花 / All-done flower -->
+<div class="flower" id="goalFlower">🌸 今日目标全部完成！</div>
+<!-- 添加待办弹窗 / Add-todo popup -->
+<div class="todo-modal" id="todoModal">
+<div style="font-size:13px;font-weight:500;color:var(--tx);margin-bottom:10px">新建日程</div>
+<input class="fi" id="todoInput" placeholder="待办事项..." style="margin-bottom:8px"/>
+<span class="fl" style="margin-top:0">提醒时间（可选，留空则无闹钟）</span>
+<input class="fi" id="todoTime" style="margin-bottom:10px" type="time"/>
+<div style="display:flex;gap:6px;justify-content:flex-end">
+<button class="btn btn-g btn-xs" onclick="document.getElementById('todoModal').classList.remove('open')">取消</button>
+<button class="btn btn-p btn-xs" onclick="addTodoItem()">添加</button>
+</div>
+</div>
+</div>
+<!-- 卡片4：最近文档 / Widget 4: Recent docs -->
+<div class="dw dw-8" draggable="false" id="dw4">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">📄</span><span class="wt">最近文档</span></div>
+<div class="drow" onclick="gp('notes')"><span>📄</span><span class="dr-t">GQA 深度解析</span><span class="dr-m">2分钟前</span></div>
+<div class="drow" onclick="gp('notes')"><span>📄</span><span class="dr-t">RLHF 实践指南</span><span class="dr-m">3小时前</span></div>
+<div class="drow" onclick="gp('notes')"><span>📄</span><span class="dr-t">多模态综述（草稿）</span><span class="dr-m">昨天</span></div>
+<div class="drow" onclick="gp('notes')"><span>📄</span><span class="dr-t">Flash Attention v3 笔记</span><span class="dr-m">2天前</span></div>
+</div>
+<!-- 卡片5：学习进度 / Widget 5: Learning progress -->
+<div class="dw dw-6" draggable="false" id="dw5">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">📈</span><span class="wt">学习进度</span></div>
+<div class="prw"><span class="prl">LLM 系列</span><div class="prb"><div class="prf" style="width:72%;background:var(--amber)"></div></div><span class="prp">72%</span></div>
+<div class="prw"><span class="prl">RAG 实战</span><div class="prb"><div class="prf" style="width:45%;background:var(--teal)"></div></div><span class="prp">45%</span></div>
+<div class="prw"><span class="prl">强化学习</span><div class="prb"><div class="prf" style="width:20%;background:var(--blue)"></div></div><span class="prp">20%</span></div>
+<div class="prw"><span class="prl">多模态</span><div class="prb"><div class="prf" style="width:55%;background:var(--purple)"></div></div><span class="prp">55%</span></div>
+<button class="btn btn-g btn-xs" onclick="gp('learn')" style="margin-top:9px">查看完整路径 →</button>
+</div>
+<!-- 卡片6：Token趋势 / Widget 6: Token trend chart -->
+<div class="dw dw-12" draggable="false" id="dw6">
+<span class="dw-drag-handle">⠿⠿</span>
+<svg class="dw-resize-handle" fill="none" viewbox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"></path></svg>
+<div class="wh"><span class="wi">⚡</span><span class="wt">Token 消耗趋势（近7天）</span><button class="btn btn-g btn-xs" onclick="apanel('api')" style="margin-left:auto">查看详情</button></div>
+<!-- 柱状图+标签一体容器 / Bar chart with inline labels -->
+<!-- 悬停时在下方标签区域内联显示详情，不超出组件宽度 / Hover shows detail inline in label, no overflow -->
+<div id="spTB" style="display:flex;align-items:flex-end;gap:4px;height:60px"></div>
+</div>
+</div><!-- /dash-grid -->
+</div><!-- /dash-wrap -->
+</div><!-- /space-scr -->
+</div>

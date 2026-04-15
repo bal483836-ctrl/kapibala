@@ -1,0 +1,288 @@
+<div class="page" id="page-plaza">
+<div class="pl-top">
+<div class="pltabs">
+<div class="pltab on" onclick="plTab(this, 'pl-models')">
+                模型
+              </div>
+<div class="pltab" onclick="plTab(this, 'pl-datasets')">
+                数据集
+              </div>
+<div class="pltab" onclick="plTab(this, 'pl-skills')">Skill</div>
+<div class="pltab" onclick="plTab(this, 'pl-mcp')">MCP</div>
+<div class="pltab" onclick="plTab(this, 'pl-services')">
+                服务市场
+              </div>
+</div>
+<div class="mini-srch" style="margin-right: 16px; width: 180px">
+<span>🔍</span><input placeholder="搜索广场...">
+</input></div>
+</div>
+<!-- Models HF-style -->
+<div class="pl-panel on" id="pl-models" style="flex-direction: row; overflow: hidden">
+<div style="
+                width: 200px;
+                border-right: 0.5px solid var(--bd);
+                padding: 12px;
+                overflow-y: auto;
+                flex-shrink: 0;
+              ">
+<div class="sec-lbl">品牌</div>
+<div class="pso on" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                全部
+              </div>
+<div class="pso" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                🦙 Meta / LLaMA
+              </div>
+<div class="pso" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                🌐 Qwen / 阿里
+              </div>
+<div class="pso" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                🧠 DeepSeek
+              </div>
+<div class="pso" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                🌀 Mistral
+              </div>
+<div class="pso" onclick="psort(this)" style="display: block; margin-bottom: 4px">
+                G Google
+              </div>
+<div class="sec-lbl" style="margin-top: 14px">参数规模</div>
+<div style="display: flex; gap: 4px; flex-wrap: wrap">
+<span class="tag" style="cursor: pointer">&lt; 1B</span><span class="tag" style="cursor: pointer">6B</span><span class="tag" style="cursor: pointer">12B</span><span class="tag" style="cursor: pointer">32B</span><span class="tag" style="cursor: pointer">72B+</span>
+</div>
+<div class="sec-lbl" style="margin-top: 14px">任务类型</div>
+<div style="display: flex; gap: 4px; flex-wrap: wrap">
+<span class="tag" style="cursor: pointer">Text Gen</span><span class="tag" style="cursor: pointer">Code</span><span class="tag" style="cursor: pointer">Vision</span>
+</div>
+</div>
+<div style="flex: 1; overflow-y: auto; padding: 14px 16px">
+<div style="display: flex; align-items: center; margin-bottom: 10px">
+<span style="font-size: 12px; color: var(--tx2)">模型 <strong style="color: var(--tx)">5,234</strong></span>
+<div style="margin-left: auto; display: flex; gap: 5px">
+<span class="pso on" onclick="psort(this)">Trending</span><span class="pso" onclick="psort(this)">最新</span><span class="pso" onclick="psort(this)">最多下载</span>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+<div class="hf-card" onclick="openModelPage('gemma')">
+<div class="hf-name">
+<span style="color: var(--amber)">G</span>
+                    google/gemma-4-E2B
+                  </div>
+<div class="hf-meta">
+<span>🏷 Any-to-Any</span><span>5B</span><span>Updated 3d ago</span><span>⬇ 19.9k</span><span>♡ 120</span>
+</div>
+</div>
+<div class="hf-card" onclick="openModelPage('deepseek')">
+<div class="hf-name">
+<span style="color: var(--blue)">🦙</span>
+                    meta/LLaMA-3.1-70B-Instruct
+                  </div>
+<div class="hf-meta">
+<span>🏷 Text Gen</span><span>70B</span><span>⬇ 42.3k</span><span>♡ 998</span><span style="color: var(--amber)">⚡</span>
+</div>
+</div>
+<div class="hf-card" onclick="toast('查看模型详情')">
+<div class="hf-name">
+<span style="color: var(--teal)">🌐</span>
+                    Qwen/Qwen2.5-72B-Instruct
+                  </div>
+<div class="hf-meta">
+<span>🏷 Text Gen</span><span>72B</span><span>⬇ 19.7k</span><span>♡ 456</span>
+</div>
+</div>
+<div class="hf-card" onclick="toast('查看模型详情')">
+<div class="hf-name">
+<span style="color: var(--al)">🧠</span>
+                    deepseek-ai/DeepSeek-V3
+                  </div>
+<div class="hf-meta">
+<span>🏷 Text Gen</span><span>MoE</span><span>⬇ 31.2k</span><span>♡ 1.2k</span><span style="color: var(--amber)">⚡</span>
+</div>
+</div>
+<div class="hf-card" onclick="toast('查看模型详情')">
+<div class="hf-name">
+<span style="color: var(--purple)">🌀</span>
+                    mistralai/Mixtral-8x22B
+                  </div>
+<div class="hf-meta">
+<span>🏷 Text Gen</span><span>MoE 8x22B</span><span>⬇ 8.5k</span><span>♡ 324</span>
+</div>
+</div>
+<div class="hf-card" onclick="toast('查看模型详情')">
+<div class="hf-name"><span>🔬</span> baidu/Qianfan-OCR</div>
+<div class="hf-meta">
+<span>🏷 Vision</span><span>5B</span><span>⬇ 37.7k</span><span>♡ 1.01k</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="pl-panel" id="pl-datasets" style="flex-direction: column">
+<div style="padding: 14px 16px; overflow-y: auto">
+<div style="display: flex; align-items: center; margin-bottom: 10px">
+<span style="font-size: 12px; color: var(--tx2)">数据集 <strong style="color: var(--tx)">942</strong></span>
+</div>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+<div class="hf-card" onclick="openDatasetPage('chinese-sft')">
+<div class="hf-name">Chinese-NLP-SFT-500K</div>
+<div class="hf-meta">
+<span>🏷 Text Gen</span><span>500K rows</span><span>⬇ 12.4k</span><span>♡ 269</span>
+</div>
+</div>
+<div class="hf-card">
+<div class="hf-name">RLHF-Preference-200K</div>
+<div class="hf-meta">
+<span>🏷 对齐训练</span><span>200K pairs</span><span>⬇ 8.1k</span><span>♡ 145</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="pl-panel" id="pl-skills" style="flex-direction: column">
+<div style="padding: 14px 16px; overflow-y: auto">
+<div style="display: flex; align-items: center; margin-bottom: 10px">
+<span style="font-size: 12px; color: var(--tx2)">Skills <strong style="color: var(--tx)">740K</strong></span>
+</div>
+<div style="
+                  display: grid;
+                  grid-template-columns: repeat(3, 1fr);
+                  gap: 8px;
+                ">
+<div class="card" onclick="openSkillDetail('langchain-rag')" style="cursor: pointer">
+<div style="
+                      display: flex;
+                      align-items: center;
+                      gap: 3px;
+                      margin-bottom: 6px;
+                    ">
+<span style="font-size: 8px; color: var(--red)">●</span><span style="font-size: 8px; color: var(--amber)">●</span><span style="font-size: 8px; color: var(--green)">●</span><span style="
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: var(--tx);
+                        margin-left: 4px;
+                      ">langchain-rag-builder</span><span style="
+                        margin-left: auto;
+                        font-size: 10px;
+                        color: var(--amber);
+                      ">⭐ 4.1k</span>
+</div>
+<div style="
+                      font-size: 10px;
+                      color: var(--tx3);
+                      margin-bottom: 4px;
+                    ">
+                    from "langchain/rag"
+                  </div>
+<div style="font-size: 11px; color: var(--tx2); line-height: 1.5">
+                    一键搭建 RAG 流水线，含多路召回和重排序
+                  </div>
+<div style="font-size: 9px; color: var(--tx3); margin-top: 6px">
+                    2026-04-01
+                  </div>
+</div>
+<div class="card" onclick="openSkillDetail('auto-agent')" style="cursor: pointer">
+<div style="
+                      display: flex;
+                      align-items: center;
+                      gap: 3px;
+                      margin-bottom: 6px;
+                    ">
+<span style="font-size: 8px; color: var(--red)">●</span><span style="font-size: 8px; color: var(--amber)">●</span><span style="font-size: 8px; color: var(--green)">●</span><span style="
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: var(--tx);
+                        margin-left: 4px;
+                      ">auto-agent-framework</span><span style="
+                        margin-left: auto;
+                        font-size: 10px;
+                        color: var(--amber);
+                      ">⭐ 2.9k</span>
+</div>
+<div style="
+                      font-size: 10px;
+                      color: var(--tx3);
+                      margin-bottom: 4px;
+                    ">
+                    from "agent/core"
+                  </div>
+<div style="font-size: 11px; color: var(--tx2); line-height: 1.5">
+                    多工具 Agent 框架，规划-反思循环
+                  </div>
+<div style="font-size: 9px; color: var(--tx3); margin-top: 6px">
+                    2026-03-28
+                  </div>
+</div>
+</div>
+</div>
+</div>
+<div class="pl-panel" id="pl-mcp" style="flex-direction: column">
+<div style="padding: 14px 16px; overflow-y: auto">
+<div class="hf-card" onclick="openMcpPage('mcp-browser-use','🌐','浏览器自动化 MCP 服务')">
+<div class="hf-name">📁 FileSystem MCP</div>
+<div style="font-size: 11px; color: var(--tx2); margin-top: 4px">
+                  安全的本地文件系统访问
+                </div>
+<div style="
+                    font-family: monospace;
+                    font-size: 10px;
+                    background: var(--s2);
+                    border-radius: 4px;
+                    padding: 4px 8px;
+                    color: var(--teal);
+                    margin-top: 6px;
+                  ">
+                  npx @mcp/server-filesystem /path
+                </div>
+</div>
+</div>
+</div>
+<div class="pl-panel" id="pl-services" style="flex-direction: column; overflow: hidden">
+<div style="
+                padding: 8px 16px;
+                background: var(--s2);
+                border-bottom: 0.5px solid var(--bd);
+                display: flex;
+                gap: 5px;
+                flex-shrink: 0;
+              ">
+<span class="pso on" onclick="psort(this)">全部</span><span class="pso" onclick="psort(this)">模型部署</span><span class="pso" onclick="psort(this)">AI开发</span><button class="btn btn-p btn-xs" onclick="toast('发布服务')" style="margin-left: auto">
+                ＋ 发布
+              </button>
+</div>
+<div style="overflow-y: auto; flex: 1; padding: 14px 16px">
+<div class="svc-grid">
+<div class="scard" onclick="openSvcPage('AI 模型生产部署全流程咨询','¥299','ai_expert')">
+<div style="
+                      height: 50px;
+                      background: linear-gradient(135deg, #1a2033, #2a3a55);
+                      display: flex;
+                      align-items: center;
+                      justify-content: center;
+                      font-size: 20px;
+                    ">
+                    🚀
+                  </div>
+<div style="padding: 10px 12px">
+<div style="
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        color: var(--tx);
+                        margin-bottom: 3px;
+                      ">
+                      AI 模型部署全流程咨询
+                    </div>
+<div style="
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: var(--red);
+                      ">
+                      ¥299
+                    </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                      ⭐5.0 · 28评
+                    </div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>

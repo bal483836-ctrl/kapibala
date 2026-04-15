@@ -1,0 +1,192 @@
+<div class="page" id="page-svc-detail">
+<div class="dp-wrap">
+<div class="dp-header">
+<button class="dp-back" onclick="gp('plaza')">← 返回广场</button>
+<div class="dp-title-row">
+<div class="dp-title-main">
+<div class="dp-icon" style="background:linear-gradient(135deg,#1a2033,#2a3a55)">🚀</div>
+<div class="dp-title-info">
+<div class="dp-name"><span id="svcp-name">AI 模型生产部署全流程咨询</span></div>
+<div class="dp-meta-line"><span>👤 <span id="svcp-meta-seller">deeplearner_zh</span></span><span>·</span><span>⭐ 5.0</span><span>·</span><span>28 已完成</span></div>
+</div>
+</div>
+<div class="dp-actions svc-top-actions">
+<button class="svc-top-btn svc-top-btn-secondary" onclick="svcShowChat()">💬 咨询卖家</button>
+<button class="svc-top-btn svc-top-btn-primary" onclick="svcShowOrder()">立即购买 <span class="svc-top-price" id="svcp-top-price">¥299</span></button>
+</div>
+</div>
+</div>
+<div class="dp-body" style="padding:0;gap:0;overflow:hidden">
+<div class="svc-layout">
+<div class="svc-left">
+<!-- 卖家信息 -->
+<div class="svc-seller-card">
+<div class="ava a44" onclick="gp('author')" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0);font-size:16px;cursor:pointer">D</div>
+<div class="svc-seller-info"><div class="svc-seller-name" id="svcp-seller-name">deeplearner_zh</div><div class="svc-seller-meta">12.4k 粉丝 · 5年 MLOps 经验 · 通常 1h 内响应</div></div>
+<button class="svc-follow-btn" onclick="toast('已关注')">+ 关注</button>
+</div>
+<!-- 服务保障 -->
+<div class="svc-guarantee"><span class="g-tag">✓ 不满意全额退款</span><span class="g-tag">✓ 30天跟踪答疑</span><span class="g-tag">✓ 平台担保交易</span><span class="g-tag">✓ 专业资质认证</span></div>
+<!-- 统计 -->
+<div class="dp-stats-grid">
+<div class="dp-stat-card"><div class="dp-stat-num" style="color:var(--green)">28</div><div class="dp-stat-label">已完成订单</div></div>
+<div class="dp-stat-card"><div class="dp-stat-num" style="color:var(--al)">1h内</div><div class="dp-stat-label">平均响应</div></div>
+<div class="dp-stat-card"><div class="dp-stat-num" style="color:var(--amber)">⭐ 5.0</div><div class="dp-stat-label">综合评分</div></div>
+<div class="dp-stat-card"><div class="dp-stat-num" style="color:var(--tx)">100%</div><div class="dp-stat-label">好评率</div></div>
+</div>
+<!-- 服务详情 -->
+<div class="tl-section">
+<div class="tl-section-title">📋 服务内容</div>
+<div style="font-size:12px;color:var(--tx2);line-height:1.8;margin-bottom:12px">5年 MLOps 经验，专注 K8s 集群上的大模型部署。一次性深度咨询 + 30天持续跟踪答疑。</div>
+<ul class="svc-content-list">
+<li>模型量化方案选型（GPTQ/AWQ/GGUF 对比评估）</li>
+<li>推理框架选型（vLLM / TGI / SGLang 性能对比）</li>
+<li>GPU 资源规划与成本优化方案</li>
+<li>K8s 部署配置与自动扩缩容策略</li>
+<li>监控告警体系搭建（Prometheus + Grafana）</li>
+<li>生产环境故障排查与性能调优</li>
+</ul>
+</div>
+<!-- 快捷短语 -->
+<div class="tl-section">
+<div class="tl-section-title">💬 快捷咨询</div>
+<div class="svc-quick-phrases">
+<span class="phrase" onclick="toast('已发送：请问还接单吗？')">请问还接单吗？</span>
+<span class="phrase" onclick="toast('已发送：可以先聊聊需求吗？')">可以先聊聊需求吗？</span>
+<span class="phrase" onclick="toast('已发送：多个模型部署有优惠吗？')">多个模型部署有优惠吗？</span>
+<span class="phrase" onclick="toast('已发送：支持私有化部署吗？')">支持私有化部署吗？</span>
+</div>
+</div>
+<!-- 评价 -->
+<div class="rv-section">
+<div class="rv-header"><div class="rv-title">用户评价<span class="rv-count">(28)</span></div></div>
+<div class="rv-summary"><div class="rv-avg"><div class="rv-avg-num">5.0</div><div class="rv-avg-stars">⭐⭐⭐⭐⭐</div><div class="rv-avg-total">28 条评价</div></div><div class="rv-bars"><div class="rv-bar-row"><span>5⭐</span><div class="bar"><div class="fill" style="width:100%"></div></div><span>28</span></div><div class="rv-bar-row"><span>4⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>3⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>2⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>1⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--pld)">M</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">ml_eng</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">2天前</span></div><div class="rv-item-text">非常专业，帮我们节省了至少两周的调研时间。K8s 部署方案非常成熟，vLLM 的配置建议直接用上了。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 32</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--bld)">S</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">startup_cto</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">5天前</span></div><div class="rv-item-text">响应很快，问题解答清晰，30天跟踪期内又帮我们解决了几个生产问题，超值！</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 18</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--ad)">T</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">tech_lead</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">1周前</span></div><div class="rv-item-text">GPU 资源规划方案帮我们节省了 40% 的云服务费用，ROI 非常高。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 12</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+</div>
+<!-- 底部固定操作栏 -->
+<div class="svc-bottom-bar">
+<button class="btn btn-g" onclick="svcShowChat()" style="flex:1;justify-content:center">💬 咨询卖家</button>
+<button class="btn btn-p" onclick="svcShowOrder()" style="flex:2;justify-content:center">立即购买 ¥299</button>
+</div>
+</div>
+<!-- 右侧交互面板 -->
+<div class="svc-right" id="svc-right-panel">
+<!-- 默认空状态 -->
+<div class="svc-right-empty" id="svc-right-empty">
+<div class="hint-icon">💬</div>
+<div class="hint-text">点击下方「咨询卖家」开始聊天<br/>或点击「立即购买」创建订单</div>
+</div>
+<!-- 订单面板 -->
+<div class="svc-order-panel" id="svc-order-panel">
+<div class="svc-order-header">
+<span>创建订单</span>
+<button class="close-btn" onclick="svcClosePanel()">×</button>
+</div>
+<div class="svc-order-body">
+<div class="svc-order-steps">
+<div class="svc-step active" id="svc-step-1">
+<div class="step-num">1</div>
+<div>确认订单</div>
+<div class="svc-step-line"></div>
+</div>
+<div class="svc-step" id="svc-step-2">
+<div class="step-num">2</div>
+<div>支付</div>
+<div class="svc-step-line"></div>
+</div>
+<div class="svc-step" id="svc-step-3">
+<div class="step-num">3</div>
+<div>服务中</div>
+</div>
+</div>
+<!-- 订单确认阶段 -->
+<div id="svc-order-confirm" style="display:block">
+<div style="font-size:13px;font-weight:600;color:var(--tx);margin-bottom:12px">订单详情</div>
+<div class="svc-order-item"><span class="label">服务名称</span><span class="value" id="svcp-order-name">AI 模型生产部署全流程咨询</span></div>
+<div class="svc-order-item"><span class="label">服务商</span><span class="value" id="svcp-order-seller">deeplearner_zh</span></div>
+<div class="svc-order-item"><span class="label">服务类型</span><span class="value">一次性深度咨询</span></div>
+<div class="svc-order-item"><span class="label">服务周期</span><span class="value">咨询 + 30天跟踪答疑</span></div>
+<div class="svc-order-item"><span class="label">服务保障</span><span class="value" style="color:var(--green)">不满意全额退款</span></div>
+<div style="font-size:13px;font-weight:600;color:var(--tx);margin:16px 0 8px">备注信息</div>
+<textarea class="svc-order-note" placeholder="请描述您的需求，如：需要部署的模型名称、当前硬件环境、预期并发量等..."></textarea>
+<div class="svc-order-total"><span style="color:var(--tx)">应付金额</span><span class="price">¥299</span></div>
+</div>
+<!-- 支付阶段 -->
+<div id="svc-order-pay" style="display:none">
+<div style="font-size:13px;font-weight:600;color:var(--tx);margin-bottom:12px">选择支付方式</div>
+<div class="svc-pay-methods">
+<div class="svc-pay-method selected" onclick="svcSelectPay(this)">
+<div style="font-size:20px;margin-bottom:4px">💳</div>
+<div>平台余额</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">余额: ¥1,280</div>
+</div>
+<div class="svc-pay-method" onclick="svcSelectPay(this)">
+<div style="font-size:20px;margin-bottom:4px">📱</div>
+<div>微信支付</div>
+</div>
+<div class="svc-pay-method" onclick="svcSelectPay(this)">
+<div style="font-size:20px;margin-bottom:4px">🔵</div>
+<div>支付宝</div>
+</div>
+</div>
+<div class="svc-order-total"><span style="color:var(--tx)">支付金额</span><span class="price">¥299</span></div>
+<div style="font-size:10px;color:var(--tx3);line-height:1.6;margin-top:8px">
+<div>· 支付后资金将由平台托管，服务完成后转给服务商</div>
+<div>· 如对服务不满意，可在 7 天内申请全额退款</div>
+<div>· 订单编号将在支付成功后生成</div>
+</div>
+</div>
+<!-- 支付成功阶段 -->
+<div id="svc-order-success" style="display:none;text-align:center;padding:30px 0">
+<div style="font-size:48px;margin-bottom:12px">✅</div>
+<div style="font-size:16px;font-weight:600;color:var(--tx);margin-bottom:6px">支付成功</div>
+<div style="font-size:12px;color:var(--tx2);margin-bottom:4px">订单编号: KPB-2026041012345</div>
+<div style="font-size:12px;color:var(--tx3);margin-bottom:16px">服务商将在 1 小时内与您联系</div>
+<div style="display:flex;gap:8px;justify-content:center">
+<button class="btn btn-g btn-sm" onclick="svcClosePanel()">返回服务页</button>
+<button class="btn btn-p btn-sm" onclick="svcShowChat();toast('已通知卖家')">联系卖家</button>
+</div>
+</div>
+</div>
+<div class="svc-order-footer" id="svc-order-footer">
+<button class="btn btn-p" id="svc-order-btn" onclick="svcOrderNext()" style="width:100%;justify-content:center">确认订单并支付</button>
+</div>
+</div>
+<!-- 聊天面板 -->
+<div class="svc-chat-panel" id="svc-chat-panel">
+<div class="svc-chat-header">
+<div class="seller-ava">D</div>
+<div class="seller-info">
+<div class="seller-name" id="svcp-chat-seller">deeplearner_zh</div>
+<div class="seller-status">● 在线 · 通常 1h 内回复</div>
+</div>
+<button class="close-btn" onclick="svcClosePanel()">×</button>
+</div>
+<div class="svc-chat-messages" id="svc-chat-messages">
+<div class="svc-msg seller">
+<div class="msg-ava">D</div>
+<div>
+<div class="msg-bubble">你好！我是 deeplearner_zh，专注大模型部署 5 年。有什么可以帮你的吗？</div>
+<div class="msg-time">系统自动回复</div>
+</div>
+</div>
+</div>
+<div class="svc-chat-input-area">
+<div class="svc-chat-quick">
+<span class="phrase" onclick="svcSendQuick('请问还接单吗？')">请问还接单吗？</span>
+<span class="phrase" onclick="svcSendQuick('可以先聊聊需求吗？')">可以先聊聊需求吗？</span>
+<span class="phrase" onclick="svcSendQuick('多个模型部署有优惠吗？')">多个模型部署有优惠吗？</span>
+</div>
+<div class="svc-chat-input-row">
+<textarea class="svc-chat-input" id="svc-chat-input" onkeydown="if(event.key==='Enter'&amp;&amp;!event.shiftKey){event.preventDefault();svcSendMsg()}" placeholder="输入消息..."></textarea>
+<button class="svc-chat-send" onclick="svcSendMsg()">发送</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>

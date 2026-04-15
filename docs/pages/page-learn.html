@@ -1,0 +1,168 @@
+<div class="page" id="page-learn">
+<div class="learn-sidebar" id="learnSb">
+<div class="learn-sb-resizer" id="learnSbResizer" title="拖拽调整左侧宽度"></div>
+<div class="learn-sb-head">
+<div class="learn-sb-hero">
+<div style="width:34px;height:34px;min-width:34px;border-radius:10px;background:var(--ad);border:.5px solid rgba(212,132,74,.32);display:flex;align-items:center;justify-content:center;color:var(--al);box-shadow:inset 0 1px 0 rgba(255,255,255,.04)">
+<svg aria-hidden="true" fill="none" height="18" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<path d="M12 4C9.4 4 7.2 5.9 6.7 8.4C4.9 9 3.8 10.4 3.8 12.1C3.8 14.5 5.8 16.3 8.3 16.3H10.9V13.1H9.2L12 7.8L14.8 13.1H13.1V16.3H15.7C18.2 16.3 20.2 14.5 20.2 12.1C20.2 10.4 19.1 9 17.3 8.4C16.8 5.9 14.6 4 12 4Z" fill="currentColor" opacity=".92"></path>
+<path d="M12 16.3V20" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"></path>
+</svg>
+</div>
+<div style="font-size:13.5px;line-height:1.75;color:#ffffff;padding-top:2px">每根知识的枝条，都通向更高的天空</div>
+</div>
+<div class="learn-study-head">
+<div class="learn-sb-kicker">当前学习目标</div>
+<div class="learn-study-goal" id="learnSidebarGoal">LLM 从零到实践</div>
+</div>
+</div>
+<div class="learn-sb-main">
+<div class="learn-sidebar-overview">
+<div class="learn-path-stack">
+<div class="learn-path-card active" onclick="focusLearnPlan('LLM 从零到实践')">
+<div class="learn-path-name">LLM 从零到实践</div>
+<div class="learn-path-meta">AI生成 · 12周 · 8阶段</div>
+<div class="learn-path-progress"><span style="width:72%;background:linear-gradient(90deg,#e1a065,#d4844a)"></span></div>
+<div class="learn-path-value">72% · 预计还需 3.4 周</div>
+</div>
+<div class="learn-path-card" onclick="toast('已切换到 RAG 系统工程师 路线')">
+<div class="learn-path-name">RAG 系统工程师</div>
+<div class="learn-path-meta">AI生成 · 8周 · 6阶段</div>
+<div class="learn-path-progress"><span style="width:45%;background:linear-gradient(90deg,#4fc4a1,#26a07b)"></span></div>
+<div class="learn-path-value">45%</div>
+</div>
+<div class="learn-path-card" onclick="toast('已切换到 强化学习入门 路线')">
+<div class="learn-path-name">强化学习入门</div>
+<div class="learn-path-meta">AI生成 · 10周 · 7阶段</div>
+<div class="learn-path-progress"><span style="width:20%;background:linear-gradient(90deg,#72b7ff,#4a8fde)"></span></div>
+<div class="learn-path-value">20%</div>
+</div>
+</div>
+<button class="btn btn-p btn-sm learn-side-btn" onclick="openLearnChat()">✦ 新建目标</button>
+</div>
+<div class="learn-sidebar-study">
+<div class="learn-side-tree-card">
+<div class="learn-side-label">树状图</div>
+<div class="learn-mini-tree-wrap">
+<svg id="learnMiniSvg" preserveaspectratio="xMidYMid meet" viewbox="0 0 280 240"></svg>
+</div>
+</div>
+<div class="learn-continue-panel">
+<div class="learn-side-label">继续学习</div>
+<div class="learn-continue-list" id="learnContinueList"></div>
+</div>
+</div>
+</div>
+<div class="learn-sb-bottom">
+<div class="learn-side-label" style="margin-bottom:12px">本月打卡</div>
+<div class="learn-heatmap" id="learnHeatmap"></div>
+<div class="learn-heat-legend">
+<span>少</span>
+<div aria-hidden="true" class="learn-heat-legend-scale">
+<span class="off"></span><span class="lv1"></span><span class="lv2"></span><span class="lv3"></span><span class="lv4"></span>
+</div>
+<span>多</span>
+</div>
+<div class="learn-streak"><span>🔥</span><span id="learnStreakText">连续7天打卡</span></div>
+</div>
+</div>
+<button aria-label="切换学习树侧栏" class="learn-expand-strip" id="learnSbToggle" onclick="toggleLearnSidebar()" title="展开或收起学习树侧栏">
+<svg aria-hidden="true" fill="none" viewbox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</button>
+<div class="learn-main">
+<div class="learn-chat-view" id="learnChat">
+<div class="learn-chat-hero">
+<div class="mark">✦</div>
+<div style="font-size:22px;font-weight:700;color:var(--tx);margin-bottom:8px">告诉我你想学什么</div>
+<div style="font-size:12px;color:var(--tx3)">AI 会生成主线，并允许你在任意节点继续扩展支线</div>
+</div>
+<div class="learn-chat-msgs" id="learnChatMsgs"></div>
+<div class="learn-chat-input">
+<input class="fi" id="learnChatInput" onkeydown="if(event.key==='Enter'){learnChatSend();event.preventDefault()}" placeholder="例：我想从零学 Transformer 工程化..." style="flex:1"/>
+<button class="btn btn-p btn-sm" onclick="learnChatSend()">发送</button>
+</div>
+</div>
+<div class="learn-tree-view" id="learnTree">
+<div class="learn-canvas-shell">
+<div class="learn-canvas-head">
+<div class="learn-tree-title" id="learnPlanTitle">LLM 从零到实践</div>
+</div>
+<div class="learn-canvas-wrap" id="learnCanvasWrap">
+<svg id="learnSvg" preserveaspectratio="xMidYMid meet" viewbox="-520 -420 1040 1120">
+<defs>
+<radialgradient cx="50%" cy="0%" id="ltG" r="85%">
+<stop offset="0%" stop-color="rgba(212,132,74,.08)"></stop>
+<stop offset="100%" stop-color="rgba(15,14,12,0)"></stop>
+</radialgradient>
+</defs>
+<rect fill="url(#ltG)" height="2800" width="2800" x="-1400" y="-1400"></rect>
+<g id="learnMainViewport">
+<g id="ltE"></g>
+<g id="ltN"></g>
+</g>
+</svg>
+<div class="learn-preview" id="learnPreview"></div>
+<div class="learn-context-menu" id="learnContextMenu">
+<div class="learn-context-caption" id="learnContextCaption">节点操作</div>
+<div class="learn-context-action" onclick="generateLearnBranchFromContext()"><span>🌿</span><span>生成新支线</span></div>
+<div class="learn-context-action" onclick="markLearnNodeLater()"><span>🕒</span><span>稍后学习</span></div>
+</div>
+<div class="learn-inline-ai" id="learnInlineAi">
+<div class="learn-inline-ai-hd">
+<div class="learn-inline-ai-copy">
+<strong>Alt+I 支线助手</strong>
+<span id="learnInlineAiTarget">将围绕「高效注意力机制」生成新的学习分支</span>
+</div>
+<button class="btn btn-g btn-xs" onclick="closeLearnInlineAi()">关闭</button>
+</div>
+<div style="font-size:11px;color:var(--tx3)">输入一个你想补充的角度，例如工程优化、源码实现或对比实验。</div>
+<div class="learn-inline-ai-inp">
+<input class="fi" id="learnInlineAiInput" onkeydown="if(event.key==='Enter'){learnInlineAiSend();event.preventDefault()}" placeholder="例如：补一条关于 FlashAttention 与 GQA 差异的支线" style="flex:1"/>
+<button class="btn btn-p btn-xs" onclick="learnInlineAiSend()">生成</button>
+</div>
+<div class="learn-inline-ai-sug" id="learnInlineAiSug"></div>
+</div>
+</div>
+</div>
+</div>
+<div class="learn-study-view" id="learnStudy">
+<div class="learn-study-shell" id="learnStudyShell"></div>
+</div>
+</div>
+<div class="learn-ai-side" id="learnAiSide">
+<div class="learn-ai-resizer" id="learnAiResizer" title="拖拽调整助手宽度"></div>
+<div class="learn-ai-head">
+<div class="learn-ai-head-top">
+<div class="learn-ai-title">
+<strong>✦ 学习助手</strong>
+<span>可基于当前节点继续提问、生成摘要、转成测试题。</span>
+</div>
+<button aria-label="收起学习助手" class="learn-ai-toggle-mini" onclick="toggleLearnAiSide()" title="收起学习助手">
+<svg aria-hidden="true" fill="none" viewbox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</button>
+</div>
+</div>
+<div class="ai-chat-msgs" id="learnAiMsgs">
+<div class="ai-msg bot">已同步学习上下文。你可以让我根据当前节点生成支线、测试题或一页式总结。</div>
+<div class="ai-msg bot">如果想快速扩展主线，直接按 <strong style="color:var(--al)">Alt+I</strong> 即可唤出小型支线框。</div>
+</div>
+<div class="learn-ai-quick">
+<button class="btn btn-g btn-xs" onclick="focusLearnNode('attention');openLearnPreview('attention')">当前节点摘要</button>
+<button class="btn btn-g btn-xs" onclick="toast('已生成 5 道随堂测试题')">生成测试</button>
+<button class="btn btn-g btn-xs" onclick="openLearnInlineAi()">扩展支线</button>
+</div>
+<div class="ai-input-wrap">
+<input class="fi" id="learnAiInput" onkeydown="if(event.key==='Enter'){aiSend('learnAiInput','learnAiMsgs');event.preventDefault()}" placeholder="提问当前学习节点..." style="font-size:11px"/>
+<button class="btn btn-p btn-xs" onclick="aiSend('learnAiInput','learnAiMsgs')">发送</button>
+</div>
+</div>
+<button aria-label="展开学习助手" class="learn-ai-expand-strip" id="learnAiToggle" onclick="toggleLearnAiSide()" title="展开或收起学习助手">
+<svg aria-hidden="true" fill="none" viewbox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</button>
+</div>

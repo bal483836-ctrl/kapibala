@@ -617,9 +617,9 @@ function sendComment() {
 .vd-upnext { padding: 10px; border-radius: 12px; background: rgba(255,255,255,.02); border: .5px solid var(--bd); }
 
 /* ── mini-srch ── */
-.mini-srch { display: flex; align-items: center; gap: 6px; background: var(--s2); border: .5px solid var(--bd2); border-radius: 6px; padding: 5px 10px; color: var(--tx3); }
-.mini-srch input { background: none; border: none; outline: none; font-size: 12px; color: var(--tx); font-family: var(--fn); width: 100%; }
-.mini-srch input::placeholder { color: var(--tx3); }
+.mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
+.mini-srch input{background:none;border:none;color:var(--tx);font-size:11px;font-family:var(--fn);outline:none;flex:1;min-width:0}
+.mini-srch input::placeholder{color:var(--tx3)}
 
 @media (max-width: 1100px) {
   .video-feed-spotlight { grid-template-columns: 1fr; }

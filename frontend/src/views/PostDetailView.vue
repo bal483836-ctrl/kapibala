@@ -696,9 +696,10 @@ function authorColor(name: string): string {
 
 /* ── 左侧目录 ── */
 .pdtoc {
-  width: 200px;
-  padding: 16px 12px;
+  width: 180px;
+  background: var(--s1);
   border-right: .5px solid var(--bd);
+  padding: 14px;
   overflow-y: auto;
   flex-shrink: 0;
 }
@@ -988,17 +989,17 @@ function authorColor(name: string): string {
 }
 
 .cmttxt {
-  font-size: 13px;
-  color: var(--tx);
-  line-height: 1.7;
+  font-size: 12.5px;
+  color: var(--tx2);
+  line-height: 1.65;
   margin-bottom: 6px;
-  padding-left: 27px;
 }
 
 .cmtba {
   display: flex;
   gap: 12px;
-  padding-left: 27px;
+  font-size: 11px;
+  color: var(--tx3);
 }
 
 .cmtba-btn {
@@ -1030,8 +1031,9 @@ function authorColor(name: string): string {
 /* ── 右侧作者栏 ── */
 .pdright {
   width: 240px;
-  padding: 16px 14px;
+  background: var(--s1);
   border-left: .5px solid var(--bd);
+  padding: 14px;
   overflow-y: auto;
   flex-shrink: 0;
 }

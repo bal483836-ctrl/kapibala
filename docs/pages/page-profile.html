@@ -1,0 +1,2148 @@
+<div class="page" id="page-profile" style="flex-direction:row">
+<div class="pnav">
+<div style="padding:14px 10px 16px;border-bottom:.5px solid var(--bd);margin-bottom:5px;text-align:center">
+<div class="ava a52" id="pnav-ava" style="background:linear-gradient(135deg,var(--amber),#c46a2a);margin:0 auto 8px">K</div>
+<div id="pnav-name" style="font-size:12.5px;font-weight:600;color:var(--tx)">kapibala</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">@kapy_ai · Lv.5</div>
+</div>
+<div class="pnavi on" id="pni-info" onclick="apanel('info')"><span class="pnavico">👤</span>个人资料</div>
+<div class="pnavi" id="pni-wallet" onclick="apanel('wallet')"><span class="pnavico">💰</span>钱包</div>
+<div class="pnavi" id="pni-favorites" onclick="apanel('favorites')"><span class="pnavico">🔖</span>收藏夹</div>
+<div class="pnavi" id="pni-history" onclick="apanel('history')"><span class="pnavico">🕐</span>历史记录</div>
+<div class="pnavi" id="pni-follows" onclick="apanel('follows')"><span class="pnavico">👥</span>关注/粉丝</div>
+<div class="pnavi" id="pni-create" onclick="apanel('create')"><span class="pnavico">✏️</span>创作中心</div>
+<div class="pnavi" id="pni-api" onclick="apanel('api')"><span class="pnavico">🔑</span>API 管理</div>
+<div style="flex:1"></div>
+<div class="pnavi" onclick="toast('已退出登录')" style="color:var(--red)"><span class="pnavico">🚪</span>退出登录</div>
+</div>
+<div class="pmain">
+<!-- ══ 个人资料 ══ -->
+<div class="ppanel on" id="pp-info" style="overflow-y:auto;padding:0;">
+<!-- ── 预览模式（默认显示） ── -->
+<div id="profilePreviewMode">
+<div class="au-cover" style="height:100px;background:linear-gradient(135deg,#1a1200,#2a1c00,#1a0e1a);flex-shrink:0;border-radius:10px 10px 0 0"></div>
+<div style="padding:0 24px 20px">
+<div style="display:flex;align-items:flex-end;gap:16px;margin-top:-36px;margin-bottom:14px">
+<div style="position:relative;z-index:1;flex-shrink:0">
+<div class="ava a72" id="pp-ava" style="background:linear-gradient(135deg,var(--amber),#c46a2a);font-size:28px;border:3px solid var(--bg)">K</div>
+</div>
+<div style="flex:1;min-width:0;padding-top:40px">
+<div id="pp-display-name" style="font-size:18px;font-weight:600;color:var(--tx)">kapibala</div>
+<div style="font-size:11.5px;color:var(--tx3);margin-top:2px">@kapy_ai · 加入于 2024年1月</div>
+</div>
+<div style="display:flex;gap:7px;padding-top:40px;flex-shrink:0">
+<button class="btn btn-g btn-sm" id="profileEditBtn" onclick="toggleProfileEdit()">✏️ 编辑资料</button>
+</div>
+</div>
+<div id="pp-bio" style="font-size:12.5px;color:var(--tx2);line-height:1.6;margin-bottom:12px">AI研究者 &amp; 开源贡献者，专注大语言模型与多模态方向。</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
+<span class="tag-pill">LLM</span><span class="tag-pill" style="background:rgba(74,144,226,.15);color:#4a90e2">PyTorch</span><span class="tag-pill" style="background:rgba(212,132,74,.15);color:var(--amber)">RAG</span>
+</div>
+<div style="display:flex;gap:24px;margin-bottom:16px">
+<div><span style="font-size:16px;font-weight:600;color:var(--tx)">23</span><span style="font-size:10.5px;color:var(--tx3);margin-left:4px">文章</span></div>
+<div><span style="font-size:16px;font-weight:600;color:var(--tx)">2.1k</span><span style="font-size:10.5px;color:var(--tx3);margin-left:4px">粉丝</span></div>
+<div><span style="font-size:16px;font-weight:600;color:var(--tx)">8.4k</span><span style="font-size:10.5px;color:var(--tx3);margin-left:4px">获赞</span></div>
+</div>
+<div style="display:flex;border-bottom:.5px solid var(--bd);margin:0 -24px;padding:0 24px">
+<div style="padding:10px 15px;font-size:12.5px;color:var(--al);cursor:pointer;border-bottom:2px solid var(--amber)">帖子</div>
+<div style="padding:10px 15px;font-size:12.5px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent">视频</div>
+<div style="padding:10px 15px;font-size:12.5px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent">资源</div>
+<div style="padding:10px 15px;font-size:12.5px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent">专栏</div>
+</div>
+<div style="padding-top:12px">
+<div onmouseout="this.style.borderColor='var(--bd)'" onmouseover="this.style.borderColor='var(--bd2)'" style="background:var(--s1);border:.5px solid var(--bd);border-radius:9px;padding:12px;margin-bottom:9px;cursor:pointer;transition:all .15s">
+<div style="font-size:13.5px;font-weight:500;color:var(--tx);margin-bottom:4px">从零实现LLaMA3：GQA深度解析</div>
+<div style="display:flex;gap:11px;font-size:10.5px;color:var(--tx3)"><span>👁 2.4k</span><span>👍 891</span><span style="margin-left:auto">2小时前</span></div>
+</div>
+<div onmouseout="this.style.borderColor='var(--bd)'" onmouseover="this.style.borderColor='var(--bd2)'" style="background:var(--s1);border:.5px solid var(--bd);border-radius:9px;padding:12px;margin-bottom:9px;cursor:pointer;transition:all .15s">
+<div style="font-size:13.5px;font-weight:500;color:var(--tx);margin-bottom:4px">RAG 系统从 Naive 到 Advanced</div>
+<div style="display:flex;gap:11px;font-size:10.5px;color:var(--tx3)"><span>👁 1.8k</span><span>👍 1.0k</span><span style="margin-left:auto">1天前</span></div>
+</div>
+<div onmouseout="this.style.borderColor='var(--bd)'" onmouseover="this.style.borderColor='var(--bd2)'" style="background:var(--s1);border:.5px solid var(--bd);border-radius:9px;padding:12px;margin-bottom:9px;cursor:pointer;transition:all .15s">
+<div style="font-size:13.5px;font-weight:500;color:var(--tx);margin-bottom:4px">Flash Attention v3 全面解析</div>
+<div style="display:flex;gap:11px;font-size:10.5px;color:var(--tx3)"><span>👁 3.1k</span><span>👍 1.2k</span><span style="margin-left:auto">3天前</span></div>
+</div>
+</div>
+</div>
+</div>
+<!-- ── 编辑模式（默认隐藏） ── -->
+<div id="profileEditMode" style="display:none;padding:20px 24px;">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-shrink:0">
+<div class="ppanel-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0">编辑个人资料</div>
+<div style="display:flex;gap:7px">
+<button class="btn btn-g btn-sm" onclick="toggleProfileEdit()">取消</button>
+<button class="btn btn-p btn-sm" id="profileSaveBtn" onclick="saveProfile()">✅ 保存</button>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px;padding-bottom:16px;border-bottom:.5px solid var(--bd)">
+<div style="position:relative;flex-shrink:0">
+<div class="ava a72" id="pp-ava-edit" onclick="document.getElementById('ava-file-input').click()" style="background:linear-gradient(135deg,var(--amber),#c46a2a);font-size:28px;cursor:pointer">K</div>
+<div onclick="document.getElementById('ava-file-input').click()" style="position:absolute;bottom:0;right:0;background:var(--amber);border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px">📷</div>
+<input accept="image/*" id="ava-file-input" onchange="previewAvatar(this)" style="display:none" type="file"/>
+</div>
+<div style="font-size:11.5px;color:var(--tx3)">点击头像更换</div>
+</div>
+<div id="profileEditForm">
+<div class="fl">昵称</div><input class="fi" id="edit-name" value="kapibala"/>
+<div class="fl">用户名</div><input class="fi" id="edit-handle" value="kapy_ai"/>
+<div class="fl">个人简介</div><textarea class="fi" id="edit-bio" rows="3">AI研究者 &amp; 开源贡献者，专注大语言模型与多模态方向。</textarea>
+<div class="fl">GitHub</div><input class="fi" id="edit-github" placeholder="https://github.com/..."/>
+<div class="fl">个人网站</div><input class="fi" id="edit-website" placeholder="https://..."/>
+<div class="fl">所在地</div><input class="fi" id="edit-location" placeholder="城市 / 国家"/>
+</div>
+</div>
+</div>
+<!-- ══ 消息通知 ══ -->
+<div class="ppanel" id="pp-messages" style="padding:20px 24px;min-height:0;">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-shrink:0">
+<div class="ppanel-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0">消息通知</div>
+<button class="btn btn-g btn-sm" onclick="markAllMessagesRead()">全部已读</button>
+</div>
+<div class="msg-center" id="msgCenter">
+<aside class="msg-sidebar" id="msgSidebar">
+<div style="display:flex;gap:6px;margin-bottom:14px;flex-shrink:0;flex-wrap:wrap">
+<button class="btn btn-p btn-sm" id="msgt-1" onclick="msgTab(1)">系统通知</button>
+<button class="btn btn-g btn-sm" id="msgt-2" onclick="msgTab(2)">官方公告</button>
+<button class="btn btn-g btn-sm" id="msgt-3" onclick="msgTab(3)">互动消息</button>
+</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+<span id="msgListCaption">点击一条消息，进入可继续沟通的对话框。</span>
+<span id="msgListCount" style="color:var(--tx2)">0 条</span>
+</div>
+<div class="msg-thread-list" id="msgThreadList"></div>
+</aside>
+<section class="msg-main">
+<div class="msg-empty" id="msgEmptyState">
+<div class="msg-empty-card">
+<strong>选择一条消息开始对话</strong>
+<p>左侧列表会按消息类型分类显示。点击任意消息后，左侧列表区域会适度变宽，右侧进入完整对话视图，你可以继续发送问题、回复互动或追问官方公告细节。</p>
+</div>
+</div>
+<div class="msg-chat" id="msgChatShell">
+<div class="msg-chat-head">
+<div class="msg-chat-profile">
+<div class="msg-chat-ava" id="msgChatAva">聊</div>
+<div style="min-width:0">
+<div class="msg-chat-name" id="msgChatName">消息会话</div>
+<div class="msg-chat-sub" id="msgChatMeta">选择会话后可查看完整内容</div>
+</div>
+</div>
+<div class="msg-chat-tag" id="msgChatTag">等待选择</div>
+</div>
+<div class="msg-chat-body" id="msgChatMessages"></div>
+<div class="msg-quick-actions" id="msgQuickActions"></div>
+<div class="msg-chat-compose">
+<div class="msg-compose-box">
+<textarea id="msgInput" onkeydown="handleMsgInputKey(event)" placeholder="输入消息，按 Enter 发送，Shift + Enter 换行"></textarea>
+<div class="msg-compose-actions">
+<button class="btn btn-g btn-sm" onclick="clearMsgDraft()">清空</button>
+<button class="btn btn-p btn-sm" onclick="sendMsgReply()">发送</button>
+</div>
+</div>
+<div class="msg-send-tip" id="msgSendTip">当前处于演示对话模式，发送后会返回一条与该消息主题相关的模拟回复。</div>
+</div>
+</div>
+</section>
+</div>
+</div>
+<!-- ══ 钱包 ══ -->
+<div class="ppanel" id="pp-wallet" style="overflow-y:auto;padding:20px 24px;">
+<div class="ppanel-title">💰 钱包</div>
+<!-- 余额卡片 -->
+<div class="walcard" style="margin-bottom:16px">
+<div style="font-size:11px;color:var(--tx3)">可用余额</div>
+<div class="walbal" id="walbal">****</div>
+<div onclick="toggleWalBal()" style="font-size:10.5px;color:var(--tx3);cursor:pointer;margin-bottom:12px">👁 点击显示/隐藏金额</div>
+<div class="walact">
+<button class="btn btn-p btn-sm" onclick="openWalletModal('recharge')">充值</button>
+<button class="btn btn-g btn-sm" onclick="openWalletModal('withdraw')">提现</button>
+</div>
+</div>
+<!-- 收益统计卡片 -->
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">
+<div class="stat-card"><div class="stat-lbl">累计收益</div><div class="stat-val">¥1,248</div><div class="stat-chg">↑ 18% 本月</div></div>
+<div class="stat-card"><div class="stat-lbl">本月收益</div><div class="stat-val">¥186</div></div>
+<div class="stat-card"><div class="stat-lbl">订阅收入</div><div class="stat-val">¥840</div></div>
+</div>
+<!-- 收益来源 -->
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:8px">收益来源</div>
+<div style="background:var(--s2);border-radius:8px;padding:12px;margin-bottom:14px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px"><span style="color:var(--tx2)">专栏订阅</span><span style="color:var(--al)">67%</span></div><div style="height:5px;background:var(--bd);border-radius:3px"><div style="width:67%;height:100%;background:var(--amber);border-radius:3px"></div></div></div>
+<div><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px"><span style="color:var(--tx2)">资源销售</span><span style="color:var(--al)">22%</span></div><div style="height:5px;background:var(--bd);border-radius:3px"><div style="width:22%;height:100%;background:var(--amber);border-radius:3px;opacity:.7"></div></div></div>
+<div><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px"><span style="color:var(--tx2)">打赏</span><span style="color:var(--al)">11%</span></div><div style="height:5px;background:var(--bd);border-radius:3px"><div style="width:11%;height:100%;background:var(--amber);border-radius:3px;opacity:.5"></div></div></div>
+</div>
+</div>
+<!-- 收支记录 -->
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:8px">收支明细</div>
+<div class="crow"><span>💰</span><span class="crowt" style="margin-left:7px">RAG Builder 销售收入</span><span class="crowm" style="color:var(--green)">+¥41.65</span></div>
+<div class="crow"><span>💰</span><span class="crowt" style="margin-left:7px">打赏收入 · wangwu_ai</span><span class="crowm" style="color:var(--green)">+¥18.00</span></div>
+<div class="crow"><span>💰</span><span class="crowt" style="margin-left:7px">专栏订阅 · 3位新订阅者</span><span class="crowm" style="color:var(--green)">+¥147.00</span></div>
+<div class="crow"><span>💳</span><span class="crowt" style="margin-left:7px">API 调用消费</span><span class="crowm" style="color:var(--red)">-¥12.30</span></div>
+<div class="crow"><span>💳</span><span class="crowt" style="margin-left:7px">平台服务费</span><span class="crowm" style="color:var(--red)">-¥20.65</span></div>
+</div>
+<!-- ══ API接入信息弹窗 ══ -->
+<div id="api-info-modal" style="display:none;position:fixed;inset:0;z-index:8000;background:rgba(0,0,0,.55);align-items:center;justify-content:center">
+<div style="background:var(--s1);border:.5px solid var(--bd);border-radius:14px;width:480px;max-width:95vw;padding:24px;position:relative;max-height:80vh;overflow-y:auto">
+<button onclick="closeApiInfoModal()" style="position:absolute;top:14px;right:14px;background:none;border:none;color:var(--tx3);font-size:16px;cursor:pointer">✕</button>
+<div style="font-size:15px;font-weight:600;color:var(--tx);margin-bottom:16px">🔗 API 接入信息</div>
+<!-- 端点信息 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:14px">
+<div style="font-size:11px;font-weight:600;color:var(--tx2);margin-bottom:8px">端点地址</div>
+<div style="background:var(--bg);border-radius:6px;padding:8px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between">
+<div>
+<div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">Base URL</div>
+<div style="font-size:11px;color:var(--al);word-break:break-all">https://api.kapibala.ai/v1</div>
+</div>
+<button class="btn btn-g btn-xs" onclick="copyApiEndpoint('https://api.kapibala.ai/v1')">📋</button>
+</div>
+<div style="background:var(--bg);border-radius:6px;padding:8px 10px;display:flex;align-items:center;justify-content:space-between">
+<div>
+<div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">Chat Completions</div>
+<div style="font-size:11px;color:var(--tx2)">https://api.kapibala.ai/v1/chat/completions</div>
+</div>
+<button class="btn btn-g btn-xs" onclick="copyApiEndpoint('https://api.kapibala.ai/v1/chat/completions')">📋</button>
+</div>
+</div>
+<!-- 快速接入代码 -->
+<div style="font-size:11px;font-weight:600;color:var(--tx2);margin-bottom:8px">⚡ 快速接入代码</div>
+<div style="display:flex;gap:5px;margin-bottom:8px">
+<button class="btn btn-p btn-sm" id="aim-lang-python" onclick="switchAimCode('python')" style="font-size:10px">Python</button>
+<button class="btn btn-g btn-sm" id="aim-lang-js" onclick="switchAimCode('js')" style="font-size:10px">JavaScript</button>
+<button class="btn btn-g btn-sm" id="aim-lang-curl" onclick="switchAimCode('curl')" style="font-size:10px">cURL</button>
+</div>
+<div id="aim-code-python" style="background:var(--bg);border:.5px solid var(--bd2);border-left:2.5px solid var(--amber);border-radius:7px;padding:12px;font-family:monospace;font-size:11px;color:var(--tx2);line-height:1.7;position:relative;white-space:pre">from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://api.kapibala.ai/v1",
+    api_key="YOUR_KAPIBALA_KEY"
+)
+
+resp = client.chat.completions.create(
+    model="deepseek-v3",
+    messages=[{"role": "user", "content": "你好"}]
+)
+print(resp.choices[0].message.content)<button class="btn btn-g btn-xs" onclick="copyAimCode('python')" style="position:absolute;top:8px;right:8px">📋 复制</button></div>
+<div id="aim-code-js" style="display:none;background:var(--bg);border:.5px solid var(--bd2);border-left:2.5px solid var(--amber);border-radius:7px;padding:12px;font-family:monospace;font-size:11px;color:var(--tx2);line-height:1.7;position:relative;white-space:pre">import OpenAI from 'openai';
+
+const client = new OpenAI({
+  baseURL: 'https://api.kapibala.ai/v1',
+  apiKey: 'YOUR_KAPIBALA_KEY'
+});
+
+const resp = await client.chat.completions.create({
+  model: 'deepseek-v3',
+  messages: [{ role: 'user', content: '你好' }]
+});
+console.log(resp.choices[0].message.content);<button class="btn btn-g btn-xs" onclick="copyAimCode('js')" style="position:absolute;top:8px;right:8px">📋 复制</button></div>
+<div id="aim-code-curl" style="display:none;background:var(--bg);border:.5px solid var(--bd2);border-left:2.5px solid var(--amber);border-radius:7px;padding:12px;font-family:monospace;font-size:11px;color:var(--tx2);line-height:1.7;position:relative;white-space:pre">curl https://api.kapibala.ai/v1/chat/completions \
+  -H "Authorization: Bearer YOUR_KAPIBALA_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepseek-v3",
+    "messages": [{"role": "user", "content": "你好"}]
+  }'<button class="btn btn-g btn-xs" onclick="copyAimCode('curl')" style="position:absolute;top:8px;right:8px">📋 复制</button></div>
+<div style="margin-top:14px;background:var(--ad);border-radius:8px;padding:10px;font-size:11px;color:var(--tx2);line-height:1.7">
+          💡 <strong>兼容 OpenAI 格式</strong>，可直接替换 base_url 使用。支持所有主流 SDK（Python / Node.js / Go / Java）。
+        </div>
+</div>
+</div>
+<!-- ══ 充值/提现弹窗 ══ -->
+<div id="wallet-modal" style="display:none;position:fixed;inset:0;z-index:8000;background:rgba(0,0,0,.55);align-items:center;justify-content:center">
+<div style="background:var(--s1);border:.5px solid var(--bd);border-radius:14px;width:380px;max-width:95vw;padding:24px;position:relative">
+<button onclick="closeWalletModal()" style="position:absolute;top:14px;right:14px;background:none;border:none;color:var(--tx3);font-size:16px;cursor:pointer">✕</button>
+<!-- 充值面板 -->
+<div id="wm-recharge">
+<div style="font-size:15px;font-weight:600;color:var(--tx);margin-bottom:16px">充值</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:8px">选择充值金额</div>
+<div id="recharge-presets" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">
+<button class="wm-amt on" onclick="selectRechargeAmt(this,'10')">¥10</button>
+<button class="wm-amt" onclick="selectRechargeAmt(this,'30')">¥30</button>
+<button class="wm-amt" onclick="selectRechargeAmt(this,'50')">¥50</button>
+<button class="wm-amt" onclick="selectRechargeAmt(this,'100')">¥100</button>
+<button class="wm-amt" onclick="selectRechargeAmt(this,'200')">¥200</button>
+<button class="wm-amt" onclick="selectRechargeAmt(this,'500')">¥500</button>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:5px">或自定义金额</div>
+<input class="fi" id="recharge-custom" min="1" oninput="clearRechargePreset()" placeholder="输入金额（元）" style="margin-bottom:14px;width:100%;box-sizing:border-box" type="number"/>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:8px">支付方式</div>
+<div style="display:flex;gap:10px;margin-bottom:18px">
+<div class="wm-pay on" id="pay-alipay" onclick="selectPay('alipay')">
+<span style="font-size:20px">🟦</span><span style="font-size:12px;font-weight:500">支付宝</span>
+</div>
+<div class="wm-pay" id="pay-wechat" onclick="selectPay('wechat')">
+<span style="font-size:20px">💚</span><span style="font-size:12px;font-weight:500">微信支付</span>
+</div>
+</div>
+<button class="btn btn-p btn-sm" onclick="confirmRecharge()" style="width:100%;justify-content:center;padding:10px">确认充值</button>
+</div>
+<!-- 提现面板 -->
+<div id="wm-withdraw" style="display:none">
+<!-- 步骤指示器 -->
+<div id="wd-steps" style="display:flex;align-items:center;gap:0;margin-bottom:20px">
+<div class="wd-step on" id="wds-1"><span class="wd-step-num">1</span><span class="wd-step-lbl">填写信息</span></div>
+<div class="wd-line"></div>
+<div class="wd-step" id="wds-2"><span class="wd-step-num">2</span><span class="wd-step-lbl">验证身份</span></div>
+<div class="wd-line"></div>
+<div class="wd-step" id="wds-3"><span class="wd-step-num">3</span><span class="wd-step-lbl">提交申请</span></div>
+</div>
+<!-- Step 1：填写信息 -->
+<div id="wd-step1">
+<div style="font-size:15px;font-weight:600;color:var(--tx);margin-bottom:14px">提现</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:5px">提现金额</div>
+<input class="fi" id="wd-amount" min="10" placeholder="最低提现 ¥10" style="margin-bottom:4px;width:100%;box-sizing:border-box" type="number"/>
+<div style="font-size:10px;color:var(--tx3);margin-bottom:12px">可提现余额：<span style="color:var(--al)">¥1,248.35</span>（手续费 1%）</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:8px">到账方式</div>
+<div style="display:flex;gap:10px;margin-bottom:14px">
+<div class="wm-pay on" id="wd-pay-alipay" onclick="selectWdPay('alipay')">
+<span style="font-size:20px">🟦</span><span style="font-size:12px;font-weight:500">支付宝</span>
+</div>
+<div class="wm-pay" id="wd-pay-wechat" onclick="selectWdPay('wechat')">
+<span style="font-size:20px">💚</span><span style="font-size:12px;font-weight:500">微信</span>
+</div>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:5px">账号</div>
+<input class="fi" id="wd-account" placeholder="请输入支付宝/微信账号" style="margin-bottom:4px;width:100%;box-sizing:border-box" type="text"/>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:5px;margin-top:10px">真实姓名</div>
+<input class="fi" id="wd-name" placeholder="请输入真实姓名（用于核验）" style="margin-bottom:16px;width:100%;box-sizing:border-box" type="text"/>
+<button class="btn btn-p btn-sm" onclick="wdNextStep(2)" style="width:100%;justify-content:center;padding:10px">下一步</button>
+</div>
+<!-- Step 2：验证身份 -->
+<div id="wd-step2" style="display:none">
+<div style="font-size:15px;font-weight:600;color:var(--tx);margin-bottom:14px">身份验证</div>
+<div style="background:var(--ad);border-radius:8px;padding:10px;font-size:11px;color:var(--tx2);margin-bottom:14px;line-height:1.7">为保障资金安全，提现需进行手机号验证。验证码已发送至您的注册手机号。</div>
+<div style="font-size:11px;color:var(--tx3);margin-bottom:5px">验证码</div>
+<div style="display:flex;gap:8px;margin-bottom:16px">
+<input class="fi" id="wd-code" placeholder="请输入6位验证码" style="flex:1" type="text"/>
+<button class="btn btn-g btn-sm" id="wd-send-code" onclick="sendWdCode()">发送验证码</button>
+</div>
+<div style="display:flex;gap:8px">
+<button class="btn btn-g btn-sm" onclick="wdNextStep(1)" style="flex:1;justify-content:center">上一步</button>
+<button class="btn btn-p btn-sm" onclick="wdNextStep(3)" style="flex:1;justify-content:center">下一步</button>
+</div>
+</div>
+<!-- Step 3：确认提交 -->
+<div id="wd-step3" style="display:none">
+<div style="font-size:15px;font-weight:600;color:var(--tx);margin-bottom:14px">确认提现</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:16px">
+<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:8px"><span style="color:var(--tx3)">提现金额</span><span id="wd-confirm-amount" style="color:var(--al);font-weight:600">¥--</span></div>
+<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:8px"><span style="color:var(--tx3)">手续费（1%）</span><span id="wd-confirm-fee" style="color:var(--red)">-¥--</span></div>
+<div style="height:.5px;background:var(--bd);margin:8px 0"></div>
+<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600"><span style="color:var(--tx)">实际到账</span><span id="wd-confirm-net" style="color:var(--green)">¥--</span></div>
+<div style="margin-top:10px;font-size:11px;color:var(--tx3)">到账方式：<span id="wd-confirm-method">支付宝</span></div>
+<div style="font-size:11px;color:var(--tx3)">到账账号：<span id="wd-confirm-account">--</span></div>
+<div style="font-size:11px;color:var(--tx3)">预计到账：<span style="color:var(--tx2)">1-3 个工作日</span></div>
+</div>
+<div style="display:flex;gap:8px">
+<button class="btn btn-g btn-sm" onclick="wdNextStep(2)" style="flex:1;justify-content:center">上一步</button>
+<button class="btn btn-p btn-sm" onclick="confirmWithdraw()" style="flex:1;justify-content:center">确认提现</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- ══ 收藏夹 ══ -->
+<div class="ppanel" id="pp-favorites" style="overflow-y:auto;padding:20px 24px;">
+<!-- 层级1：文件夹列表 -->
+<div id="fav-level-1">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-shrink:0">
+<div class="ppanel-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0">🔖 收藏夹</div>
+<button class="btn btn-g btn-sm" onclick="toast('新建收藏夹')">+ 新建</button>
+</div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">
+<div onclick="openFavFolder('LLM 技术精选','📚')" onmouseout="this.style.borderColor='var(--bd2)'" onmouseover="this.style.borderColor='var(--amber)'" style="background:var(--s2);border:.5px solid var(--bd2);border-radius:10px;padding:14px;cursor:pointer;transition:border-color .2s">
+<div style="font-size:24px;margin-bottom:8px">📚</div>
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:3px">LLM 技术精选</div>
+<div style="font-size:10.5px;color:var(--tx3)">23 篇文章</div>
+</div>
+<div onclick="openFavFolder('Agent 资源库','🤖')" onmouseout="this.style.borderColor='var(--bd2)'" onmouseover="this.style.borderColor='var(--amber)'" style="background:var(--s2);border:.5px solid var(--bd2);border-radius:10px;padding:14px;cursor:pointer;transition:border-color .2s">
+<div style="font-size:24px;margin-bottom:8px">🤖</div>
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:3px">Agent 资源库</div>
+<div style="font-size:10.5px;color:var(--tx3)">12 个资源</div>
+</div>
+<div onclick="openFavFolder('学习视频','🎥')" onmouseout="this.style.borderColor='var(--bd2)'" onmouseover="this.style.borderColor='var(--amber)'" style="background:var(--s2);border:.5px solid var(--bd2);border-radius:10px;padding:14px;cursor:pointer;transition:border-color .2s">
+<div style="font-size:24px;margin-bottom:8px">🎥</div>
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:3px">学习视频</div>
+<div style="font-size:10.5px;color:var(--tx3)">8 个视频</div>
+</div>
+<div onclick="toast('新建收藏夹')" style="background:var(--s2);border:1.5px dashed var(--bd2);border-radius:10px;padding:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px">
+<div style="font-size:20px;color:var(--tx3)">+</div>
+<div style="font-size:11px;color:var(--tx3)">新建收藏夹</div>
+</div>
+</div>
+</div>
+<!-- 层级2：文件夹内容列表 -->
+<div id="fav-level-2" style="display:none;flex-direction:column;flex:1">
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-shrink:0">
+<button class="btn btn-g btn-sm" onclick="favBack(1)">← 返回</button>
+<span id="fav-folder-title" style="font-size:14px;font-weight:600;color:var(--tx)">📚 LLM 技术精选</span>
+</div>
+<div id="fav-items" style="display:flex;flex-direction:column;gap:6px">
+<div class="crow" onclick="openFavItem('从零实现 LLaMA3 架构：GQA 深度解析')"><span>📄</span><span class="crowt" style="margin-left:7px">从零实现 LLaMA3 架构：GQA 深度解析</span><span class="crowm">文章</span></div>
+<div class="crow" onclick="openFavItem('RLHF vs DPO：哪种对齐方法更实用')"><span>📄</span><span class="crowt" style="margin-left:7px">RLHF vs DPO：哪种对齐方法更实用</span><span class="crowm">文章</span></div>
+<div class="crow" onclick="openFavItem('2025 AI工程师必学技能图谱')"><span>📄</span><span class="crowt" style="margin-left:7px">2025 AI工程师必学技能图谱</span><span class="crowm">文章</span></div>
+<div class="crow" onclick="openFavItem('RAG 系统从 Naive 到 Advanced')"><span>📄</span><span class="crowt" style="margin-left:7px">RAG 系统从 Naive 到 Advanced</span><span class="crowm">文章</span></div>
+<div class="crow" onclick="openFavItem('Transformer 架构完全解析')"><span>🎥</span><span class="crowt" style="margin-left:7px">Transformer 架构完全解析</span><span class="crowm">视频</span></div>
+</div>
+</div>
+<!-- 层级3：帖子详情预览 -->
+<div id="fav-level-3" style="display:none;flex-direction:column;flex:1">
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-shrink:0">
+<button class="btn btn-g btn-sm" onclick="favBack(2)">← 返回</button>
+<span id="fav-item-title" style="font-size:13px;font-weight:600;color:var(--tx);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:16px;flex:1;overflow-y:auto">
+<div id="fav-detail-title" style="font-size:16px;font-weight:700;color:var(--tx);margin-bottom:10px"></div>
+<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+<span class="tag-pill">LLM</span><span class="tag-pill" style="background:rgba(74,144,226,.15);color:#4a90e2">深度学习</span>
+</div>
+<div style="font-size:11.5px;color:var(--tx2);line-height:1.8;margin-bottom:14px">本文深入探讨了大语言模型的核心技术原理，从基础架构到高级优化技巧，为读者提供全面的技术视角。内容涵盖注意力机制、位置编码、训练策略等关键模块的详细解析...</div>
+<div style="display:flex;gap:12px;font-size:11px;color:var(--tx3);margin-bottom:14px">
+<span>👁 2,341</span><span>👍 891</span><span>💬 47</span><span>⭐ 234</span>
+</div>
+<button class="btn btn-p btn-sm" onclick="gp('postdetail')">查看完整文章 →</button>
+</div>
+</div>
+</div>
+<!-- ══ 历史记录 ══ -->
+<div class="ppanel" id="pp-history" style="overflow-y:auto;padding:20px 24px;">
+<!-- 层级1：历史列表 -->
+<div id="hist-level-1">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-shrink:0">
+<div class="ppanel-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0">🕐 历史记录</div>
+<button class="btn btn-g btn-sm" onclick="toast('已清空历史记录')">清空</button>
+</div>
+<div style="display:flex;gap:6px;margin-bottom:14px;flex-shrink:0">
+<button class="btn btn-p btn-sm" id="hist-1" onclick="histTab(1)">浏览</button>
+<button class="btn btn-g btn-sm" id="hist-2" onclick="histTab(2)">下载</button>
+<button class="btn btn-g btn-sm" id="hist-3" onclick="histTab(3)">购买</button>
+</div>
+<div id="hist-panel-1">
+<div class="crow" onclick="openHistItem('从零实现LLaMA3架构：GQA深度解析','postdetail')"><span>📄</span><span class="crowt" style="margin-left:7px">从零实现LLaMA3架构：GQA深度解析</span><span class="crowm">刚刚</span></div>
+<div class="crow" onclick="openHistItem('2025多模态大模型全景报告','postdetail')"><span>📄</span><span class="crowt" style="margin-left:7px">2025多模态大模型全景报告</span><span class="crowm">2小时前</span></div>
+<div class="crow" onclick="openHistItem('ChineseLLM-7B-Chat（资源）','resdetail')"><span>🤖</span><span class="crowt" style="margin-left:7px">ChineseLLM-7B-Chat（资源）</span><span class="crowm">昨天</span></div>
+<div class="crow" onclick="openHistItem('Transformer 架构完全解析（视频）','postdetail')"><span>🎥</span><span class="crowt" style="margin-left:7px">Transformer 架构完全解析（视频）</span><span class="crowm">3天前</span></div>
+</div>
+<div id="hist-panel-2" style="display:none">
+<div class="crow"><span>🤖</span><span class="crowt" style="margin-left:7px">ChineseLLM-7B-Chat.zip</span><span class="crowm">昨天</span></div>
+<div class="crow"><span>📊</span><span class="crowt" style="margin-left:7px">RLHF-Dataset-v2.parquet</span><span class="crowm">上周</span></div>
+</div>
+<div id="hist-panel-3" style="display:none">
+<div class="crow"><span>💎</span><span class="crowt" style="margin-left:7px">RAG Builder Pro 专栏</span><span class="crowm">¥49.00</span></div>
+</div>
+</div>
+<!-- 层级2：历史详情预览 -->
+<div id="hist-level-2" style="display:none;flex-direction:column;flex:1">
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-shrink:0">
+<button class="btn btn-g btn-sm" onclick="histBack()">← 返回</button>
+<span id="hist-item-title" style="font-size:13px;font-weight:600;color:var(--tx);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:16px;flex:1;overflow-y:auto">
+<div id="hist-detail-title" style="font-size:16px;font-weight:700;color:var(--tx);margin-bottom:10px"></div>
+<div style="font-size:11.5px;color:var(--tx2);line-height:1.8;margin-bottom:14px">本文深入探讨了大语言模型的核心技术原理，从基础架构到高级优化技巧，为读者提供全面的技术视角。内容涵盖注意力机制、位置编码、训练策略等关键模块的详细解析...</div>
+<div style="display:flex;gap:12px;font-size:11px;color:var(--tx3);margin-bottom:14px">
+<span>👁 2,341</span><span>👍 891</span><span>💬 47</span>
+</div>
+<button class="btn btn-p btn-sm" id="hist-view-btn" onclick="">查看完整内容 →</button>
+</div>
+</div>
+</div>
+<!-- ══ 关注/粉丝 ══ -->
+<div class="ppanel" id="pp-follows" style="overflow-y:auto;padding:20px 24px;">
+<div class="ppanel-title">👥 关注 / 粉丝</div>
+<div style="display:flex;gap:6px;margin-bottom:14px;flex-shrink:0">
+<button class="btn btn-p btn-sm" id="fol-1" onclick="folTab(1)">关注 (48)</button>
+<button class="btn btn-g btn-sm" id="fol-2" onclick="folTab(2)">粉丝 (2.1k)</button>
+<button class="btn btn-g btn-sm" id="fol-3" onclick="folTab(3)">订阅 (12)</button>
+</div>
+<div id="fol-panel-1">
+<div class="crow" onclick="gp('author')"><div class="ava a36" style="background:linear-gradient(135deg,#5a9fd4,#2a5aa0);margin-right:8px">D</div><div style="flex:1"><div style="font-size:12px;color:var(--tx)">deeplearner_zh</div><div style="font-size:10.5px;color:var(--tx3)">12.4k 粉丝</div></div><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('已取消关注')">已关注</button></div>
+<div class="crow"><div class="ava a36" style="background:linear-gradient(135deg,#a855f7,#7c3aed);margin-right:8px">R</div><div style="flex:1"><div style="font-size:12px;color:var(--tx)">rl_researcher</div><div style="font-size:10.5px;color:var(--tx3)">3.2k 粉丝</div></div><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('已取消关注')">已关注</button></div>
+<div class="crow"><div class="ava a36" style="background:linear-gradient(135deg,#10b981,#059669);margin-right:8px">W</div><div style="flex:1"><div style="font-size:12px;color:var(--tx)">wangwu_ai</div><div style="font-size:10.5px;color:var(--tx3)">1.8k 粉丝</div></div><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('已取消关注')">已关注</button></div>
+</div>
+<div id="fol-panel-2" style="display:none">
+<div style="font-size:11.5px;color:var(--tx3);padding:20px 0;text-align:center">共 2,100 位粉丝，显示最近活跃的</div>
+<div class="crow"><div class="ava a36" style="background:linear-gradient(135deg,#f59e0b,#d97706);margin-right:8px">A</div><div style="flex:1"><div style="font-size:12px;color:var(--tx)">ai_learner_2025</div><div style="font-size:10.5px;color:var(--tx3)">刚刚关注</div></div><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('已关注')">+ 关注</button></div>
+</div>
+<div id="fol-panel-3" style="display:none">
+<div class="crow"><span>💎</span><span class="crowt" style="margin-left:7px">deeplearner_zh 的 RAG 实战专栏</span><span class="crowm">¥49/月</span></div>
+<div class="crow"><span>💎</span><span class="crowt" style="margin-left:7px">wangwu_ai 的 Agent 开发课</span><span class="crowm">¥99/月</span></div>
+</div>
+</div>
+<!-- ══ 创作中心 ══ -->
+<div class="ppanel" id="pp-create" style="overflow-y:auto;padding:20px 24px;">
+<!-- 层级1：创作中心主页 -->
+<div id="crt-level-1">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-shrink:0">
+<div class="ppanel-title" style="margin-bottom:0;border-bottom:none;padding-bottom:0">✏️ 创作中心</div>
+<button class="btn btn-p btn-sm" onclick="toast('新建内容')">+ 新建</button>
+</div>
+<!-- 内容类型Tab -->
+<div id="createTabs" style="display:flex;gap:6px;margin-bottom:14px;flex-shrink:0;flex-wrap:wrap">
+<button class="btn btn-p btn-sm" id="crt-1" onclick="createTab(1)">内容管理</button>
+<button class="btn btn-g btn-sm" id="crt-2" onclick="createTab(2)">数据统计</button>
+</div>
+<!-- 内容管理 -->
+<div id="crt-panel-1">
+<!-- 统计卡片 -->
+<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+<div class="stat-card"><div class="stat-lbl">文章</div><div class="stat-val">23</div><div class="stat-chg">↑ 2 本月</div></div>
+<div class="stat-card"><div class="stat-lbl">视频</div><div class="stat-val">7</div><div class="stat-chg">↑ 1 本月</div></div>
+<div class="stat-card"><div class="stat-lbl">资源</div><div class="stat-val">8</div></div>
+<div class="stat-card"><div class="stat-lbl">专栏</div><div class="stat-val">2</div></div>
+</div>
+<!-- 内容类型筛选 -->
+<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">
+<button class="btn btn-p btn-sm" id="ctype-all" onclick="filterCrtType('all')">全部</button>
+<button class="btn btn-g btn-sm" id="ctype-article" onclick="filterCrtType('article')">📄 文章</button>
+<button class="btn btn-g btn-sm" id="ctype-video" onclick="filterCrtType('video')">🎥 视频</button>
+<button class="btn btn-g btn-sm" id="ctype-resource" onclick="filterCrtType('resource')">🤖 资源</button>
+<button class="btn btn-g btn-sm" id="ctype-column" onclick="filterCrtType('column')">📚 专栏</button>
+</div>
+<!-- 内容列表 -->
+<div id="crt-content-list" style="display:flex;flex-direction:column;gap:6px">
+<div class="crt-item" data-comments="47" data-likes="891" data-stars="234" data-title="从零实现 LLaMA3 架构：GQA 深度解析" data-type="article" data-views="2300">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">📄</span>
+<span class="art-title">从零实现 LLaMA3 架构：GQA 深度解析</span>
+<span class="art-meta">👁 2.3k · 👍 891</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑文章')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="38" data-likes="634" data-stars="187" data-title="RLHF vs DPO：哪种对齐方法更实用" data-type="article" data-views="1800">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">📄</span>
+<span class="art-title">RLHF vs DPO：哪种对齐方法更实用</span>
+<span class="art-meta">👁 1.8k · 👍 634</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑文章')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="93" data-likes="1200" data-stars="456" data-title="2025 AI工程师必学技能图谱" data-type="article" data-views="4100">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">📄</span>
+<span class="art-title">2025 AI工程师必学技能图谱</span>
+<span class="art-meta">👁 4.1k · 👍 1.2k</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑文章')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="62" data-likes="756" data-stars="312" data-title="Transformer 架构完全解析" data-type="video" data-views="3200">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">🎥</span>
+<span class="art-title">Transformer 架构完全解析</span>
+<span class="art-meta">👁 3.2k · 👍 756</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑视频')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="41" data-likes="523" data-stars="198" data-title="LLM 微调实战：LoRA 全流程" data-type="video" data-views="2100">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">🎥</span>
+<span class="art-title">LLM 微调实战：LoRA 全流程</span>
+<span class="art-meta">👁 2.1k · 👍 523</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑视频')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="28" data-likes="342" data-stars="145" data-title="ChineseLLM-7B-Chat 模型" data-type="resource" data-views="1560">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">🤖</span>
+<span class="art-title">ChineseLLM-7B-Chat 模型</span>
+<span class="art-meta">👁 1.5k · 下载 342</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('resdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑资源')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="87" data-likes="634" data-stars="289" data-title="RAG Builder Pro 专栏" data-type="column" data-views="2800">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status pub">已发布</span>
+<span class="art-icon">📚</span>
+<span class="art-title">RAG Builder Pro 专栏</span>
+<span class="art-meta">👁 2.8k · 订阅 156</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();gp('postdetail')">查看</button>
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('编辑专栏')">编辑</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+<div class="crt-item" data-comments="0" data-likes="0" data-stars="0" data-title="向量数据库选型：Milvus vs Qdrant" data-type="article" data-views="0">
+<div class="crt-item-header" onclick="toggleCrtItem(this.parentElement)">
+<span class="art-status dft">草稿</span>
+<span class="art-icon">📄</span>
+<span class="art-title">向量数据库选型：Milvus vs Qdrant 深度对比</span>
+<span class="art-meta">上次编辑 2小时前</span>
+<div style="display:flex;gap:5px;flex-shrink:0">
+<button class="btn btn-g btn-xs" onclick="event.stopPropagation();toast('继续编辑')">继续</button>
+</div>
+<span class="crt-chevron">▾</span>
+</div>
+<div class="crt-item-chart" style="display:none"></div>
+</div>
+</div>
+</div>
+<!-- 数据统计（折线图） -->
+<div id="crt-panel-2" style="display:none">
+<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+<div class="stat-card"><div class="stat-lbl">总浏览量</div><div class="stat-val">48.2k</div><div class="stat-chg">↑ 12% 本月</div></div>
+<div class="stat-card"><div class="stat-lbl">总点赞</div><div class="stat-val">8.4k</div><div class="stat-chg">↑ 8% 本月</div></div>
+<div class="stat-card"><div class="stat-lbl">新增粉丝</div><div class="stat-val">+124</div><div class="stat-chg">本月</div></div>
+</div>
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:10px">近 7 日浏览趋势</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:14px">
+<svg style="width:100%;height:90px;overflow:visible" viewbox="0 0 400 90">
+<defs><lineargradient id="crtGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--amber)" stop-opacity=".3"></stop><stop offset="100%" stop-color="var(--amber)" stop-opacity="0"></stop></lineargradient></defs>
+<!-- 网格 -->
+<line stroke="var(--bd)" stroke-width=".5" x1="0" x2="400" y1="0" y2="0"></line>
+<line stroke="var(--bd)" stroke-width=".5" x1="0" x2="400" y1="30" y2="30"></line>
+<line stroke="var(--bd)" stroke-width=".5" x1="0" x2="400" y1="60" y2="60"></line>
+<line stroke="var(--bd)" stroke-width=".5" x1="0" x2="400" y1="80" y2="80"></line>
+<!-- Y轴标签 -->
+<text fill="var(--tx3)" font-size="8" x="0" y="4">8k</text>
+<text fill="var(--tx3)" font-size="8" x="0" y="34">6k</text>
+<text fill="var(--tx3)" font-size="8" x="0" y="64">3k</text>
+<!-- 折线 -->
+<polyline fill="none" points="20,65 80,55 140,45 200,20 260,40 320,30 380,10" stroke="var(--amber)" stroke-linejoin="round" stroke-width="2"></polyline>
+<!-- 填充区域 -->
+<polygon fill="url(#crtGrad)" points="20,65 80,55 140,45 200,20 260,40 320,30 380,10 380,80 20,80"></polygon>
+<!-- 数据点 -->
+<circle cx="20" cy="65" fill="var(--amber)" r="3"></circle>
+<circle cx="80" cy="55" fill="var(--amber)" r="3"></circle>
+<circle cx="140" cy="45" fill="var(--amber)" r="3"></circle>
+<circle cx="200" cy="20" fill="var(--amber)" r="3"></circle>
+<circle cx="260" cy="40" fill="var(--amber)" r="3"></circle>
+<circle cx="320" cy="30" fill="var(--amber)" r="3"></circle>
+<circle cx="380" cy="10" fill="var(--al)" r="4"></circle>
+<!-- X轴标签 -->
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="20" y="92">周一</text>
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="80" y="92">周二</text>
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="140" y="92">周三</text>
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="200" y="92">周四</text>
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="260" y="92">周五</text>
+<text fill="var(--tx3)" font-size="8" text-anchor="middle" x="320" y="92">周六</text>
+<text fill="var(--al)" font-size="8" text-anchor="middle" x="380" y="92">今天</text>
+</svg>
+</div>
+<div style="font-size:12px;font-weight:600;color:var(--tx);margin-bottom:10px">热门内容 TOP 5</div>
+<div class="art-row" onclick="gp('postdetail')"><span style="font-size:11px;color:var(--amber);font-weight:600;min-width:18px">01</span><span class="art-icon" style="margin-left:6px">📄</span><span class="art-title" style="margin-left:6px">2025 AI工程师必学技能图谱</span><span class="art-meta">👁 4.1k</span></div>
+<div class="art-row"><span style="font-size:11px;color:var(--amber);font-weight:600;min-width:18px">02</span><span class="art-icon" style="margin-left:6px">🎥</span><span class="art-title" style="margin-left:6px">Transformer 架构完全解析</span><span class="art-meta">👁 3.2k</span></div>
+<div class="art-row"><span style="font-size:11px;color:var(--amber);font-weight:600;min-width:18px">03</span><span class="art-icon" style="margin-left:6px">📄</span><span class="art-title" style="margin-left:6px">GQA 深度解析</span><span class="art-meta">👁 2.3k</span></div>
+<div class="art-row"><span style="font-size:11px;color:var(--amber);font-weight:600;min-width:18px">04</span><span class="art-icon" style="margin-left:6px">📚</span><span class="art-title" style="margin-left:6px">RAG Builder Pro 专栏</span><span class="art-meta">👁 2.8k</span></div>
+<div class="art-row"><span style="font-size:11px;color:var(--amber);font-weight:600;min-width:18px">05</span><span class="art-icon" style="margin-left:6px">📄</span><span class="art-title" style="margin-left:6px">RLHF 实践指南</span><span class="art-meta">👁 1.8k</span></div>
+</div>
+</div>
+</div>
+<!-- ══ API 管理 ══ -->
+<div class="ppanel" id="pp-api" style="padding:16px 20px 0 20px;">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-shrink:0;">
+<div style="font-size:14px;font-weight:500;color:var(--tx)">⚡ API 配置中心</div>
+<div style="display:flex;gap:4px;flex-wrap:nowrap;">
+<button class="btn btn-p btn-sm" id="apiTab2-1" onclick="apiTab2(1)">用量总览</button>
+<button class="btn btn-g btn-sm" id="apiTab2-2" onclick="apiTab2(2)">额度管理</button>
+<button class="btn btn-g btn-sm" id="apiTab2-3" onclick="apiTab2(3)">Keys</button>
+<button class="btn btn-g btn-sm" id="apiTab2-4" onclick="apiTab2(4)">路由</button>
+<button class="btn btn-g btn-sm" id="apiTab2-5" onclick="apiTab2(5)">模型市场</button>
+</div>
+</div>
+<!-- ══ TAB 1：用量总览 ══ -->
+<div id="api-panel-1" style="overflow-y:auto;padding:16px;flex:1;flex-direction:column;min-height:0;">
+<!-- 顶部4列数据卡片 -->
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-bottom:16px">
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px 14px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+<span style="font-size:10px;color:var(--tx3)">今日调用</span>
+<span style="font-size:16px">📡</span>
+</div>
+<div style="font-size:22px;font-weight:700;color:var(--tx);line-height:1">1,284</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">次 API 请求</div>
+<div style="display:flex;align-items:center;gap:4px;margin-top:7px">
+<span style="font-size:10px;color:var(--green)">▲ 12.3%</span>
+<span style="font-size:9.5px;color:var(--tx3)">较昨日</span>
+</div>
+</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px 14px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+<span style="font-size:10px;color:var(--tx3)">Token 消耗</span>
+<span style="font-size:16px">🔤</span>
+</div>
+<div style="font-size:22px;font-weight:700;color:var(--tx);line-height:1">12.5K</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">今日 tokens</div>
+<div style="display:flex;align-items:center;gap:4px;margin-top:7px">
+<span style="font-size:10px;color:var(--amber)">本月 356K</span>
+<span style="font-size:9.5px;color:var(--tx3)">/ 500K</span>
+</div>
+</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px 14px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+<span style="font-size:10px;color:var(--tx3)">今日费用</span>
+<span style="font-size:16px">💰</span>
+</div>
+<div style="font-size:22px;font-weight:700;color:var(--al);line-height:1">¥2.97</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">≈ $0.41 USD</div>
+<div style="display:flex;align-items:center;gap:4px;margin-top:7px">
+<span style="font-size:10px;color:var(--tx2)">月累计 ¥89.2</span>
+</div>
+</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px 14px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+<span style="font-size:10px;color:var(--tx3)">成功率</span>
+<span style="font-size:16px">✅</span>
+</div>
+<div style="font-size:22px;font-weight:700;color:var(--green);line-height:1">99.2%</div>
+<div style="font-size:10px;color:var(--tx3);margin-top:2px">今日请求成功率</div>
+<div style="display:flex;align-items:center;gap:4px;margin-top:7px">
+<span style="font-size:10px;color:var(--tx3)">失败 10 次</span>
+<span style="font-size:9.5px;color:var(--red)">超时 3 次</span>
+</div>
+</div>
+</div>
+<!-- 中部：图表（全宽）+ 下方API信息浮窗按钮 -->
+<div style="margin-bottom:12px">
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:6px">
+<span id="api-chart-title" style="font-size:12px;font-weight:600;color:var(--tx)">近 7 日 Token 消耗</span>
+<div style="display:flex;gap:4px;flex-wrap:wrap">
+<!-- 指标切换 -->
+<button class="btn btn-p btn-sm" id="apimet-token" onclick="switchApiMetric('token')" style="font-size:9.5px;padding:3px 8px">Token</button>
+<button class="btn btn-g btn-sm" id="apimet-cost" onclick="switchApiMetric('cost')" style="font-size:9.5px;padding:3px 8px">费用</button>
+<button class="btn btn-g btn-sm" id="apimet-calls" onclick="switchApiMetric('calls')" style="font-size:9.5px;padding:3px 8px">调用次数</button>
+<!-- 时间范围切换 -->
+<div style="width:.5px;background:var(--bd);margin:0 2px"></div>
+<button class="btn btn-p btn-sm" id="apirange-7" onclick="switchApiRange(7)" style="font-size:9.5px;padding:3px 8px">1周</button>
+<button class="btn btn-g btn-sm" id="apirange-30" onclick="switchApiRange(30)" style="font-size:9.5px;padding:3px 8px">1月</button>
+<!-- API接入按钮 -->
+<div style="width:.5px;background:var(--bd);margin:0 2px"></div>
+<button class="btn btn-g btn-sm" onclick="openApiInfoModal()" style="font-size:9.5px;padding:3px 8px">🔗 API接入</button>
+</div>
+</div>
+<!-- 柱状图容器（可左右滚动） -->
+<div id="api-bar-scroll" style="overflow-x:auto;-webkit-overflow-scrolling:touch">
+<div id="api-bar-chart" style="min-width:420px;height:130px;position:relative;padding-bottom:20px">
+<!-- 由JS动态渲染 -->
+</div>
+</div>
+<!-- 图例 -->
+<div id="api-chart-legend" style="display:flex;gap:14px;margin-top:6px">
+<div style="display:flex;align-items:center;gap:4px"><div style="width:12px;height:10px;background:var(--amber);border-radius:2px;opacity:.8"></div><span id="api-legend-label" style="font-size:10px;color:var(--tx3)">Token 消耗</span></div>
+</div>
+</div>
+</div>
+<!-- 月度额度进度条 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:12px">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+<span style="font-size:12px;font-weight:500;color:var(--tx)">月度 Token 额度</span>
+<div style="display:flex;align-items:center;gap:8px">
+<span style="font-size:11px;color:var(--tx2)">356K / 500K</span>
+<span style="font-size:11px;font-weight:500;color:var(--amber)">71.2%</span>
+</div>
+</div>
+<div style="height:8px;background:var(--s3);border-radius:4px;overflow:hidden;margin-bottom:6px;position:relative">
+<div style="height:100%;width:71.2%;background:linear-gradient(90deg,var(--green),var(--amber));border-radius:4px;transition:width .3s"></div>
+<div style="position:absolute;top:0;left:80%;height:100%;width:1.5px;background:var(--red);opacity:.7"></div>
+</div>
+<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--tx3)">
+<span>0</span>
+<span style="color:var(--red)">⚠ 警告线 80% (400K)</span>
+<span>500K</span>
+</div>
+</div>
+<!-- 按模型分布 -->
+<div style="font-size:12px;font-weight:500;color:var(--tx);margin-bottom:9px">各模型消耗分布（本月）</div>
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden">
+<div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;padding:8px 12px;background:var(--s3);font-size:10px;color:var(--tx3);font-weight:500">
+<span>模型</span><span>消耗 tokens</span><span>占比</span><span>预估费用</span><span>剩余可用</span>
+</div>
+<div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;padding:10px 12px;border-top:.5px solid var(--bd);align-items:center">
+<div style="display:flex;align-items:center;gap:7px"><div style="width:8px;height:8px;border-radius:2px;background:#60a5fa"></div><div><div style="font-size:12px;color:var(--tx)">DeepSeek-V3</div><div style="font-size:10px;color:var(--tx3)">主力模型</div></div></div>
+<span style="font-size:12px;color:var(--tx)">198K</span>
+<div style="display:flex;align-items:center;gap:5px"><div style="width:48px;height:4px;background:var(--s3);border-radius:2px;overflow:hidden"><div style="height:100%;width:55.6%;background:#60a5fa;border-radius:2px"></div></div><span style="font-size:10.5px;color:var(--tx2)">55.6%</span></div>
+<span style="font-size:12px;color:var(--al)">¥3.96</span>
+<div><div style="font-size:12px;color:var(--green)">302K</div><div style="font-size:10px;color:var(--tx3)">约 153 次对话</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;padding:10px 12px;border-top:.5px solid var(--bd);align-items:center">
+<div style="display:flex;align-items:center;gap:7px"><div style="width:8px;height:8px;border-radius:2px;background:#4ade80"></div><div><div style="font-size:12px;color:var(--tx)">GPT-4o</div><div style="font-size:10px;color:var(--tx3)">智能问答</div></div></div>
+<span style="font-size:12px;color:var(--tx)">98K</span>
+<div style="display:flex;align-items:center;gap:5px"><div style="width:48px;height:4px;background:var(--s3);border-radius:2px;overflow:hidden"><div style="height:100%;width:27.5%;background:#4ade80;border-radius:2px"></div></div><span style="font-size:10.5px;color:var(--tx2)">27.5%</span></div>
+<span style="font-size:12px;color:var(--al)">¥68.6</span>
+<div><div style="font-size:12px;color:var(--amber)">52K</div><div style="font-size:10px;color:var(--tx3)">约 26 次对话</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;padding:10px 12px;border-top:.5px solid var(--bd);align-items:center">
+<div style="display:flex;align-items:center;gap:7px"><div style="width:8px;height:8px;border-radius:2px;background:var(--al)"></div><div><div style="font-size:12px;color:var(--tx)">Claude 3.5 Sonnet</div><div style="font-size:10px;color:var(--tx3)">代码审查</div></div></div>
+<span style="font-size:12px;color:var(--tx)">60K</span>
+<div style="display:flex;align-items:center;gap:5px"><div style="width:48px;height:4px;background:var(--s3);border-radius:2px;overflow:hidden"><div style="height:100%;width:16.9%;background:var(--al);border-radius:2px"></div></div><span style="font-size:10.5px;color:var(--tx2)">16.9%</span></div>
+<span style="font-size:12px;color:var(--al)">¥16.8</span>
+<div><div style="font-size:12px;color:var(--green)">240K</div><div style="font-size:10px;color:var(--tx3)">约 120 次对话</div></div>
+</div>
+</div>
+</div>
+<!-- ══ TAB 2：额度管理 ══ -->
+<div id="api-panel-2" style="display:none;flex:1;overflow-y:auto;padding:16px;flex-direction:column;min-height:0;">
+<!-- 总开关 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:12px;display:flex;align-items:center;gap:12px">
+<div style="flex:1">
+<div style="font-size:13px;font-weight:500;color:var(--tx);margin-bottom:2px">启用 Token 用量限制</div>
+<div style="font-size:11px;color:var(--tx3)">开启后将按照以下规则限制 API 调用，防止超额消费</div>
+</div>
+<div class="api-toggle on" id="limitToggle" onclick="toggleLimit()">
+<div class="api-toggle-knob"></div>
+</div>
+</div>
+<!-- 每日限制 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:10px">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+<span style="font-size:12.5px;font-weight:500;color:var(--tx)">每日 Token 上限</span>
+<span class="tag t-gn" id="daily-limit-tag" style="font-size:10px">已启用</span>
+</div>
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+<input class="fi" id="dailyInput" max="200000" min="10000" oninput="updateDailyInput(this.value)" placeholder="输入 Token 数量" step="5000" style="flex:1;font-size:13px;font-weight:500;color:var(--al)" type="number" value="50000"/>
+<span style="font-size:11px;color:var(--tx3);flex-shrink:0">tokens / 天</span>
+</div>
+<div style="font-size:10px;color:var(--tx3);margin-bottom:8px">范围：10K ～ 200K tokens</div>
+<!-- 当日进度 -->
+<div style="font-size:10px;color:var(--tx3);margin-bottom:4px">今日已用: <span style="color:var(--amber)">12,500</span> / <span id="daily-limit-display">50,000</span></div>
+<div style="height:5px;background:var(--s3);border-radius:3px;overflow:hidden">
+<div id="dailyBar" style="height:100%;width:25%;background:var(--green);border-radius:3px;transition:width .3s"></div>
+</div>
+</div>
+<!-- 每月限制 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:10px">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+<span style="font-size:12.5px;font-weight:500;color:var(--tx)">每月 Token 上限</span>
+<span class="tag t-gn" id="month-limit-tag" style="font-size:10px">已启用</span>
+</div>
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+<input class="fi" id="monthInput" max="2000000" min="100000" oninput="updateMonthInput(this.value)" placeholder="输入 Token 数量" step="50000" style="flex:1;font-size:13px;font-weight:500;color:var(--al)" type="number" value="500000"/>
+<span style="font-size:11px;color:var(--tx3);flex-shrink:0">tokens / 月</span>
+</div>
+<div style="font-size:10px;color:var(--tx3);margin-bottom:8px">范围：100K ～ 2M tokens</div>
+<!-- 当月进度 -->
+<div style="font-size:10px;color:var(--tx3);margin-bottom:4px">本月已用: <span style="color:var(--amber)">356,000</span> / <span id="month-limit-display">500,000</span></div>
+<div style="height:5px;background:var(--s3);border-radius:3px;overflow:hidden">
+<div id="monthBar" style="height:100%;width:71.2%;background:linear-gradient(90deg,var(--green),var(--amber));border-radius:3px;transition:width .3s"></div>
+</div>
+</div>
+<!-- 预警阈值 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:10px">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+<span style="font-size:12.5px;font-weight:500;color:var(--tx)">⚠ 预警阈值</span>
+<span style="font-size:10.5px;color:var(--tx3)">当消耗达到上限百分比时触发通知</span>
+</div>
+<!-- 阈值选择 -->
+<div style="margin-bottom:12px">
+<div style="font-size:11px;color:var(--tx3);margin-bottom:7px">选择预警节点（可多选）</div>
+<div style="display:flex;gap:6px">
+<span class="api-thresh" id="thresh-60" onclick="toggleThresh(this,'60%')" style="cursor:pointer;padding:5px 12px;border-radius:6px;font-size:12px;border:.5px solid var(--bd);background:var(--s3);color:var(--tx2);transition:all .15s">60%</span>
+<span class="api-thresh" id="thresh-70" onclick="toggleThresh(this,'70%')" style="cursor:pointer;padding:5px 12px;border-radius:6px;font-size:12px;border:.5px solid var(--bd);background:var(--s3);color:var(--tx2);transition:all .15s">70%</span>
+<span class="api-thresh on" id="thresh-80" onclick="toggleThresh(this,'80%')" style="cursor:pointer;padding:5px 12px;border-radius:6px;font-size:12px;border:.5px solid var(--al);background:rgba(245,158,11,.12);color:var(--al);font-weight:600;transition:all .15s">80%</span>
+<span class="api-thresh on" id="thresh-90" onclick="toggleThresh(this,'90%')" style="cursor:pointer;padding:5px 12px;border-radius:6px;font-size:12px;border:.5px solid var(--al);background:rgba(245,158,11,.12);color:var(--al);font-weight:600;transition:all .15s">90%</span>
+</div>
+</div>
+<!-- 通知方式 -->
+<div style="margin-bottom:14px">
+<div style="font-size:11px;color:var(--tx3);margin-bottom:7px">通知方式</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<label id="notify-inapp" style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 12px;border-radius:6px;background:rgba(245,158,11,.12);border:.5px solid var(--al)">
+<input checked="" onchange="toggleNotify(this,'站内通知')" style="accent-color:var(--al);width:13px;height:13px" type="checkbox"/>
+<span style="font-size:12px;color:var(--al);font-weight:500">站内通知</span>
+</label>
+<label id="notify-email" style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 12px;border-radius:6px;background:var(--s3);border:.5px solid var(--bd)">
+<input onchange="toggleNotify(this,'邮件提醒')" style="accent-color:var(--al);width:13px;height:13px" type="checkbox"/>
+<span style="font-size:12px;color:var(--tx2)">邮件提醒</span>
+</label>
+<label id="notify-webhook" style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 12px;border-radius:6px;background:var(--s3);border:.5px solid var(--bd)">
+<input onchange="toggleNotify(this,'Webhook')" style="accent-color:var(--al);width:13px;height:13px" type="checkbox"/>
+<span style="font-size:12px;color:var(--tx2)">Webhook</span>
+</label>
+</div>
+</div>
+<!-- 当前预警状态预览 -->
+<div style="background:var(--bg);border-radius:7px;padding:9px 11px;display:flex;align-items:center;gap:8px">
+<span style="font-size:11px;color:var(--tx3)">当前设置：</span>
+<span id="thresh-summary" style="font-size:11px;color:var(--tx2)">达到 80% 或 90% 时发送站内通知</span>
+</div>
+</div>
+<!-- 保存按钮 -->
+<button class="btn btn-p btn-sm" onclick="saveQuotaConfig()" style="width:100%;justify-content:center;padding:10px">保存配置</button>
+</div>
+<!-- ══ TAB 3：Keys 配置 ══ -->
+<div id="api-panel-3" style="display:none;flex:1;overflow-y:auto;padding:16px;flex-direction:column;min-height:0;">
+<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px">
+<!-- DeepSeek Key -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:9px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green);flex-shrink:0"></div>
+<span style="font-size:13px;font-weight:500;color:var(--tx);flex:1">DeepSeek — 主力模型</span>
+<span class="tag t-gn">活跃</span>
+<button class="btn btn-g btn-xs" onclick="toast('复制 Key')">复制</button>
+<button class="btn btn-g btn-xs" onclick="toast('删除此 Key')" style="color:var(--red)">删除</button>
+</div>
+<div style="display:flex;gap:8px;margin-bottom:8px">
+<input class="fi" id="dk1" style="flex:1;font-family:monospace;font-size:11.5px" type="password" value="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxAb3F"/>
+<button class="btn btn-g btn-xs" onclick="toggleKeyVis('dk1')">👁</button>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px">
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">本月消耗</div><div style="font-size:12.5px;font-weight:500;color:var(--tx)">198K tokens</div></div>
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">账户余额</div><div style="font-size:12.5px;font-weight:500;color:var(--green)">$45.20</div></div>
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">速率限制</div><div style="font-size:12.5px;font-weight:500;color:var(--tx)">60 req/min</div></div>
+</div>
+</div>
+<!-- Claude Key -->
+<div style="background:var(--s2);border:.5px solid var(--bd2);border-radius:10px;padding:13px">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:9px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--amber);flex-shrink:0"></div>
+<span style="font-size:13px;font-weight:500;color:var(--tx);flex:1">Anthropic Claude</span>
+<span class="tag t-am">限流中</span>
+<button class="btn btn-g btn-xs" onclick="toast('复制 Key')">复制</button>
+<button class="btn btn-g btn-xs" onclick="toast('删除此 Key')" style="color:var(--red)">删除</button>
+</div>
+<div style="display:flex;gap:8px;margin-bottom:8px">
+<input class="fi" id="dk2" style="flex:1;font-family:monospace;font-size:11.5px" type="password" value="sk-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxmNqR"/>
+<button class="btn btn-g btn-xs" onclick="toggleKeyVis('dk2')">👁</button>
+</div>
+<div style="background:var(--redd);border:.5px solid var(--red);border-radius:7px;padding:8px;font-size:11px;color:var(--red)">
+              ⚠ 该 Key 已触发速率限制，建议升级套餐或切换备用 Key
+            </div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:8px">
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">本月消耗</div><div style="font-size:12.5px;font-weight:500;color:var(--tx)">60K tokens</div></div>
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">账户余额</div><div style="font-size:12.5px;font-weight:500;color:var(--amber)">$8.40</div></div>
+<div style="background:var(--s3);border-radius:6px;padding:8px"><div style="font-size:9.5px;color:var(--tx3);margin-bottom:2px">速率限制</div><div style="font-size:12.5px;font-weight:500;color:var(--red)">达到上限</div></div>
+</div>
+</div>
+<!-- 创建 API Key 拉伸面板 -->
+<div id="create-apikey-panel" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:all .3s ease">
+<!-- 面板头部（始终可见，点击展开/收起） -->
+<div id="create-apikey-header" onclick="toggleCreateApiKey()" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:13px 15px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:32px;height:32px;border-radius:8px;background:var(--ad);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">🔑</div>
+<div style="flex:1">
+<div style="font-size:13px;font-weight:600;color:var(--tx)">创建 API Key</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</div>
+</div>
+<span id="create-apikey-arrow" style="font-size:12px;color:var(--tx3);transition:transform .3s ease">▼</span>
+</div>
+<!-- 面板内容（默认收起） -->
+<div id="create-apikey-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 15px 15px;border-top:.5px solid var(--bd)">
+<!-- 基本信息区块 -->
+<div style="display:flex;align-items:center;gap:8px;margin:14px 0 12px">
+<div style="width:28px;height:28px;border-radius:7px;background:var(--bld);display:flex;align-items:center;justify-content:center;font-size:13px">🔐</div>
+<div>
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">基本信息</div>
+<div style="font-size:10px;color:var(--tx3)">设置令牌的基本信息</div>
+</div>
+</div>
+<!-- 名称 -->
+<div style="margin-bottom:12px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">名称 <span style="color:var(--red)">*</span></label>
+<input class="fi" placeholder="请输入名称" style="width:100%;font-size:12px"/>
+</div>
+<!-- 令牌分组 -->
+<div style="margin-bottom:12px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">令牌分组</label>
+<select class="fi" style="width:100%;font-size:12px">
+<option>令牌分组，默认为用户的分组</option>
+<option>默认分组</option>
+<option>生产环境</option>
+<option>测试环境</option>
+<option>个人项目</option>
+</select>
+</div>
+<!-- 过期时间 -->
+<div style="margin-bottom:12px">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx)">过期时间 <span style="color:var(--red)">*</span></label>
+<span style="font-size:10.5px;color:var(--tx3)">过期时间快捷设置</span>
+</div>
+<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+<input class="fi" id="apikey-expire-input" style="flex:1;min-width:160px;font-size:12px" type="text" value="永不过期"/>
+<button class="btn btn-p btn-xs" onclick="document.getElementById('apikey-expire-input').value='永不过期'">永不过期</button>
+<button class="btn btn-g btn-xs" onclick="document.getElementById('apikey-expire-input').value='一个月'">一个月</button>
+<button class="btn btn-g btn-xs" onclick="document.getElementById('apikey-expire-input').value='一天'">一天</button>
+<button class="btn btn-g btn-xs" onclick="document.getElementById('apikey-expire-input').value='一小时'">一小时</button>
+</div>
+</div>
+<!-- 新建数量 -->
+<div style="margin-bottom:14px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">新建数量 <span style="color:var(--red)">*</span></label>
+<input class="fi" max="100" min="1" style="width:120px;font-size:12px" type="number" value="1"/>
+<div style="font-size:10px;color:var(--tx3);margin-top:4px">批量创建时会在名称后自动添加随机后缀</div>
+</div>
+<!-- 额度设置区块 -->
+<div style="display:flex;align-items:center;gap:8px;margin:6px 0 12px;padding-top:12px;border-top:.5px solid var(--bd)">
+<div style="width:28px;height:28px;border-radius:7px;background:var(--gd);display:flex;align-items:center;justify-content:center;font-size:13px">💳</div>
+<div>
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">额度设置</div>
+<div style="font-size:10px;color:var(--tx3)">设置令牌可用额度和数量</div>
+</div>
+</div>
+<!-- 额度 -->
+<div style="margin-bottom:10px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">额度</label>
+<input class="fi" id="apikey-quota-input" min="0" style="width:160px;font-size:12px" type="number" value="0"/>
+<div style="font-size:10px;color:var(--tx3);margin-top:4px">等价金额：<span id="apikey-quota-usd" style="color:var(--amber)">$0.00</span></div>
+</div>
+<!-- 无限额度开关 -->
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+<label style="font-size:11.5px;font-weight:600;color:var(--tx)">无限额度</label>
+<div data-on="1" id="apikey-unlimited-toggle" onclick="toggleApiKeyUnlimited()" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s">
+<div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div>
+</div>
+</div>
+<div style="font-size:10px;color:var(--tx3);margin-bottom:14px;line-height:1.6">令牌的额度仅用于限制令牌本身的最大额度使用量，实际的使用受到账户的剩余额度限制</div>
+<!-- 提交按钮 -->
+<div style="display:flex;gap:8px;justify-content:flex-end">
+<button class="btn btn-g btn-sm" onclick="toggleCreateApiKey()">取消</button>
+<button class="btn btn-p btn-sm" onclick="toast('✅ API Key 创建成功！');toggleCreateApiKey()">创建 API Key</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- ══ TAB 4：场景路由 ══ -->
+<div id="api-panel-4" style="display:none;flex:1;overflow-y:auto;padding:16px;flex-direction:column;min-height:0;">
+<!-- 路由说明 -->
+<div style="font-size:11.5px;color:var(--tx2);margin-bottom:13px;line-height:1.7;background:var(--ad);border-radius:8px;padding:10px">✦ 智能路由会根据当前场景自动选择最合适的模型，也可手动固定。点击场景卡片展开详细配置。</div>
+<!-- 路由卡片列表 -->
+<div style="display:flex;flex-direction:column;gap:8px">
+<!-- 路由 1: 笔记编辑器续写 -->
+<div class="route-card" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s">
+<div onclick="toggleRouteCard(this)" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:34px;height:34px;border-radius:8px;background:var(--bld);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">✏️</div>
+<div style="flex:1">
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">笔记编辑器 续写</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">实时补全、段落续写</div>
+</div>
+<div style="text-align:right;margin-right:8px">
+<div style="font-size:11.5px;font-weight:500;color:var(--teal)">DeepSeek-V3</div>
+<div style="font-size:10px;color:var(--green);margin-top:1px">¥0.002/次</div>
+</div>
+<div style="display:flex;align-items:center;gap:6px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green)"></div>
+<span class="route-arrow" style="font-size:11px;color:var(--tx3);transition:transform .3s">▼</span>
+</div>
+</div>
+<div class="route-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 14px 14px;border-top:.5px solid var(--bd)">
+<div style="margin-top:12px;margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">主模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">DeepSeek-V3 (推荐)</option><option>GPT-4o-mini</option><option>Qwen2.5-7B</option><option>智能自动路由</option></select>
+</div>
+<div style="margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">备用模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">GPT-4o-mini</option><option>Qwen2.5-7B</option><option>无</option></select>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">优先级</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option selected="">高</option><option>中</option><option>低</option></select>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">重试次数</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>0</option><option>1</option><option selected="">2</option><option>3</option></select>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">今日调用</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">342</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">成功率</div>
+<div style="font-size:14px;font-weight:600;color:var(--green)">99.7%</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">平均延迟</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">0.8s</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="font-size:11px;color:var(--tx)">启用该路由</label>
+<div data-on="1" onclick="this.dataset.on=this.dataset.on==='1'?'0':'1';this.style.background=this.dataset.on==='1'?'var(--green)':'var(--s4)';this.children[0].style.left=this.dataset.on==='1'?'20px':'2px'" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s"><div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div></div>
+</div>
+</div>
+</div>
+</div>
+<!-- 路由 2: 广场问答助手 -->
+<div class="route-card" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s">
+<div onclick="toggleRouteCard(this)" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:34px;height:34px;border-radius:8px;background:var(--ad);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">💬</div>
+<div style="flex:1">
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">广场 问答助手</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">深度问答、技术解答</div>
+</div>
+<div style="text-align:right;margin-right:8px">
+<div style="font-size:11.5px;font-weight:500;color:var(--teal)">GPT-4o</div>
+<div style="font-size:10px;color:var(--amber);margin-top:1px">¥0.14/次</div>
+</div>
+<div style="display:flex;align-items:center;gap:6px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green)"></div>
+<span class="route-arrow" style="font-size:11px;color:var(--tx3);transition:transform .3s">▼</span>
+</div>
+</div>
+<div class="route-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 14px 14px;border-top:.5px solid var(--bd)">
+<div style="margin-top:12px;margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">主模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option>DeepSeek-V3</option><option selected="">GPT-4o (推荐)</option><option>Claude 3.5 Sonnet</option><option>智能自动路由</option></select>
+</div>
+<div style="margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">备用模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">Claude 3.5 Sonnet</option><option>DeepSeek-V3</option><option>无</option></select>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">优先级</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option selected="">高</option><option>中</option><option>低</option></select>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">重试次数</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>0</option><option>1</option><option selected="">2</option><option>3</option></select>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">今日调用</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">128</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">成功率</div>
+<div style="font-size:14px;font-weight:600;color:var(--green)">98.4%</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">平均延迟</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">1.2s</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="font-size:11px;color:var(--tx)">启用该路由</label>
+<div data-on="1" onclick="this.dataset.on=this.dataset.on==='1'?'0':'1';this.style.background=this.dataset.on==='1'?'var(--green)':'var(--s4)';this.children[0].style.left=this.dataset.on==='1'?'20px':'2px'" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s"><div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div></div>
+</div>
+</div>
+</div>
+</div>
+<!-- 路由 3: 代码生成/审查 -->
+<div class="route-card" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s">
+<div onclick="toggleRouteCard(this)" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:34px;height:34px;border-radius:8px;background:var(--pld);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">💻</div>
+<div style="flex:1">
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">代码 生成/审查</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">代码补全、Bug 分析</div>
+</div>
+<div style="text-align:right;margin-right:8px">
+<div style="font-size:11.5px;font-weight:500;color:var(--teal)">Claude 3.5</div>
+<div style="font-size:10px;color:var(--amber);margin-top:1px">¥0.09/次</div>
+</div>
+<div style="display:flex;align-items:center;gap:6px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green)"></div>
+<span class="route-arrow" style="font-size:11px;color:var(--tx3);transition:transform .3s">▼</span>
+</div>
+</div>
+<div class="route-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 14px 14px;border-top:.5px solid var(--bd)">
+<div style="margin-top:12px;margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">主模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option>DeepSeek-V3</option><option>GPT-4o</option><option selected="">Claude 3.5 Sonnet (推荐)</option><option>Qwen2.5-Coder-32B</option></select>
+</div>
+<div style="margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">备用模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">DeepSeek-V3</option><option>GPT-4o</option><option>无</option></select>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">优先级</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>高</option><option selected="">中</option><option>低</option></select>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">重试次数</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>0</option><option>1</option><option selected="">2</option><option>3</option></select>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">今日调用</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">87</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">成功率</div>
+<div style="font-size:14px;font-weight:600;color:var(--green)">99.1%</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">平均延迟</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">1.5s</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="font-size:11px;color:var(--tx)">启用该路由</label>
+<div data-on="1" onclick="this.dataset.on=this.dataset.on==='1'?'0':'1';this.style.background=this.dataset.on==='1'?'var(--green)':'var(--s4)';this.children[0].style.left=this.dataset.on==='1'?'20px':'2px'" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s"><div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div></div>
+</div>
+</div>
+</div>
+</div>
+<!-- 路由 4: AI 摘要/翻译 -->
+<div class="route-card" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s">
+<div onclick="toggleRouteCard(this)" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:34px;height:34px;border-radius:8px;background:var(--td);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">✦</div>
+<div style="flex:1">
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">AI 摘要/翻译</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">文章摘要、多语言翻译</div>
+</div>
+<div style="text-align:right;margin-right:8px">
+<div style="font-size:11.5px;font-weight:500;color:var(--teal)">Qwen2.5-7B</div>
+<div style="font-size:10px;color:var(--green);margin-top:1px">¥0.001/次</div>
+</div>
+<div style="display:flex;align-items:center;gap:6px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green)"></div>
+<span class="route-arrow" style="font-size:11px;color:var(--tx3);transition:transform .3s">▼</span>
+</div>
+</div>
+<div class="route-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 14px 14px;border-top:.5px solid var(--bd)">
+<div style="margin-top:12px;margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">主模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">Qwen2.5-7B (推荐)</option><option>DeepSeek-V3</option><option>GPT-4o-mini</option></select>
+</div>
+<div style="margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">备用模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">DeepSeek-V3</option><option>GPT-4o-mini</option><option>无</option></select>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">优先级</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>高</option><option selected="">中</option><option>低</option></select>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">重试次数</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>0</option><option selected="">1</option><option>2</option><option>3</option></select>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">今日调用</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">215</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">成功率</div>
+<div style="font-size:14px;font-weight:600;color:var(--green)">99.9%</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">平均延迟</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">0.5s</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="font-size:11px;color:var(--tx)">启用该路由</label>
+<div data-on="1" onclick="this.dataset.on=this.dataset.on==='1'?'0':'1';this.style.background=this.dataset.on==='1'?'var(--green)':'var(--s4)';this.children[0].style.left=this.dataset.on==='1'?'20px':'2px'" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s"><div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div></div>
+</div>
+</div>
+</div>
+</div>
+<!-- 路由 5: 文章 LaTeX 公式 -->
+<div class="route-card" style="background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s">
+<div onclick="toggleRouteCard(this)" onmouseout="this.style.background='transparent'" onmouseover="this.style.background='var(--s3)'" style="padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s">
+<div style="width:34px;height:34px;border-radius:8px;background:var(--gd);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0">📄</div>
+<div style="flex:1">
+<div style="font-size:12.5px;font-weight:600;color:var(--tx)">文章 LaTeX 公式</div>
+<div style="font-size:10.5px;color:var(--tx3);margin-top:1px">数学公式生成与渲染</div>
+</div>
+<div style="text-align:right;margin-right:8px">
+<div style="font-size:11.5px;font-weight:500;color:var(--teal)">GPT-4o</div>
+<div style="font-size:10px;color:var(--amber);margin-top:1px">¥0.08/次</div>
+</div>
+<div style="display:flex;align-items:center;gap:6px">
+<div style="width:8px;height:8px;border-radius:50%;background:var(--green)"></div>
+<span class="route-arrow" style="font-size:11px;color:var(--tx3);transition:transform .3s">▼</span>
+</div>
+</div>
+<div class="route-body" style="max-height:0;overflow:hidden;transition:max-height .35s cubic-bezier(.4,0,.2,1)">
+<div style="padding:0 14px 14px;border-top:.5px solid var(--bd)">
+<div style="margin-top:12px;margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">主模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option>DeepSeek-V3</option><option selected="">GPT-4o (推荐)</option><option>Claude 3.5 Sonnet</option></select>
+</div>
+<div style="margin-bottom:10px">
+<label style="font-size:11px;font-weight:600;color:var(--tx);display:block;margin-bottom:5px">备用模型</label>
+<select class="fi" style="width:100%;font-size:11.5px"><option selected="">Claude 3.5 Sonnet</option><option>DeepSeek-V3</option><option>无</option></select>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">优先级</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option selected="">高</option><option>中</option><option>低</option></select>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:3px">重试次数</div>
+<select class="fi" style="width:100%;font-size:11px;padding:4px 6px"><option>0</option><option>1</option><option selected="">2</option><option>3</option></select>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">今日调用</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">56</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">成功率</div>
+<div style="font-size:14px;font-weight:600;color:var(--green)">100%</div>
+</div>
+<div style="background:var(--s3);border-radius:7px;padding:9px;text-align:center">
+<div style="font-size:10px;color:var(--tx3);margin-bottom:2px">平均延迟</div>
+<div style="font-size:14px;font-weight:600;color:var(--tx)">1.1s</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="font-size:11px;color:var(--tx)">启用该路由</label>
+<div data-on="1" onclick="this.dataset.on=this.dataset.on==='1'?'0':'1';this.style.background=this.dataset.on==='1'?'var(--green)':'var(--s4)';this.children[0].style.left=this.dataset.on==='1'?'20px':'2px'" style="width:38px;height:20px;border-radius:10px;background:var(--green);cursor:pointer;position:relative;transition:background .2s"><div style="width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:20px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)"></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<button class="btn btn-p btn-sm" onclick="toast('✅ 场景路由配置已保存')" style="margin-top:12px;width:100%;justify-content:center">保存路由配置</button>
+</div>
+<div id="ap2-5" style="display: none">
+<div style="
+                    font-size: 11.5px;
+                    color: var(--tx2);
+                    background: var(--ad);
+                    border-radius: 8px;
+                    padding: 10px;
+                    margin-bottom: 12px;
+                  ">
+                  🌐 kapibala API 中转站 —
+                  统一网关，国内可直接调用，自动路由最优供应商
+                </div>
+<div style="
+                    background: var(--s2);
+                    border: 0.5px solid var(--bd);
+                    border-radius: 10px;
+                    padding: 13px;
+                    margin-bottom: 12px;
+                  ">
+<div style="
+                      font-size: 12px;
+                      font-weight: 500;
+                      color: var(--tx);
+                      margin-bottom: 6px;
+                    ">
+                    🔗 统一 API 端点
+                  </div>
+<div style="
+                      font-family: monospace;
+                      font-size: 11px;
+                      background: var(--s3);
+                      border-radius: 6px;
+                      padding: 8px;
+                      color: var(--teal);
+                      display: flex;
+                      align-items: center;
+                      gap: 6px;
+                    ">
+<span style="flex: 1">https://api.kapibala.ai/v1</span><button class="btn btn-g btn-xs" onclick="toast('✅ 已复制')">
+                      📋
+                    </button>
+</div>
+<div style="
+                      font-size: 10.5px;
+                      color: var(--tx3);
+                      margin-top: 6px;
+                    ">
+                    兼容 OpenAI 格式 · /chat/completions · /embeddings · /images
+                  </div>
+</div>
+<div style="
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: var(--tx);
+                    margin-bottom: 10px;
+                  ">
+                  可用模型与定价
+                </div>
+<div style="
+                    background: var(--s2);
+                    border: 0.5px solid var(--bd);
+                    border-radius: 10px;
+                    overflow: hidden;
+                    margin-bottom: 16px;
+                  ">
+<div style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 8px 12px;
+                      background: var(--s3);
+                      font-size: 10px;
+                      color: var(--tx3);
+                      font-weight: 500;
+                    ">
+<span>模型</span><span>输入价格</span><span>输出价格</span><span>上下文</span><span>评分</span>
+</div>
+<div onclick="toast('GPT-4o 详情：接入教程、代码片段、评价')" style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 10px 12px;
+                      border-top: 0.5px solid var(--bd);
+                      cursor: pointer;
+                    ">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: var(--green)">●</span>
+<div>
+<div style="font-size: 12px; color: var(--tx)">
+                          gpt-4o
+                        </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                          OpenAI
+                        </div>
+</div>
+</div>
+<span style="font-size: 11px; color: var(--tx)">$2.50/1M</span><span style="font-size: 11px; color: var(--tx)">$10.00/1M</span><span style="font-size: 11px; color: var(--tx)">128K</span><span style="font-size: 11px; color: var(--amber)">⭐4.8</span>
+</div>
+<div onclick="toast('Claude 3.5 详情')" style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 10px 12px;
+                      border-top: 0.5px solid var(--bd);
+                      cursor: pointer;
+                    ">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: var(--green)">●</span>
+<div>
+<div style="font-size: 12px; color: var(--tx)">
+                          claude-3-5-sonnet
+                        </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                          Anthropic
+                        </div>
+</div>
+</div>
+<span style="font-size: 11px; color: var(--tx)">$3.00/1M</span><span style="font-size: 11px; color: var(--tx)">$15.00/1M</span><span style="font-size: 11px; color: var(--tx)">200K</span><span style="font-size: 11px; color: var(--amber)">⭐4.9</span>
+</div>
+<div onclick="toast('DeepSeek 详情')" style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 10px 12px;
+                      border-top: 0.5px solid var(--bd);
+                      cursor: pointer;
+                    ">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: var(--green)">●</span>
+<div>
+<div style="font-size: 12px; color: var(--tx)">
+                          deepseek-chat
+                        </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                          DeepSeek
+                        </div>
+</div>
+</div>
+<span style="font-size: 11px; color: var(--green)">$0.14/1M</span><span style="font-size: 11px; color: var(--green)">$0.28/1M</span><span style="font-size: 11px; color: var(--tx)">128K</span><span style="font-size: 11px; color: var(--amber)">⭐4.9</span>
+</div>
+<div style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 10px 12px;
+                      border-top: 0.5px solid var(--bd);
+                      cursor: pointer;
+                    ">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: var(--green)">●</span>
+<div>
+<div style="font-size: 12px; color: var(--tx)">
+                          gemini-2.0-flash
+                        </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                          Google
+                        </div>
+</div>
+</div>
+<span style="font-size: 11px; color: var(--green)">$0.10/1M</span><span style="font-size: 11px; color: var(--green)">$0.40/1M</span><span style="font-size: 11px; color: var(--tx)">1M</span><span style="font-size: 11px; color: var(--amber)">⭐4.7</span>
+</div>
+<div style="
+                      display: grid;
+                      grid-template-columns: 2fr 1fr 1fr 1fr 0.8fr;
+                      padding: 10px 12px;
+                      border-top: 0.5px solid var(--bd);
+                      cursor: pointer;
+                    ">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: var(--green)">●</span>
+<div>
+<div style="font-size: 12px; color: var(--tx)">
+                          qwen2.5-72b
+                        </div>
+<div style="font-size: 10px; color: var(--tx3)">
+                          Qwen
+                        </div>
+</div>
+</div>
+<span style="font-size: 11px; color: var(--green)">$0.20/1M</span><span style="font-size: 11px; color: var(--green)">$0.60/1M</span><span style="font-size: 11px; color: var(--tx)">128K</span><span style="font-size: 11px; color: var(--amber)">⭐4.8</span>
+</div>
+</div>
+<div style="
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: var(--tx);
+                    margin-bottom: 10px;
+                  ">
+                  快速接入代码
+                </div>
+<div style="
+                    background: var(--s2);
+                    border: 0.5px solid var(--bd2);
+                    border-left: 2.5px solid var(--teal);
+                    border-radius: 7px;
+                    padding: 12px;
+                    font-family: monospace;
+                    font-size: 11px;
+                    color: var(--teal);
+                    line-height: 1.7;
+                    position: relative;
+                  ">
+                  from openai import OpenAI<br><br>client = OpenAI(<br>  api_key="sk-kapi-xxxxxxxx",<br>  base_url="https://api.kapibala.ai/v1"<br>)<br><br>resp
+                  = client.chat.completions.create(<br>  model="deepseek-chat",<br>  messages=[{"role":"user","content":"Hello!"}]<br>)<button class="btn btn-g btn-xs" onclick="toast('✅ 已复制')" style="position: absolute; top: 8px; right: 8px">
+                    📋
+                  </button>
+</br></br></br></br></br></br></br></br></br></br></div>
+</div>
+<div id="api-panel-5" style="display:none;flex:1;overflow:hidden;flex-direction:row;gap:0;min-height:0">
+<!-- 左侧筛选栏 -->
+<div style="width:200px;flex-shrink:0;border-right:.5px solid var(--bd);padding:14px 12px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;background:var(--bg)">
+<!-- 搜索 -->
+<div style="position:relative">
+<input id="mkt-search" oninput="mktSearch()" placeholder="搜索模型名称..." style="width:100%;box-sizing:border-box;background:var(--s2);border:.5px solid var(--bd);border-radius:7px;padding:7px 10px 7px 28px;font-size:11px;color:var(--tx);outline:none"/>
+<span style="position:absolute;left:9px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--tx3)">🔍</span>
+</div>
+<!-- 供应商 -->
+<div>
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:8px;letter-spacing:.5px;text-transform:uppercase">供应商</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<button class="mkt-vendor-btn on" data-vendor="all" id="mkt-v-all" onclick="filterModels('all','all')" style="text-align:left;background:rgba(245,158,11,.12);border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx);display:flex;justify-content:space-between;align-items:center">全部供应商 <span style="background:var(--al);color:#000;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:600">20</span></button>
+<button class="mkt-vendor-btn" data-vendor="openai" id="mkt-v-openai" onclick="filterModels('openai','all')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>⬛ OpenAI</span> <span style="color:var(--tx3);font-size:11px">7</span></button>
+<button class="mkt-vendor-btn" data-vendor="anthropic" id="mkt-v-anthropic" onclick="filterModels('anthropic','all')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>✳️ Anthropic</span> <span style="color:var(--tx3);font-size:11px">3</span></button>
+<button class="mkt-vendor-btn" data-vendor="google" id="mkt-v-google" onclick="filterModels('google','all')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>🔵 Google</span> <span style="color:var(--tx3);font-size:11px">4</span></button>
+<button class="mkt-vendor-btn" data-vendor="deepseek" id="mkt-v-deepseek" onclick="filterModels('deepseek','all')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>🐋 DeepSeek</span> <span style="color:var(--tx3);font-size:11px">3</span></button>
+<button class="mkt-vendor-btn" data-vendor="qwen" id="mkt-v-qwen" onclick="filterModels('qwen','all')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>🟠 通义千问</span> <span style="color:var(--tx3);font-size:11px">3</span></button>
+</div>
+</div>
+<!-- 能力标签 -->
+<div>
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:8px;letter-spacing:.5px;text-transform:uppercase">能力</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<button class="mkt-type-btn on" data-type="all" id="mkt-t-all" onclick="filterModels('all','all')" style="text-align:left;background:rgba(245,158,11,.12);border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx);display:flex;justify-content:space-between;align-items:center">全部 <span style="background:var(--al);color:#000;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:600">20</span></button>
+<button class="mkt-type-btn" data-type="chat" id="mkt-t-chat" onclick="filterModels('all','chat')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>💬 对话</span> <span style="color:var(--tx3);font-size:11px">15</span></button>
+<button class="mkt-type-btn" data-type="code" id="mkt-t-code" onclick="filterModels('all','code')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>💻 代码</span> <span style="color:var(--tx3);font-size:11px">8</span></button>
+<button class="mkt-type-btn" data-type="vision" id="mkt-t-vision" onclick="filterModels('all','vision')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>👁 视觉</span> <span style="color:var(--tx3);font-size:11px">6</span></button>
+<button class="mkt-type-btn" data-type="reasoning" id="mkt-t-reasoning" onclick="filterModels('all','reasoning')" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center"><span>🧠 推理</span> <span style="color:var(--tx3);font-size:11px">4</span></button>
+</div>
+</div>
+<!-- 计费类型 -->
+<div>
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:8px;letter-spacing:.5px;text-transform:uppercase">计费类型</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<button class="mkt-billing-btn on" style="text-align:left;background:rgba(245,158,11,.12);border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx);display:flex;justify-content:space-between;align-items:center">按量计费 <span style="background:var(--al);color:#000;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:600">18</span></button>
+<button class="mkt-billing-btn" style="text-align:left;background:none;border:none;padding:6px 10px;border-radius:7px;font-size:12px;cursor:pointer;color:var(--tx2);display:flex;justify-content:space-between;align-items:center">包月订阅 <span style="color:var(--tx3);font-size:11px">2</span></button>
+</div>
+</div>
+<!-- 统一 API 端点 -->
+<div style="background:var(--s2);border:.5px solid var(--bd);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx2);margin-bottom:6px">🔗 统一 API 端点</div>
+<div onclick="copyApiEndpoint('https://api.kapibala.ai/v1')" style="font-size:10px;color:var(--al);word-break:break-all;margin-bottom:4px;cursor:pointer">https://api.kapibala.ai/v1</div>
+<div style="font-size:9.5px;color:var(--tx3)">兼容 OpenAI 格式</div>
+</div>
+</div>
+<!-- 右侧模型卡片区 -->
+<div style="flex:1;overflow-y:auto;padding:0;min-height:0;display:flex;flex-direction:column;">
+<!-- 顶部统计栏 -->
+<div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:.5px solid var(--bd);flex-shrink:0;background:var(--bg)">
+<div class="mkt-title" style="font-size:13px;font-weight:600;color:var(--tx)">全部供应商</div>
+<div class="mkt-count" style="background:rgba(245,158,11,.15);color:var(--al);border-radius:20px;padding:2px 8px;font-size:11px">共 9 个模型</div>
+<div style="margin-left:auto">
+<button class="btn btn-g btn-sm" onclick="filterModels('all','all')">全部重置</button>
+</div>
+</div>
+<!-- 模型卡片列表 -->
+<div id="mkt-list" style="display:flex;flex-direction:column;flex:1">
+<!-- GPT-4o -->
+<div class="mkt-model-card" data-name="gpt-4o" data-type="chat vision code" data-vendor="openai" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">⬛</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">gpt-4o</span>
+<span onclick="event.stopPropagation();copyModelName('gpt-4o')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(0,0,0,.2);color:var(--tx3);font-size:9px">OpenAI</span>
+<span class="tag-pill" style="font-size:9px">视觉</span>
+<span class="tag-pill" style="font-size:9px">函数调用</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">旗舰多模态模型，支持图像理解与代码生成</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$2.50</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$10.00</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.8</div>
+<div style="font-size:9px;color:var(--tx3)">128K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<!-- 基准测试 -->
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">88.7%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">90.2%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">128K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">320ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.5%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">4096</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<!-- 详细参数 -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型参数</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">参数量</span><span style="color:var(--tx)">未公开</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年4月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">支持语言</span><span style="color:var(--tx)">100+ 种</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">多模态</span><span style="color:var(--green)">✓ 图像/文本</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">调用限制</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">RPM 上限</span><span style="color:var(--tx)">500 req/min</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">TPM 上限</span><span style="color:var(--tx)">800K tokens</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">并发请求</span><span style="color:var(--tx)">50</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">函数调用</span><span style="color:var(--green)">✓ 支持</span></div>
+</div>
+</div>
+</div>
+<!-- 社区评价 -->
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">deeplearner_zh · 2天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">多模态能力很强，处理图文混合任务效果出色，就是价格偏高。</div>
+</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button>
+</div>
+</div>
+</div>
+<!-- GPT-4o-mini -->
+<div class="mkt-model-card" data-name="gpt-4o-mini" data-type="chat code" data-vendor="openai" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">⬛</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">gpt-4o-mini</span>
+<span onclick="event.stopPropagation();copyModelName('gpt-4o-mini')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(0,0,0,.2);color:var(--tx3);font-size:9px">OpenAI</span>
+<span class="tag-pill" style="font-size:9px">轻量</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">轻量高效，适合高频低成本场景</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$0.15</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$0.60</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.5</div>
+<div style="font-size:9px;color:var(--tx3)">128K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">82.0%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">87.2%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">128K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">180ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.9%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">16K</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型参数</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">参数量</span><span style="color:var(--tx)">未公开</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年7月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">支持语言</span><span style="color:var(--tx)">100+ 种</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">多模态</span><span style="color:var(--green)">✓ 图像/文本</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">调用限制</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">RPM 上限</span><span style="color:var(--tx)">2000 req/min</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">TPM 上限</span><span style="color:var(--tx)">2M tokens</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">并发请求</span><span style="color:var(--tx)">200</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">函数调用</span><span style="color:var(--green)">✓ 支持</span></div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★☆</span><span style="font-size:10px;color:var(--tx3)">llmlab_cn · 5天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">性价比极高，日常问答和代码补全完全够用，速度也很快。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- o1 -->
+<div class="mkt-model-card" data-name="o1" data-type="reasoning code" data-vendor="openai" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">⬛</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">o1</span>
+<span onclick="event.stopPropagation();copyModelName('o1')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(0,0,0,.2);color:var(--tx3);font-size:9px">OpenAI</span>
+<span class="tag-pill" style="background:rgba(139,92,246,.15);color:#8b5cf6;font-size:9px">推理</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">慢思考推理模型，数学/科学/代码复杂问题首选</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$15.00</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$60.00</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.9</div>
+<div style="font-size:9px;color:var(--tx3)">200K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">92.3%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">94.4%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">200K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--amber)">2800ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">98.9%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">32K</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">思维链</span><span style="color:var(--green)">✓ 内置 CoT</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年10月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">数学竞赛</span><span style="color:var(--al)">AIME 83.3%</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">多模态</span><span style="color:var(--red)">✗ 仅文本</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 数学/物理竞赛级问题</div>
+<div style="font-size:11px;color:var(--tx2)">• 复杂代码架构设计</div>
+<div style="font-size:11px;color:var(--tx2)">• 科学研究辅助</div>
+<div style="font-size:11px;color:var(--tx2)">• 多步骤逻辑推理</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">rl_researcher · 1周前</span></div>
+<div style="font-size:11px;color:var(--tx2)">解数学题的能力确实强，但延迟高、价格贵，只适合复杂任务。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- claude-3-5-sonnet -->
+<div class="mkt-model-card" data-name="claude-3-5-sonnet" data-type="chat code" data-vendor="anthropic" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(255,165,0,.12);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">✳️</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">claude-3-5-sonnet</span>
+<span onclick="event.stopPropagation();copyModelName('claude-3-5-sonnet')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(255,165,0,.12);color:#f97316;font-size:9px">Anthropic</span>
+<span class="tag-pill" style="font-size:9px">代码</span>
+<span class="tag-pill" style="font-size:9px">长文</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">代码能力顶尖，长文档理解与安全性极佳</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$3.00</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$15.00</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.9</div>
+<div style="font-size:9px;color:var(--tx3)">200K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">90.4%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">93.7%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">200K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">420ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.2%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">8192</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">代码排名</span><span style="color:var(--al)">SWE-bench 49%</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年4月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">安全评级</span><span style="color:var(--green)">Constitutional AI</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">多模态</span><span style="color:var(--green)">✓ 图像/文本</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 大型代码库审查/重构</div>
+<div style="font-size:11px;color:var(--tx2)">• 长文档摘要与分析</div>
+<div style="font-size:11px;color:var(--tx2)">• 安全敏感场景</div>
+<div style="font-size:11px;color:var(--tx2)">• 多轮复杂对话</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">coder_pro · 3天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">代码能力真的很强，写复杂函数比 GPT-4o 更准确，上下文理解也好。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- DeepSeek-V3 -->
+<div class="mkt-model-card" data-name="DeepSeek-V3" data-type="chat code" data-vendor="deepseek" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(59,130,246,.12);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🐋</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">DeepSeek-V3</span>
+<span onclick="event.stopPropagation();copyModelName('deepseek-chat')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(59,130,246,.12);color:#60a5fa;font-size:9px">DeepSeek</span>
+<span class="tag-pill" style="font-size:9px">中文优化</span>
+<span class="tag-pill" style="background:rgba(34,197,94,.12);color:#4ade80;font-size:9px">超低价</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">国产顶尖，中文理解极强，性价比最高</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$0.27</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$1.10</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.8</div>
+<div style="font-size:9px;color:var(--tx3)">128K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">88.5%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">89.1%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">128K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">260ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.6%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">8192</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">架构</span><span style="color:var(--tx)">MoE 671B</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年12月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">中文优化</span><span style="color:var(--green)">✓ 专项训练</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">开源</span><span style="color:var(--green)">✓ MIT 协议</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 中文内容创作与分析</div>
+<div style="font-size:11px;color:var(--tx2)">• 高频 API 调用（低成本）</div>
+<div style="font-size:11px;color:var(--tx2)">• 代码生成与调试</div>
+<div style="font-size:11px;color:var(--tx2)">• 日常问答与摘要</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">ai_builder · 1天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">中文理解太强了，价格还这么低，日常开发首选，强烈推荐！</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- DeepSeek-R1 -->
+<div class="mkt-model-card" data-name="DeepSeek-R1" data-type="reasoning code" data-vendor="deepseek" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(59,130,246,.12);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🐋</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">DeepSeek-R1</span>
+<span onclick="event.stopPropagation();copyModelName('deepseek-reasoner')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(59,130,246,.12);color:#60a5fa;font-size:9px">DeepSeek</span>
+<span class="tag-pill" style="background:rgba(139,92,246,.15);color:#8b5cf6;font-size:9px">推理</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">开源推理模型，数学竞赛级别，媲美 o1</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$0.55</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$2.19</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.8</div>
+<div style="font-size:9px;color:var(--tx3)">128K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">90.8%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">92.6%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">128K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--amber)">1800ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.3%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">32K</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">架构</span><span style="color:var(--tx)">MoE + RL</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">AIME 2024</span><span style="color:var(--al)">79.8%</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">思维链</span><span style="color:var(--green)">✓ 可见 CoT</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">开源</span><span style="color:var(--green)">✓ MIT 协议</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 数学/竞赛题求解</div>
+<div style="font-size:11px;color:var(--tx2)">• 科学计算与证明</div>
+<div style="font-size:11px;color:var(--tx2)">• 复杂逻辑推理</div>
+<div style="font-size:11px;color:var(--tx2)">• 需要透明推理过程</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">math_wizard · 4天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">推理能力媲美 o1，但价格只有 1/27，开源还能自部署，太香了！</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- gemini-2.0-flash -->
+<div class="mkt-model-card" data-name="gemini-2.0-flash" data-type="chat vision" data-vendor="google" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(59,130,246,.1);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🔵</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">gemini-2.0-flash</span>
+<span onclick="event.stopPropagation();copyModelName('gemini-2.0-flash')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(59,130,246,.1);color:#60a5fa;font-size:9px">Google</span>
+<span class="tag-pill" style="font-size:9px">超快</span>
+<span class="tag-pill" style="font-size:9px">多模态</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">1M 超长上下文，多模态，极低延迟</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$0.10</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$0.40</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.7</div>
+<div style="font-size:9px;color:var(--tx3)">1M</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">85.0%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">82.5%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">1M</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">120ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.7%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">8192</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">多模态</span><span style="color:var(--green)">✓ 图/音/视频</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2025年1月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">实时搜索</span><span style="color:var(--green)">✓ Google 搜索</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">代码执行</span><span style="color:var(--green)">✓ 支持</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 超长文档处理（1M ctx）</div>
+<div style="font-size:11px;color:var(--tx2)">• 视频/音频内容理解</div>
+<div style="font-size:11px;color:var(--tx2)">• 实时信息查询</div>
+<div style="font-size:11px;color:var(--tx2)">• 高并发低延迟场景</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★☆</span><span style="font-size:10px;color:var(--tx3)">multimodal_dev · 6天前</span></div>
+<div style="font-size:11px;color:var(--tx2)">速度极快，1M 上下文处理长文档很方便，价格也便宜，就是中文稍弱。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- gemini-1.5-pro -->
+<div class="mkt-model-card" data-name="gemini-1.5-pro" data-type="chat vision" data-vendor="google" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(59,130,246,.1);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🔵</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">gemini-1.5-pro</span>
+<span onclick="event.stopPropagation();copyModelName('gemini-1.5-pro')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(59,130,246,.1);color:#60a5fa;font-size:9px">Google</span>
+<span class="tag-pill" style="font-size:9px">视觉</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">2M 超长上下文，视频/音频/图像全模态</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$1.25</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$5.00</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.6</div>
+<div style="font-size:9px;color:var(--tx3)">2M</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">86.5%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">84.1%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">2M</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">380ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.1%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">8192</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">上下文</span><span style="color:var(--al)">2M tokens 全球最长</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年11月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">视频理解</span><span style="color:var(--green)">✓ 最长 2h</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">音频理解</span><span style="color:var(--green)">✓ 支持</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 超长视频/文档分析</div>
+<div style="font-size:11px;color:var(--tx2)">• 音视频内容摘要</div>
+<div style="font-size:11px;color:var(--tx2)">• 大型代码库理解</div>
+<div style="font-size:11px;color:var(--tx2)">• 多模态内容生成</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★☆</span><span style="font-size:10px;color:var(--tx3)">video_analyst · 2周前</span></div>
+<div style="font-size:11px;color:var(--tx2)">2M 上下文处理整本书没问题，视频理解能力也很强，就是价格稍贵。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+<!-- qwen2.5-72b -->
+<div class="mkt-model-card" data-name="qwen2.5-72b" data-type="chat code" data-vendor="qwen" onclick="toggleMktDetail(this)" style="border-bottom:.5px solid var(--bd);padding:14px 16px;cursor:pointer;transition:background .15s">
+<div style="display:flex;align-items:center;gap:12px">
+<div style="width:38px;height:38px;border-radius:9px;background:rgba(249,115,22,.1);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🟠</div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+<span style="font-size:13px;font-weight:600;color:var(--tx)">qwen2.5-72b</span>
+<span onclick="event.stopPropagation();copyModelName('qwen2.5-72b-instruct')" onmouseout="this.style.opacity=.6" onmouseover="this.style.opacity=1" style="cursor:pointer;color:var(--tx3);font-size:11px;opacity:.6;transition:opacity .15s" title="复制模型名称">⎘</span>
+<span class="tag-pill" style="background:rgba(249,115,22,.1);color:#f97316;font-size:9px">通义千问</span>
+<span class="tag-pill" style="font-size:9px">中文</span>
+</div>
+<div style="font-size:11px;color:var(--tx3);margin-top:3px">阿里开源旗舰，中文/代码/数学均衡强</div>
+</div>
+<div style="text-align:right;flex-shrink:0">
+<div style="font-size:11px;color:var(--tx2)">输入 <span style="color:var(--al)">$0.20</span><span style="color:var(--tx3)">/1M</span></div>
+<div style="font-size:11px;color:var(--tx2)">输出 <span style="color:var(--amber)">$0.60</span><span style="color:var(--tx3)">/1M</span></div>
+</div>
+<div style="text-align:center;flex-shrink:0;width:44px">
+<div style="font-size:12px;color:#f59e0b">★ 4.8</div>
+<div style="font-size:9px;color:var(--tx3)">128K</div>
+</div>
+<span class="mkt-chevron" style="color:var(--tx3);font-size:10px">▾</span>
+</div>
+<div class="mkt-detail" style="display:none;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bd)">
+<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px">
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">86.1%</div><div style="font-size:9px;color:var(--tx3)">MMLU</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">86.7%</div><div style="font-size:9px;color:var(--tx3)">HumanEval</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">128K</div><div style="font-size:9px;color:var(--tx3)">上下文</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--al)">290ms</div><div style="font-size:9px;color:var(--tx3)">平均延迟</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--green)">99.4%</div><div style="font-size:9px;color:var(--tx3)">可用率</div></div>
+<div style="text-align:center;background:var(--s2);border-radius:8px;padding:8px 4px"><div style="font-size:13px;font-weight:600;color:var(--teal)">8192</div><div style="font-size:9px;color:var(--tx3)">最大输出</div></div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">模型特性</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">参数量</span><span style="color:var(--tx)">72B</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">训练截止</span><span style="color:var(--tx)">2024年9月</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">中文优化</span><span style="color:var(--green)">✓ 专项训练</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px"><span style="color:var(--tx3)">开源</span><span style="color:var(--green)">✓ Apache 2.0</span></div>
+</div>
+</div>
+<div style="background:var(--s2);border-radius:8px;padding:10px">
+<div style="font-size:10px;font-weight:600;color:var(--tx3);margin-bottom:6px">适用场景</div>
+<div style="display:flex;flex-direction:column;gap:4px">
+<div style="font-size:11px;color:var(--tx2)">• 中文创作与翻译</div>
+<div style="font-size:11px;color:var(--tx2)">• 数学解题</div>
+<div style="font-size:11px;color:var(--tx2)">• 代码生成</div>
+<div style="font-size:11px;color:var(--tx2)">• 企业知识库问答</div>
+</div>
+</div>
+</div>
+<div style="font-size:10.5px;font-weight:600;color:var(--tx2);margin-bottom:6px">社区评价</div>
+<div style="background:var(--s2);border-radius:7px;padding:9px 11px;margin-bottom:8px">
+<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px"><span style="font-size:10px;color:var(--amber)">★★★★★</span><span style="font-size:10px;color:var(--tx3)">enterprise_dev · 1周前</span></div>
+<div style="font-size:11px;color:var(--tx2)">中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。</div>
+</div>
+<div style="display:flex;gap:6px"><button class="btn btn-g btn-sm" onclick="event.stopPropagation();toast('💬 评价功能开发中')">💬 写评价</button></div>
+</div>
+</div>
+</div><!-- /model list -->
+</div><!-- /right panel -->
+</div>
+</div><!-- /pp-api -->
+</div><!-- /.pmain -->
+</div>

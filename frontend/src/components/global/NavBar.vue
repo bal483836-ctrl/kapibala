@@ -16,11 +16,12 @@ const avatarMenuOpen = ref(false)
 
 function navIs(name: string): boolean {
   if (name === 'home') return route.name === 'home'
+  if (name === 'space') return route.name === 'space'
+  if (name === 'notes') return route.name === 'notes'
   if (name === 'plaza') return route.name === 'plaza' || route.name === 'post' || route.name === 'author'
   if (name === 'tools') return route.name === 'tools'
-  if (name === 'video') return route.name === 'video'
   if (name === 'learn') return route.name === 'learn'
-  if (name === 'notes') return route.name === 'notes' || route.name === 'space'
+  if (name === 'video') return route.name === 'video'
   return false
 }
 
@@ -64,75 +65,78 @@ function initials(text?: string) {
   if (!text) return 'K'
   return text.trim().slice(0, 1).toUpperCase()
 }
+
+// 搜索模式切换
+const searchMode = ref<'kw' | 'ai'>('kw')
 </script>
 
 <template>
   <nav>
+    <!-- Logo -->
     <div class="logo" @click="go('home')">
-      <span style="font-size:20px">🦫</span>
+      <div style="font-size:22px">🦫</div>
       <div>
         <div class="logo-text">kapibala</div>
-        <div class="logo-sub">COMMUNITY</div>
+        <div class="logo-sub">社区</div>
       </div>
     </div>
 
+    <!-- 导航链接（对齐原型顺序）-->
     <button class="nl" :class="{ on: navIs('home') }" @click="go('home')">首页</button>
-    <button class="nl" :class="{ on: navIs('plaza') }" @click="go('plaza')">广场</button>
-    <button class="nl" :class="{ on: navIs('tools') }" @click="go('tools')">工具</button>
-    <button class="nl" :class="{ on: navIs('video') }" @click="go('video')">视频</button>
-    <button class="nl" :class="{ on: navIs('learn') }" @click="go('learn')">学习</button>
+    <button class="nl" :class="{ on: navIs('space') }" @click="go('space')">个人空间</button>
     <button class="nl" :class="{ on: navIs('notes') }" @click="router.push({ name: auth.isLoggedIn ? 'notes' : 'home' })">笔记</button>
+    <button class="nl" :class="{ on: navIs('plaza') }" @click="go('plaza')">广场</button>
+    <button class="nl" :class="{ on: navIs('tools') }" @click="go('tools')">AI工具</button>
+    <button class="nl" :class="{ on: navIs('learn') }" @click="go('learn')">学习树</button>
+    <button class="nl" :class="{ on: navIs('video') }" @click="go('video')">视频</button>
 
     <div class="nav-r">
+      <!-- 搜索框（对齐原型：含模式切换）-->
       <div class="nsearch" @click="ui.openSearch()">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M21 21l-4.3-4.3" />
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style="flex-shrink:0;color:var(--tx3)">
+          <circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.2"/>
+          <line x1="7.8" y1="7.8" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
-        <span>搜索 / Ctrl + K</span>
-      </div>
-
-      <div class="pub-wrap">
-        <button class="pub-btn" @click="togglePub">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          <span>发布</span>
-        </button>
-        <div class="pmenu" :class="{ open: pubMenuOpen }">
-          <div class="pmi" @click="publishAs('article')">📝 文章</div>
-          <div class="pmi" @click="publishAs('video')">🎬 视频</div>
-          <div class="pmi" @click="publishAs('model')">🤖 模型</div>
-          <div class="pmi" @click="publishAs('dataset')">📦 数据集</div>
-          <div class="pmi" @click="publishAs('tool')">🛠 工具</div>
-          <div class="pmi" @click="publishAs('skill')">✨ Skill</div>
-          <div class="pmi" @click="publishAs('mcp')">🔌 MCP Server</div>
+        <span style="flex:1;color:var(--tx3);font-size:11.5px">搜索...</span>
+        <div class="smtog" @click.stop>
+          <button class="smb" :class="{ on: searchMode === 'kw' }" @click="searchMode = 'kw'">关键词</button>
+          <button class="smb" :class="{ on: searchMode === 'ai' }" @click="searchMode = 'ai'">AI</button>
         </div>
       </div>
 
-      <button class="ibt" @click="openInbox('notif')" aria-label="通知">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path d="M18 16v-5a6 6 0 10-12 0v5l-2 2h16z" />
-          <path d="M10 20a2 2 0 004 0" />
-        </svg>
-        <span v-if="unreadCount > 0" class="ndot"></span>
-        <span v-if="unreadNotificationCount > 0 || unreadDmCount > 0" class="sr-only">
-          通知未读 {{ unreadNotificationCount }}，私信未读 {{ unreadDmCount }}
-        </span>
-      </button>
+      <!-- 发布按钮（对齐原型）-->
+      <div class="pub-wrap">
+        <button class="pub-btn" @click="togglePub">＋ 发布 ▾</button>
+        <div class="pmenu" :class="{ open: pubMenuOpen }">
+          <div class="pmi" @click="publishAs('article')">📝 写文章</div>
+          <div class="pmi" @click="publishAs('video')">🎬 发布视频</div>
+          <div class="pmi" @click="publishAs('model')">🤖 上传模型</div>
+          <div class="pmi" @click="publishAs('dataset')">📦 上传数据集</div>
+          <div class="pmi" @click="publishAs('tool')">🛠 提交工具</div>
+          <div class="pmi" @click="publishAs('skill')">✨ 发布 Skill</div>
+          <div class="pmi" @click="publishAs('mcp')">🔌 发布 MCP</div>
+        </div>
+      </div>
 
+      <!-- 通知铃铛 -->
+      <div class="ibt" @click="openInbox('notif')">
+        🔔
+        <div v-if="unreadCount > 0" class="ndot"></div>
+      </div>
+
+      <!-- 登录/头像 -->
       <template v-if="auth.isLoggedIn">
         <div class="avb" @click="openAvatar">{{ initials(auth.user?.nickname) }}</div>
         <div class="pmenu" :class="{ open: avatarMenuOpen }" style="right:8px; top:44px">
           <div class="pmi" @click="goProfile('overview')">🏠 个人中心</div>
           <div class="pmi" @click="goProfile('creation')">✨ 创作中心</div>
-          <div class="pmi" @click="goProfile('wallet')">💼 钱包</div>
+          <div class="pmi" @click="goProfile('wallet')">💰 钱包</div>
           <div class="pmi" @click="goProfile('settings')">⚙️ 设置</div>
-          <div class="pmi" @click="onLogout">🚪 退出</div>
+          <div class="pmi" @click="onLogout" style="color:var(--red)">🚪 退出登录</div>
         </div>
       </template>
       <template v-else>
-        <button class="btn btn-g btn-sm" @click="ui.openLogin()">登录</button>
+        <button id="nav-login-btn" class="btn btn-p btn-sm" style="height:28px;padding:0 12px;font-size:12px" @click="ui.openLogin()">登录</button>
       </template>
     </div>
   </nav>

@@ -436,36 +436,23 @@ function copyCode(code: string) {
 </template>
 
 <style scoped>
-/* ── 工具列表 ── */
-.tools-main { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.tools-hd { flex-shrink: 0; padding: 10px 16px; border-bottom: .5px solid var(--bd); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tcat {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: .5px solid var(--bd);
-  background: transparent;
-  color: var(--tx2);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all .15s;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-}
-.tcat.on { background: var(--amber); color: #1a0e00; border-color: var(--amber); font-weight: 500; }
-.tcat:hover:not(.on) { background: var(--s2); color: var(--tx); }
-.tools-body { flex: 1; overflow-y: auto; padding: 15px 18px; }
-.tgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.tcrd { background: var(--s1); border: .5px solid var(--bd); border-radius: 10px; padding: 13px; cursor: pointer; transition: all .15s; display: flex; flex-direction: column; }
-.tcrd:hover { border-color: var(--bd2); background: var(--s2); }
-.tch { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.tlogo { width: 38px; height: 38px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
-.tn { font-size: 13px; font-weight: 600; color: var(--tx); }
-.tc-lbl { font-size: 10px; color: var(--tx3); margin-top: 2px; }
-.td-desc { font-size: 11px; color: var(--tx2); line-height: 1.5; flex: 1; margin-bottom: 8px; }
-.tft { display: flex; align-items: center; gap: 8px; }
-.tools-sidebar { width: 200px; flex-shrink: 0; border-left: .5px solid var(--bd); padding: 14px; overflow-y: auto; }
+/* ── 工具列表 ── 完全对齐原型 CSS */
+.tools-main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.tools-hd{padding:10px 18px;border-bottom:.5px solid var(--bd);flex-shrink:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tcat{padding:4px 13px;border-radius:20px;background:var(--s2);border:.5px solid var(--bd2);font-size:11.5px;color:var(--tx2);cursor:pointer;transition:all .15s;white-space:nowrap}
+.tcat.on{background:var(--amber);color:#1a0e00;border-color:var(--amber);font-weight:500}
+.tcat:hover:not(.on){background:var(--s3);color:var(--tx)}
+.tools-body{flex:1;overflow-y:auto;padding:15px 18px}
+.tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tcrd{background:var(--s1);border:.5px solid var(--bd);border-radius:10px;padding:13px;cursor:pointer;transition:all .15s;display:flex;flex-direction:column}
+.tcrd:hover{border-color:var(--bd2);background:var(--s2)}
+.tch{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.tlogo{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0}
+.tn{font-size:13px;font-weight:500;color:var(--tx)}
+.tc-lbl{font-size:10.5px;color:var(--tx3);margin-top:1px}
+.td-desc{font-size:11.5px;color:var(--tx2);line-height:1.6;margin-bottom:9px;flex:1}
+.tft{display:flex;align-items:center;gap:7px;margin-top:auto}
+.tools-sidebar{width:220px;background:var(--s1);border-left:.5px solid var(--bd);padding:14px;overflow-y:auto;flex-shrink:0}
 
 /* ── 工具详情 ── */
 .dp-wrap { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
@@ -565,9 +552,9 @@ function copyCode(code: string) {
 .tl-tut-vid-stats { display: flex; gap: 8px; font-size: 9px; color: var(--tx3); margin-top: 4px; }
 
 /* ── mini-srch ── */
-.mini-srch { display: flex; align-items: center; gap: 6px; background: var(--s2); border: .5px solid var(--bd2); border-radius: 6px; padding: 5px 10px; color: var(--tx3); }
-.mini-srch input { background: none; border: none; outline: none; font-size: 12px; color: var(--tx); font-family: var(--fn); width: 100%; }
-.mini-srch input::placeholder { color: var(--tx3); }
+.mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
+.mini-srch input{background:none;border:none;color:var(--tx);font-size:11px;font-family:var(--fn);outline:none;flex:1;min-width:0}
+.mini-srch input::placeholder{color:var(--tx3)}
 
 @media (max-width: 900px) {
   .tgrid { grid-template-columns: repeat(2, 1fr); }

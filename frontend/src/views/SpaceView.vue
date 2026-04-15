@@ -271,21 +271,26 @@ onUnmounted(() => clearInterval(clockTimer))
               <span class="wt">Token 消耗趋势（近7天）</span>
               <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings?tab=api')">查看详情</button>
             </div>
-            <!-- 柱状图 -->
+            <!-- 柱状图（对齐原型：悬停时在标签区域内联显示详情）-->
             <div class="token-chart">
               <div v-for="(d, i) in tokenData" :key="d.day"
-                   class="token-bar-wrap"
+                   class="sp-bar-wrap"
                    @mouseenter="hoveredBar = i"
                    @mouseleave="hoveredBar = null">
-                <div class="token-bar-col">
-                  <div class="token-bar-value" v-if="hoveredBar === i">{{ d.detail }}</div>
-                  <div class="token-bar"
-                       :style="{
-                         height: Math.max(4, (d.val / maxToken) * 52) + 'px',
-                         background: hoveredBar === i ? 'var(--amber)' : 'rgba(212,132,74,.45)'
-                       }"></div>
+                <div class="sp-bar"
+                     :style="{
+                       height: Math.max(3, Math.round((d.val / maxToken) * 48)) + 'px',
+                       background: i === tokenData.length - 1 ? 'var(--amber)' : 'var(--ad)',
+                       opacity: hoveredBar === i ? '0.8' : '1'
+                     }"></div>
+                <div class="sp-lbl" :class="{ active: hoveredBar === i }">
+                  <template v-if="hoveredBar === i">
+                    <span style="color:var(--tx2)">{{ d.day }}</span><br>
+                    <span style="color:var(--amber);font-weight:600">{{ (d.val / 1000).toFixed(1) }}K</span><br>
+                    <span style="color:var(--green)">¥{{ (d.val * 0.000002).toFixed(4) }}</span>
+                  </template>
+                  <template v-else>{{ d.day }}</template>
                 </div>
-                <div class="token-bar-label">{{ d.day }}</div>
               </div>
             </div>
             <div style="display:flex; gap:16px; margin-top:8px; font-size:10px; color:var(--tx3)">
@@ -390,18 +395,16 @@ onUnmounted(() => clearInterval(clockTimer))
 .prf { height: 100%; border-radius: 3px; transition: width .4s ease; }
 .prp { font-size: 10px; color: var(--tx3); width: 32px; text-align: right; flex-shrink: 0; }
 
-/* ── Token 图表 ── */
-.token-chart { display: flex; align-items: flex-end; gap: 4px; height: 72px; }
-.token-bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
-.token-bar-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; flex: 1; width: 100%; position: relative; }
-.token-bar-value {
-  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
-  background: rgba(22,20,18,.95); border: .5px solid var(--bd2);
-  border-radius: 5px; padding: 3px 7px; font-size: 9px; color: var(--tx);
-  white-space: nowrap; z-index: 10; margin-bottom: 4px;
+/* ── Token 图表 ── 对齐原型 sp-bar/sp-lbl 样式 */
+.token-chart{display:flex;align-items:flex-end;gap:4px;height:72px}
+/* sp-bar-wrap/sp-bar/sp-lbl 已在 prototype.css 全局定义，这里仅补充悬停时标签样式 */
+.sp-lbl.active{
+  color:var(--amber)!important;
+  font-size:7px!important;
+  line-height:1.4!important;
+  white-space:normal!important;
+  text-overflow:unset!important;
 }
-.token-bar { width: 100%; border-radius: 3px 3px 0 0; transition: all .15s; min-height: 4px; }
-.token-bar-label { font-size: 9px; color: var(--tx3); }
 
 /* ── 响应式 ── */
 @media (max-width: 1200px) {

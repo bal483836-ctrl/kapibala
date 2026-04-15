@@ -1,0 +1,93 @@
+<div class="page" id="page-mcp-detail">
+<div class="dp-wrap">
+<div class="dp-header">
+<button class="dp-back" onclick="gp('plaza')">← 返回广场</button>
+<div class="dp-breadcrumb"><div class="term-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></div><span class="term-path">$ pwd: ~/ mcp-servers / <span id="mcpp-path">filesystem</span></span></div>
+<div class="dp-title-row">
+<div class="dp-icon" style="background:rgba(16,185,129,.15)">📁</div>
+<div class="dp-title-info">
+<div class="dp-name"><span id="mcpp-name">FileSystem MCP</span><button class="copy-btn" onclick="copyText(this.previousElementSibling.textContent)" title="复制名称">⎘</button></div>
+<div class="dp-tags"><span class="tag t-gn">MIT</span><span class="tag">安装 8,234 次</span><span class="tag">⭐ 4.9</span><span class="tag">MCP v1.0</span></div>
+<div id="mcpp-desc" style="font-size:12px;color:var(--tx2);line-height:1.6;margin-top:6px">安全可控的本地文件系统访问 MCP 服务器，支持细粒度路径权限配置。适用于 Claude、ChatGPT 等支持 MCP 协议的 AI 模型。</div>
+</div>
+<div class="dp-actions">
+<button class="btn btn-p btn-sm" onclick="toast('⬇ 开始安装')">⬇ Install</button>
+<button class="btn btn-sm coin-btn" onclick="showCoinTip('mcp','FileSystem MCP')">💰 投币</button>
+<button class="btn btn-g btn-sm" onclick="toast('⭐ 已收藏')">☆ Star</button>
+</div>
+</div>
+</div>
+<div class="dp-tabs">
+<button class="dp-tab on" onclick="dpTab(this,'mcpp-doc')">文档</button>
+<button class="dp-tab" onclick="dpTab(this,'mcpp-config')">配置示例</button>
+<button class="dp-tab" onclick="dpTab(this,'mcpp-community')">评价<span class="tab-count">15</span></button>
+</div>
+<div class="dp-body">
+<div class="dp-tab-content" id="mcpp-doc" style="display:flex;gap:24px;width:100%">
+<div class="dp-main">
+<div class="term-doc">
+<div class="term-doc-header"><div class="term-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></div><span style="font-size:11px;color:var(--teal);margin-left:8px">README.md</span><span class="readonly">readonly</span></div>
+<div class="dp-markdown">
+<h2>FileSystem MCP Server</h2>
+<p>提供安全的本地文件系统访问能力，支持 <strong>MCP (Model Context Protocol)</strong> 标准协议。通过细粒度的路径权限配置，确保 AI 模型只能访问授权的目录。</p>
+<h2>支持的操作</h2>
+<table><tr><th>工具名</th><th>描述</th><th>权限</th></tr><tr><td><code>read_file</code></td><td>读取文件内容</td><td>只读</td></tr><tr><td><code>write_file</code></td><td>写入/创建文件</td><td>读写</td></tr><tr><td><code>list_directory</code></td><td>列出目录内容</td><td>只读</td></tr><tr><td><code>search_files</code></td><td>搜索文件</td><td>只读</td></tr><tr><td><code>move_file</code></td><td>移动/重命名文件</td><td>读写</td></tr></table>
+<h2>安装方式</h2>
+</div>
+<div class="dp-code" style="margin:0 -16px;border-radius:0">npx @modelcontextprotocol/server-filesystem /path/to/allowed<button class="copy-code" onclick="toast('✅ 已复制安装命令')">复制</button></div>
+<div class="dp-markdown">
+<h2>兼容性</h2>
+<ul><li><strong>Claude Desktop</strong> — 完全支持</li><li><strong>ChatGPT</strong> — 通过插件支持</li><li><strong>Cursor</strong> — 原生支持</li><li><strong>自定义 Agent</strong> — 通过 MCP SDK 接入</li></ul>
+</div>
+</div>
+</div>
+<div class="dp-sidebar">
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">📦</span>Package Info</div>
+<div class="dp-stat-row"><span class="label">author</span><span class="value">Anthropic</span></div>
+<div class="dp-stat-row"><span class="label">version</span><span class="value">1.2.0</span></div>
+<div class="dp-stat-row"><span class="label">protocol</span><span class="value">MCP v1.0</span></div>
+<div class="dp-stat-row"><span class="label">license</span><span class="value" style="color:var(--green)">MIT</span></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">💻</span>$ install</div>
+<div style="display:flex;gap:4px;margin-bottom:8px"><span class="pso on" onclick="psort(this)" style="font-size:10px">npx</span><span class="pso" onclick="psort(this)" style="font-size:10px">bunx</span></div>
+<div class="dp-install"><code>npx @mcp/server-filesystem</code><button class="copy-btn" onclick="toast('✅ 已复制')">📋</button></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">🔗</span>Related MCP Servers</div>
+<div class="dp-file-row" onclick="toast('查看 GitHub MCP')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">github-mcp</span><span class="f-size" style="color:var(--amber)">⭐ 6.2k</span></div>
+<div class="dp-file-row" onclick="toast('查看 Browser MCP')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">browser-mcp</span><span class="f-size" style="color:var(--amber)">⭐ 3.8k</span></div>
+<div class="dp-file-row" onclick="toast('查看 Database MCP')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">database-mcp</span><span class="f-size" style="color:var(--amber)">⭐ 2.9k</span></div>
+</div>
+</div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="mcpp-config" style="display:none;flex-direction:column;width:100%">
+<div class="dp-markdown"><h2>Claude Desktop 配置</h2><p>在 <code>claude_desktop_config.json</code> 中添加：</p></div>
+<div class="dp-code">{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/home/user/documents",
+        "/home/user/workspace"
+      ]
+    }
+  }
+}<button class="copy-code" onclick="toast('✅ 已复制配置')">复制</button></div>
+<div class="dp-markdown"><h2>权限配置说明</h2><table><tr><th>路径</th><th>权限</th><th>说明</th></tr><tr><td>/home/user/documents</td><td>只读</td><td>文档目录，仅允许读取</td></tr><tr><td>/home/user/workspace</td><td>读写</td><td>工作目录，允许创建和修改文件</td></tr><tr><td>/etc, /root, /var</td><td>禁止</td><td>系统目录，完全禁止访问</td></tr></table></div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="mcpp-community" style="display:none;flex-direction:column;width:100%">
+<div class="rv-section" style="border-top:none;margin-top:0;padding-top:0">
+<div class="rv-header"><div class="rv-title">用户评价<span class="rv-count">(15)</span></div></div>
+<div class="rv-summary"><div class="rv-avg"><div class="rv-avg-num">4.9</div><div class="rv-avg-stars">⭐⭐⭐⭐⭐</div><div class="rv-avg-total">15 条评价</div></div><div class="rv-bars"><div class="rv-bar-row"><span>5⭐</span><div class="bar"><div class="fill" style="width:87%"></div></div><span>13</span></div><div class="rv-bar-row"><span>4⭐</span><div class="bar"><div class="fill" style="width:13%"></div></div><span>2</span></div><div class="rv-bar-row"><span>3⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>2⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>1⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div></div></div>
+<div class="rv-composer"><div class="rv-stars-input"><span class="star on" onclick="setStars(this,1)">⭐</span><span class="star on" onclick="setStars(this,2)">⭐</span><span class="star on" onclick="setStars(this,3)">⭐</span><span class="star on" onclick="setStars(this,4)">⭐</span><span class="star on" onclick="setStars(this,5)">⭐</span></div><textarea class="rv-textarea" placeholder="分享你的使用体验..."></textarea><div class="rv-submit-row"><button class="btn btn-p btn-sm" onclick="toast('✅ 评价已发布')">发布评价</button></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--ad)">D</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">ai_dev</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">3天前</span></div><div class="rv-item-text">配合 Claude 使用非常方便，路径权限控制很灵活，安全性有保障。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 22</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--pld)">C</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">cursor_user</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">1周前</span></div><div class="rv-item-text">Cursor 里直接就能用，配置超简单，强烈推荐！</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 15</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
