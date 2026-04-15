@@ -16,8 +16,9 @@ async function upsertUser(opts: {
   level?: number
   tags?: string[]
   role?: 'USER' | 'CREATOR' | 'MODERATOR' | 'ADMIN'
+  password?: string
 }) {
-  const passwordHash = await argon2.hash('kapibala123')
+  const passwordHash = await argon2.hash(opts.password ?? 'kapibala123')
   return prisma.user.upsert({
     where: { username: opts.username },
     update: {
@@ -46,6 +47,19 @@ async function upsertUser(opts: {
 
 async function main() {
   console.log('🌱 Seeding kapibala community data…')
+
+  // ---- Super Admin (username: admin / password: admin) ----------------------
+  await upsertUser({
+    username: 'admin',
+    nickname: '管理员',
+    email: 'admin@kapibala.com',
+    avatar: 'https://i.pravatar.cc/200?img=60',
+    bio: '超级管理员',
+    role: 'ADMIN',
+    level: 99,
+    tags: ['管理员'],
+    password: 'admin'
+  })
 
   // ---- Users -----------------------------------------------------------------
   const admin = await upsertUser({

@@ -5,6 +5,7 @@
 #   首次部署：bash scripts/deploy.sh
 #   更新部署：bash scripts/deploy.sh --update
 #   仅重建前端：bash scripts/deploy.sh --frontend-only
+#   强制重新seed：FORCE_SEED=true bash scripts/deploy.sh
 # ============================================================
 set -euo pipefail
 
@@ -32,6 +33,7 @@ for arg in "$@"; do
     --skip-build)    SKIP_BUILD=true ;;
     --help|-h)
       echo "Usage: $0 [--update] [--frontend-only] [--skip-build]"
+      echo "       FORCE_SEED=true $0  # 强制重新执行 seed"
       exit 0
       ;;
   esac
@@ -120,6 +122,26 @@ log_ok "数据库就绪"
 log_info "执行数据库迁移..."
 docker compose run --rm migrate
 log_ok "数据库迁移完成"
+
+# ── 初始化种子数据（含 admin 账号）──────────────────────────
+# 首次部署（.seeded 标记文件不存在）或 FORCE_SEED=true 时执行
+if [ "${FORCE_SEED:-false}" = true ] || [ ! -f ".seeded" ]; then
+  log_info "初始化种子数据（admin 账号 + 示例内容）..."
+  if docker compose run --rm \
+      -e DATABASE_URL="${DATABASE_URL:-postgresql://kapibala:${POSTGRES_PASSWORD}@pgbouncer:5432/kapibala}" \
+      api sh -c "cd /app && npx tsx prisma/seed.ts"; then
+    touch .seeded
+    log_ok "种子数据初始化完成"
+    log_ok "  超级管理员账号：admin / admin"
+    log_ok "  官方账号：kapibala / kapibala123"
+    log_warn "  ⚠ 生产环境请及时修改 admin 密码！"
+  else
+    log_warn "Seed 执行失败，可手动执行："
+    log_warn "  docker compose exec api npx tsx prisma/seed.ts"
+  fi
+else
+  log_info "种子数据已初始化，跳过（使用 FORCE_SEED=true 强制重新执行）"
+fi
 
 # ── 启动所有服务 ──────────────────────────────────────────
 if [ "$FRONTEND_ONLY" = true ]; then
