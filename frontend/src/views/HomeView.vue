@@ -15,16 +15,6 @@ const hot = ref<Post[]>([])
 const trending = ref<Array<{ tag: string; count: number }>>([])
 const loading = ref(false)
 const feedbackText = ref('')
-const searchKw = ref('')
-const searchFocused = ref(false)
-const searchMode = ref<'kw' | 'ai'>('kw')
-
-const hotKeywords = ['DeepSeek', 'LLaMA3', 'RAG', 'Agent', 'LoRA', 'MCP', 'Diffusion']
-
-function doHomeSearch() {
-  if (!searchKw.value.trim()) return
-  ui.openSearch()
-}
 
 async function load() {
   loading.value = true
@@ -117,34 +107,6 @@ function formatTime(iso: string) {
   <div id="page-home" class="page on" style="flex-direction:row">
     <!-- 主 Feed 区 -->
     <div class="hfeed">
-      <!-- 内嵌主搜索框 -->
-      <div class="home-search">
-        <div class="home-search-bar" :class="{ focused: searchFocused }">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="flex-shrink:0;color:var(--amber)">
-            <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/>
-            <line x1="10.2" y1="10.2" x2="14" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-          <input
-            v-model="searchKw"
-            class="home-sinp"
-            placeholder="搜索帖子、模型、工具、用户..."
-            @focus="searchFocused = true"
-            @blur="searchFocused = false"
-            @keydown.enter="doHomeSearch"
-          />
-          <div class="home-stog">
-            <button class="home-stb" :class="{ on: searchMode === 'kw' }" @click="searchMode = 'kw'">关键词</button>
-            <button class="home-stb" :class="{ on: searchMode === 'ai' }" @click="searchMode = 'ai'">AI</button>
-          </div>
-          <button v-if="searchKw" class="home-search-clear" @click="searchKw = ''">✕</button>
-        </div>
-        <!-- 热门搜索词 -->
-        <div class="home-hot-kw">
-          <span class="home-hot-lbl">热搜：</span>
-          <span v-for="kw in hotKeywords" :key="kw" class="home-hot-tag" @click="searchKw = kw; doHomeSearch()">{{ kw }}</span>
-        </div>
-      </div>
-
       <div class="ftabs">
         <div class="ftab" :class="{ on: tab === 'recommend' }" @click="switchTab('recommend')">推荐</div>
         <div class="ftab" :class="{ on: tab === 'following' }" @click="switchTab('following')">关注</div>
@@ -247,114 +209,4 @@ function formatTime(iso: string) {
   </div>
 </template>
 
-<style scoped>
-/* ── 内嵌主搜索框 ── */
-.home-search {
-  padding: 14px 16px 10px;
-  border-bottom: .5px solid var(--bd);
-  background: var(--bg);
-  flex-shrink: 0;
-}
 
-.home-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--s1);
-  border: .5px solid var(--bd2);
-  border-radius: 10px;
-  padding: 0 12px;
-  height: 38px;
-  transition: border-color .15s, box-shadow .15s;
-}
-
-.home-search-bar.focused {
-  border-color: var(--amber);
-  box-shadow: 0 0 0 2px var(--ad);
-}
-
-.home-sinp {
-  flex: 1;
-  background: none;
-  border: none;
-  font-size: 13.5px;
-  color: var(--tx);
-  font-family: var(--fn);
-  outline: none;
-}
-
-.home-sinp::placeholder {
-  color: var(--tx3);
-}
-
-.home-stog {
-  display: flex;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.home-stb {
-  padding: 3px 9px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  border: .5px solid var(--bd2);
-  background: transparent;
-  color: var(--tx3);
-  cursor: pointer;
-  font-family: var(--fn);
-  transition: all .12s;
-}
-
-.home-stb.on {
-  background: var(--amber);
-  color: #1a0e00;
-  border-color: var(--amber);
-  font-weight: 500;
-}
-
-.home-search-clear {
-  background: none;
-  border: none;
-  color: var(--tx3);
-  font-size: 11px;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-  transition: color .12s;
-}
-
-.home-search-clear:hover {
-  color: var(--tx2);
-}
-
-.home-hot-kw {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
-.home-hot-lbl {
-  font-size: 10.5px;
-  color: var(--tx3);
-  flex-shrink: 0;
-}
-
-.home-hot-tag {
-  font-size: 10.5px;
-  color: var(--tx2);
-  cursor: pointer;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--s2);
-  border: .5px solid var(--bd);
-  transition: all .12s;
-}
-
-.home-hot-tag:hover {
-  color: var(--al);
-  border-color: var(--amber);
-  background: var(--ad);
-}
-</style>

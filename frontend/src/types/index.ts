@@ -34,6 +34,7 @@ export interface AuthLoginPayload {
   method: 'phone' | 'email' | 'password'
   phone?: string
   email?: string
+  username?: string
   code?: string
   password?: string
 }
