@@ -8,9 +8,10 @@ import { env, refreshCookieOptions } from '../config/index.js'
 const LoginSchema = z.object({
   method: z.enum(['phone', 'email', 'password']),
   phone: z.string().optional(),
-  email: z.string().email().optional(),
+  email: z.string().optional(),
+  username: z.string().optional(),
   code: z.string().length(6).optional(),
-  password: z.string().min(6).optional()
+  password: z.string().min(1).optional()
 })
 
 const RegisterSchema = z.object({
@@ -66,7 +67,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const parsed = LoginSchema.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
 
-    const { method, phone, email, code, password } = parsed.data
+    const { method, phone, email, username, code, password } = parsed.data
     let user: Awaited<ReturnType<typeof app.prisma.user.findFirst>> = null
 
     if (method === 'phone') {
@@ -89,8 +90,18 @@ export function registerAuthRoutes(app: FastifyInstance) {
         data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: email.split('@')[0], email, wallet: { create: {} } }
       })
     } else if (method === 'password') {
-      user = email ? await app.prisma.user.findUnique({ where: { email } })
-                   : phone ? await app.prisma.user.findUnique({ where: { phone } }) : null
+      if (username) {
+        user = await app.prisma.user.findUnique({ where: { username } })
+      } else if (email) {
+        // 兼容：如果 email 字段不含 @ 则当作 username 处理
+        if (email.includes('@')) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        } else {
+          user = await app.prisma.user.findUnique({ where: { username: email } })
+        }
+      } else if (phone) {
+        user = await app.prisma.user.findUnique({ where: { phone } })
+      }
       if (!user || !user.passwordHash || !password) return reply.code(401).send({ message: '账号或密码错误' })
       const ok = await verifyPassword(user.passwordHash, password)
       if (!ok) return reply.code(401).send({ message: '账号或密码错误' })

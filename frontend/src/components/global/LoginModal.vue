@@ -62,13 +62,28 @@ async function submit() {
         nickname: nickname.value
       })
     } else {
-      await auth.login({
-        method: email.value ? 'email' : 'phone',
-        phone: phone.value || undefined,
-        email: email.value || undefined,
-        password: password.value || undefined,
-        code: code.value || undefined
-      })
+      // 判断登录方式：有密码则用 password 方式，否则用验证码方式
+      const inputVal = phone.value.trim()
+      const isEmail = /.+@.+\..+/.test(inputVal)
+      const isPhone = /^1[3-9]\d{9}$/.test(inputVal)
+      if (password.value && !code.value) {
+        // 密码登录模式：支持用户名 / 邮箱 / 手机号
+        await auth.login({
+          method: 'password',
+          phone: isPhone ? inputVal : undefined,
+          email: isEmail ? inputVal : undefined,
+          username: (!isPhone && !isEmail) ? inputVal : undefined,
+          password: password.value
+        })
+      } else {
+        // 验证码登录模式
+        await auth.login({
+          method: isEmail ? 'email' : 'phone',
+          phone: isPhone ? phone.value : undefined,
+          email: isEmail ? phone.value : undefined,
+          code: code.value
+        })
+      }
     }
     ui.toast('登录成功，欢迎回来 👋', 'success')
     ui.closeLogin()
@@ -131,8 +146,8 @@ async function oauth(provider) {
               <div class="login-tab" :class="{ on: mode === 'register' }" @click="mode = 'register'">注册</div>
             </div>
             <template v-if="mode === 'login'">
-              <span class="fl" style="margin-top:0">手机号 / 邮箱</span>
-              <input class="fi" v-model="phone" placeholder="请输入手机号或邮箱" />
+              <span class="fl" style="margin-top:0">账号 / 手机号 / 邮箱</span>
+              <input class="fi" v-model="phone" placeholder="用户名、手机号或邮箱" />
               <span class="fl">密码</span>
               <input class="fi" type="password" v-model="password" placeholder="请输入密码" />
               <div style="display:flex;justify-content:space-between;margin-top:6px;margin-bottom:16px">
