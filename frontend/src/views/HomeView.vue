@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { PostApi } from '@/api/endpoints'
 import type { Post } from '@/types'
@@ -21,23 +21,52 @@ const activeTag = ref<string | null>(null)
 
 function toggleTag(tag: string) {
   if (activeTag.value === tag) {
-    // 再次点击取消过滤
     activeTag.value = null
   } else {
     activeTag.value = tag
   }
 }
 
-// 根据选中的话题过滤帖子
-const filteredPosts = computed(() => {
-  if (!activeTag.value) return posts.value
-  return posts.value.filter(p =>
-    p.tags?.some(t => t.toLowerCase().includes(activeTag.value!.toLowerCase())) ||
-    p.title.toLowerCase().includes(activeTag.value!.toLowerCase())
-  )
-})
+/* ---- 各 Tab 的 mock 数据 ---- */
+const tabMockData: Record<FeedTab, Post[]> = {
+  recommend: [
+    { id: 'rec-1', title: '从零实现 LLaMA3 架构：GQA 深度解析', excerpt: '本文从数学推导出发，逐步实现 LLM 的核心机制，结合工程实践给出完整代码实现。涵盖原理、代码、调优三个维度，适合有一定…', author: { id: 'u0', username: 'deeplearner_zh', nickname: 'deeplearner_zh' }, tags: ['LLM', 'Attention'], type: 'article' as const, likes: 891, comments: 128, views: 2400, collects: 10, createdAt: new Date(Date.now() - 2 * 3600000).toISOString() },
+    { id: 'rec-2', title: '【实战】用 LoRA 微调 Qwen2.5', excerpt: '手把手教你用 LoRA 对 Qwen2.5 进行指令微调，包含数据准备、训练配置和效果评估全流程。', author: { id: 'u8', username: 'llmlab_cn', nickname: 'llmlab_cn' }, tags: ['微调', 'Qwen'], type: 'video' as const, likes: 342, comments: 521, views: 5200, collects: 20, createdAt: new Date(Date.now() - 5 * 3600000).toISOString() },
+    { id: 'rec-3', title: 'RAG 系统从 Naive 到 Advanced：完整实战指南', excerpt: '详细讲解如何将一个简单的 RAG 系统逐步升级为生产级方案，包含多路召回、重排序、评估体系等关键环节。', author: { id: 'u4', username: 'rag_master', nickname: 'rag_master' }, tags: ['RAG', 'LangChain'], type: 'article' as const, likes: 1024, comments: 87, views: 1800, collects: 12, createdAt: new Date(Date.now() - 3 * 3600000).toISOString() },
+    { id: 'rec-4', title: 'Agent 记忆系统设计：短期、长期与工作记忆', excerpt: '深入分析 AI Agent 的记忆架构设计，包含向量存储、摘要压缩和上下文管理策略。', author: { id: 'u9', username: 'agent_builder', nickname: 'agent_builder' }, tags: ['Agent', 'LLM'], type: 'article' as const, likes: 567, comments: 63, views: 1200, collects: 11, createdAt: new Date(Date.now() - 6 * 3600000).toISOString() },
+    { id: 'rec-5', title: 'DeepSeek-V3 技术报告全面解读', excerpt: '深入分析 DeepSeek-V3 的 MoE 架构、训练策略和性能表现，对比 GPT-4 和 Claude 3。', author: { id: 'u19', username: 'ds_fan', nickname: 'ds_fan' }, tags: ['DeepSeek', 'MoE'], type: 'article' as const, likes: 1500, comments: 210, views: 5600, collects: 30, createdAt: new Date(Date.now() - 1 * 3600000).toISOString() },
+    { id: 'rec-6', title: 'MCP 协议详解：构建 AI 工具生态的标准化方案', excerpt: '全面解读 Model Context Protocol，从协议设计到实际接入，构建可扩展的 AI 工具链。', author: { id: 'u17', username: 'mcp_dev', nickname: 'mcp_dev' }, tags: ['MCP', 'Protocol'], type: 'article' as const, likes: 345, comments: 56, views: 1600, collects: 9, createdAt: new Date(Date.now() - 6 * 3600000).toISOString() },
+  ],
+  following: [
+    { id: 'fol-1', title: '我的 AI 学习路线分享：从入门到实战', excerpt: '分享我过去一年学习 AI 的完整路线，包括推荐的课程、书籍和项目实战经验。', author: { id: 'u30', username: 'ai_learner', nickname: 'AI学习者' }, tags: ['学习路线', '入门'], type: 'article' as const, likes: 234, comments: 89, views: 3400, collects: 45, createdAt: new Date(Date.now() - 1 * 3600000).toISOString() },
+    { id: 'fol-2', title: '用 Claude 3.5 搭建自动化工作流的心得', excerpt: '分享如何利用 Claude 3.5 的 API 搭建日常工作自动化流程，效率提升 3 倍。', author: { id: 'u31', username: 'workflow_pro', nickname: '效率达人' }, tags: ['Claude', '自动化'], type: 'article' as const, likes: 456, comments: 67, views: 2100, collects: 23, createdAt: new Date(Date.now() - 3 * 3600000).toISOString() },
+    { id: 'fol-3', title: '开源项目推荐：本周最值得关注的 5 个 AI 项目', excerpt: '精选本周 GitHub 上最热门的 AI 开源项目，包含 LLM 工具链、Agent 框架和数据处理库。', author: { id: 'u32', username: 'oss_weekly', nickname: '开源周刊' }, tags: ['开源', 'GitHub'], type: 'article' as const, likes: 678, comments: 45, views: 4200, collects: 56, createdAt: new Date(Date.now() - 5 * 3600000).toISOString() },
+  ],
+  latest: [
+    { id: 'lat-1', title: 'GPT-5 最新消息汇总：预计 2026 年发布', excerpt: '整理 OpenAI 近期透露的 GPT-5 相关信息，包括架构升级、多模态能力和发布时间线。', author: { id: 'u40', username: 'ai_news_daily', nickname: 'AI日报' }, tags: ['GPT-5', 'OpenAI'], type: 'article' as const, likes: 2100, comments: 342, views: 12000, collects: 89, createdAt: new Date(Date.now() - 0.5 * 3600000).toISOString() },
+    { id: 'lat-2', title: 'Anthropic 发布 Claude 4：性能全面超越 GPT-4o', excerpt: '深度解读 Claude 4 的技术亮点，包括 200K 上下文、代码能力提升和安全性改进。', author: { id: 'u41', username: 'tech_insider', nickname: '科技内参' }, tags: ['Claude', 'Anthropic'], type: 'article' as const, likes: 1800, comments: 256, views: 8900, collects: 67, createdAt: new Date(Date.now() - 1 * 3600000).toISOString() },
+    { id: 'lat-3', title: '阿里通义千问 3.0 开源：中文能力再创新高', excerpt: '通义千问 3.0 正式开源，在中文理解、数学推理和代码生成方面取得显著提升。', author: { id: 'u42', username: 'qwen_fan', nickname: '千问爱好者' }, tags: ['Qwen', '开源'], type: 'article' as const, likes: 1200, comments: 189, views: 6700, collects: 45, createdAt: new Date(Date.now() - 2 * 3600000).toISOString() },
+    { id: 'lat-4', title: 'Cursor 1.0 正式发布：AI 编程新时代', excerpt: 'Cursor 1.0 带来全新的 AI 编程体验，支持多文件编辑、自动重构和智能调试。', author: { id: 'u43', username: 'dev_tools', nickname: '开发工具控' }, tags: ['Cursor', '编程'], type: 'article' as const, likes: 890, comments: 134, views: 5400, collects: 38, createdAt: new Date(Date.now() - 3 * 3600000).toISOString() },
+    { id: 'lat-5', title: 'Hugging Face 推出 SmolLM 3：最强小模型', excerpt: '仅 3B 参数的 SmolLM 3 在多项基准测试中超越 7B 模型，端侧部署首选。', author: { id: 'u44', username: 'hf_dev', nickname: 'HF开发者' }, tags: ['SmolLM', 'HuggingFace'], type: 'article' as const, likes: 567, comments: 78, views: 3200, collects: 22, createdAt: new Date(Date.now() - 4 * 3600000).toISOString() },
+  ],
+  featured: [
+    { id: 'hot-1', title: 'DeepSeek-V3 技术报告全面解读', excerpt: '深入分析 DeepSeek-V3 的 MoE 架构、训练策略和性能表现，对比 GPT-4 和 Claude 3。', author: { id: 'u19', username: 'ds_fan', nickname: 'ds_fan' }, tags: ['DeepSeek', 'MoE'], type: 'article' as const, likes: 3500, comments: 510, views: 15600, collects: 130, createdAt: new Date(Date.now() - 12 * 3600000).toISOString() },
+    { id: 'hot-2', title: '2025 AI 工程师必学技能图谱（完整版）', excerpt: '从基础数学到工程部署，梳理 AI 工程师需要掌握的全部技能栈，附学习资源推荐。', author: { id: 'u50', username: 'career_ai', nickname: 'AI职业规划' }, tags: ['学习路线', '技能图谱'], type: 'article' as const, likes: 4200, comments: 678, views: 23000, collects: 210, createdAt: new Date(Date.now() - 24 * 3600000).toISOString() },
+    { id: 'hot-3', title: 'Sora 技术解密：视频生成核心挑战与突破', excerpt: '深度剖析 Sora 的 DiT 架构、时空 Patch 编码和长视频生成策略。', author: { id: 'u51', username: 'video_gen_lab', nickname: '视频生成实验室' }, tags: ['Sora', '视频生成'], type: 'article' as const, likes: 2800, comments: 423, views: 18000, collects: 156, createdAt: new Date(Date.now() - 48 * 3600000).toISOString() },
+    { id: 'hot-4', title: '从 MoE 架构看 Mixtral 的工程取舍', excerpt: '分析 Mixtral 如何通过 MoE 架构在性能和效率之间找到最佳平衡点。', author: { id: 'u52', username: 'arch_deep', nickname: '架构深潜' }, tags: ['MoE', 'Mixtral'], type: 'article' as const, likes: 2100, comments: 312, views: 11000, collects: 98, createdAt: new Date(Date.now() - 36 * 3600000).toISOString() },
+    { id: 'hot-5', title: 'RLHF vs DPO：哪种对齐方法更实用？', excerpt: '从理论和实验两个维度对比 RLHF 和 DPO，分析各自的适用场景和工程挑战。', author: { id: 'u13', username: 'alignment_lab', nickname: 'alignment_lab' }, tags: ['RLHF', 'DPO'], type: 'article' as const, likes: 1900, comments: 295, views: 9800, collects: 87, createdAt: new Date(Date.now() - 72 * 3600000).toISOString() },
+  ],
+  video: [
+    { id: 'vid-1', title: '【实战】用 LoRA 微调 Qwen2.5', excerpt: '手把手教你用 LoRA 对 Qwen2.5 进行指令微调，包含数据准备、训练配置和效果评估全流程。', author: { id: 'u8', username: 'llmlab_cn', nickname: 'llmlab_cn' }, tags: ['微调', 'Qwen'], type: 'video' as const, likes: 342, comments: 521, views: 5200, collects: 20, createdAt: new Date(Date.now() - 5 * 3600000).toISOString() },
+    { id: 'vid-2', title: '用 MCP 打造你的私人 AI 助手工具箱', excerpt: '实战教程：如何用 MCP 协议将常用工具（搜索、文件、数据库）接入 Claude 等大模型。', author: { id: 'u18', username: 'tool_hacker', nickname: 'tool_hacker' }, tags: ['MCP', 'Claude'], type: 'video' as const, likes: 892, comments: 134, views: 3800, collects: 21, createdAt: new Date(Date.now() - 2 * 3600000).toISOString() },
+    { id: 'vid-3', title: '30 分钟搞懂 Transformer 注意力机制', excerpt: '用动画和代码演示 Self-Attention、Multi-Head Attention 和 KV Cache 的工作原理。', author: { id: 'u60', username: 'visual_ai', nickname: '可视化AI' }, tags: ['Transformer', '注意力'], type: 'video' as const, likes: 2300, comments: 345, views: 12000, collects: 89, createdAt: new Date(Date.now() - 8 * 3600000).toISOString() },
+    { id: 'vid-4', title: 'Stable Diffusion 出图调参完全指南', excerpt: '从 CFG Scale 到采样器选择，全面讲解 SD 出图参数调优技巧，附大量对比图。', author: { id: 'u61', username: 'sd_artist', nickname: 'SD艺术家' }, tags: ['Diffusion', 'SD'], type: 'video' as const, likes: 1567, comments: 234, views: 8900, collects: 67, createdAt: new Date(Date.now() - 12 * 3600000).toISOString() },
+    { id: 'vid-5', title: 'LangChain 从入门到实战：构建 RAG 应用', excerpt: '完整演示如何用 LangChain 搭建一个生产级 RAG 应用，包含文档解析、向量检索和回答生成。', author: { id: 'u62', username: 'langchain_cn', nickname: 'LangChain中文' }, tags: ['LangChain', 'RAG'], type: 'video' as const, likes: 1890, comments: 278, views: 9500, collects: 78, createdAt: new Date(Date.now() - 24 * 3600000).toISOString() },
+    { id: 'vid-6', title: 'ComfyUI 工作流搭建教程：从零到精通', excerpt: '系统讲解 ComfyUI 节点编程，搭建图像生成、视频生成和图像编辑工作流。', author: { id: 'u63', username: 'comfy_master', nickname: 'ComfyUI大师' }, tags: ['ComfyUI', 'Diffusion'], type: 'video' as const, likes: 1234, comments: 189, views: 7600, collects: 56, createdAt: new Date(Date.now() - 36 * 3600000).toISOString() },
+  ],
+}
 
-/* ---- 为每个话题生成更多 mock 帖子 ---- */
+/* ---- 为每个话题生成 mock 帖子 ---- */
 const tagMockPosts: Record<string, Post[]> = {
   'LLM': [
     { id: 'llm-1', title: '从零实现 LLaMA3 架构：GQA 深度解析', excerpt: '本文从数学推导出发，逐步实现 LLM 的核心机制，结合工程实践给出完整代码实现。涵盖原理、代码、调优三个维度，适合有一定…', author: { id: 'u0', username: 'deeplearner_zh', nickname: 'deeplearner_zh' }, tags: ['LLM', 'Attention'], type: 'article' as const, likes: 891, comments: 128, views: 2400, collects: 10, createdAt: new Date(Date.now() - 2 * 3600000).toISOString() },
@@ -82,14 +111,14 @@ const tagMockPosts: Record<string, Post[]> = {
 
 // 当选中话题标签时，使用对应的 mock 帖子
 const displayPosts = computed(() => {
-  if (!activeTag.value) return posts.value
-  // 优先使用话题专属 mock 数据
-  if (tagMockPosts[activeTag.value]) return tagMockPosts[activeTag.value]
-  // 否则从通用帖子中过滤
-  return posts.value.filter(p =>
-    p.tags?.some(t => t.toLowerCase().includes(activeTag.value!.toLowerCase())) ||
-    p.title.toLowerCase().includes(activeTag.value!.toLowerCase())
-  )
+  if (activeTag.value) {
+    if (tagMockPosts[activeTag.value]) return tagMockPosts[activeTag.value]
+    return posts.value.filter(p =>
+      p.tags?.some(t => t.toLowerCase().includes(activeTag.value!.toLowerCase())) ||
+      p.title.toLowerCase().includes(activeTag.value!.toLowerCase())
+    )
+  }
+  return posts.value
 })
 
 async function load() {
@@ -98,7 +127,8 @@ async function load() {
     const p = await PostApi.list({ tab: tab.value, page: 1, pageSize: 20 })
     posts.value = p.items
   } catch {
-    posts.value = localFallback
+    // 使用当前 Tab 对应的 mock 数据
+    posts.value = tabMockData[tab.value] || tabMockData.recommend
   } finally {
     loading.value = false
   }
@@ -113,7 +143,7 @@ onMounted(() => { load(); loadAside() })
 
 function switchTab(t: FeedTab) {
   tab.value = t
-  activeTag.value = null  // 切换 tab 时清除话题过滤
+  activeTag.value = null
   load()
 }
 
@@ -139,20 +169,6 @@ const defaultTrending: Array<{ tag: string; count: number }> = [
   { tag: 'Agent', count: 165 }, { tag: '多模态', count: 132 }, { tag: 'RLHF', count: 120 },
   { tag: 'Diffusion', count: 108 }, { tag: 'MCP', count: 96 }, { tag: 'DeepSeek', count: 88 }
 ]
-
-const localFallback: Post[] = Array.from({ length: 6 }).map((_, i) => ({
-  id: 'stub-' + i,
-  title: ['从零实现 LLaMA3 架构：GQA 深度解析', 'RAG 系统从 Naive 到 Advanced', 'LoRA 微调实战指南', 'Agent 记忆系统设计', '扩散模型采样加速', '中文 VLM 训练心得'][i],
-  excerpt: '本文从数学推导出发，逐步实现核心机制，结合工程实践给出完整代码实现。',
-  author: { id: 'u0', username: 'deeplearner_zh', nickname: 'deeplearner_zh' },
-  tags: [['LLM', 'Attention'], ['RAG', 'LangChain'], ['LoRA', 'PyTorch'], ['Agent', 'LLM'], ['Diffusion', 'DDPM'], ['VLM', '多模态']][i],
-  type: 'article' as const,
-  likes: [891, 1024, 342, 567, 234, 189][i],
-  comments: [128, 87, 45, 63, 29, 41][i],
-  views: [2400, 1800, 3100, 1200, 890, 1560][i],
-  collects: 10,
-  createdAt: new Date(Date.now() - i * 3600000 * 2).toISOString()
-}))
 
 const hotTopics = computed(() =>
   hot.value.length ? hot.value.slice(0, 7) :
@@ -232,8 +248,17 @@ function formatTime(iso: string) {
           </div>
         </article>
 
-        <!-- 无结果提示 -->
-        <div v-if="!loading && !displayPosts.length" style="text-align:center; padding:48px 0">
+        <!-- 关注 Tab 空状态 -->
+        <div v-if="!loading && tab === 'following' && !displayPosts.length" style="text-align:center; padding:48px 0">
+          <div style="font-size:32px; margin-bottom:8px">👀</div>
+          <div style="font-size:13px; color:var(--tx2)">关注更多用户，发现精彩内容</div>
+          <div style="font-size:11.5px; color:var(--tx3); margin-top:4px">
+            <span style="cursor:pointer;color:var(--amber)" @click="switchTab('recommend')">去推荐页看看</span>
+          </div>
+        </div>
+
+        <!-- 话题过滤无结果 -->
+        <div v-if="!loading && activeTag && !displayPosts.length" style="text-align:center; padding:48px 0">
           <div style="font-size:32px; margin-bottom:8px">🦫</div>
           <div style="font-size:13px; color:var(--tx2)">暂无「{{ activeTag }}」相关内容</div>
           <div style="font-size:11.5px; color:var(--tx3); margin-top:4px">
@@ -358,5 +383,10 @@ function formatTime(iso: string) {
 .active-tag-clear:hover {
   color: var(--amber);
   border-color: var(--amber);
+}
+
+/* Tab 切换过渡动画 */
+.flist {
+  transition: opacity 0.15s ease;
 }
 </style>
