@@ -2,64 +2,39 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NotesFolderTreeNode from '@/components/notes/NotesFolderTreeNode.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { AiApi, NoteApi } from '@/api/endpoints'
-import type {
-  AiAvailableModel,
-  AiMessage,
-  AiRouteResolution,
-  AiScene,
-  Note,
-  NoteAttachment,
-  NoteFolder
-} from '@/types'
+import { NoteApi } from '@/api/endpoints'
+import type { Note, NoteFolder } from '@/types'
 import { useUiStore } from '@/stores/ui'
-import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
-import { detectWebGPU, generateGhost, gpuSanityCheck } from '@/composables/useWebGPU'
+import {
+  aiChat, aiGhost, aiInline,
+  getAllModels, getAvailableModels,
+  type ChatMessage, type ChatResult, type ModelConfig
+} from '@/composables/useDeepSeekAi'
 
+/* ── Types ── */
 interface AiChatRow {
   id: string
   role: 'user' | 'bot'
   text: string
-  route?: AiRouteResolution | null
+  model?: string
+  provider?: string
 }
 
 type AiOptionSection = 'context' | 'model' | 'skills' | null
 
-type SkillPreset = {
-  key: string
-  label: string
-  prompt: string
-}
+type SkillPreset = { key: string; label: string; prompt: string }
 
-type TreeCreateDraft = {
-  kind: 'folder' | 'note'
-  parentId: string | null
-  value: string
-}
+type TreeCreateDraft = { kind: 'folder' | 'note'; parentId: string | null; value: string }
 
 type TreeMenuAction = 'new-child-folder' | 'new-child-note' | 'rename-folder' | 'delete-folder' | 'move-folder-root' | 'open-note' | 'delete-note'
 
-type TreeContextMenuState = {
-  visible: boolean
-  x: number
-  y: number
-  folder?: NoteFolder | null
-  note?: Note | null
-}
+type TreeContextMenuState = { visible: boolean; x: number; y: number; folder?: NoteFolder | null; note?: Note | null }
 
-type TreeDragPayload = {
-  kind: 'folder' | 'note'
-  id: string
-  parentId?: string | null
-}
+type TreeDragPayload = { kind: 'folder' | 'note'; id: string; parentId?: string | null }
 
-type TreeDropPayload = {
-  targetType: 'folder' | 'note' | 'root'
-  targetId?: string
-  targetParentId: string | null
-  targetIndex: number
-}
+type TreeDropPayload = { targetType: 'folder' | 'note' | 'root'; targetId?: string; targetParentId: string | null; targetIndex: number }
 
+/* ── Refs ── */
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
@@ -71,20 +46,14 @@ const selectedFolderId = ref<string>('')
 const title = ref('')
 const content = ref('')
 const saving = ref(false)
-const publishing = ref(false)
 const ghost = ref('')
-const ghostRoute = ref<AiRouteResolution | null>(null)
-const lastAiRoute = ref<AiRouteResolution | null>(null)
-const webgpuReady = ref(false)
-const webgpuStatus = ref('未检测')
-const editor = ref<HTMLTextAreaElement | null>(null)
-const filePicker = ref<HTMLInputElement | null>(null)
+const editor = ref<HTMLDivElement | null>(null)
+const titleEditor = ref<HTMLDivElement | null>(null)
 const leftSidebar = ref<HTMLElement | null>(null)
 const rightPanel = ref<HTMLElement | null>(null)
 const aiMessagesWrap = ref<HTMLElement | null>(null)
 const aiInput = ref('')
 const aiMessages = ref<AiChatRow[]>([])
-const aiModels = ref<AiAvailableModel[]>([])
 const aiLoading = ref(false)
 const aiOptionSection = ref<AiOptionSection>(null)
 const aiOptionFilter = ref('')
@@ -95,7 +64,6 @@ const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 const leftWidth = ref(200)
 const rightWidth = ref(280)
-const showPreview = ref(false)
 const showToc = ref(true)
 const tocActiveId = ref('')
 const inlinePopupVisible = ref(false)
@@ -109,71 +77,125 @@ const treeMenu = ref<TreeContextMenuState>({ visible: false, x: 0, y: 0, folder:
 const draggingTreeItem = ref<TreeDragPayload | null>(null)
 const dragOverTreeKey = ref<string | null>(null)
 
+/* ── Skill presets ── */
 const skillPresets: SkillPreset[] = [
-  { key: 'rewrite', label: 'Rewrite', prompt: '请基于当前内容进行润色，保持专业、清晰、紧凑。' },
+  { key: 'code-review', label: 'Code Review', prompt: '请对当前内容进行代码审查，指出潜在问题并给出改进建议。' },
   { key: 'summarize', label: 'Summarize', prompt: '请总结当前内容的核心观点，并给出结构化摘要。' },
   { key: 'translate', label: 'Translate', prompt: '请将当前内容翻译为专业中文，保留术语准确性。' },
-  { key: 'expand', label: 'Expand', prompt: '请围绕当前主题继续扩展，补足上下文与细节。' }
+  { key: 'rewrite', label: 'Rewrite', prompt: '请基于当前内容进行润色，保持专业、清晰、紧凑。' }
 ]
 
+/* ── Model list (预留多模型) ── */
+const allModels = ref<ModelConfig[]>(getAllModels())
+const availableModels = computed(() => allModels.value.filter(m => m.enabled))
+const activeModelLabel = computed(() => allModels.value.find(m => m.id === selectedModel.value)?.label || selectedModel.value)
+const filteredModels = computed(() => {
+  const keyword = aiOptionFilter.value.trim().toLowerCase()
+  if (!keyword) return allModels.value
+  return allModels.value.filter(m => `${m.label} ${m.id} ${m.provider}`.toLowerCase().includes(keyword))
+})
+const filteredSkills = computed(() => {
+  const keyword = aiOptionFilter.value.trim().toLowerCase()
+  if (!keyword) return skillPresets
+  return skillPresets.filter(s => `${s.label} ${s.prompt}`.toLowerCase().includes(keyword))
+})
+
+/* ── Timers ── */
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let ghostTimer: ReturnType<typeof setTimeout> | null = null
 let outsideClickHandler: ((event: MouseEvent) => void) | null = null
 let cleanupResize: (() => void) | null = null
 
+/* ── Helpers ── */
 function sortFoldersByTree(items: NoteFolder[]) {
   return [...items].sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (a.createdAt || '').localeCompare(b.createdAt || ''))
 }
-
 function sortNotesByTree(items: Note[]) {
   return [...items].sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
 }
-
-const groupedNotes = computed(() => {
-  const pinned = sortNotesByTree(notes.value.filter((item) => item.pinned))
-  const publicNotes = sortNotesByTree(notes.value.filter((item) => item.isPublic && !item.pinned))
-  const drafts = sortNotesByTree(notes.value.filter((item) => !item.isPublic && !item.pinned))
-  return [
-    { key: 'pinned', label: '置顶', open: true, items: pinned },
-    { key: 'public', label: '公开', open: true, items: publicNotes },
-    { key: 'draft', label: '草稿', open: true, items: drafts }
-  ].filter((group) => group.items.length > 0)
-})
-const rootFolders = computed(() => sortFoldersByTree(folders.value.filter((item) => !item.parentId)))
-const uncategorizedNotes = computed(() => sortNotesByTree(notes.value.filter((item) => !item.folderId)))
-const folderMap = computed(() => new Map(folders.value.map((item) => [item.id, item] as const)))
-function folderLineage(folderId?: string | null) {
-  const lineage: NoteFolder[] = []
-  let cursor = folderId ? folderMap.value.get(folderId) : undefined
-  while (cursor) {
-    lineage.unshift(cursor)
-    cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined
-  }
-  return lineage
-}
-function folderOptionLabel(folder: NoteFolder) {
-  const lineage = folderLineage(folder.id)
-  const prefix = '— '.repeat(Math.max(0, lineage.length - 1))
-  return `${prefix}${lineage.map((item) => item.name).join(' / ')}`
+function getSnippet(source: string, max = 140) {
+  if (!source.trim()) return '空白笔记'
+  return source.replace(/\s+/g, ' ').slice(0, max)
 }
 
-const { html: previewHtml } = useLazyMarkdown(content)
+/* ── Computed ── */
+const rootFolders = computed(() => sortFoldersByTree(folders.value.filter(f => !f.parentId)))
+const uncategorizedNotes = computed(() => sortNotesByTree(notes.value.filter(n => !n.folderId)))
+const folderMap = computed(() => new Map(folders.value.map(f => [f.id, f] as const)))
 
-interface TocItem {
+const wordCount = computed(() => content.value.trim() ? content.value.trim().replace(/\s+/g, '').length : 0)
+
+/* ── Section structure for contenteditable editor ── */
+interface EditorSection {
   id: string
-  level: number
-  text: string
+  type: 'heading' | 'paragraph' | 'code'
+  headingLevel?: number
+  language?: string
+  content: string
 }
-const tocItems = computed<TocItem[]>(() => {
+
+const editorSections = computed<EditorSection[]>(() => {
   const lines = content.value.split('\n')
+  const sections: EditorSection[] = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    // Code block
+    if (line.trimStart().startsWith('```')) {
+      const lang = line.trimStart().slice(3).trim()
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !lines[i].trimStart().startsWith('```')) {
+        codeLines.push(lines[i])
+        i++
+      }
+      if (i < lines.length) i++ // skip closing ```
+      sections.push({
+        id: `sec-${sections.length}`,
+        type: 'code',
+        language: lang || 'code',
+        content: codeLines.join('\n')
+      })
+      continue
+    }
+    // Heading
+    const hMatch = line.match(/^(#{1,3})\s+(.+)/)
+    if (hMatch) {
+      sections.push({
+        id: `sec-${sections.length}`,
+        type: 'heading',
+        headingLevel: hMatch[1].length,
+        content: hMatch[2]
+      })
+      i++
+      continue
+    }
+    // Paragraph (collect consecutive non-heading, non-code lines)
+    const paraLines: string[] = [line]
+    i++
+    while (i < lines.length && !lines[i].match(/^#{1,3}\s/) && !lines[i].trimStart().startsWith('```')) {
+      paraLines.push(lines[i])
+      i++
+    }
+    const paraText = paraLines.join('\n').trim()
+    if (paraText) {
+      sections.push({
+        id: `sec-${sections.length}`,
+        type: 'paragraph',
+        content: paraText
+      })
+    }
+  }
+  return sections
+})
+
+/* ── TOC ── */
+interface TocItem { id: string; level: number; text: string }
+const tocItems = computed<TocItem[]>(() => {
   const items: TocItem[] = []
-  for (const line of lines) {
-    const m = line.match(/^(#{1,3})\s+(.+)/)
-    if (m) {
-      const level = m[1].length
-      const text = m[2].replace(/[#*_`]/g, '').trim()
-      const id = `toc-${items.length}-${text.slice(0, 20).replace(/\s+/g, '-')}`
-      items.push({ id, level, text })
+  for (const sec of editorSections.value) {
+    if (sec.type === 'heading') {
+      items.push({ id: sec.id, level: sec.headingLevel || 1, text: sec.content })
     }
   }
   return items
@@ -181,77 +203,53 @@ const tocItems = computed<TocItem[]>(() => {
 
 function scrollToHeading(item: TocItem) {
   tocActiveId.value = item.id
-  const textarea = editor.value
-  if (!textarea) return
-  const lines = content.value.split('\n')
-  let charIndex = 0
-  for (const line of lines) {
-    if (line.trim().endsWith(item.text) || line.includes(item.text)) {
-      textarea.focus()
-      textarea.setSelectionRange(charIndex, charIndex)
-      textarea.scrollTop = textarea.scrollHeight * (charIndex / content.value.length)
-      break
+  const el = document.getElementById(item.id)
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+/* ── Content sync: contenteditable → markdown ── */
+function syncContentFromEditor() {
+  // Rebuild markdown from the contenteditable sections
+  const el = document.getElementById('n-editor-sections')
+  if (!el) return
+  const sections = el.children
+  const lines: string[] = []
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i] as HTMLElement
+    const type = sec.dataset.type
+    if (type === 'heading') {
+      const level = parseInt(sec.dataset.level || '2', 10)
+      const headEl = sec.querySelector('.eh2') as HTMLElement
+      if (headEl) {
+        lines.push('#'.repeat(level) + ' ' + (headEl.textContent || ''))
+      }
+    } else if (type === 'code') {
+      const lang = sec.dataset.lang || ''
+      const codeEl = sec.querySelector('.ecb-code') as HTMLElement
+      lines.push('```' + lang)
+      lines.push(codeEl?.textContent || '')
+      lines.push('```')
+    } else if (type === 'paragraph') {
+      const paraEl = sec.querySelector('.epara') as HTMLElement
+      if (paraEl) lines.push(paraEl.innerText || '')
     }
-    charIndex += line.length + 1
+    if (i < sections.length - 1) lines.push('')
   }
+  content.value = lines.join('\n')
 }
 
-const wordCount = computed(() => content.value.trim() ? content.value.trim().split(/\s+/).join('').length : 0)
-const charCount = computed(() => content.value.length)
-const activeModelLabel = computed(() => aiModels.value.find((item) => item.id === selectedModel.value)?.label || selectedModel.value)
-const filteredModels = computed(() => {
-  const keyword = aiOptionFilter.value.trim().toLowerCase()
-  if (!keyword) return aiModels.value
-  return aiModels.value.filter((item) => `${item.label} ${item.id} ${item.description}`.toLowerCase().includes(keyword))
-})
-const filteredSkills = computed(() => {
-  const keyword = aiOptionFilter.value.trim().toLowerCase()
-  if (!keyword) return skillPresets
-  return skillPresets.filter((item) => `${item.label} ${item.prompt}`.toLowerCase().includes(keyword))
-})
-const routeBadgeText = computed(() => {
-  if (ghostRoute.value) return `${ghostRoute.value.providerId} · ${ghostRoute.value.model}`
-  if (lastAiRoute.value) return `${lastAiRoute.value.providerId} · ${lastAiRoute.value.model}`
-  return '未触发'
-})
-
-function getSnippet(source: string, max = 140) {
-  if (!source.trim()) return '空白笔记'
-  return source.replace(/\s+/g, ' ').slice(0, max)
+function syncTitleFromEditor() {
+  const el = titleEditor.value
+  if (el) title.value = el.textContent || ''
 }
 
+/* ── Data loading ── */
 async function loadFolders() {
-  try {
-    folders.value = await NoteApi.listFolders()
-  } catch {
-    folders.value = []
-  }
-}
-
-async function loadModels() {
-  try {
-    const response = await AiApi.models()
-    aiModels.value = response.items.filter((item) => item.enabled)
-    if (aiModels.value[0] && !aiModels.value.some((item) => item.id === selectedModel.value)) {
-      selectedModel.value = aiModels.value[0].id
-    }
-  } catch {
-    aiModels.value = [{
-      id: 'deepseek-chat',
-      label: 'DeepSeek Chat',
-      provider: 'deepseek',
-      enabled: true,
-      kind: 'chat',
-      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
-      description: '默认联调模型'
-    }]
-  }
+  try { folders.value = await NoteApi.listFolders() } catch { folders.value = [] }
 }
 
 async function loadNotes() {
-  try {
-    notes.value = await NoteApi.list()
-  } catch {
+  try { notes.value = await NoteApi.list() } catch {
     notes.value = [{
       id: 'demo',
       title: 'GQA 深度解析',
@@ -259,17 +257,14 @@ async function loadNotes() {
       tags: ['attention', 'inference'],
       isPublic: false,
       pinned: true,
-      contentMarkdown: '# GQA 深度解析\n\n在长上下文推理场景中，**Grouped Query Attention** 通过共享 KV 头显著降低显存占用。\n\n## 为什么它重要\n\n- 减少 KV Cache 大小\n- 提升吞吐\n- 更适合大批量推理\n\n> 接下来需要把它与 MHA、MQA 的差异进一步整理清楚。',
+      contentMarkdown: '# 从零实现 LLaMA3 架构：Group Query Attention 深度解析\n\n## 1. 背景与动机\n\n标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。\n\n## 2. 核心实现\n\n```Python · PyTorch\nclass GroupQueryAttention(nn.Module):\n    def __init__(self, d_model, n_heads, n_kv_heads):\n        self.n_rep = n_heads // n_kv_heads\n        self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)\n```\n\n## 3. 实验结果\n\n在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 **2.3×**，MMLU 基准下降不超过 0.5%。',
       updatedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
     }]
   }
-
   const wanted = (route.query.noteId as string | undefined) || (route.params.id as string | undefined)
-  const target = (wanted && notes.value.find((item) => item.id === wanted)) || notes.value[0] || null
-  if (target) {
-    await openNote(target)
-  }
+  const target = (wanted && notes.value.find(n => n.id === wanted)) || notes.value[0] || null
+  if (target) await openNote(target)
 }
 
 async function openNote(note: Note) {
@@ -278,23 +273,19 @@ async function openNote(note: Note) {
   title.value = note.title
   content.value = note.contentMarkdown
   ghost.value = ''
-  ghostRoute.value = null
   inlinePopupVisible.value = false
   aiMessages.value = []
   aiInput.value = ''
   router.replace({ name: 'notes', params: { id: note.id }, query: { noteId: note.id } })
-
-  try {
-    const recommendation = await AiApi.recommendRoute(`${note.title}\n${getSnippet(note.contentMarkdown, 240)}`, 'chat')
-    lastAiRoute.value = recommendation.route
-    if (!selectedModel.value || selectedModel.value === 'deepseek-v3') {
-      selectedModel.value = recommendation.route.model
+  // Set title contenteditable
+  nextTick(() => {
+    if (titleEditor.value && titleEditor.value.textContent !== note.title) {
+      titleEditor.value.textContent = note.title
     }
-  } catch {
-    lastAiRoute.value = null
-  }
+  })
 }
 
+/* ── CRUD ── */
 async function createNote(preferredTitle?: string, folderId?: string | null) {
   const payload: Partial<Note> = {
     title: preferredTitle?.trim() || '新笔记',
@@ -323,148 +314,115 @@ async function createNote(preferredTitle?: string, folderId?: string | null) {
     }
     notes.value.unshift(localNote)
     await openNote(localNote)
-    ui.toast('当前处于本地草稿模式', 'warning')
   }
 }
 
 async function createFolder(parentId?: string | null, preferredName?: string | null) {
   const name = preferredName?.trim()
   if (!name) return
-  const siblingCount = folders.value.filter((item) => (item.parentId || null) === (parentId ?? null)).length
+  const siblingCount = folders.value.filter(f => (f.parentId || null) === (parentId ?? null)).length
   try {
     const folder = await NoteApi.createFolder({ name, parentId: parentId ?? null, orderIndex: siblingCount })
     folders.value.push(folder)
     selectedFolderId.value = folder.id
-    ui.toast('目录已创建', 'success')
+    ui.toast('目录已创建', 'success', 1600)
   } catch {
-    ui.toast('目录创建失败，请稍后重试', 'error')
+    ui.toast('目录创建失败', 'error')
   }
 }
 
+/* ── Tree create (简约风格) ── */
 function beginTreeCreate(kind: 'folder' | 'note', parentId: string | null = null) {
   closeTreeMenu()
-  pendingTreeCreate.value = {
-    kind,
-    parentId,
-    value: kind === 'note' ? '新笔记' : '新文件夹'
-  }
+  pendingTreeCreate.value = { kind, parentId, value: kind === 'note' ? '新笔记' : '新文件夹' }
 }
-
 function updateTreeCreateValue(value: string) {
   if (!pendingTreeCreate.value) return
   pendingTreeCreate.value = { ...pendingTreeCreate.value, value }
 }
-
-function cancelTreeCreate() {
-  pendingTreeCreate.value = null
-}
-
+function cancelTreeCreate() { pendingTreeCreate.value = null }
 async function confirmTreeCreate(payload: { kind: 'folder' | 'note'; parentId: string | null }) {
   const draft = pendingTreeCreate.value
   if (!draft) return
   pendingTreeCreate.value = null
   const value = draft.value.trim() || (payload.kind === 'note' ? '新笔记' : '新文件夹')
-  if (payload.kind === 'note') {
-    await createNote(value, payload.parentId)
-    return
-  }
+  if (payload.kind === 'note') { await createNote(value, payload.parentId); return }
   await createFolder(payload.parentId, value)
 }
 
-async function updateActiveFolder() {
-  if (!active.value) return
-  try {
-    const updated = await NoteApi.update(active.value.id, { folderId: selectedFolderId.value || null })
-    active.value = updated
-    const index = notes.value.findIndex((item) => item.id === updated.id)
-    if (index >= 0) notes.value[index] = updated
-    ui.toast('已更新归档目录', 'success', 1600)
-  } catch {
-    ui.toast('目录更新失败', 'error')
-  }
-}
-
+/* ── Folder operations ── */
 async function renameFolder(folder: NoteFolder) {
+  // 使用简约的 inline 重命名：触发 pendingTreeCreate 机制
+  // 这里暂时用 prompt，后续可改为 inline 输入
   const name = window.prompt('请输入新的目录名称', folder.name)?.trim()
   if (!name || name === folder.name) return
   try {
     const updated = await NoteApi.updateFolder(folder.id, { name })
-    const index = folders.value.findIndex((item) => item.id === folder.id)
-    if (index >= 0) folders.value[index] = updated
-    if (selectedFolderId.value === folder.id) selectedFolderId.value = updated.id
+    const idx = folders.value.findIndex(f => f.id === folder.id)
+    if (idx >= 0) folders.value[idx] = updated
     ui.toast('目录已重命名', 'success', 1600)
-  } catch {
-    ui.toast('目录重命名失败', 'error')
-  }
+  } catch { ui.toast('目录重命名失败', 'error') }
 }
 
 async function removeFolder(folder: NoteFolder) {
-  const hasChildren = folders.value.some((item) => item.parentId === folder.id)
-  const hasNotes = notes.value.some((item) => item.folderId === folder.id)
-  const confirmed = window.confirm(hasChildren || hasNotes
+  const hasChildren = folders.value.some(f => f.parentId === folder.id)
+  const hasNotes = notes.value.some(n => n.folderId === folder.id)
+  const msg = hasChildren || hasNotes
     ? '该目录下仍有子目录或笔记，删除后相关笔记将回到未归档。确定继续吗？'
-    : `确定删除目录“${folder.name}”吗？`)
-  if (!confirmed) return
+    : `确定删除目录"${folder.name}"吗？`
+  if (!window.confirm(msg)) return
   try {
     await NoteApi.removeFolder(folder.id)
     folders.value = folders.value
-      .filter((item) => item.id !== folder.id)
-      .map((item) => item.parentId === folder.id ? { ...item, parentId: folder.parentId ?? null } : item)
-    notes.value = notes.value.map((item) => item.folderId === folder.id ? { ...item, folderId: null, folder: null } : item)
-    if (selectedFolderId.value === folder.id) selectedFolderId.value = folder.parentId || ''
-    if (active.value?.folderId === folder.id) active.value = { ...active.value, folderId: null, folder: null }
+      .filter(f => f.id !== folder.id)
+      .map(f => f.parentId === folder.id ? { ...f, parentId: folder.parentId ?? null } : f)
+    notes.value = notes.value.map(n => n.folderId === folder.id ? { ...n, folderId: null, folder: null } : n)
     ui.toast('目录已删除', 'success', 1600)
-  } catch {
-    ui.toast('目录删除失败', 'error')
+  } catch { ui.toast('目录删除失败', 'error') }
+}
+
+async function deleteNote(note: Note) {
+  try { await NoteApi.remove(note.id) } catch { /* local fallback */ }
+  notes.value = notes.value.filter(n => n.id !== note.id)
+  if (active.value?.id === note.id) {
+    const next = notes.value[0] || null
+    if (next) await openNote(next)
+    else { active.value = null; title.value = ''; content.value = ''; router.replace({ name: 'notes' }) }
   }
 }
 
-function closeTreeMenu() {
-  treeMenu.value = { visible: false, x: 0, y: 0, folder: null, note: null }
-}
-
+/* ── Tree context menu ── */
+function closeTreeMenu() { treeMenu.value = { visible: false, x: 0, y: 0, folder: null, note: null } }
 function openFolderMenu(payload: { event: MouseEvent; folder: NoteFolder }) {
   pendingTreeCreate.value = null
-  treeMenu.value = {
-    visible: true,
-    x: Math.min(window.innerWidth - 220, payload.event.clientX),
-    y: Math.min(window.innerHeight - 220, payload.event.clientY),
-    folder: payload.folder,
-    note: null
-  }
+  treeMenu.value = { visible: true, x: Math.min(window.innerWidth - 220, payload.event.clientX), y: Math.min(window.innerHeight - 220, payload.event.clientY), folder: payload.folder, note: null }
 }
-
 function openNoteMenu(payload: { event: MouseEvent; note: Note }) {
   pendingTreeCreate.value = null
-  treeMenu.value = {
-    visible: true,
-    x: Math.min(window.innerWidth - 220, payload.event.clientX),
-    y: Math.min(window.innerHeight - 180, payload.event.clientY),
-    folder: null,
-    note: payload.note
-  }
+  treeMenu.value = { visible: true, x: Math.min(window.innerWidth - 220, payload.event.clientX), y: Math.min(window.innerHeight - 180, payload.event.clientY), folder: null, note: payload.note }
 }
 
+async function executeTreeMenuAction(action: TreeMenuAction) {
+  const currentFolder = treeMenu.value.folder || null
+  const currentNote = treeMenu.value.note || null
+  closeTreeMenu()
+  if (action === 'new-child-folder' && currentFolder) return beginTreeCreate('folder', currentFolder.id)
+  if (action === 'new-child-note' && currentFolder) return beginTreeCreate('note', currentFolder.id)
+  if (action === 'rename-folder' && currentFolder) return renameFolder(currentFolder)
+  if (action === 'delete-folder' && currentFolder) return removeFolder(currentFolder)
+  if (action === 'move-folder-root' && currentFolder) return moveFolder(currentFolder, null, rootFolders.value.filter(f => f.id !== currentFolder.id).length)
+  if (action === 'open-note' && currentNote) return openNote(currentNote)
+  if (action === 'delete-note' && currentNote) return deleteNote(currentNote)
+}
+
+/* ── Drag & drop ── */
 function isFolderDescendant(sourceId: string, candidateParentId?: string | null) {
   let cursor = candidateParentId ? folderMap.value.get(candidateParentId) : undefined
-  while (cursor) {
-    if (cursor.id === sourceId) return true
-    cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined
-  }
+  while (cursor) { if (cursor.id === sourceId) return true; cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined }
   return false
 }
-
-function clearTreeDragState() {
-  draggingTreeItem.value = null
-  dragOverTreeKey.value = null
-}
-
-function startTreeDrag(payload: TreeDragPayload) {
-  closeTreeMenu()
-  pendingTreeCreate.value = null
-  draggingTreeItem.value = payload
-}
-
+function clearTreeDragState() { draggingTreeItem.value = null; dragOverTreeKey.value = null }
+function startTreeDrag(payload: TreeDragPayload) { closeTreeMenu(); pendingTreeCreate.value = null; draggingTreeItem.value = payload }
 function handleTreeDragOver(payload: TreeDropPayload) {
   const source = draggingTreeItem.value
   if (!source) return
@@ -476,60 +434,37 @@ function applyLocalFolderMove(folderId: string, targetParentId: string | null, t
   const moving = folderMap.value.get(folderId)
   if (!moving) return
   const sourceParentId = moving.parentId ?? null
-  const sourceWithout = sortFoldersByTree(folders.value.filter((item) => (item.parentId ?? null) === sourceParentId && item.id !== folderId))
-  const targetWithout = sourceParentId === targetParentId
-    ? sourceWithout
-    : sortFoldersByTree(folders.value.filter((item) => (item.parentId ?? null) === targetParentId && item.id !== folderId))
+  const sourceWithout = sortFoldersByTree(folders.value.filter(f => (f.parentId ?? null) === sourceParentId && f.id !== folderId))
+  const targetWithout = sourceParentId === targetParentId ? sourceWithout : sortFoldersByTree(folders.value.filter(f => (f.parentId ?? null) === targetParentId && f.id !== folderId))
   const insertIndex = Math.max(0, Math.min(targetIndex, targetWithout.length))
   const reorderedTarget = [...targetWithout]
   reorderedTarget.splice(insertIndex, 0, { ...moving, parentId: targetParentId })
-
   const updates = new Map<string, Partial<NoteFolder>>()
-  reorderedTarget.forEach((item, index) => {
-    updates.set(item.id, { parentId: targetParentId, orderIndex: index })
-  })
-
-  if (sourceParentId !== targetParentId) {
-    sourceWithout.forEach((item, index) => {
-      updates.set(item.id, { parentId: sourceParentId, orderIndex: index })
-    })
-  }
-
-  folders.value = folders.value.map((item) => updates.has(item.id) ? { ...item, ...updates.get(item.id)! } : item)
+  reorderedTarget.forEach((f, idx) => { updates.set(f.id, { parentId: targetParentId, orderIndex: idx }) })
+  if (sourceParentId !== targetParentId) { sourceWithout.forEach((f, idx) => { updates.set(f.id, { parentId: sourceParentId, orderIndex: idx }) }) }
+  folders.value = folders.value.map(f => updates.has(f.id) ? { ...f, ...updates.get(f.id)! } : f)
 }
 
 function applyLocalNoteMove(noteId: string, targetFolderId: string | null, targetIndex: number) {
-  const moving = notes.value.find((item) => item.id === noteId)
+  const moving = notes.value.find(n => n.id === noteId)
   if (!moving) return
-
   const sourceFolderId = moving.folderId ?? null
-  const sourceSorted = sortNotesByTree(notes.value.filter((item) => (item.folderId ?? null) === sourceFolderId))
-  const sourceIndex = sourceSorted.findIndex((item) => item.id === noteId)
-  const sourceWithout = sourceSorted.filter((item) => item.id !== noteId)
-  const targetWithout = sourceFolderId === targetFolderId
-    ? sourceWithout
-    : sortNotesByTree(notes.value.filter((item) => (item.folderId ?? null) === targetFolderId && item.id !== noteId))
-  const rawIndex = sourceFolderId === targetFolderId && sourceIndex >= 0 && sourceIndex < targetIndex
-    ? targetIndex - 1
-    : targetIndex
+  const sourceSorted = sortNotesByTree(notes.value.filter(n => (n.folderId ?? null) === sourceFolderId))
+  const sourceIndex = sourceSorted.findIndex(n => n.id === noteId)
+  const sourceWithout = sourceSorted.filter(n => n.id !== noteId)
+  const targetWithout = sourceFolderId === targetFolderId ? sourceWithout : sortNotesByTree(notes.value.filter(n => (n.folderId ?? null) === targetFolderId && n.id !== noteId))
+  const rawIndex = sourceFolderId === targetFolderId && sourceIndex >= 0 && sourceIndex < targetIndex ? targetIndex - 1 : targetIndex
   const insertIndex = Math.max(0, Math.min(rawIndex, targetWithout.length))
   const targetFolder = targetFolderId ? folderMap.value.get(targetFolderId) ?? null : null
   const reorderedTarget = [...targetWithout]
   reorderedTarget.splice(insertIndex, 0, { ...moving, folderId: targetFolderId, folder: targetFolder })
-
   const updates = new Map<string, Partial<Note>>()
-  reorderedTarget.forEach((item, index) => {
-    updates.set(item.id, { folderId: targetFolderId, folder: targetFolder, orderIndex: index })
-  })
-
+  reorderedTarget.forEach((n, idx) => { updates.set(n.id, { folderId: targetFolderId, folder: targetFolder, orderIndex: idx }) })
   if (sourceFolderId !== targetFolderId) {
     const sourceFolder = sourceFolderId ? folderMap.value.get(sourceFolderId) ?? null : null
-    sourceWithout.forEach((item, index) => {
-      updates.set(item.id, { folderId: sourceFolderId, folder: sourceFolder, orderIndex: index })
-    })
+    sourceWithout.forEach((n, idx) => { updates.set(n.id, { folderId: sourceFolderId, folder: sourceFolder, orderIndex: idx }) })
   }
-
-  notes.value = notes.value.map((item) => updates.has(item.id) ? { ...item, ...updates.get(item.id)! } : item)
+  notes.value = notes.value.map(n => updates.has(n.id) ? { ...n, ...updates.get(n.id)! } : n)
   if (active.value && updates.has(active.value.id)) {
     active.value = { ...active.value, ...updates.get(active.value.id)! }
     selectedFolderId.value = active.value.folderId || ''
@@ -537,31 +472,21 @@ function applyLocalNoteMove(noteId: string, targetFolderId: string | null, targe
 }
 
 async function moveFolder(folder: NoteFolder, parentId: string | null, targetIndex?: number) {
-  const previousFolders = folders.value.map((item) => ({ ...item }))
-  const insertIndex = targetIndex ?? folders.value.filter((item) => (item.parentId ?? null) === parentId && item.id !== folder.id).length
+  const previousFolders = folders.value.map(f => ({ ...f }))
+  const insertIndex = targetIndex ?? folders.value.filter(f => (f.parentId ?? null) === parentId && f.id !== folder.id).length
   applyLocalFolderMove(folder.id, parentId, insertIndex)
   try {
     await NoteApi.reorderFolder({ folderId: folder.id, targetParentId: parentId, targetIndex: insertIndex })
-    ui.toast(parentId ? '目录已移动到目标目录' : '目录已移回根层级', 'success', 1600)
-  } catch {
-    folders.value = previousFolders
-    ui.toast('目录移动失败', 'error')
-  }
+  } catch { folders.value = previousFolders; ui.toast('目录移动失败', 'error') }
 }
 
 async function moveNote(note: Note, targetFolderId: string | null, targetIndex: number) {
-  const previousNotes = notes.value.map((item) => ({ ...item }))
+  const previousNotes = notes.value.map(n => ({ ...n }))
   const previousActive = active.value ? { ...active.value } : null
   applyLocalNoteMove(note.id, targetFolderId, targetIndex)
   try {
     await NoteApi.reorder({ noteId: note.id, targetFolderId, targetIndex })
-    ui.toast(targetFolderId ? '笔记位置已更新' : '笔记已移动到未归档', 'success', 1600)
-  } catch {
-    notes.value = previousNotes
-    active.value = previousActive
-    if (previousActive) selectedFolderId.value = previousActive.folderId || ''
-    ui.toast('笔记移动失败', 'error')
-  }
+  } catch { notes.value = previousNotes; active.value = previousActive; ui.toast('笔记移动失败', 'error') }
 }
 
 async function handleTreeDrop(payload: TreeDropPayload) {
@@ -569,19 +494,14 @@ async function handleTreeDrop(payload: TreeDropPayload) {
   clearTreeDragState()
   if (!source) return
   if (payload.targetType !== 'root' && payload.targetId === source.id) return
-
   if (source.kind === 'folder') {
     const sourceFolder = folderMap.value.get(source.id)
     if (!sourceFolder) return
-    if (isFolderDescendant(sourceFolder.id, payload.targetParentId)) {
-      ui.toast('不能把目录移动到自身或子目录下', 'warning')
-      return
-    }
+    if (isFolderDescendant(sourceFolder.id, payload.targetParentId)) { ui.toast('不能把目录移动到自身或子目录下', 'warning'); return }
     await moveFolder(sourceFolder, payload.targetParentId, payload.targetIndex)
     return
   }
-
-  const sourceNote = notes.value.find((item) => item.id === source.id)
+  const sourceNote = notes.value.find(n => n.id === source.id)
   if (!sourceNote) return
   await moveNote(sourceNote, payload.targetParentId, payload.targetIndex)
 }
@@ -590,142 +510,29 @@ async function handleRootTreeDrop() {
   const source = draggingTreeItem.value
   clearTreeDragState()
   if (!source) return
-
   if (source.kind === 'folder') {
     const sourceFolder = folderMap.value.get(source.id)
     if (!sourceFolder || !sourceFolder.parentId) return
-    await moveFolder(sourceFolder, null, rootFolders.value.filter((item) => item.id !== source.id).length)
+    await moveFolder(sourceFolder, null, rootFolders.value.filter(f => f.id !== source.id).length)
     return
   }
-
-  const sourceNote = notes.value.find((item) => item.id === source.id)
+  const sourceNote = notes.value.find(n => n.id === source.id)
   if (!sourceNote || !sourceNote.folderId) return
-  await moveNote(sourceNote, null, uncategorizedNotes.value.filter((item) => item.id !== source.id).length)
+  await moveNote(sourceNote, null, uncategorizedNotes.value.filter(n => n.id !== source.id).length)
 }
 
-async function executeTreeMenuAction(action: TreeMenuAction) {
-  const currentFolder = treeMenu.value.folder || null
-  const currentNote = treeMenu.value.note || null
-  closeTreeMenu()
-
-  if (action === 'new-child-folder' && currentFolder) return beginTreeCreate('folder', currentFolder.id)
-  if (action === 'new-child-note' && currentFolder) return beginTreeCreate('note', currentFolder.id)
-  if (action === 'rename-folder' && currentFolder) return renameFolder(currentFolder)
-  if (action === 'delete-folder' && currentFolder) return removeFolder(currentFolder)
-  if (action === 'move-folder-root' && currentFolder) return moveFolder(currentFolder, null, rootFolders.value.filter((item) => item.id !== currentFolder.id).length)
-  if (action === 'open-note' && currentNote) return openNote(currentNote)
-  if (action === 'delete-note' && currentNote) return deleteNote(currentNote)
-}
-
-function pickAttachment() {
-  filePicker.value?.click()
-}
-
-async function handleAttachmentSelect(event: Event) {
-  if (!active.value) return
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  try {
-    const upload = await NoteApi.uploadAttachmentFile(file)
-    const attachment = await NoteApi.addAttachment(active.value.id, { uploadId: upload.id, kind: 'reference', orderIndex: active.value.attachments?.length || 0 })
-    const current = active.value.attachments || []
-    active.value.attachments = [...current, attachment]
-    const index = notes.value.findIndex((item) => item.id === active.value?.id)
-    if (index >= 0) {
-      notes.value[index] = { ...notes.value[index], attachments: active.value.attachments }
-    }
-    ui.toast('附件已上传并绑定', 'success')
-  } catch {
-    ui.toast('附件上传失败，请检查登录状态或稍后重试', 'error')
-  } finally {
-    input.value = ''
-  }
-}
-
-async function removeAttachment(attachment: NoteAttachment) {
-  if (!active.value) return
-  try {
-    await NoteApi.removeAttachment(active.value.id, attachment.id)
-    active.value.attachments = (active.value.attachments || []).filter((item) => item.id !== attachment.id)
-    const index = notes.value.findIndex((item) => item.id === active.value?.id)
-    if (index >= 0) {
-      notes.value[index] = { ...notes.value[index], attachments: active.value.attachments }
-    }
-    ui.toast('附件已移除', 'success', 1600)
-  } catch {
-    ui.toast('附件移除失败', 'error')
-  }
-}
-
-async function publishActiveNote() {
-  if (!active.value) return
-  publishing.value = true
-  try {
-    const result = await NoteApi.publish(active.value.id, {
-      title: title.value,
-      excerpt: content.value.replace(/[#*_`>\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180),
-      tags: active.value.tags || [],
-      visibility: 'public',
-      type: 'article'
-    })
-    if (active.value) {
-      active.value.isPublic = true
-      active.value.publishLinks = active.value.publishLinks || []
-      const existingIndex = active.value.publishLinks.findIndex((item) => item.id === result.publishLink.id)
-      if (existingIndex >= 0) active.value.publishLinks[existingIndex] = result.publishLink as any
-      else active.value.publishLinks.unshift(result.publishLink as any)
-    }
-    const index = notes.value.findIndex((item) => item.id === active.value?.id)
-    if (index >= 0 && active.value) notes.value[index] = { ...notes.value[index], isPublic: true, publishLinks: active.value.publishLinks }
-    ui.toast('笔记已发布到内容流', 'success')
-  } catch {
-    ui.toast('发布失败，请稍后重试', 'error')
-  } finally {
-    publishing.value = false
-  }
-}
-
-async function deleteNote(note: Note) {
-  try {
-    await NoteApi.remove(note.id)
-  } catch {
-    // local fallback
-  }
-
-  notes.value = notes.value.filter((item) => item.id !== note.id)
-  if (active.value?.id === note.id) {
-    const next = notes.value[0] || null
-    if (next) await openNote(next)
-    else {
-      active.value = null
-      title.value = ''
-      content.value = ''
-      router.replace({ name: 'notes' })
-    }
-  }
-}
-
+/* ── Auto save ── */
 async function autoSave() {
   if (!active.value) return
   saving.value = true
   try {
-    const updated = await NoteApi.update(active.value.id, {
-      title: title.value,
-      contentMarkdown: content.value
-    })
+    const updated = await NoteApi.update(active.value.id, { title: title.value, contentMarkdown: content.value })
     active.value = updated
-    const index = notes.value.findIndex((item) => item.id === updated.id)
-    if (index >= 0) notes.value[index] = updated
+    const idx = notes.value.findIndex(n => n.id === updated.id)
+    if (idx >= 0) notes.value[idx] = updated
   } catch {
-    if (active.value) {
-      active.value.title = title.value
-      active.value.contentMarkdown = content.value
-      active.value.updatedAt = new Date().toISOString()
-    }
-  } finally {
-    saving.value = false
-  }
+    if (active.value) { active.value.title = title.value; active.value.contentMarkdown = content.value; active.value.updatedAt = new Date().toISOString() }
+  } finally { saving.value = false }
 }
 
 watch([title, content], () => {
@@ -739,163 +546,102 @@ watch(() => [route.params.id, route.query.noteId], async ([id, queryNoteId]) => 
   const wanted = (queryNoteId as string | undefined) || (id as string | undefined)
   if (!wanted || !notes.value.length) return
   if (active.value?.id === wanted) return
-  const found = notes.value.find((item) => item.id === wanted)
+  const found = notes.value.find(n => n.id === wanted)
   if (found) await openNote(found)
 })
 
+/* ── Ghost (幽灵续写) ── */
 function scheduleGhost() {
   if (ghostTimer) clearTimeout(ghostTimer)
   ghost.value = ''
-  ghostRoute.value = null
   ghostTimer = setTimeout(runGhost, 1200)
 }
 
 async function runGhost() {
-  if (!editor.value || !content.value.trim()) return
-  const textarea = editor.value
-  const selectionEnd = textarea.selectionEnd || 0
-  const prefix = content.value.slice(Math.max(0, selectionEnd - 160), selectionEnd)
-  const suffix = content.value.slice(selectionEnd, selectionEnd + 120)
-
+  if (!content.value.trim()) return
+  const cursorPos = content.value.length
+  const prefix = content.value.slice(Math.max(0, cursorPos - 300), cursorPos)
+  const suffix = content.value.slice(cursorPos, cursorPos + 200)
   try {
-    const result = await AiApi.completeGhost(prefix, suffix, active.value?.title)
+    const result = await aiGhost(prefix, suffix, active.value?.title, selectedModel.value)
     ghost.value = result.text
-    ghostRoute.value = result.route
-    lastAiRoute.value = result.route
-    return
-  } catch {
-    // backend fallback
-  }
-
-  try {
-    const local = await generateGhost({ prefix })
-    ghost.value = local
-    ghostRoute.value = {
-      providerId: 'mock',
-      model: webgpuReady.value ? 'webgpu-local' : 'cpu-local',
-      label: webgpuReady.value ? 'WebGPU Local' : 'CPU Local',
-      scene: 'ghost',
-      complexity: 'simple',
-      source: 'fallback',
-      reason: '远端不可用时回退到本地预测。'
-    }
   } catch {
     ghost.value = ''
-    ghostRoute.value = null
   }
 }
 
 function acceptGhost() {
-  if (!ghost.value || !editor.value) return
-  const textarea = editor.value
-  const cursor = textarea.selectionEnd || 0
-  content.value = `${content.value.slice(0, cursor)}${ghost.value}${content.value.slice(cursor)}`
-  nextTick(() => {
-    textarea.focus()
-    textarea.selectionStart = cursor + ghost.value.length
-    textarea.selectionEnd = cursor + ghost.value.length
-    ghost.value = ''
-  })
+  if (!ghost.value) return
+  content.value = content.value + ghost.value
+  ghost.value = ''
 }
 
-function insertMarkdown(syntax: string, wrap = false) {
-  const textarea = editor.value
-  if (!textarea) return
-  const start = textarea.selectionStart || 0
-  const end = textarea.selectionEnd || 0
-  const selected = content.value.slice(start, end)
-  let replacement: string
-  if (wrap && selected) {
-    replacement = `${syntax}${selected}${syntax}`
-  } else if (syntax === '```\n') {
-    replacement = selected ? `\`\`\`\n${selected}\n\`\`\`` : '```\n\n```'
-  } else if (syntax === '> ') {
-    replacement = selected ? selected.split('\n').map(l => `> ${l}`).join('\n') : '> '
-  } else if (syntax === '- ') {
-    replacement = selected ? selected.split('\n').map(l => `- ${l}`).join('\n') : '- '
-  } else if (syntax === '---\n') {
-    replacement = '\n---\n'
-  } else if (syntax === '[]()') {
-    replacement = selected ? `[${selected}](url)` : '[链接文本](url)'
-  } else if (syntax === '![]()') {
-    replacement = '![alt](url)'
-  } else {
-    replacement = `${syntax}${selected}`
+/* ── Heading controls ── */
+function changeHeadingLevel(sectionId: string, delta: number) {
+  const lines = content.value.split('\n')
+  const newLines: string[] = []
+  let sectionIndex = 0
+  for (const line of lines) {
+    const hMatch = line.match(/^(#{1,3})\s+(.+)/)
+    if (hMatch) {
+      const currentId = `sec-${sectionIndex}`
+      if (currentId === sectionId) {
+        let newLevel = hMatch[1].length + delta
+        newLevel = Math.max(1, Math.min(3, newLevel))
+        newLines.push('#'.repeat(newLevel) + ' ' + hMatch[2])
+      } else {
+        newLines.push(line)
+      }
+      sectionIndex++
+    } else if (line.trimStart().startsWith('```')) {
+      newLines.push(line)
+      // skip code block contents for section counting
+    } else {
+      newLines.push(line)
+    }
   }
-  content.value = `${content.value.slice(0, start)}${replacement}${content.value.slice(end)}`
-  nextTick(() => {
-    textarea.focus()
-    const newPos = start + replacement.length
-    textarea.setSelectionRange(newPos, newPos)
-  })
+  content.value = newLines.join('\n')
 }
 
+/* ── Editor keyboard ── */
 function onEditorKeydown(event: KeyboardEvent) {
-  if (event.key === 'Tab' && ghost.value) {
-    event.preventDefault()
-    acceptGhost()
-    return
-  }
-  if (event.key === 'Escape') {
-    ghost.value = ''
-    closeInlinePopup()
-    return
-  }
-  if (event.altKey && (event.key === 'i' || event.key === 'I')) {
-    event.preventDefault()
-    openInlinePopup()
-  }
+  if (event.key === 'Tab' && ghost.value) { event.preventDefault(); acceptGhost(); return }
+  if (event.key === 'Escape') { ghost.value = ''; closeInlinePopup(); return }
+  if (event.altKey && (event.key === 'i' || event.key === 'I')) { event.preventDefault(); openInlinePopup() }
 }
 
-function appendAiMessage(role: 'user' | 'bot', text: string, routeMeta?: AiRouteResolution | null) {
+/* ── AI Chat ── */
+function appendAiMessage(role: 'user' | 'bot', text: string, result?: ChatResult) {
   aiMessages.value.push({
     id: `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     role,
     text,
-    route: routeMeta || null
+    model: result?.model,
+    provider: result?.provider
   })
-  nextTick(() => {
-    if (aiMessagesWrap.value) aiMessagesWrap.value.scrollTop = aiMessagesWrap.value.scrollHeight
-  })
-}
-
-function buildAiContext(scene: AiScene): AiMessage[] {
-  const base: AiMessage[] = []
-  if (referCurrentFile.value && active.value) {
-    base.push({
-      role: 'system',
-      content: `当前笔记标题：${title.value || active.value.title}\n当前场景：${scene}\n请保持回答风格与产品原型一致，优先给出可直接执行的内容。`
-    })
-    base.push({
-      role: 'system',
-      content: `当前笔记内容摘要：${getSnippet(content.value, 1800)}`
-    })
-  }
-  return base
+  nextTick(() => { if (aiMessagesWrap.value) aiMessagesWrap.value.scrollTop = aiMessagesWrap.value.scrollHeight })
 }
 
 async function sendAiMessage() {
   const prompt = aiInput.value.trim()
   if (!prompt || aiLoading.value) return
-
   appendAiMessage('user', prompt)
   aiInput.value = ''
   aiLoading.value = true
 
-  const messages: AiMessage[] = [
-    ...buildAiContext('chat'),
-    { role: 'user', content: prompt }
-  ]
+  const messages: ChatMessage[] = []
+  if (referCurrentFile.value && active.value) {
+    messages.push({ role: 'system', content: `当前笔记标题：${title.value || active.value.title}\n请保持回答风格专业、简洁。` })
+    messages.push({ role: 'system', content: `当前笔记内容摘要：${getSnippet(content.value, 1800)}` })
+  }
+  messages.push({ role: 'user', content: prompt })
 
   try {
-    const response = await AiApi.chat(messages, selectedModel.value, 'chat')
-    appendAiMessage('bot', response.text, response.route)
-    lastAiRoute.value = response.route
+    const result = await aiChat(messages, selectedModel.value)
+    appendAiMessage('bot', result.text, result)
   } catch {
-    appendAiMessage('bot', '当前远端模型暂不可用，我建议先继续完成结构化整理，我随后会自动回退到本地或备用模型。')
-  } finally {
-    aiLoading.value = false
-  }
+    appendAiMessage('bot', '当前模型暂不可用，请稍后重试。')
+  } finally { aiLoading.value = false }
 }
 
 function applySkill(skill: SkillPreset) {
@@ -903,120 +649,72 @@ function applySkill(skill: SkillPreset) {
   aiInput.value = skill.prompt
   aiOptionSection.value = null
 }
-
 function toggleOption(section: Exclude<AiOptionSection, null>) {
   aiOptionFilter.value = ''
   aiOptionSection.value = aiOptionSection.value === section ? null : section
 }
+function chooseModel(modelId: string) { selectedModel.value = modelId; aiOptionSection.value = null }
+function toggleRefCurrent() { referCurrentFile.value = !referCurrentFile.value }
 
-function chooseModel(modelId: string) {
-  selectedModel.value = modelId
-  aiOptionSection.value = null
-}
-
-function toggleRefCurrent() {
-  referCurrentFile.value = !referCurrentFile.value
-}
-
-function closeInlinePopup() {
-  inlinePopupVisible.value = false
-  inlinePrompt.value = ''
-  inlineSelection.value = ''
-  inlineResult.value = ''
-}
+/* ── Inline AI popup ── */
+function closeInlinePopup() { inlinePopupVisible.value = false; inlinePrompt.value = ''; inlineSelection.value = ''; inlineResult.value = '' }
 
 function openInlinePopup() {
-  const textarea = editor.value
-  if (!textarea) return
+  const sel = window.getSelection()
+  const selected = sel?.toString().trim() || ''
+  inlineSelection.value = selected || getSnippet(content.value.slice(-180), 180)
 
-  const start = textarea.selectionStart || 0
-  const end = textarea.selectionEnd || 0
-  const selected = content.value.slice(start, end).trim()
-  inlineSelection.value = selected || getSnippet(content.value.slice(Math.max(0, end - 180), end), 180)
-
-  const rect = textarea.getBoundingClientRect()
-  inlineStyle.value = {
-    top: `${Math.min(window.innerHeight - 260, rect.top + 120)}px`,
-    left: `${Math.min(window.innerWidth - 640, rect.left + 80)}px`
+  // Position near center of editor
+  const editorEl = document.querySelector('.escr')
+  if (editorEl) {
+    const rect = editorEl.getBoundingClientRect()
+    inlineStyle.value = {
+      top: `${Math.min(window.innerHeight - 260, rect.top + 120)}px`,
+      left: `${Math.min(window.innerWidth - 640, rect.left + 80)}px`
+    }
   }
   inlinePopupVisible.value = true
-  nextTick(() => {
-    const input = document.getElementById('inline-ai-input') as HTMLInputElement | null
-    input?.focus()
-  })
+  nextTick(() => { const input = document.getElementById('inline-ai-input') as HTMLInputElement | null; input?.focus() })
 }
 
 async function submitInlineAi() {
   if (!inlinePrompt.value.trim() || inlineBusy.value) return
   inlineBusy.value = true
   inlineResult.value = ''
-
   try {
-    const response = await AiApi.chat([
-      ...buildAiContext('inline'),
-      { role: 'user', content: `选中文本：${inlineSelection.value || '（无）'}\n需求：${inlinePrompt.value}` }
-    ], selectedModel.value, 'inline')
-    inlineResult.value = response.text
-    lastAiRoute.value = response.route
+    const result = await aiInline(inlineSelection.value, inlinePrompt.value, getSnippet(content.value, 500), selectedModel.value)
+    inlineResult.value = result.text
   } catch {
-    inlineResult.value = '当前无法完成内联处理，我建议先保留选中文本，稍后使用右侧 AI 助手继续处理。'
-  } finally {
-    inlineBusy.value = false
-  }
+    inlineResult.value = '当前无法完成内联处理，请稍后重试。'
+  } finally { inlineBusy.value = false }
 }
 
 function insertInlineResult() {
-  if (!editor.value || !inlineResult.value) return
-  const textarea = editor.value
-  const end = textarea.selectionEnd || 0
-  const insert = `\n${inlineResult.value}\n`
-  content.value = `${content.value.slice(0, end)}${insert}${content.value.slice(end)}`
+  if (!inlineResult.value) return
+  content.value = content.value + '\n' + inlineResult.value + '\n'
   closeInlinePopup()
-  nextTick(() => textarea.focus())
 }
 
-async function testGpu() {
-  webgpuStatus.value = await gpuSanityCheck()
-  const status = await detectWebGPU()
-  webgpuReady.value = status.supported
-  ui.toast(webgpuStatus.value, status.supported ? 'success' : 'warning', 2800)
-}
-
-function toggleLeftSidebar() {
-  leftCollapsed.value = !leftCollapsed.value
-}
-
-function toggleRightPanel() {
-  rightCollapsed.value = !rightCollapsed.value
-}
+/* ── Sidebar resize ── */
+function toggleLeftSidebar() { leftCollapsed.value = !leftCollapsed.value }
+function toggleRightPanel() { rightCollapsed.value = !rightCollapsed.value }
 
 function startResize(side: 'left' | 'right', event: MouseEvent) {
   event.preventDefault()
   const startX = event.clientX
   const startWidth = side === 'left' ? leftWidth.value : rightWidth.value
-
-  const onMove = (moveEvent: MouseEvent) => {
-    const delta = moveEvent.clientX - startX
-    if (side === 'left') {
-      leftWidth.value = Math.min(340, Math.max(180, startWidth + delta))
-      leftCollapsed.value = false
-    } else {
-      rightWidth.value = Math.min(480, Math.max(240, startWidth - delta))
-      rightCollapsed.value = false
-    }
+  const onMove = (e: MouseEvent) => {
+    const delta = e.clientX - startX
+    if (side === 'left') { leftWidth.value = Math.min(340, Math.max(180, startWidth + delta)); leftCollapsed.value = false }
+    else { rightWidth.value = Math.min(480, Math.max(240, startWidth - delta)); rightCollapsed.value = false }
   }
-
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-    cleanupResize = null
-  }
-
+  const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupResize = null }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
   cleanupResize = onUp
 }
 
+/* ── Global event handlers ── */
 function bindOutsideClick() {
   outsideClickHandler = (event: MouseEvent) => {
     const target = event.target as HTMLElement
@@ -1039,10 +737,8 @@ function bindGlobalHotkeys() {
     if (event.altKey && (event.key === 'i' || event.key === 'I')) {
       const page = document.getElementById('page-notes')
       if (!page) return
-      if (document.activeElement === editor.value) {
-        event.preventDefault()
-        openInlinePopup()
-      }
+      event.preventDefault()
+      openInlinePopup()
     }
   }
   window.addEventListener('keydown', handler)
@@ -1052,10 +748,7 @@ function bindGlobalHotkeys() {
 let unbindGlobalHotkeys: (() => void) | null = null
 
 onMounted(async () => {
-  await Promise.all([loadNotes(), loadModels(), loadFolders()])
-  const gpu = await detectWebGPU()
-  webgpuReady.value = gpu.supported
-  webgpuStatus.value = gpu.supported ? `WebGPU: ${gpu.adapterName}` : 'WebGPU 不可用（已使用 CPU 模式）'
+  await Promise.all([loadNotes(), loadFolders()])
   bindOutsideClick()
   unbindGlobalHotkeys = bindGlobalHotkeys()
 })
@@ -1085,11 +778,11 @@ onBeforeUnmount(() => {
     >
       <div class="nfs-resizer" @mousedown="startResize('left', $event)"></div>
       <div class="nfs-head">
-        <div class="nfs-title">文件</div>
+        <span class="nfs-title">文件</span>
         <div class="nfs-acts">
-          <button class="nfs-btn" title="新建目录" @click="beginTreeCreate('folder')">📁</button>
-          <button class="nfs-btn" title="新建笔记" @click="beginTreeCreate('note')">📄</button>
-          <button class="nfs-btn" title="折叠目录" @click="toggleLeftSidebar">‹</button>
+          <button class="nfs-btn" title="新建文件夹" @click="beginTreeCreate('folder')">📁</button>
+          <button class="nfs-btn" title="新建文件" @click="beginTreeCreate('note')">📄</button>
+          <button class="nfs-btn" title="折叠侧栏" @click="toggleLeftSidebar">‹</button>
         </div>
       </div>
 
@@ -1099,6 +792,7 @@ onBeforeUnmount(() => {
         @dragover.prevent="draggingTreeItem ? handleTreeDragOver({ targetType: 'root', targetParentId: null, targetIndex: 0 }) : null"
         @drop.prevent="handleRootTreeDrop"
       >
+        <!-- 根级新建行 -->
         <div v-if="pendingTreeCreate && pendingTreeCreate.parentId === null" :class="pendingTreeCreate.kind === 'note' ? 'nf-new-item file' : 'nf-new-item'">
           <span>{{ pendingTreeCreate.kind === 'note' ? '📄' : '📁' }}</span>
           <input
@@ -1113,6 +807,7 @@ onBeforeUnmount(() => {
           />
         </div>
 
+        <!-- 文件夹树 -->
         <NotesFolderTreeNode
           v-for="folder in rootFolders"
           :key="folder.id"
@@ -1126,10 +821,6 @@ onBeforeUnmount(() => {
           :drag-over-key="dragOverTreeKey"
           @select-folder="selectedFolderId = $event.id"
           @open-note="openNote"
-          @rename-folder="renameFolder"
-          @create-child="beginTreeCreate('folder', $event.id)"
-          @remove-folder="removeFolder"
-          @delete-note="deleteNote"
           @context-folder="openFolderMenu"
           @context-note="openNoteMenu"
           @update-create-value="updateTreeCreateValue"
@@ -1141,47 +832,27 @@ onBeforeUnmount(() => {
           @drag-end="clearTreeDragState"
         />
 
-        <div v-if="uncategorizedNotes.length" class="nf-folder on">
-          <span class="nf-arrow open">›</span>
-          <span>未归档</span>
-        </div>
-        <div
-          v-for="(note, index) in uncategorizedNotes"
-          :key="note.id"
-          class="nf-file"
-          :class="{ on: active?.id === note.id, dragging: draggingTreeItem?.kind === 'note' && draggingTreeItem.id === note.id, 'drag-over': dragOverTreeKey === `note:${note.id}` }"
-          draggable="true"
-          @click="openNote(note)"
-          @contextmenu.prevent="openNoteMenu({ event: $event, note })"
-          @dragstart="startTreeDrag({ kind: 'note', id: note.id, parentId: null })"
-          @dragover.prevent="handleTreeDragOver({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
-          @drop.prevent="handleTreeDrop({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
-          @dragend="clearTreeDragState"
-        >
-          <span>📄</span>
-          <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
-          <button class="mc" style="font-size:12px; color:inherit" @click.stop="deleteNote(note)">×</button>
-        </div>
-
-        <template v-if="!folders.length">
-          <template v-for="group in groupedNotes" :key="group.key">
-            <div class="nf-folder on">
-              <span class="nf-arrow open">›</span>
-              <span>{{ group.label }}</span>
-            </div>
-            <div
-              v-for="note in group.items"
-              :key="note.id"
-              class="nf-file"
-              :class="{ on: active?.id === note.id }"
-              @click="openNote(note)"
-              @contextmenu.prevent="openNoteMenu({ event: $event, note })"
-            >
-              <span>📄</span>
-              <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ note.title || '未命名笔记' }}</span>
-              <button class="mc" style="font-size:12px; color:inherit" @click.stop="deleteNote(note)">×</button>
-            </div>
-          </template>
+        <!-- 未归档笔记 -->
+        <template v-if="uncategorizedNotes.length">
+          <div class="nf-folder on" @click.stop>
+            <span class="nf-arrow open">▶</span>
+            <span>未归档</span>
+          </div>
+          <div
+            v-for="(note, index) in uncategorizedNotes"
+            :key="note.id"
+            class="nf-file"
+            :class="{ on: active?.id === note.id, dragging: draggingTreeItem?.kind === 'note' && draggingTreeItem.id === note.id, 'drag-over': dragOverTreeKey === `note:${note.id}` }"
+            draggable="true"
+            @click="openNote(note)"
+            @contextmenu.prevent="openNoteMenu({ event: $event, note })"
+            @dragstart="startTreeDrag({ kind: 'note', id: note.id, parentId: null })"
+            @dragover.prevent="handleTreeDragOver({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
+            @drop.prevent="handleTreeDrop({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
+            @dragend="clearTreeDragState"
+          >
+            📄 {{ note.title || '未命名笔记' }}
+          </div>
         </template>
 
         <div v-if="!notes.length" style="padding:18px 14px; font-size:11px; color:var(--tx3)">
@@ -1189,10 +860,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <!-- 右键菜单 -->
       <div
         v-if="treeMenu.visible"
         class="ecb"
-        style="position:absolute; z-index:18; min-width:172px; padding:6px; border-radius:12px"
+        style="position:fixed; z-index:18; min-width:172px; padding:6px; border-radius:12px"
         :style="{ top: `${treeMenu.y}px`, left: `${treeMenu.x}px` }"
       >
         <template v-if="treeMenu.folder">
@@ -1209,15 +881,15 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
+    <!-- ── 笔记主体 ── -->
     <div class="notes-body">
       <div class="notes-row">
         <section class="ecent">
-          <div class="ework">
-            <!-- TOC 目录面板 -->
+          <div class="ework" id="nEditorWork">
+            <!-- TOC 目录 -->
             <div class="ntoc" :class="{ show: showToc && tocItems.length > 0 }">
               <div class="ntoc-head">
                 <span>目录</span>
-                <button style="margin-left:auto; background:none; border:none; color:var(--tx3); cursor:pointer; font-size:10px" @click="showToc = false">✕</button>
               </div>
               <div class="ntoc-body">
                 <div
@@ -1231,111 +903,86 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
-            <div class="escr">
-              <div class="ein">
-                <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px">
+
+            <!-- 编辑器内容区 -->
+            <div style="flex:1; display:flex; flex-direction:column; overflow:hidden; position:relative">
+              <!-- 内联 AI 弹出框 -->
+              <div
+                class="inline-ai-popup"
+                :class="{ show: inlinePopupVisible }"
+                :style="inlineStyle"
+                @click.stop
+              >
+                <div class="iap-bar">
+                  <span style="font-size:13px; color:var(--al)">✦</span>
                   <input
-                    v-model="title"
-                    class="eh1"
-                    style="margin:0; flex:1; background:transparent; border:none; padding:0"
-                    placeholder="无标题笔记"
+                    id="inline-ai-input"
+                    v-model="inlinePrompt"
+                    class="iap-inp"
+                    placeholder="帮我整理成对比表格... (Alt+I 唤醒)"
+                    @keydown.enter.prevent="submitInlineAi"
+                    @keydown.esc="closeInlinePopup"
                   />
-                  <select v-model="selectedFolderId" class="nselect" style="min-width:132px" @change="updateActiveFolder">
-                    <option value="">未归档</option>
-                    <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folderOptionLabel(folder) }}</option>
-                  </select>
-                  <button class="btn btn-g btn-xs" @click="showPreview = !showPreview">{{ showPreview ? '隐藏预览' : '显示预览' }}</button>
-                  <button class="btn btn-p btn-xs" :disabled="publishing" @click="publishActiveNote">{{ publishing ? '发布中…' : '发布到广场' }}</button>
+                  <span class="iap-tok">{{ inlineBusy ? '处理中…' : `~140 tokens` }}</span>
+                  <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">发送</button>
                 </div>
-
-                <div class="ghint" style="margin-top:0">
-                  <span>✦</span>
-                  <span>停顿约 1 秒会触发幽灵续写，按 <span class="kbd">Tab</span> 接受，按 <span class="kbd">Alt</span><span class="kbd">I</span> 打开内联 AI。</span>
-                </div>
-
-                <div class="hrow">
-                  <div class="eh2">正文</div>
-                  <div class="hctrl" style="opacity:1">
-                    <span class="hcl">{{ saving ? '保存中…' : '已保存' }}</span>
-                    <button class="hcb" :title="webgpuStatus" @click="testGpu">{{ webgpuReady ? '⚡' : '💻' }}</button>
+                <template v-if="inlineResult">
+                  <div class="iap-result">
+                    <div style="white-space:pre-wrap">{{ inlineResult }}</div>
                   </div>
-                </div>
-
-                <!-- Markdown 工具栏 -->
-                <div class="md-toolbar">
-                  <button class="md-tb-btn" title="加粗 (Ctrl+B)" @click="insertMarkdown('**', true)"><b>B</b></button>
-                  <button class="md-tb-btn" title="斜体 (Ctrl+I)" @click="insertMarkdown('*', true)"><i>I</i></button>
-                  <button class="md-tb-btn" title="删除线" @click="insertMarkdown('~~', true)"><s>S</s></button>
-                  <span class="md-tb-sep"></span>
-                  <button class="md-tb-btn" title="一级标题" @click="insertMarkdown('# ')">H1</button>
-                  <button class="md-tb-btn" title="二级标题" @click="insertMarkdown('## ')">H2</button>
-                  <button class="md-tb-btn" title="三级标题" @click="insertMarkdown('### ')">H3</button>
-                  <span class="md-tb-sep"></span>
-                  <button class="md-tb-btn" title="代码块" @click="insertMarkdown('```\n')">{ }</button>
-                  <button class="md-tb-btn" title="行内代码" @click="insertMarkdown('`', true)">`</button>
-                  <button class="md-tb-btn" title="引用" @click="insertMarkdown('> ')">“</button>
-                  <button class="md-tb-btn" title="无序列表" @click="insertMarkdown('- ')">-</button>
-                  <span class="md-tb-sep"></span>
-                  <button class="md-tb-btn" title="链接" @click="insertMarkdown('[]()') ">🔗</button>
-                  <button class="md-tb-btn" title="图片" @click="insertMarkdown('![]()') ">🖼</button>
-                  <button class="md-tb-btn" title="分割线" @click="insertMarkdown('---\n')">---</button>
-                  <span class="md-tb-sep"></span>
-                  <button class="md-tb-btn" :class="{ on: showToc }" title="切换目录" @click="showToc = !showToc">📚</button>
-                </div>
-
-                <textarea
-                  ref="editor"
-                  v-model="content"
-                  class="epara"
-                  style="width:100%; min-height:420px; background:transparent; border:none; outline:none; resize:vertical; margin-bottom:0; font-family:var(--fn)"
-                  placeholder="开始你的创作，输入时会自动保存并尝试触发 AI 续写。"
-                  @keydown="onEditorKeydown"
-                ></textarea>
-
-                <div v-if="ghost" class="ghint">
-                  <span>AI 续写</span>
-                  <span class="ghost" style="color:var(--al)">{{ ghost }}</span>
-                  <span style="margin-left:auto; white-space:nowrap">{{ routeBadgeText }}</span>
-                </div>
-
-                <div v-if="showPreview" class="ecb" style="margin-top:16px; padding:0; overflow:hidden">
-                  <div class="ecdl" style="padding:14px 16px 0">Preview</div>
-                  <div class="md-body" style="padding:6px 16px 18px" v-html="previewHtml"></div>
-                </div>
-
-                <div class="ecb" style="margin-top:16px">
-                  <div class="hrow" style="margin-bottom:10px">
-                    <div class="eh2">附件</div>
-                    <div class="hctrl" style="opacity:1">
-                      <input ref="filePicker" type="file" style="display:none" @change="handleAttachmentSelect" />
-                      <button class="btn btn-g btn-xs" @click="pickAttachment">上传附件</button>
-                    </div>
+                  <div style="display:flex; gap:6px; justify-content:flex-end; padding:8px 16px">
+                    <button class="btn btn-g btn-xs" @click="closeInlinePopup">取消</button>
+                    <button class="btn btn-p btn-xs" @click="insertInlineResult">插入结果</button>
                   </div>
-                  <div v-if="active?.attachments?.length" style="display:flex; flex-direction:column; gap:8px">
-                    <div v-for="attachment in active.attachments" :key="attachment.id" class="nf-file" style="border-radius:12px">
-                      <span>📎</span>
-                      <a :href="attachment.upload?.url" target="_blank" rel="noreferrer" style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; text-decoration:none">
-                        {{ attachment.upload?.key || attachment.upload?.url || attachment.uploadId }}
-                      </a>
-                      <span style="font-size:10px; opacity:.65">{{ attachment.kind }}</span>
-                      <button class="mc" style="font-size:12px; color:inherit" @click="removeAttachment(attachment)">×</button>
-                    </div>
-                  </div>
-                  <div v-else class="ghint" style="margin-top:0">
-                    <span>✦</span>
-                    <span>当前还没有附件，你可以把资料、截图或参考文件直接绑定到这篇笔记。</span>
-                  </div>
-                </div>
+                </template>
+              </div>
 
-                <div v-if="active?.publishLinks?.length" class="ecb" style="margin-top:16px">
-                  <div class="hrow" style="margin-bottom:10px">
-                    <div class="eh2">发布映射</div>
-                    <div class="hctrl" style="opacity:1">已同步到内容流</div>
+              <!-- 编辑器滚动区 -->
+              <div class="escr">
+                <div class="ein">
+                  <!-- 文章标题 -->
+                  <div
+                    ref="titleEditor"
+                    class="eh1"
+                    contenteditable="true"
+                    @input="syncTitleFromEditor"
+                    @keydown.enter.prevent
+                  ></div>
+
+                  <!-- 章节内容 -->
+                  <div id="n-editor-sections">
+                    <template v-for="sec in editorSections" :key="sec.id">
+                      <!-- 标题行 -->
+                      <div v-if="sec.type === 'heading'" :id="sec.id" :data-type="'heading'" :data-level="sec.headingLevel" class="editor-section">
+                        <div class="hrow">
+                          <div class="eh2" contenteditable="true" @input="syncContentFromEditor" @keydown.enter.prevent>{{ sec.content }}</div>
+                          <div class="hctrl">
+                            <button class="hcb" title="降级标题" @click="changeHeadingLevel(sec.id, 1)">−</button>
+                            <span class="hcl">H{{ sec.headingLevel }}</span>
+                            <button class="hcb" title="升级标题" @click="changeHeadingLevel(sec.id, -1)">+</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 代码块 -->
+                      <div v-else-if="sec.type === 'code'" :data-type="'code'" :data-lang="sec.language" class="editor-section">
+                        <div class="ecb" contenteditable="true" @input="syncContentFromEditor">
+                          <div class="ecdl">{{ sec.language }}</div>
+                          <pre class="ecb-code" style="margin:0; white-space:pre-wrap; font-family:monospace; font-size:12px; color:var(--tx2)">{{ sec.content }}</pre>
+                        </div>
+                      </div>
+
+                      <!-- 段落 -->
+                      <div v-else :data-type="'paragraph'" class="editor-section">
+                        <div class="epara" contenteditable="true" @input="syncContentFromEditor">{{ sec.content }}</div>
+                      </div>
+                    </template>
                   </div>
-                  <div v-for="link in active.publishLinks" :key="link.id" class="nf-file" style="border-radius:12px">
-                    <span>📰</span>
-                    <RouterLink :to="`/post/${link.postId}`" style="flex:1; color:inherit; text-decoration:none">{{ link.post?.title || active.title }}</RouterLink>
-                    <span style="font-size:10px; opacity:.65">{{ link.channel }}</span>
+
+                  <!-- Ghost 续写提示 -->
+                  <div v-if="ghost" class="ghost" style="margin-top:8px; cursor:pointer" @click="acceptGhost">
+                    {{ ghost }}
+                    <span style="margin-left:8px; font-size:10px; color:var(--tx3)">[Tab 接受]</span>
                   </div>
                 </div>
               </div>
@@ -1345,6 +992,7 @@ onBeforeUnmount(() => {
 
         <div class="nai-expand-strip" title="展开 AI 助手" @click="toggleRightPanel"></div>
 
+        <!-- ── 右侧 AI 助手面板 ── -->
         <aside
           ref="rightPanel"
           class="nai"
@@ -1359,33 +1007,36 @@ onBeforeUnmount(() => {
               <span>AI 助手</span>
             </div>
             <div class="nai-acts">
-              <button class="nai-btn" title="历史对话">🕰</button>
-              <button class="nai-btn" title="新建对话" @click="aiMessages = []">＋</button>
+              <button class="nai-btn" title="历史对话">🕐</button>
+              <button class="nai-btn" title="新建对话" style="font-size:15px" @click="aiMessages = []">＋</button>
               <button class="nai-btn" title="折叠" @click="toggleRightPanel">›</button>
             </div>
           </div>
 
-          <div v-if="!aiMessages.length" class="nai-empty">
-            <div class="nai-robot">🤖</div>
-            <div class="nai-hint">
-              你可以直接围绕当前笔记提问，也可以用 <span class="kbd">Alt</span><span class="kbd">I</span> 发起局部处理。
-            </div>
-          </div>
-
-          <div v-else ref="aiMessagesWrap" class="nai-msgs">
-            <div
-              v-for="message in aiMessages"
-              :key="message.id"
-              class="nai-msg"
-              :class="message.role === 'user' ? 'user' : 'bot'"
-            >
-              <div>{{ message.text }}</div>
-              <div v-if="message.route" style="margin-top:6px; font-size:10px; opacity:.7">
-                {{ message.route.providerId }} · {{ message.route.model }} · {{ message.route.scene }}
+          <!-- 消息区 -->
+          <div ref="aiMessagesWrap" class="nai-msgs">
+            <div v-if="!aiMessages.length" class="nai-empty">
+              <div class="nai-robot">🤖</div>
+              <div class="nai-hint">
+                选中编辑器中的文本，按 <span class="kbd">Alt</span> <span class="kbd">I</span> 快速提问<br/>或在下方输入框中直接提问
               </div>
             </div>
+            <template v-else>
+              <div
+                v-for="message in aiMessages"
+                :key="message.id"
+                class="nai-msg"
+                :class="message.role === 'user' ? 'user' : 'bot'"
+              >
+                <div>{{ message.text }}</div>
+                <div v-if="message.model" style="margin-top:6px; font-size:10px; opacity:.7">
+                  {{ message.provider }} · {{ message.model }}
+                </div>
+              </div>
+            </template>
           </div>
 
+          <!-- AI 输入区 -->
           <div class="nai-inp-area">
             <div class="nai-opt-panel" :class="{ show: !!aiOptionSection }">
               <div v-if="aiOptionSection !== 'context'" class="nai-opt-filter">
@@ -1413,7 +1064,8 @@ onBeforeUnmount(() => {
                   @click="chooseModel(model.id)"
                 >
                   <span>{{ model.label }}</span>
-                  <span class="nai-opt-item-right">{{ model.provider }}</span>
+                  <span v-if="!model.enabled" class="nai-opt-item-right">即将接入</span>
+                  <span v-else-if="selectedModel === model.id" class="nai-opt-item-right">Default (recommended)</span>
                 </div>
               </div>
 
@@ -1426,7 +1078,7 @@ onBeforeUnmount(() => {
                   :class="{ active: selectedSkill === skill.key }"
                   @click="applySkill(skill)"
                 >
-                  <span>⚡ {{ skill.label }}</span>
+                  ⚡ {{ skill.label }}
                 </div>
               </div>
             </div>
@@ -1444,7 +1096,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="nai-composer-divider"></div>
               <div class="nai-composer-bar">
-                <button class="nai-cb-btn" title="上下文" @click.stop="toggleOption('context')">+</button>
+                <button class="nai-cb-btn" title="添加文件" @click.stop="toggleOption('context')">+</button>
                 <button class="nai-cb-btn" :class="{ active: aiOptionSection === 'skills' }" title="Skills" @click.stop="toggleOption('skills')">⚡ Skills</button>
                 <button class="nai-cb-btn nai-cb-file" :class="{ active: referCurrentFile }" @click.stop="toggleRefCurrent">
                   <span>📄</span>
@@ -1461,125 +1113,45 @@ onBeforeUnmount(() => {
         </aside>
       </div>
 
+      <!-- 底部状态栏 -->
       <div class="ebar">
         <span>字数: {{ wordCount.toLocaleString() }}</span>
-        <span class="ebar-sep">|</span>
         <span>MD</span>
-        <span class="ebar-sep">|</span>
-        <span>{{ webgpuReady ? '⚡' : '💻' }} {{ activeModelLabel }}</span>
-        <span class="ebar-sep">|</span>
-        <span style="opacity:.7">Alt+I 唤出 AI</span>
-        <span style="margin-left:auto; opacity:.65">{{ saving ? '保存中…' : '✓ 已保存' }}</span>
+        <span style="color:var(--green)">⚡ {{ activeModelLabel }}</span>
+        <span style="margin-left:auto; color:var(--tx3)">Alt+I 唤出 AI</span>
       </div>
-    </div>
-
-    <div
-      class="inline-ai-popup"
-      :class="{ show: inlinePopupVisible }"
-      :style="inlineStyle"
-      @click.stop
-    >
-      <div class="iap-bar" style="border-bottom:1px solid var(--bd); padding-bottom:8px; margin-bottom:8px">
-        <span style="color:var(--al); font-size:12px">✦</span>
-        <input id="inline-ai-input" v-model="inlinePrompt" class="iap-inp" placeholder="输入指令，如：润色 / 翻译 / 续写 / 解释…" @keydown.enter.prevent="submitInlineAi" @keydown.esc="closeInlinePopup" />
-        <span class="iap-tok">{{ inlineBusy ? '…' : activeModelLabel }}</span>
-        <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">↑</button>
-      </div>
-      <template v-if="inlineResult">
-        <div class="iap-result" style="max-height:200px; overflow-y:auto">
-          <div class="epara" style="font-size:12px; line-height:1.6; white-space:pre-wrap">{{ inlineResult }}</div>
-        </div>
-        <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:8px">
-          <button class="btn btn-g btn-xs" @click="closeInlinePopup">取消</button>
-          <button class="btn btn-p btn-xs" @click="insertInlineResult">插入结果</button>
-        </div>
-      </template>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* Markdown 工具栏 */
-.md-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--bd);
-  border-radius: 8px;
-  margin-bottom: 10px;
-  background: rgba(255,255,255,.02);
-  flex-wrap: wrap;
-}
-.md-tb-btn {
-  background: none;
-  border: none;
-  color: var(--tx2);
-  font-size: 12px;
-  padding: 4px 7px;
-  border-radius: 4px;
-  cursor: pointer;
-  line-height: 1;
-  transition: background .15s, color .15s;
-}
-.md-tb-btn:hover {
-  background: rgba(212,132,74,.12);
-  color: var(--al);
-}
-.md-tb-btn.on {
-  background: rgba(212,132,74,.18);
-  color: var(--al);
-}
-.md-tb-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--bd);
-  margin: 0 4px;
-}
-
-/* TOC 目录面板 scoped 补充 */
+/* TOC 补充样式（prototype.css 已有基础样式，这里补充 scoped 细节） */
 .ntoc-head {
   display: flex;
   align-items: center;
-  padding: 8px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--tx2);
-  border-bottom: 1px solid var(--bd);
 }
 .ntoc-body {
   padding: 6px 0;
   overflow-y: auto;
   flex: 1;
 }
-.ntoc-item {
-  padding: 4px 12px;
-  font-size: 11px;
-  color: var(--tx3);
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: color .15s, background .15s;
-}
-.ntoc-item:hover {
-  color: var(--tx1);
-  background: rgba(212,132,74,.06);
-}
 .ntoc-item.on {
   color: var(--al);
-  border-left: 2px solid var(--al);
-}
-.ntoc-item.h2 {
-  padding-left: 22px;
-}
-.ntoc-item.h3 {
-  padding-left: 34px;
 }
 
-/* 底部状态栏 ebar 补充 */
-.ebar-sep {
-  opacity: .3;
-  margin: 0 2px;
+/* editor-section 间距 */
+.editor-section {
+  margin-bottom: 4px;
+}
+.editor-section .epara:focus,
+.editor-section .eh2:focus,
+.editor-section .ecb:focus {
+  outline: none;
+}
+.editor-section .ecb {
+  position: relative;
+}
+.editor-section .ecb-code {
+  outline: none;
 }
 </style>
