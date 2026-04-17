@@ -96,6 +96,8 @@ const rightCollapsed = ref(false)
 const leftWidth = ref(200)
 const rightWidth = ref(280)
 const showPreview = ref(false)
+const showToc = ref(true)
+const tocActiveId = ref('')
 const inlinePopupVisible = ref(false)
 const inlinePrompt = ref('')
 const inlineSelection = ref('')
@@ -156,6 +158,44 @@ function folderOptionLabel(folder: NoteFolder) {
 }
 
 const { html: previewHtml } = useLazyMarkdown(content)
+
+interface TocItem {
+  id: string
+  level: number
+  text: string
+}
+const tocItems = computed<TocItem[]>(() => {
+  const lines = content.value.split('\n')
+  const items: TocItem[] = []
+  for (const line of lines) {
+    const m = line.match(/^(#{1,3})\s+(.+)/)
+    if (m) {
+      const level = m[1].length
+      const text = m[2].replace(/[#*_`]/g, '').trim()
+      const id = `toc-${items.length}-${text.slice(0, 20).replace(/\s+/g, '-')}`
+      items.push({ id, level, text })
+    }
+  }
+  return items
+})
+
+function scrollToHeading(item: TocItem) {
+  tocActiveId.value = item.id
+  const textarea = editor.value
+  if (!textarea) return
+  const lines = content.value.split('\n')
+  let charIndex = 0
+  for (const line of lines) {
+    if (line.trim().endsWith(item.text) || line.includes(item.text)) {
+      textarea.focus()
+      textarea.setSelectionRange(charIndex, charIndex)
+      textarea.scrollTop = textarea.scrollHeight * (charIndex / content.value.length)
+      break
+    }
+    charIndex += line.length + 1
+  }
+}
+
 const wordCount = computed(() => content.value.trim() ? content.value.trim().split(/\s+/).join('').length : 0)
 const charCount = computed(() => content.value.length)
 const activeModelLabel = computed(() => aiModels.value.find((item) => item.id === selectedModel.value)?.label || selectedModel.value)
@@ -758,6 +798,38 @@ function acceptGhost() {
   })
 }
 
+function insertMarkdown(syntax: string, wrap = false) {
+  const textarea = editor.value
+  if (!textarea) return
+  const start = textarea.selectionStart || 0
+  const end = textarea.selectionEnd || 0
+  const selected = content.value.slice(start, end)
+  let replacement: string
+  if (wrap && selected) {
+    replacement = `${syntax}${selected}${syntax}`
+  } else if (syntax === '```\n') {
+    replacement = selected ? `\`\`\`\n${selected}\n\`\`\`` : '```\n\n```'
+  } else if (syntax === '> ') {
+    replacement = selected ? selected.split('\n').map(l => `> ${l}`).join('\n') : '> '
+  } else if (syntax === '- ') {
+    replacement = selected ? selected.split('\n').map(l => `- ${l}`).join('\n') : '- '
+  } else if (syntax === '---\n') {
+    replacement = '\n---\n'
+  } else if (syntax === '[]()') {
+    replacement = selected ? `[${selected}](url)` : '[链接文本](url)'
+  } else if (syntax === '![]()') {
+    replacement = '![alt](url)'
+  } else {
+    replacement = `${syntax}${selected}`
+  }
+  content.value = `${content.value.slice(0, start)}${replacement}${content.value.slice(end)}`
+  nextTick(() => {
+    textarea.focus()
+    const newPos = start + replacement.length
+    textarea.setSelectionRange(newPos, newPos)
+  })
+}
+
 function onEditorKeydown(event: KeyboardEvent) {
   if (event.key === 'Tab' && ghost.value) {
     event.preventDefault()
@@ -1141,6 +1213,24 @@ onBeforeUnmount(() => {
       <div class="notes-row">
         <section class="ecent">
           <div class="ework">
+            <!-- TOC 目录面板 -->
+            <div class="ntoc" :class="{ show: showToc && tocItems.length > 0 }">
+              <div class="ntoc-head">
+                <span>目录</span>
+                <button style="margin-left:auto; background:none; border:none; color:var(--tx3); cursor:pointer; font-size:10px" @click="showToc = false">✕</button>
+              </div>
+              <div class="ntoc-body">
+                <div
+                  v-for="item in tocItems"
+                  :key="item.id"
+                  class="ntoc-item"
+                  :class="[item.level === 2 ? 'h2' : item.level === 3 ? 'h3' : '', tocActiveId === item.id ? 'on' : '']"
+                  @click="scrollToHeading(item)"
+                >
+                  {{ item.text }}
+                </div>
+              </div>
+            </div>
             <div class="escr">
               <div class="ein">
                 <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px">
@@ -1169,6 +1259,28 @@ onBeforeUnmount(() => {
                     <span class="hcl">{{ saving ? '保存中…' : '已保存' }}</span>
                     <button class="hcb" :title="webgpuStatus" @click="testGpu">{{ webgpuReady ? '⚡' : '💻' }}</button>
                   </div>
+                </div>
+
+                <!-- Markdown 工具栏 -->
+                <div class="md-toolbar">
+                  <button class="md-tb-btn" title="加粗 (Ctrl+B)" @click="insertMarkdown('**', true)"><b>B</b></button>
+                  <button class="md-tb-btn" title="斜体 (Ctrl+I)" @click="insertMarkdown('*', true)"><i>I</i></button>
+                  <button class="md-tb-btn" title="删除线" @click="insertMarkdown('~~', true)"><s>S</s></button>
+                  <span class="md-tb-sep"></span>
+                  <button class="md-tb-btn" title="一级标题" @click="insertMarkdown('# ')">H1</button>
+                  <button class="md-tb-btn" title="二级标题" @click="insertMarkdown('## ')">H2</button>
+                  <button class="md-tb-btn" title="三级标题" @click="insertMarkdown('### ')">H3</button>
+                  <span class="md-tb-sep"></span>
+                  <button class="md-tb-btn" title="代码块" @click="insertMarkdown('```\n')">{ }</button>
+                  <button class="md-tb-btn" title="行内代码" @click="insertMarkdown('`', true)">`</button>
+                  <button class="md-tb-btn" title="引用" @click="insertMarkdown('> ')">“</button>
+                  <button class="md-tb-btn" title="无序列表" @click="insertMarkdown('- ')">-</button>
+                  <span class="md-tb-sep"></span>
+                  <button class="md-tb-btn" title="链接" @click="insertMarkdown('[]()') ">🔗</button>
+                  <button class="md-tb-btn" title="图片" @click="insertMarkdown('![]()') ">🖼</button>
+                  <button class="md-tb-btn" title="分割线" @click="insertMarkdown('---\n')">---</button>
+                  <span class="md-tb-sep"></span>
+                  <button class="md-tb-btn" :class="{ on: showToc }" title="切换目录" @click="showToc = !showToc">📚</button>
                 </div>
 
                 <textarea
@@ -1247,6 +1359,7 @@ onBeforeUnmount(() => {
               <span>AI 助手</span>
             </div>
             <div class="nai-acts">
+              <button class="nai-btn" title="历史对话">🕰</button>
               <button class="nai-btn" title="新建对话" @click="aiMessages = []">＋</button>
               <button class="nai-btn" title="折叠" @click="toggleRightPanel">›</button>
             </div>
@@ -1349,11 +1462,14 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="ebar">
-        <span>字数: {{ wordCount }}</span>
-        <span>字符: {{ charCount }}</span>
-        <span>模型: {{ activeModelLabel }}</span>
-        <span>路由: {{ routeBadgeText }}</span>
-        <span style="margin-left:auto">{{ webgpuReady ? 'WebGPU Ready' : 'CPU Fallback' }}</span>
+        <span>字数: {{ wordCount.toLocaleString() }}</span>
+        <span class="ebar-sep">|</span>
+        <span>MD</span>
+        <span class="ebar-sep">|</span>
+        <span>{{ webgpuReady ? '⚡' : '💻' }} {{ activeModelLabel }}</span>
+        <span class="ebar-sep">|</span>
+        <span style="opacity:.7">Alt+I 唤出 AI</span>
+        <span style="margin-left:auto; opacity:.65">{{ saving ? '保存中…' : '✓ 已保存' }}</span>
       </div>
     </div>
 
@@ -1363,25 +1479,107 @@ onBeforeUnmount(() => {
       :style="inlineStyle"
       @click.stop
     >
-      <div class="iap-hint">
-        <span>✦</span>
-        <span>基于当前选区发起局部 AI 处理</span>
+      <div class="iap-bar" style="border-bottom:1px solid var(--bd); padding-bottom:8px; margin-bottom:8px">
+        <span style="color:var(--al); font-size:12px">✦</span>
+        <input id="inline-ai-input" v-model="inlinePrompt" class="iap-inp" placeholder="输入指令，如：润色 / 翻译 / 续写 / 解释…" @keydown.enter.prevent="submitInlineAi" @keydown.esc="closeInlinePopup" />
+        <span class="iap-tok">{{ inlineBusy ? '…' : activeModelLabel }}</span>
+        <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">↑</button>
       </div>
-      <div class="iap-result">
-        <div class="iap-h2">选中文本</div>
-        <div class="epara">{{ inlineSelection || '未检测到明确选区，将基于当前位置上下文处理。' }}</div>
-        <template v-if="inlineResult">
-          <div class="iap-h2">处理结果</div>
-          <div class="epara">{{ inlineResult }}</div>
-        </template>
-      </div>
-      <div class="iap-bar">
-        <input id="inline-ai-input" v-model="inlinePrompt" class="iap-inp" placeholder="例如：润色这段说明，补成更专业的表达" @keydown.enter.prevent="submitInlineAi" />
-        <span class="iap-tok">{{ inlineBusy ? '处理中…' : activeModelLabel }}</span>
-        <button class="btn btn-g btn-xs" @click="closeInlinePopup">关闭</button>
-        <button class="btn btn-g btn-xs" :disabled="!inlineResult" @click="insertInlineResult">插入</button>
-        <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">执行</button>
-      </div>
+      <template v-if="inlineResult">
+        <div class="iap-result" style="max-height:200px; overflow-y:auto">
+          <div class="epara" style="font-size:12px; line-height:1.6; white-space:pre-wrap">{{ inlineResult }}</div>
+        </div>
+        <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:8px">
+          <button class="btn btn-g btn-xs" @click="closeInlinePopup">取消</button>
+          <button class="btn btn-p btn-xs" @click="insertInlineResult">插入结果</button>
+        </div>
+      </template>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Markdown 工具栏 */
+.md-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  margin-bottom: 10px;
+  background: rgba(255,255,255,.02);
+  flex-wrap: wrap;
+}
+.md-tb-btn {
+  background: none;
+  border: none;
+  color: var(--tx2);
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1;
+  transition: background .15s, color .15s;
+}
+.md-tb-btn:hover {
+  background: rgba(212,132,74,.12);
+  color: var(--al);
+}
+.md-tb-btn.on {
+  background: rgba(212,132,74,.18);
+  color: var(--al);
+}
+.md-tb-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--bd);
+  margin: 0 4px;
+}
+
+/* TOC 目录面板 scoped 补充 */
+.ntoc-head {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tx2);
+  border-bottom: 1px solid var(--bd);
+}
+.ntoc-body {
+  padding: 6px 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.ntoc-item {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--tx3);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color .15s, background .15s;
+}
+.ntoc-item:hover {
+  color: var(--tx1);
+  background: rgba(212,132,74,.06);
+}
+.ntoc-item.on {
+  color: var(--al);
+  border-left: 2px solid var(--al);
+}
+.ntoc-item.h2 {
+  padding-left: 22px;
+}
+.ntoc-item.h3 {
+  padding-left: 34px;
+}
+
+/* 底部状态栏 ebar 补充 */
+.ebar-sep {
+  opacity: .3;
+  margin: 0 2px;
+}
+</style>
