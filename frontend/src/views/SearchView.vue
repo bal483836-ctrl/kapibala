@@ -369,8 +369,8 @@ watch(() => route.query.q, (newQ) => {
 <template>
   <div id="page-search" class="page on">
 
-    <!-- ── 顶部搜索栏 ─────────────────────────────────────── -->
-    <div class="sr-top">
+    <!-- ── 顶部搜索栏（仅关键词模式） ───────────────────────── -->
+    <div class="sr-top" v-if="mode === 'kw'">
       <!-- 搜索框行 -->
       <div class="sr-bar">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="color:var(--tx3);flex-shrink:0">
@@ -390,8 +390,8 @@ watch(() => route.query.q, (newQ) => {
         </button>
       </div>
 
-      <!-- 分类 Tab + 排序（仅关键词模式显示） -->
-      <div class="sr-tabs-row" v-if="mode === 'kw'">
+      <!-- 分类 Tab + 排序 -->
+      <div class="sr-tabs-row">
         <div class="sr-tabs">
           <button v-for="t in contentTabs" :key="t.key" class="sr-tab" :class="{ on: contentTab === t.key }" @click="switchTab(t.key)">
             {{ t.label }}
@@ -494,6 +494,11 @@ watch(() => route.query.q, (newQ) => {
       <template v-else>
         <!-- 左侧：AI 回答区 -->
         <div class="sr-ai-col">
+
+          <!-- 问题气泡（类 Google AI 右上角） -->
+          <div class="sr-ai-question-bubble">
+            <span class="sr-ai-q-text">{{ query }}</span>
+          </div>
 
           <!-- 加载中 -->
           <div v-if="aiLoading && !aiAnswer" class="sr-ai-thinking">
@@ -1180,5 +1185,25 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-side-item-stat {
   font-size: 10.5px;
   color: var(--tx3);
+}
+
+/* AI 模式 问题气泡 */
+.sr-ai-question-bubble {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 20px;
+  padding-top: 4px;
+}
+.sr-ai-q-text {
+  background: var(--s2);
+  border: .5px solid var(--bd2);
+  border-radius: 18px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tx);
+  max-width: 80%;
+  word-break: break-word;
+  line-height: 1.5;
 }
 </style>
