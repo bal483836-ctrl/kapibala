@@ -8,9 +8,76 @@ import { useUiStore } from '@/stores/ui'
 const router = useRouter()
 const ui = useUiStore()
 
+/* ---- 统一 Feed 项类型 ---- */
+interface FeedItem {
+  _kind: 'post' | 'video'
+  id: string
+  title: string
+  excerpt: string
+  cover?: string
+  authorName: string
+  authorUsername: string
+  authorAvatar?: string
+  tags: string[]
+  type: string
+  views: number
+  likes: number
+  comments: number
+  duration?: number
+  playUrl?: string
+  isLiked?: boolean
+  createdAt: string
+  /* 保留原始对象用于特殊操作 */
+  _raw: Post | Video
+}
+
+function postToFeed(p: Post): FeedItem {
+  return {
+    _kind: 'post',
+    id: p.id,
+    title: p.title,
+    excerpt: p.excerpt || '',
+    cover: p.cover,
+    authorName: p.author.nickname || p.author.username,
+    authorUsername: p.author.username,
+    authorAvatar: p.author.avatar,
+    tags: p.tags || [],
+    type: p.type,
+    views: p.views,
+    likes: p.likes,
+    comments: p.comments,
+    isLiked: p.isLiked,
+    createdAt: p.createdAt,
+    _raw: p
+  }
+}
+
+function videoToFeed(v: Video): FeedItem {
+  const author = v.author as any
+  return {
+    _kind: 'video',
+    id: v.id,
+    title: v.title,
+    excerpt: v.description || '',
+    cover: v.cover,
+    authorName: author?.nickname || author?.name || author?.username || '未知',
+    authorUsername: author?.username || author?.name || '',
+    authorAvatar: author?.avatar,
+    tags: v.tags || [],
+    type: 'video',
+    views: v.views,
+    likes: v.likes,
+    comments: 0,
+    duration: v.duration,
+    playUrl: v.playUrl,
+    createdAt: v.publishedAt,
+    _raw: v
+  }
+}
+
 type FeedTab = 'recommend' | 'following' | 'latest' | 'featured' | 'video'
 const tab = ref<FeedTab>('recommend')
-const posts = ref<Post[]>([])
+const feedItems = ref<FeedItem[]>([])
 const hot = ref<Post[]>([])
 const trending = ref<Array<{ tag: string; count: number }>>([])
 const videoItems = ref<Video[]>([])
@@ -35,14 +102,14 @@ function toggleTag(tag: string) {
 }
 
 /* ---- 根据 tag 过滤或直接展示 ---- */
-const displayPosts = computed(() => {
+const displayItems = computed(() => {
   if (activeTag.value) {
-    return posts.value.filter(p =>
-      p.tags?.some(t => t.toLowerCase().includes(activeTag.value!.toLowerCase())) ||
-      p.title.toLowerCase().includes(activeTag.value!.toLowerCase())
+    return feedItems.value.filter(item =>
+      item.tags?.some(t => t.toLowerCase().includes(activeTag.value!.toLowerCase())) ||
+      item.title.toLowerCase().includes(activeTag.value!.toLowerCase())
     )
   }
-  return posts.value
+  return feedItems.value
 })
 
 async function load() {
@@ -55,20 +122,42 @@ async function load() {
       videoItems.value = res.items
       hasMore.value = res.hasMore
       total.value = res.total
-      posts.value = []
+      feedItems.value = []
       videoLoading.value = false
     } else {
+      // 非视频 Tab：加载帖子 + 混入视频
       const q: Record<string, unknown> = { tab: tab.value, page: page.value, pageSize: 20 }
       if (activeTag.value) q.tag = activeTag.value
-      const res = await PostApi.list(q)
-      posts.value = res.items
-      hasMore.value = res.hasMore
-      total.value = res.total
+
+      // 并行加载帖子和视频
+      const [postRes, videoRes] = await Promise.all([
+        PostApi.list(q),
+        // 仅推荐/最新/热门 Tab 混入视频，关注/精选不混入
+        (tab.value === 'recommend' || tab.value === 'latest' || tab.value === 'featured')
+          ? VideoApi.list({ page: 1, pageSize: 6 }).catch(() => ({ items: [] as Video[], hasMore: false, total: 0 }))
+          : Promise.resolve({ items: [] as Video[], hasMore: false, total: 0 })
+      ])
+
+      // 转换为统一 FeedItem
+      const postFeeds = postRes.items
+        .filter((p: Post) => p.type !== 'video') // 过滤掉 Post 表中的 VIDEO 类型（旧数据）
+        .map(postToFeed)
+      const videoFeeds = page.value === 1
+        ? videoRes.items.map(videoToFeed)
+        : [] // 只在第一页混入视频
+
+      // 合并并按时间排序
+      const merged = [...postFeeds, ...videoFeeds]
+      merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+      feedItems.value = merged
+      hasMore.value = postRes.hasMore
+      total.value = postRes.total
       videoItems.value = []
     }
   } catch (e) {
     console.warn('[HomeView] load failed, using empty list', e)
-    posts.value = []
+    feedItems.value = []
     videoItems.value = []
   } finally {
     loading.value = false
@@ -83,7 +172,10 @@ async function loadMore() {
     const q: Record<string, unknown> = { tab: tab.value, page: page.value, pageSize: 20 }
     if (activeTag.value) q.tag = activeTag.value
     const res = await PostApi.list(q)
-    posts.value.push(...res.items)
+    const newFeeds = res.items
+      .filter((p: Post) => p.type !== 'video')
+      .map(postToFeed)
+    feedItems.value.push(...newFeeds)
     hasMore.value = res.hasMore
   } catch {
     page.value--
@@ -114,14 +206,28 @@ function switchTab(t: FeedTab) {
   load()
 }
 
-async function toggleLike(p: Post) {
-  try {
-    const r = await PostApi.like(p.id)
-    p.isLiked = r.liked
-    p.likes = r.likes
-  } catch {
-    p.isLiked = !p.isLiked
-    p.likes += p.isLiked ? 1 : -1
+async function toggleLike(item: FeedItem) {
+  if (item._kind === 'post') {
+    try {
+      const r = await PostApi.like(item.id)
+      item.isLiked = r.liked
+      item.likes = r.likes
+    } catch {
+      item.isLiked = !item.isLiked
+      item.likes += item.isLiked ? 1 : -1
+    }
+  } else {
+    // 视频点赞 - 简单切换
+    item.isLiked = !item.isLiked
+    item.likes += item.isLiked ? 1 : -1
+  }
+}
+
+function goFeedItem(item: FeedItem) {
+  if (item._kind === 'video') {
+    router.push({ name: 'videoDetail', params: { id: item.id } })
+  } else {
+    router.push({ name: 'post', params: { id: item.id } })
   }
 }
 
@@ -150,6 +256,10 @@ function videoAuthorBg(v: Video) {
   return `hsl(${name.charCodeAt(0) * 37 % 360}, 55%, 40%)`
 }
 
+function authorBg(name: string) {
+  return `hsl(${(name || '').charCodeAt(0) * 37 % 360}, 55%, 45%)`
+}
+
 function submitFeedback() {
   if (!feedbackText.value.trim()) return
   feedbackText.value = ''
@@ -157,7 +267,7 @@ function submitFeedback() {
 }
 
 const hotTopics = computed(() =>
-  hot.value.length ? hot.value.slice(0, 7) : []
+  hot.value.length ? hot.value.filter(p => p.type !== 'video').slice(0, 7) : []
 )
 
 const trendingTags = computed(() =>
@@ -245,9 +355,9 @@ function formatTime(iso: string) {
           </div>
         </template>
 
-        <!-- 帖子 Tab 内容 -->
+        <!-- 混合 Feed 内容（帖子 + 视频） -->
         <template v-else>
-        <template v-if="loading && !posts.length">
+        <template v-if="loading && !feedItems.length">
           <div v-for="i in 3" :key="i" class="pcard" style="opacity:.5">
             <div class="pmeta">
               <div class="ava a20" style="background:var(--s3)"></div>
@@ -257,41 +367,75 @@ function formatTime(iso: string) {
           </div>
         </template>
 
-        <article v-for="p in displayPosts" :key="p.id" class="pcard" @click="router.push({ name: 'post', params: { id: p.id } })">
-          <div class="pmeta">
-            <div class="ava a20" :style="{ background: `hsl(${(p.author.username || '').charCodeAt(0) * 37 % 360}, 55%, 45%)` }">{{ (p.author.nickname || p.author.username).slice(0,1).toUpperCase() }}</div>
-            <span style="font-size:11px; color:var(--tx2)">{{ p.author.nickname || p.author.username }}</span>
-            <div class="dot"></div>
-            <span style="font-size:10.5px; color:var(--tx3)">{{ formatTime(p.createdAt) }}</span>
-            <span v-if="p.type === 'video'" class="tag t-bl" style="margin-left:auto">🎬 视频</span>
-          </div>
-          <div class="ptitle">{{ p.title }}</div>
-          <div v-if="p.excerpt" class="pexc">{{ p.excerpt }}</div>
-          <div v-if="p.tags?.length" class="ptags">
-            <span class="tag" v-for="t in p.tags.slice(0,3)" :key="t">{{ t }}</span>
-          </div>
-          <div class="pstats" @click.stop>
-            <span>👁 {{ p.views >= 1000 ? (p.views / 1000).toFixed(1) + 'k' : p.views }}</span>
-            <span @click="toggleLike(p)" :style="{ color: p.isLiked ? 'var(--amber)' : '', cursor: 'pointer' }">
-              👍 {{ p.likes >= 1000 ? (p.likes / 1000).toFixed(1) + 'k' : p.likes }}
-            </span>
-            <span>💬 {{ p.comments }}</span>
-          </div>
-        </article>
+        <!-- 视频类型 Feed 项 -->
+        <template v-for="item in displayItems" :key="item.id">
+          <article v-if="item._kind === 'video'" class="pcard video-pcard" @click="goFeedItem(item)">
+            <div class="pmeta">
+              <div class="ava a20" :style="{ background: authorBg(item.authorUsername) }">{{ item.authorName.slice(0,1).toUpperCase() }}</div>
+              <span style="font-size:11px; color:var(--tx2)">{{ item.authorName }}</span>
+              <div class="dot"></div>
+              <span style="font-size:10.5px; color:var(--tx3)">{{ formatTime(item.createdAt) }}</span>
+              <span class="tag t-bl" style="margin-left:auto">🎬 视频</span>
+            </div>
+            <div class="video-card-body">
+              <div class="video-card-thumb">
+                <img v-if="item.cover" :src="item.cover" alt="" />
+                <div v-else class="video-card-thumb-ph">🎬</div>
+                <span v-if="item.duration" class="video-card-dur">{{ fmtDuration(item.duration) }}</span>
+              </div>
+              <div class="video-card-info">
+                <div class="ptitle">{{ item.title }}</div>
+                <div v-if="item.excerpt" class="pexc">{{ item.excerpt }}</div>
+                <div v-if="item.tags?.length" class="ptags">
+                  <span class="tag" v-for="t in item.tags.slice(0,3)" :key="t">{{ t }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="pstats" @click.stop>
+              <span>👁 {{ fmtCount(item.views) }}</span>
+              <span @click="toggleLike(item)" :style="{ color: item.isLiked ? 'var(--amber)' : '', cursor: 'pointer' }">
+                👍 {{ fmtCount(item.likes) }}
+              </span>
+              <span>⏱ {{ fmtDuration(item.duration || 0) }}</span>
+            </div>
+          </article>
+
+          <!-- 普通帖子类型 Feed 项 -->
+          <article v-else class="pcard" @click="goFeedItem(item)">
+            <div class="pmeta">
+              <div class="ava a20" :style="{ background: authorBg(item.authorUsername) }">{{ item.authorName.slice(0,1).toUpperCase() }}</div>
+              <span style="font-size:11px; color:var(--tx2)">{{ item.authorName }}</span>
+              <div class="dot"></div>
+              <span style="font-size:10.5px; color:var(--tx3)">{{ formatTime(item.createdAt) }}</span>
+            </div>
+            <div class="ptitle">{{ item.title }}</div>
+            <div v-if="item.excerpt" class="pexc">{{ item.excerpt }}</div>
+            <div v-if="item.tags?.length" class="ptags">
+              <span class="tag" v-for="t in item.tags.slice(0,3)" :key="t">{{ t }}</span>
+            </div>
+            <div class="pstats" @click.stop>
+              <span>👁 {{ fmtCount(item.views) }}</span>
+              <span @click="toggleLike(item)" :style="{ color: item.isLiked ? 'var(--amber)' : '', cursor: 'pointer' }">
+                👍 {{ fmtCount(item.likes) }}
+              </span>
+              <span>💬 {{ item.comments }}</span>
+            </div>
+          </article>
+        </template>
 
         <!-- 加载更多 -->
-        <div v-if="hasMore && displayPosts.length" class="load-more" @click="loadMore">
+        <div v-if="hasMore && displayItems.length" class="load-more" @click="loadMore">
           <span v-if="loading">加载中…</span>
           <span v-else>加载更多</span>
         </div>
 
         <!-- 没有更多 -->
-        <div v-if="!hasMore && displayPosts.length" class="no-more">
+        <div v-if="!hasMore && displayItems.length" class="no-more">
           已经到底了
         </div>
 
         <!-- 关注 Tab 空状态 -->
-        <div v-if="!loading && tab === 'following' && !displayPosts.length" style="text-align:center; padding:48px 0">
+        <div v-if="!loading && tab === 'following' && !displayItems.length" style="text-align:center; padding:48px 0">
           <div style="font-size:32px; margin-bottom:8px">👀</div>
           <div style="font-size:13px; color:var(--tx2)">关注更多用户，发现精彩内容</div>
           <div style="font-size:11.5px; color:var(--tx3); margin-top:4px">
@@ -300,7 +444,7 @@ function formatTime(iso: string) {
         </div>
 
         <!-- 话题过滤无结果 -->
-        <div v-if="!loading && activeTag && !displayPosts.length" style="text-align:center; padding:48px 0">
+        <div v-if="!loading && activeTag && !displayItems.length" style="text-align:center; padding:48px 0">
           <div style="font-size:32px; margin-bottom:8px">🦫</div>
           <div style="font-size:13px; color:var(--tx2)">暂无「{{ activeTag }}」相关内容</div>
           <div style="font-size:11.5px; color:var(--tx3); margin-top:4px">
@@ -309,7 +453,7 @@ function formatTime(iso: string) {
         </div>
 
         <!-- 通用空状态 -->
-        <div v-if="!loading && !activeTag && !displayPosts.length && tab !== 'following' && tab !== 'video'" style="text-align:center; padding:48px 0">
+        <div v-if="!loading && !activeTag && !displayItems.length && tab !== 'following'" style="text-align:center; padding:48px 0">
           <div style="font-size:32px; margin-bottom:8px">📭</div>
           <div style="font-size:13px; color:var(--tx2)">暂无内容</div>
         </div>
@@ -387,19 +531,16 @@ function formatTime(iso: string) {
   font-weight: 600;
   box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
 }
-
 .tci {
   cursor: pointer;
   transition: all 0.2s ease;
   user-select: none;
 }
-
 .tci:hover:not(.tci-active) {
   border-color: var(--amber);
   color: var(--amber);
   background: rgba(245, 158, 11, 0.08);
 }
-
 /* 当前过滤话题提示栏 */
 .active-tag-bar {
   display: flex;
@@ -411,18 +552,15 @@ function formatTime(iso: string) {
   border-radius: 8px;
   margin-bottom: 8px;
 }
-
 .active-tag-label {
   font-size: 12px;
   color: var(--tx3);
 }
-
 .active-tag-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--amber);
 }
-
 .active-tag-clear {
   margin-left: auto;
   font-size: 11px;
@@ -434,17 +572,14 @@ function formatTime(iso: string) {
   cursor: pointer;
   transition: all 0.2s;
 }
-
 .active-tag-clear:hover {
   color: var(--amber);
   border-color: var(--amber);
 }
-
 /* Tab 切换过渡动画 */
 .flist {
   transition: opacity 0.15s ease;
 }
-
 /* 加载更多 */
 .load-more {
   text-align: center;
@@ -457,14 +592,12 @@ function formatTime(iso: string) {
 .load-more:hover {
   color: var(--amber);
 }
-
 .no-more {
   text-align: center;
   padding: 16px 0;
   font-size: 11px;
   color: var(--tx3);
 }
-
 /* 视频卡片样式 */
 .video-pcard {
   cursor: pointer;
