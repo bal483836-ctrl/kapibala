@@ -126,7 +126,7 @@ async function toggleLike(p: Post) {
 }
 
 function goVideo(v: Video) {
-  router.push({ name: 'video', query: { id: v.id } })
+  router.push({ name: 'videoDetail', params: { id: v.id } })
 }
 
 function fmtDuration(sec: number) {

@@ -79,21 +79,8 @@ async function loadMore() {
 }
 
 /* ── 打开视频详情 ── */
-async function openVideoDetail(id: string) {
-  try {
-    const v = await VideoApi.detail(id) as any
-    currentVideo.value = v
-    showDetail.value = true
-    liked.value = false
-    favorited.value = false
-    window.scrollTo(0, 0)
-    // 更新 URL（不触发导航）
-    router.replace({ name: 'video', query: { id } })
-    // 加载推荐
-    loadRecs()
-  } catch (e) {
-    ui.toast('视频加载失败', 'error')
-  }
+function openVideoDetail(id: string) {
+  router.push({ name: 'videoDetail', params: { id } })
 }
 
 async function loadRecs() {
