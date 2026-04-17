@@ -14,6 +14,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/author/:id', name: 'author', component: () => import('@/views/AuthorView.vue'), meta: { title: '作者主页' } },
   { path: '/profile/:tab?', name: 'profile', component: () => import('@/views/ProfileView.vue'), meta: { title: '个人中心', requireAuth: true } },
   { path: '/settings/:tab?', name: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '设置', requireAuth: true } },
+  { path: '/oauth/callback', name: 'oauth-callback', component: () => import('@/views/OAuthCallbackView.vue'), meta: { title: '登录中' } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue'), meta: { title: '404' } }
 ]
 

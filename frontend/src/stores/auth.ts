@@ -52,6 +52,16 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem('kapibala.accessToken', resp.accessToken)
       localStorage.setItem('kapibala.user', JSON.stringify(resp.user))
     },
+    // OAuth callback 使用：先设置 token，再获取用户信息
+    setToken(token: string) {
+      this.accessToken = token
+      localStorage.setItem('kapibala.accessToken', token)
+    },
+    async fetchMe() {
+      const user = await AuthApi.me()
+      this.user = user
+      localStorage.setItem('kapibala.user', JSON.stringify(user))
+    },
     async logout() {
       try { await AuthApi.logout() } catch { /* noop */ }
       this.accessToken = null

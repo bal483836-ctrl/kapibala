@@ -140,7 +140,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return publicUser(user)
   })
 
-  // OAuth placeholder: returns the authorize URL for the given provider.
+  // OAuth: returns the authorize URL for the given provider.
   app.get('/auth/oauth/:provider/url', async (req, reply) => {
     const p = (req.params as any).provider as string
     const base = env.OAUTH_CALLBACK_BASE
@@ -148,11 +148,181 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const map: Record<string, string | null> = {
       wechat: env.OAUTH_WECHAT_APPID ? `https://open.weixin.qq.com/connect/qrconnect?appid=${env.OAUTH_WECHAT_APPID}&redirect_uri=${encodeURIComponent(base + '/wechat/callback')}&response_type=code&scope=snsapi_login&state=${rand}` : null,
       qq:     env.OAUTH_QQ_APPID ? `https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=${env.OAUTH_QQ_APPID}&redirect_uri=${encodeURIComponent(base + '/qq/callback')}&state=${rand}` : null,
-      google: env.OAUTH_GOOGLE_ID ? `https://accounts.google.com/o/oauth2/v2/auth?client_id=${env.OAUTH_GOOGLE_ID}&redirect_uri=${encodeURIComponent(base + '/google/callback')}&response_type=code&scope=openid%20email%20profile&state=${rand}` : null,
+      google: env.OAUTH_GOOGLE_ID ? `https://accounts.google.com/o/oauth2/v2/auth?client_id=${env.OAUTH_GOOGLE_ID}&redirect_uri=${encodeURIComponent(base + '/google/callback')}&response_type=code&scope=openid%20email%20profile&state=${rand}&access_type=offline&prompt=consent` : null,
       github: env.OAUTH_GITHUB_ID ? `https://github.com/login/oauth/authorize?client_id=${env.OAUTH_GITHUB_ID}&redirect_uri=${encodeURIComponent(base + '/github/callback')}&scope=read:user%20user:email&state=${rand}` : null
     }
     const url = map[p]
     if (!url) return reply.code(404).send({ message: '该 OAuth 通道未启用' })
     return { url }
+  })
+
+  // ── Google OAuth callback ─────────────────────────────────
+  app.get('/auth/oauth/google/callback', async (req, reply) => {
+    const { code, error } = req.query as Record<string, string>
+    if (error || !code) {
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_denied`)
+    }
+    try {
+      // Exchange code for tokens
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.OAUTH_GOOGLE_ID!,
+          client_secret: env.OAUTH_GOOGLE_SECRET!,
+          redirect_uri: env.OAUTH_CALLBACK_BASE + '/google/callback',
+          grant_type: 'authorization_code'
+        })
+      })
+      const tokenData = await tokenRes.json() as any
+      if (!tokenData.access_token) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_token_failed`)
+      }
+
+      // Get user info
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      })
+      const profile = await userRes.json() as any
+      const externalId = String(profile.id)
+      const email = profile.email as string | undefined
+      const name = (profile.name || profile.given_name || 'Google用户') as string
+      const avatar = profile.picture as string | undefined
+
+      // Find or create user via Identity
+      let identity = await app.prisma.identity.findUnique({
+        where: { provider_externalId: { provider: 'GOOGLE', externalId } },
+        include: { user: true }
+      })
+
+      let user
+      if (identity) {
+        user = identity.user
+      } else {
+        // Check if email already exists
+        if (email) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        }
+        if (!user) {
+          user = await app.prisma.user.create({
+            data: {
+              username: 'g_' + nanoid(8).toLowerCase(),
+              nickname: name,
+              email: email || null,
+              avatar: avatar || null,
+              wallet: { create: {} }
+            }
+          })
+        }
+        await app.prisma.identity.create({
+          data: { userId: user.id, provider: 'GOOGLE', externalId, data: profile }
+        })
+      }
+
+      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+      const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+      const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+      reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+
+      // Redirect to frontend with token
+      return reply.redirect(`${env.APP_PUBLIC_URL}/oauth/callback?token=${accessToken}&provider=google`)
+    } catch (err) {
+      app.log.error(err, 'Google OAuth callback error')
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_failed`)
+    }
+  })
+
+  // ── GitHub OAuth callback ─────────────────────────────────
+  app.get('/auth/oauth/github/callback', async (req, reply) => {
+    const { code, error } = req.query as Record<string, string>
+    if (error || !code) {
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_denied`)
+    }
+    try {
+      // Exchange code for access token
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          client_id: env.OAUTH_GITHUB_ID,
+          client_secret: env.OAUTH_GITHUB_SECRET,
+          code
+        })
+      })
+      const tokenData = await tokenRes.json() as any
+      if (!tokenData.access_token) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_token_failed`)
+      }
+
+      // Get user profile
+      const userRes = await fetch('https://api.github.com/user', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          'User-Agent': 'Kapibala-App'
+        }
+      })
+      const profile = await userRes.json() as any
+      const externalId = String(profile.id)
+      const name = (profile.name || profile.login || 'GitHub用户') as string
+      const avatar = profile.avatar_url as string | undefined
+
+      // Get primary email (may be private)
+      let email: string | undefined
+      try {
+        const emailRes = await fetch('https://api.github.com/user/emails', {
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            'User-Agent': 'Kapibala-App'
+          }
+        })
+        const emails = await emailRes.json() as any[]
+        const primary = emails.find((e: any) => e.primary && e.verified)
+        if (primary) email = primary.email
+      } catch { /* email is optional */ }
+
+      // Find or create user via Identity
+      let identity = await app.prisma.identity.findUnique({
+        where: { provider_externalId: { provider: 'GITHUB', externalId } },
+        include: { user: true }
+      })
+
+      let user
+      if (identity) {
+        user = identity.user
+      } else {
+        if (email) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        }
+        if (!user) {
+          user = await app.prisma.user.create({
+            data: {
+              username: 'gh_' + nanoid(8).toLowerCase(),
+              nickname: name,
+              email: email || null,
+              avatar: avatar || null,
+              wallet: { create: {} }
+            }
+          })
+        }
+        await app.prisma.identity.create({
+          data: { userId: user.id, provider: 'GITHUB', externalId, data: profile }
+        })
+      }
+
+      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+      const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+      const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+      reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+
+      // Redirect to frontend with token
+      return reply.redirect(`${env.APP_PUBLIC_URL}/oauth/callback?token=${accessToken}&provider=github`)
+    } catch (err) {
+      app.log.error(err, 'GitHub OAuth callback error')
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_failed`)
+    }
   })
 }
