@@ -178,6 +178,12 @@ async function doResetPwd() {
   }
 }
 
+// ── 自动填入测试账号 ─────────────────────────────────
+function fillTestAccount() {
+  loginAccount.value = 'admin12138'
+  loginPassword.value = 'admin12138'
+}
+
 // ── 第三方登录（还原原型 thirdPartyAuth）─────────────────
 async function thirdPartyAuth(provider: string) {
   const icons: Record<string, string> = { wechat: 'wechat', qq: 'qq', google: 'google', github: 'github' }
@@ -258,8 +264,8 @@ async function thirdPartyAuth(provider: string) {
 
             <!-- ── 登录表单 id="login-form" ── -->
             <div id="login-form" v-if="!showForgot && activeTab === 'login'">
-              <span class="fl" style="margin-top:0">手机号 / 邮箱</span>
-              <input class="fi" id="loginPhone" v-model="loginAccount" placeholder="请输入手机号或邮箱" @keyup.enter="doLogin" />
+              <span class="fl" style="margin-top:0">用户名 / 手机号 / 邮箱</span>
+              <input class="fi" id="loginPhone" v-model="loginAccount" placeholder="请输入用户名、手机号或邮箱" @keyup.enter="doLogin" />
               <span class="fl">密码</span>
               <input class="fi" type="password" v-model="loginPassword" placeholder="请输入密码" @keyup.enter="doLogin" />
               <div style="display:flex;justify-content:space-between;margin-top:6px;margin-bottom:16px">
@@ -271,6 +277,11 @@ async function thirdPartyAuth(provider: string) {
               <button class="btn btn-p" @click="doLogin" :disabled="loading" style="width:100%;justify-content:center;height:36px">
                 {{ loading ? '登录中…' : '登录' }}
               </button>
+              <!-- 测试账号提示 -->
+              <div @click="fillTestAccount" style="margin-top:12px;padding:8px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.2);border-radius:8px;cursor:pointer;transition:all .2s">
+                <div style="font-size:11px;color:var(--amber);font-weight:500;margin-bottom:2px">🔑 官方测试账号（点击自动填入）</div>
+                <div style="font-size:10px;color:var(--tx3)">账号：admin12138 &nbsp;/&nbsp; 密码：admin12138</div>
+              </div>
             </div>
 
             <!-- ── 注册表单 id="register-form" ── -->

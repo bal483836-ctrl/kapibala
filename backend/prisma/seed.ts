@@ -26,6 +26,7 @@ async function upsertUser(opts: {
       email: opts.email,
       avatar: opts.avatar,
       bio: opts.bio,
+      passwordHash,
       level: opts.level ?? 5,
       tags: opts.tags ?? [],
       role: opts.role ?? 'USER'
@@ -69,6 +70,19 @@ async function main() {
     level: 99,
     tags: ['管理员'],
     password: 'admin'
+  })
+
+  // ---- 官方测试账号 (username: admin12138 / password: admin12138) ----
+  await upsertUser({
+    username: 'admin12138',
+    nickname: '官方测试员',
+    email: 'test@kapibala.com',
+    avatar: 'https://i.pravatar.cc/200?img=50',
+    bio: '官方测试账号 · kapibala 社区体验官',
+    role: 'ADMIN',
+    level: 50,
+    tags: ['官方', '测试'],
+    password: 'admin12138'
   })
 
   // ---- Users -----------------------------------------------------------------
