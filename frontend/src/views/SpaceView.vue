@@ -67,7 +67,6 @@ function saveReminder() {
     scheduleReminder(todo)
     ui.toast(`已设置 ${editingReminderTime.value} 提醒`, 'success')
   } else if (!editingReminderTime.value) {
-    // 清除提醒
     todo.time = undefined
     if (reminderTimers.has(todo.id)) {
       clearTimeout(reminderTimers.get(todo.id)!)
@@ -84,17 +83,43 @@ function cancelReminderEdit() {
   editingReminderTime.value = ''
 }
 
-// ── 全局提醒通知（类似 Manus 完成任务提示）──
+// ── 右下角全局提醒通知 + 提示音 ──
 const globalReminder = ref<{ show: boolean; text: string; time: string }>({ show: false, text: '', time: '' })
 let globalReminderTimer: ReturnType<typeof setTimeout> | null = null
 
+function playNotificationSound() {
+  try {
+    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
+    // 播放两声短促的提示音
+    const playBeep = (startTime: number, freq: number) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, startTime)
+      gain.gain.setValueAtTime(0, startTime)
+      gain.gain.linearRampToValueAtTime(0.3, startTime + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.25)
+      osc.start(startTime)
+      osc.stop(startTime + 0.3)
+    }
+    const now = ctx.currentTime
+    playBeep(now, 880)        // A5
+    playBeep(now + 0.3, 1047) // C6
+    playBeep(now + 0.6, 1319) // E6
+  } catch {
+    // AudioContext 不可用时静默
+  }
+}
+
 function showGlobalReminder(todo: TodoItem) {
   globalReminder.value = { show: true, text: todo.text, time: todo.time || '' }
-  // 8秒后自动关闭
+  playNotificationSound()
   if (globalReminderTimer) clearTimeout(globalReminderTimer)
   globalReminderTimer = setTimeout(() => {
     globalReminder.value.show = false
-  }, 8000)
+  }, 10000)
 }
 
 function dismissReminder() {
@@ -106,9 +131,7 @@ function toggleTodo(id: number) {
   const todo = todos.value.find(t => t.id === id)
   if (!todo) return
   todo.done = !todo.done
-  if (todo.done) {
-    ui.toast('✅ 已完成', 'success')
-  }
+  if (todo.done) ui.toast('✅ 已完成', 'success')
 }
 
 function addTodo() {
@@ -127,7 +150,7 @@ function addTodo() {
   ui.toast('✅ 待办已添加', 'success')
 }
 
-// ── 定时提醒（setTimeout，触发全局提示）──
+// ── 定时提醒 ──
 const reminderTimers = new Map<number, ReturnType<typeof setTimeout>>()
 
 function scheduleReminder(todo: TodoItem) {
@@ -160,7 +183,6 @@ function toggleEditMode() {
     nextTick(() => initDragAndResize())
   } else {
     ui.toast('✅ 布局已保存', 'success')
-    // 清除自定义尺寸
     cleanupDragAndResize()
   }
 }
@@ -168,7 +190,6 @@ function toggleEditMode() {
 function initDragAndResize() {
   const grid = document.getElementById('dashGrid')
   if (!grid) return
-
   grid.addEventListener('dragstart', onDragStart)
   grid.addEventListener('dragend', onDragEnd)
   grid.addEventListener('dragover', onDragOver)
@@ -249,31 +270,41 @@ function onResizeMouseDown(e: MouseEvent) {
   document.addEventListener('mouseup', onUp)
 }
 
-// ── 时钟卡片 ResizeObserver：宽高足够时显示日历 ──
-const showCal = ref(false)
+// ── 时钟卡片日历：默认显示，缩放过小时隐藏 ──
+const showCal = ref(true)
 let clockResizeObserver: ResizeObserver | null = null
 
 function initClockObserver() {
   const dw0 = document.getElementById('dw-clock')
   if (!dw0 || !window.ResizeObserver) return
-  clockResizeObserver = new ResizeObserver(() => {
-    showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+  clockResizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const { width, height } = entry.contentRect
+      // 当卡片太小时隐藏日历
+      showCal.value = width >= 160 && height >= 160
+    }
   })
   clockResizeObserver.observe(dw0)
-  // 初始检查
-  showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
 }
 
-// ── 快捷入口 ──
+// ── 快捷入口（真实可用链接）──
 const quickLinks = [
-  { icon: '🤖', label: 'ChatGPT', bg: 'rgba(16,163,127,.18)', action: () => ui.toast('打开 ChatGPT', 'info') },
-  { icon: '✦', label: 'Claude', bg: 'rgba(204,120,92,.18)', action: () => ui.toast('打开 Claude', 'info') },
-  { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', action: () => ui.toast('打开 DeepSeek', 'info') },
-  { icon: '💻', label: 'Cursor', bg: 'rgba(30,30,46,.9)', action: () => ui.toast('打开 Cursor', 'info') },
-  { icon: '📝', label: '笔记', bg: 'var(--ad)', action: () => router.push('/notes') },
-  { icon: '🔑', label: 'API管理', bg: 'var(--gd)', action: () => router.push('/settings?tab=api') },
-  { icon: '💰', label: '钱包', bg: 'var(--pld)', action: () => router.push('/settings?tab=wallet') },
+  { icon: '🤖', label: 'ChatGPT', bg: 'rgba(16,163,127,.18)', url: 'https://chat.openai.com' },
+  { icon: '✦', label: 'Claude', bg: 'rgba(204,120,92,.18)', url: 'https://claude.ai' },
+  { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', url: 'https://chat.deepseek.com' },
+  { icon: '💻', label: 'Cursor', bg: 'rgba(30,30,46,.9)', url: 'https://cursor.sh' },
+  { icon: '📝', label: '笔记', bg: 'var(--ad)', route: '/notes' },
+  { icon: '🔑', label: 'API管理', bg: 'var(--gd)', route: '/settings/api' },
+  { icon: '💰', label: '钱包', bg: 'var(--pld)', route: '/settings/wallet' },
 ]
+
+function handleQuickLink(ql: typeof quickLinks[0]) {
+  if (ql.url) {
+    window.open(ql.url, '_blank', 'noopener,noreferrer')
+  } else if (ql.route) {
+    router.push(ql.route)
+  }
+}
 
 // ── 最近文档 ──
 const recentDocs = [
@@ -352,18 +383,18 @@ onUnmounted(() => {
 
 <template>
   <div id="page-space" class="page on" style="flex-direction:column; overflow:hidden">
-    <!-- 全局提醒通知（类似 Manus 完成任务提示）-->
+    <!-- 右下角全局提醒通知 -->
     <Transition name="greminder">
       <div v-if="globalReminder.show" class="global-reminder">
-        <div class="gr-icon">⏰</div>
+        <div class="gr-icon-wrap">
+          <div class="gr-icon">⏰</div>
+        </div>
         <div class="gr-body">
-          <div class="gr-title">待办提醒</div>
+          <div class="gr-title">📋 待办提醒</div>
           <div class="gr-text">{{ globalReminder.text }}</div>
-          <div class="gr-time" v-if="globalReminder.time">设定时间：{{ globalReminder.time }}</div>
+          <div class="gr-time" v-if="globalReminder.time">⏰ 设定时间：{{ globalReminder.time }}</div>
         </div>
-        <div class="gr-actions">
-          <button class="gr-btn gr-btn-done" @click="dismissReminder">知道了</button>
-        </div>
+        <button class="gr-close" @click="dismissReminder">✕</button>
         <div class="gr-progress"></div>
       </div>
     </Transition>
@@ -391,7 +422,7 @@ onUnmounted(() => {
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
-            <!-- 内嵌日历：宽高足够时显示 -->
+            <!-- 内嵌日历：默认显示，缩放过小时隐藏 -->
             <Transition name="cal-fade">
               <div v-if="showCal" class="space-cal">
                 <div class="sc-hd">
@@ -414,11 +445,14 @@ onUnmounted(() => {
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
             <div class="ql-grid">
-              <div v-for="ql in quickLinks" :key="ql.label" class="ql" @click="ql.action()">
+              <div v-for="ql in quickLinks" :key="ql.label" class="ql" @click="handleQuickLink(ql)">
                 <div class="ql-ico" :style="{ background: ql.bg }">{{ ql.icon }}</div>
                 {{ ql.label }}
               </div>
-              <div class="ql ql-add" @click="ui.toast('添加快捷入口', 'info')">＋ 添加</div>
+              <div class="ql ql-add" @click="ui.toast('添加快捷入口（开发中）', 'info')">
+                <div class="ql-ico" style="background:var(--s2); border:1px dashed var(--bd2)">＋</div>
+                添加
+              </div>
             </div>
           </div>
 
@@ -474,7 +508,7 @@ onUnmounted(() => {
               <div v-if="showTodoModal" class="todo-modal">
                 <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
                 <input class="fi" v-model="newTodoText" placeholder="待办事项..." style="margin-bottom:8px" @keydown.enter="addTodo()" />
-                <label class="fl" style="margin-top:0; font-size:11px; color:var(--tx3)">提醒时间（可选，留空则无闹钟）</label>
+                <label class="fl" style="margin-top:0; font-size:11px; color:var(--tx3)">提醒时间（可选）</label>
                 <input class="fi" type="time" v-model="newTodoTime" style="margin-bottom:10px" />
                 <div style="display:flex; gap:6px; justify-content:flex-end">
                   <button class="btn btn-g btn-xs" @click="showTodoModal = false">取消</button>
@@ -520,7 +554,7 @@ onUnmounted(() => {
             <div class="wh">
               <span class="wi">⚡</span>
               <span class="wt">Token 消耗趋势（近7天）</span>
-              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings?tab=api')">查看详情</button>
+              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings/api')">查看详情</button>
             </div>
             <div class="token-chart">
               <div v-for="(d, i) in tokenData" :key="d.day" class="sp-bar-wrap"
@@ -553,43 +587,44 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* ── 全局提醒通知（类似 Manus 完成任务提示）── */
+/* ── 右下角全局提醒通知 ── */
 .global-reminder {
   position: fixed;
-  top: 20px;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 24px;
+  right: 24px;
   z-index: 9999;
   display: flex;
   align-items: flex-start;
-  gap: 14px;
-  background: linear-gradient(135deg, rgba(24,22,20,.97), rgba(32,28,24,.97));
-  border: 1px solid rgba(245,158,11,.35);
+  gap: 12px;
+  background: linear-gradient(135deg, rgba(24,22,20,.98), rgba(32,28,24,.98));
+  border: 1.5px solid rgba(245,158,11,.4);
   border-radius: 14px;
-  padding: 16px 20px;
-  min-width: 380px;
-  max-width: 520px;
-  box-shadow: 0 8px 32px rgba(0,0,0,.5), 0 0 0 1px rgba(245,158,11,.1);
+  padding: 16px 18px;
+  min-width: 320px;
+  max-width: 420px;
+  box-shadow: 0 8px 32px rgba(0,0,0,.5), 0 0 20px rgba(245,158,11,.08);
   backdrop-filter: blur(16px);
   overflow: hidden;
 }
-.gr-icon {
-  font-size: 28px;
+.gr-icon-wrap {
   flex-shrink: 0;
-  width: 44px; height: 44px;
+}
+.gr-icon {
+  font-size: 24px;
+  width: 42px; height: 42px;
   background: rgba(245,158,11,.12);
-  border-radius: 12px;
+  border-radius: 11px;
   display: flex; align-items: center; justify-content: center;
-  animation: grPulse 2s ease-in-out infinite;
+  animation: grPulse 1.5s ease-in-out infinite;
 }
 @keyframes grPulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.08); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(245,158,11,.3); }
+  50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(245,158,11,0); }
 }
 .gr-body { flex: 1; min-width: 0; }
 .gr-title {
   font-size: 14px; font-weight: 600; color: var(--amber);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 .gr-text {
   font-size: 13px; color: var(--tx);
@@ -597,34 +632,25 @@ onUnmounted(() => {
 }
 .gr-time {
   font-size: 11px; color: var(--tx3);
-  margin-top: 4px;
+  margin-top: 6px;
 }
-.gr-actions {
-  display: flex; flex-direction: column; gap: 6px;
-  flex-shrink: 0;
-}
-.gr-btn {
-  padding: 6px 16px;
-  border-radius: 8px;
-  font-size: 12px;
-  cursor: pointer;
-  border: none;
+.gr-close {
+  position: absolute;
+  top: 10px; right: 12px;
+  background: none; border: none;
+  color: var(--tx3); font-size: 14px;
+  cursor: pointer; padding: 2px 4px;
+  border-radius: 4px;
   transition: all .15s;
-  white-space: nowrap;
 }
-.gr-btn-done {
-  background: var(--amber);
-  color: #1a0e00;
-  font-weight: 600;
-}
-.gr-btn-done:hover { filter: brightness(1.1); }
+.gr-close:hover { color: var(--tx); background: var(--s2); }
 .gr-progress {
   position: absolute;
   bottom: 0; left: 0;
   height: 3px;
-  background: var(--amber);
+  background: linear-gradient(90deg, var(--amber), #f59e0b88);
   border-radius: 0 0 14px 14px;
-  animation: grCountdown 8s linear forwards;
+  animation: grCountdown 10s linear forwards;
 }
 @keyframes grCountdown {
   from { width: 100%; }
@@ -633,12 +659,12 @@ onUnmounted(() => {
 .greminder-enter-active { animation: grIn .35s ease; }
 .greminder-leave-active { animation: grOut .25s ease; }
 @keyframes grIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(-20px) scale(0.95); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(20px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes grOut {
-  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-  to { opacity: 0; transform: translateX(-50%) translateY(-20px) scale(0.95); }
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(20px) scale(0.95); }
 }
 
 /* ── 基础布局 ── */
@@ -735,11 +761,16 @@ onUnmounted(() => {
 .ql {
   display: flex; flex-direction: column; align-items: center; gap: 5px;
   padding: 8px 4px; border-radius: 8px; cursor: pointer; font-size: 10px;
-  color: var(--tx2); transition: background .12s;
+  color: var(--tx2); transition: all .15s;
 }
-.ql:hover { background: var(--s2); color: var(--tx); }
-.ql-ico { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
-.ql-add { color: var(--tx3); font-size: 11px; }
+.ql:hover { background: var(--s2); color: var(--tx); transform: translateY(-1px); }
+.ql-ico {
+  width: 32px; height: 32px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px; transition: transform .15s;
+}
+.ql:hover .ql-ico { transform: scale(1.08); }
+.ql-add { color: var(--tx3); }
 
 /* ── 数据卡 ── */
 .ms-card { background: var(--s2); border-radius: 8px; padding: 10px 12px; }
@@ -900,6 +931,6 @@ onUnmounted(() => {
   .dash-grid { grid-template-columns: 1fr 1fr; }
   .dw, .dw-3, .dw-4, .dw-5, .dw-6, .dw-8, .dw-12 { grid-column: span 2; }
   .ql-grid { grid-template-columns: repeat(4, 1fr); }
-  .global-reminder { min-width: auto; left: 12px; right: 12px; transform: none; }
+  .global-reminder { min-width: auto; left: 12px; right: 12px; bottom: 12px; }
 }
 </style>
