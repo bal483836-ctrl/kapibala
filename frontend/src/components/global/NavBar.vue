@@ -21,7 +21,7 @@ function navIs(name: string): boolean {
   if (name === 'plaza') return route.name === 'plaza'
   if (name === 'tools') return route.name === 'tools'
   if (name === 'learn') return route.name === 'learn'
-  if (name === 'video') return route.name === 'video' || route.name === 'videoDetail'
+  if (name === 'video') return route.name === 'video'
   return false
 }
 

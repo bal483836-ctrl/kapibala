@@ -257,7 +257,7 @@ function formatTime(iso: string) {
           </div>
         </template>
 
-        <article v-for="p in displayPosts" :key="p.id" class="pcard" @click="p.type === 'video' ? router.push({ name: 'video', query: { id: p.id } }) : router.push({ name: 'post', params: { id: p.id } })">
+        <article v-for="p in displayPosts" :key="p.id" class="pcard" @click="router.push({ name: 'post', params: { id: p.id } })">
           <div class="pmeta">
             <div class="ava a20" :style="{ background: `hsl(${(p.author.username || '').charCodeAt(0) * 37 % 360}, 55%, 45%)` }">{{ (p.author.nickname || p.author.username).slice(0,1).toUpperCase() }}</div>
             <span style="font-size:11px; color:var(--tx2)">{{ p.author.nickname || p.author.username }}</span>
