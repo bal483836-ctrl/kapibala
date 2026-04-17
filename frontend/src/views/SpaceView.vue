@@ -32,7 +32,7 @@ const maxToken = computed(() => Math.max(...tokenData.value.map(d => d.val)))
 const hoveredBar = ref<number | null>(null)
 
 // ── 待办清单 ──
-type TodoItem = { id: number; text: string; done: boolean; time?: string; reminderSet?: boolean }
+type TodoItem = { id: number; text: string; done: boolean; time?: string }
 const todos = ref<TodoItem[]>([
   { id: 1, text: '阅读 GQA 原论文', done: true },
   { id: 2, text: '完成代码实现', done: true },
@@ -44,18 +44,63 @@ const showTodoModal = ref(false)
 const newTodoText = ref('')
 const newTodoTime = ref('')
 const allDone = computed(() => todos.value.length > 0 && todos.value.every(t => t.done))
-const showFlower = ref(false)
 
-// 监听 allDone 变化，触发小红花动画
-watch(allDone, (val) => {
-  if (val) {
-    showFlower.value = true
-    // 3秒后自动隐藏
-    setTimeout(() => { showFlower.value = false }, 5000)
-  } else {
-    showFlower.value = false
+// ── 组件内提醒时间设置 ──
+const editingReminderId = ref<number | null>(null)
+const editingReminderTime = ref('')
+
+function openReminderEditor(todo: TodoItem, event: Event) {
+  event.stopPropagation()
+  editingReminderId.value = todo.id
+  editingReminderTime.value = todo.time || ''
+  nextTick(() => {
+    const input = document.querySelector('.reminder-editor-input') as HTMLInputElement
+    if (input) input.focus()
+  })
+}
+
+function saveReminder() {
+  const todo = todos.value.find(t => t.id === editingReminderId.value)
+  if (!todo) return
+  if (editingReminderTime.value && /^\d{2}:\d{2}$/.test(editingReminderTime.value)) {
+    todo.time = editingReminderTime.value
+    scheduleReminder(todo)
+    ui.toast(`已设置 ${editingReminderTime.value} 提醒`, 'success')
+  } else if (!editingReminderTime.value) {
+    // 清除提醒
+    todo.time = undefined
+    if (reminderTimers.has(todo.id)) {
+      clearTimeout(reminderTimers.get(todo.id)!)
+      reminderTimers.delete(todo.id)
+    }
+    ui.toast('已取消提醒', 'info')
   }
-})
+  editingReminderId.value = null
+  editingReminderTime.value = ''
+}
+
+function cancelReminderEdit() {
+  editingReminderId.value = null
+  editingReminderTime.value = ''
+}
+
+// ── 全局提醒通知（类似 Manus 完成任务提示）──
+const globalReminder = ref<{ show: boolean; text: string; time: string }>({ show: false, text: '', time: '' })
+let globalReminderTimer: ReturnType<typeof setTimeout> | null = null
+
+function showGlobalReminder(todo: TodoItem) {
+  globalReminder.value = { show: true, text: todo.text, time: todo.time || '' }
+  // 8秒后自动关闭
+  if (globalReminderTimer) clearTimeout(globalReminderTimer)
+  globalReminderTimer = setTimeout(() => {
+    globalReminder.value.show = false
+  }, 8000)
+}
+
+function dismissReminder() {
+  globalReminder.value.show = false
+  if (globalReminderTimer) clearTimeout(globalReminderTimer)
+}
 
 function toggleTodo(id: number) {
   const todo = todos.value.find(t => t.id === id)
@@ -75,22 +120,18 @@ function addTodo() {
     time: newTodoTime.value || undefined
   }
   todos.value.push(newItem)
-  // 如果设置了提醒时间，注册提醒
-  if (newItem.time) {
-    scheduleReminder(newItem)
-  }
+  if (newItem.time) scheduleReminder(newItem)
   newTodoText.value = ''
   newTodoTime.value = ''
   showTodoModal.value = false
   ui.toast('✅ 待办已添加', 'success')
 }
 
-// ── 定时提醒 ──
+// ── 定时提醒（setTimeout，触发全局提示）──
 const reminderTimers = new Map<number, ReturnType<typeof setTimeout>>()
 
 function scheduleReminder(todo: TodoItem) {
   if (!todo.time || todo.done) return
-  // 清除旧的定时器
   if (reminderTimers.has(todo.id)) {
     clearTimeout(reminderTimers.get(todo.id)!)
     reminderTimers.delete(todo.id)
@@ -101,56 +142,126 @@ function scheduleReminder(todo: TodoItem) {
   const diff = target.getTime() - now.getTime()
   if (diff > 0) {
     const timer = setTimeout(() => {
-      triggerReminder(todo)
+      showGlobalReminder(todo)
       reminderTimers.delete(todo.id)
     }, diff)
     reminderTimers.set(todo.id, timer)
-    todo.reminderSet = true
-  }
-}
-
-function triggerReminder(todo: TodoItem) {
-  // 浏览器通知
-  if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification('⏰ 待办提醒', {
-      body: todo.text,
-      icon: '🐾'
-    })
-  }
-  // 页面内 toast 提醒
-  ui.toast(`⏰ 提醒：${todo.text}`, 'info')
-  // 闪烁效果
-  document.title = `⏰ ${todo.text} - kapibala`
-  setTimeout(() => { document.title = 'kapibala 社区' }, 5000)
-}
-
-function setReminderTime(todo: TodoItem, event: Event) {
-  event.stopPropagation()
-  const newTime = prompt('设置提醒时间（格式 HH:MM）：', todo.time || '')
-  if (!newTime || !/^\d{2}:\d{2}$/.test(newTime)) {
-    if (newTime !== null) ui.toast('时间格式不正确，请使用 HH:MM', 'error')
-    return
-  }
-  todo.time = newTime
-  scheduleReminder(todo)
-  ui.toast(`⏰ 已设置 ${newTime} 提醒`, 'success')
-}
-
-function requestNotificationPermission() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission()
   }
 }
 
 // ── 编辑布局模式 ──
 const editMode = ref(false)
+let dragSrc: HTMLElement | null = null
+
 function toggleEditMode() {
   editMode.value = !editMode.value
   if (editMode.value) {
-    ui.toast('进入编辑模式，可拖拽调整卡片位置', 'info')
+    ui.toast('✏️ 进入编辑模式 — 拖拽移动，右下角缩放', 'info')
+    nextTick(() => initDragAndResize())
   } else {
     ui.toast('✅ 布局已保存', 'success')
+    // 清除自定义尺寸
+    cleanupDragAndResize()
   }
+}
+
+function initDragAndResize() {
+  const grid = document.getElementById('dashGrid')
+  if (!grid) return
+
+  grid.addEventListener('dragstart', onDragStart)
+  grid.addEventListener('dragend', onDragEnd)
+  grid.addEventListener('dragover', onDragOver)
+  grid.addEventListener('drop', onDrop)
+  document.addEventListener('mousedown', onResizeMouseDown)
+}
+
+function cleanupDragAndResize() {
+  const grid = document.getElementById('dashGrid')
+  if (!grid) return
+  grid.removeEventListener('dragstart', onDragStart)
+  grid.removeEventListener('dragend', onDragEnd)
+  grid.removeEventListener('dragover', onDragOver)
+  grid.removeEventListener('drop', onDrop)
+  document.removeEventListener('mousedown', onResizeMouseDown)
+}
+
+function onDragStart(e: DragEvent) {
+  const dw = (e.target as HTMLElement).closest('.dw') as HTMLElement
+  if (!dw || !editMode.value) return
+  dragSrc = dw
+  dw.classList.add('dragging')
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onDragEnd(e: DragEvent) {
+  const dw = (e.target as HTMLElement).closest('.dw') as HTMLElement
+  if (!dw) return
+  dw.classList.remove('dragging')
+  document.querySelectorAll('.dw').forEach(d => d.classList.remove('drop-target'))
+  dragSrc = null
+}
+
+function onDragOver(e: DragEvent) {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  const dw = (e.target as HTMLElement).closest('.dw') as HTMLElement
+  if (dw && dw !== dragSrc && editMode.value) {
+    document.querySelectorAll('.dw').forEach(d => d.classList.remove('drop-target'))
+    dw.classList.add('drop-target')
+  }
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault()
+  const target = (e.target as HTMLElement).closest('.dw') as HTMLElement
+  if (!target || target === dragSrc || !editMode.value || !dragSrc) return
+  const grid = document.getElementById('dashGrid')
+  if (!grid) return
+  const nodes = [...grid.children]
+  const si = nodes.indexOf(dragSrc), ti = nodes.indexOf(target)
+  if (si < ti) grid.insertBefore(dragSrc, target.nextSibling)
+  else grid.insertBefore(dragSrc, target)
+  document.querySelectorAll('.dw').forEach(d => d.classList.remove('drop-target'))
+  ui.toast('✓ 卡片位置已调整', 'success')
+}
+
+function onResizeMouseDown(e: MouseEvent) {
+  const rh = (e.target as HTMLElement).closest('.dw-resize-handle') as HTMLElement
+  if (!rh || !editMode.value) return
+  e.preventDefault()
+  const dw = rh.closest('.dw') as HTMLElement
+  const startX = e.clientX, startY = e.clientY
+  const startW = dw.offsetWidth, startH = dw.offsetHeight
+
+  function onMove(ev: MouseEvent) {
+    const dx = ev.clientX - startX, dy = ev.clientY - startY
+    dw.style.width = Math.max(180, startW + dx) + 'px'
+    dw.style.height = Math.max(100, startH + dy) + 'px'
+    dw.style.minHeight = Math.max(100, startH + dy) + 'px'
+  }
+  function onUp() {
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+    ui.toast('✓ 卡片大小已调整', 'success')
+  }
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseup', onUp)
+}
+
+// ── 时钟卡片 ResizeObserver：宽高足够时显示日历 ──
+const showCal = ref(false)
+let clockResizeObserver: ResizeObserver | null = null
+
+function initClockObserver() {
+  const dw0 = document.getElementById('dw-clock')
+  if (!dw0 || !window.ResizeObserver) return
+  clockResizeObserver = new ResizeObserver(() => {
+    showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+  })
+  clockResizeObserver.observe(dw0)
+  // 初始检查
+  showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
 }
 
 // ── 快捷入口 ──
@@ -193,32 +304,23 @@ const calYear = ref(new Date().getFullYear())
 const calMonth = ref(new Date().getMonth())
 const calTitle = computed(() => `${calYear.value}年${calMonth.value + 1}月`)
 
-interface CalDay {
-  day: number | null
-  isToday: boolean
-  isOtherMonth: boolean
-}
+interface CalDay { day: number | null; isToday: boolean; isOtherMonth: boolean }
 
 const calDays = computed((): CalDay[] => {
   const today = new Date()
   const y = calYear.value, m = calMonth.value
   const firstDow = new Date(y, m, 1).getDay()
-  // 周一为第一天
   const offset = firstDow === 0 ? 6 : firstDow - 1
   const daysInMonth = new Date(y, m + 1, 0).getDate()
   const daysInPrev = new Date(y, m, 0).getDate()
   const cells: CalDay[] = []
-  for (let i = offset - 1; i >= 0; i--) {
-    cells.push({ day: daysInPrev - i, isToday: false, isOtherMonth: true })
-  }
+  for (let i = offset - 1; i >= 0; i--) cells.push({ day: daysInPrev - i, isToday: false, isOtherMonth: true })
   for (let d = 1; d <= daysInMonth; d++) {
     const isToday = y === today.getFullYear() && m === today.getMonth() && d === today.getDate()
     cells.push({ day: d, isToday, isOtherMonth: false })
   }
   const remaining = 35 - cells.length
-  for (let d = 1; d <= Math.max(0, remaining); d++) {
-    cells.push({ day: d, isToday: false, isOtherMonth: true })
-  }
+  for (let d = 1; d <= Math.max(0, remaining); d++) cells.push({ day: d, isToday: false, isOtherMonth: true })
   return cells
 })
 
@@ -234,23 +336,38 @@ function calNav(dir: number) {
 onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
-  requestNotificationPermission()
-  // 初始化所有待办的定时提醒
-  todos.value.forEach(t => {
-    if (t.time && !t.done) scheduleReminder(t)
-  })
+  todos.value.forEach(t => { if (t.time && !t.done) scheduleReminder(t) })
+  nextTick(() => initClockObserver())
 })
 
 onUnmounted(() => {
   clearInterval(clockTimer)
-  // 清除所有提醒定时器
   reminderTimers.forEach(timer => clearTimeout(timer))
   reminderTimers.clear()
+  if (clockResizeObserver) clockResizeObserver.disconnect()
+  cleanupDragAndResize()
+  if (globalReminderTimer) clearTimeout(globalReminderTimer)
 })
 </script>
 
 <template>
   <div id="page-space" class="page on" style="flex-direction:column; overflow:hidden">
+    <!-- 全局提醒通知（类似 Manus 完成任务提示）-->
+    <Transition name="greminder">
+      <div v-if="globalReminder.show" class="global-reminder">
+        <div class="gr-icon">⏰</div>
+        <div class="gr-body">
+          <div class="gr-title">待办提醒</div>
+          <div class="gr-text">{{ globalReminder.text }}</div>
+          <div class="gr-time" v-if="globalReminder.time">设定时间：{{ globalReminder.time }}</div>
+        </div>
+        <div class="gr-actions">
+          <button class="gr-btn gr-btn-done" @click="dismissReminder">知道了</button>
+        </div>
+        <div class="gr-progress"></div>
+      </div>
+    </Transition>
+
     <div class="space-scr" :class="{ 'edit-mode': editMode }">
       <div class="dash-wrap">
         <!-- 欢迎栏 -->
@@ -268,40 +385,36 @@ onUnmounted(() => {
         <!-- 12列仪表盘网格 -->
         <div class="dash-grid" id="dashGrid">
           <!-- 卡片0：时钟 -->
-          <div class="dw dw-3" :draggable="editMode">
+          <div class="dw dw-3" id="dw-clock" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
-            <!-- 内嵌日历 -->
-            <div class="space-cal">
-              <div class="sc-hd">
-                <button class="sc-nav" @click="calNav(-1)">‹</button>
-                <span class="sc-title">{{ calTitle }}</span>
-                <button class="sc-nav" @click="calNav(1)">›</button>
+            <!-- 内嵌日历：宽高足够时显示 -->
+            <Transition name="cal-fade">
+              <div v-if="showCal" class="space-cal">
+                <div class="sc-hd">
+                  <button class="sc-nav" @click="calNav(-1)">‹</button>
+                  <span class="sc-title">{{ calTitle }}</span>
+                  <button class="sc-nav" @click="calNav(1)">›</button>
+                </div>
+                <div class="sc-grid">
+                  <div v-for="dow in ['一','二','三','四','五','六','日']" :key="dow" class="sc-dow">{{ dow }}</div>
+                  <div v-for="(cell, i) in calDays" :key="i" class="sc-day"
+                    :class="{ today: cell.isToday, 'other-month': cell.isOtherMonth }">{{ cell.day }}</div>
+                </div>
               </div>
-              <div class="sc-grid">
-                <div v-for="dow in ['一','二','三','四','五','六','日']" :key="dow" class="sc-dow">{{ dow }}</div>
-                <div
-                  v-for="(cell, i) in calDays"
-                  :key="i"
-                  class="sc-day"
-                  :class="{
-                    today: cell.isToday,
-                    'other-month': cell.isOtherMonth
-                  }"
-                >{{ cell.day }}</div>
-              </div>
-            </div>
+            </Transition>
           </div>
 
           <!-- 卡片1：快捷入口 -->
           <div class="dw dw-4" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
             <div class="ql-grid">
-              <div v-for="ql in quickLinks" :key="ql.label"
-                   class="ql" @click="ql.action()">
+              <div v-for="ql in quickLinks" :key="ql.label" class="ql" @click="ql.action()">
                 <div class="ql-ico" :style="{ background: ql.bg }">{{ ql.icon }}</div>
                 {{ ql.label }}
               </div>
@@ -312,6 +425,7 @@ onUnmounted(() => {
           <!-- 卡片2：本周数据 -->
           <div class="dw dw-5" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">📊</span><span class="wt">本周数据</span></div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px">
               <div v-for="s in weekStats" :key="s.label" class="ms-card">
@@ -324,6 +438,7 @@ onUnmounted(() => {
           <!-- 卡片3：待办清单 -->
           <div class="dw dw-4" :draggable="editMode" style="position:relative">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
               <span class="wi">✅</span><span class="wt">待办清单</span>
               <button class="btn btn-g btn-xs" style="margin-left:auto" @click="showTodoModal = true">＋ 新建</button>
@@ -332,13 +447,24 @@ onUnmounted(() => {
               <div v-for="todo in todos" :key="todo.id" class="tdo">
                 <div class="tdc" :class="{ ck: todo.done }" @click="toggleTodo(todo.id)">{{ todo.done ? '✓' : '' }}</div>
                 <span class="tdt" :class="{ ck: todo.done }">{{ todo.text }}</span>
-                <span v-if="todo.time && !todo.done" class="tdo-time" @click="setReminderTime(todo, $event)">⏰ {{ todo.time }}</span>
-                <span v-if="!todo.time && !todo.done" class="tdo-add-time" @click="setReminderTime(todo, $event)" title="添加提醒">🔔</span>
+                <!-- 提醒时间：组件内编辑 -->
+                <template v-if="editingReminderId === todo.id">
+                  <div class="reminder-editor" @click.stop>
+                    <input class="reminder-editor-input" type="time" v-model="editingReminderTime"
+                      @keydown.enter="saveReminder()" @keydown.escape="cancelReminderEdit()" />
+                    <button class="reminder-editor-ok" @click="saveReminder()">✓</button>
+                    <button class="reminder-editor-cancel" @click="cancelReminderEdit()">✕</button>
+                  </div>
+                </template>
+                <template v-else>
+                  <span v-if="todo.time && !todo.done" class="tdo-time" @click="openReminderEditor(todo, $event)">⏰ {{ todo.time }}</span>
+                  <span v-if="!todo.time && !todo.done" class="tdo-add-time" @click="openReminderEditor(todo, $event)" title="添加提醒">🔔</span>
+                </template>
               </div>
             </div>
             <!-- 全部完成小红花 -->
             <Transition name="flower">
-              <div v-if="allDone" class="flower show">
+              <div v-if="allDone" class="flower">
                 <span class="flower-icon">🌸</span>
                 <span>今日目标全部完成！</span>
               </div>
@@ -361,10 +487,10 @@ onUnmounted(() => {
           <!-- 卡片4：最近文档 -->
           <div class="dw dw-8" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">📄</span><span class="wt">最近文档</span></div>
             <div>
-              <div v-for="doc in recentDocs" :key="doc.title"
-                   class="drow" @click="router.push('/notes')">
+              <div v-for="doc in recentDocs" :key="doc.title" class="drow" @click="router.push('/notes')">
                 <span>{{ doc.icon }}</span>
                 <span class="dr-t">{{ doc.title }}</span>
                 <span class="dr-m">{{ doc.time }}</span>
@@ -375,13 +501,12 @@ onUnmounted(() => {
           <!-- 卡片5：学习进度 -->
           <div class="dw dw-6" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">📈</span><span class="wt">学习进度</span></div>
             <div>
               <div v-for="p in learningProgress" :key="p.label" class="prw">
                 <span class="prl">{{ p.label }}</span>
-                <div class="prb">
-                  <div class="prf" :style="{ width: p.pct + '%', background: p.color }"></div>
-                </div>
+                <div class="prb"><div class="prf" :style="{ width: p.pct + '%', background: p.color }"></div></div>
                 <span class="prp">{{ p.pct }}%</span>
               </div>
             </div>
@@ -391,23 +516,20 @@ onUnmounted(() => {
           <!-- 卡片6：Token 消耗趋势 -->
           <div class="dw dw-12" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
+            <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
               <span class="wi">⚡</span>
               <span class="wt">Token 消耗趋势（近7天）</span>
               <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings?tab=api')">查看详情</button>
             </div>
-            <!-- 柱状图 -->
             <div class="token-chart">
-              <div v-for="(d, i) in tokenData" :key="d.day"
-                   class="sp-bar-wrap"
-                   @mouseenter="hoveredBar = i"
-                   @mouseleave="hoveredBar = null">
-                <div class="sp-bar"
-                     :style="{
-                       height: Math.max(6, Math.round((d.val / maxToken) * 56)) + 'px',
-                       background: i === tokenData.length - 1 ? 'var(--amber)' : 'var(--ad)',
-                       opacity: hoveredBar === i ? '0.75' : '1'
-                     }"></div>
+              <div v-for="(d, i) in tokenData" :key="d.day" class="sp-bar-wrap"
+                @mouseenter="hoveredBar = i" @mouseleave="hoveredBar = null">
+                <div class="sp-bar" :style="{
+                  height: Math.max(6, Math.round((d.val / maxToken) * 56)) + 'px',
+                  background: i === tokenData.length - 1 ? 'var(--amber)' : 'var(--ad)',
+                  opacity: hoveredBar === i ? '0.75' : '1'
+                }"></div>
                 <div class="sp-lbl" :class="{ active: hoveredBar === i }">
                   <template v-if="hoveredBar === i">
                     <span class="sp-lbl-day">{{ d.day }}</span>
@@ -418,7 +540,6 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
-            <!-- Token 汇总 -->
             <div class="token-summary">
               <span>总计：<strong>{{ tokenData.reduce((s,d) => s+d.val, 0).toLocaleString() }}</strong> tokens</span>
               <span>日均：<strong>{{ Math.round(tokenData.reduce((s,d) => s+d.val, 0) / tokenData.length).toLocaleString() }}</strong> tokens</span>
@@ -432,8 +553,97 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* ── 全局提醒通知（类似 Manus 完成任务提示）── */
+.global-reminder {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  background: linear-gradient(135deg, rgba(24,22,20,.97), rgba(32,28,24,.97));
+  border: 1px solid rgba(245,158,11,.35);
+  border-radius: 14px;
+  padding: 16px 20px;
+  min-width: 380px;
+  max-width: 520px;
+  box-shadow: 0 8px 32px rgba(0,0,0,.5), 0 0 0 1px rgba(245,158,11,.1);
+  backdrop-filter: blur(16px);
+  overflow: hidden;
+}
+.gr-icon {
+  font-size: 28px;
+  flex-shrink: 0;
+  width: 44px; height: 44px;
+  background: rgba(245,158,11,.12);
+  border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  animation: grPulse 2s ease-in-out infinite;
+}
+@keyframes grPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+.gr-body { flex: 1; min-width: 0; }
+.gr-title {
+  font-size: 14px; font-weight: 600; color: var(--amber);
+  margin-bottom: 4px;
+}
+.gr-text {
+  font-size: 13px; color: var(--tx);
+  line-height: 1.5;
+}
+.gr-time {
+  font-size: 11px; color: var(--tx3);
+  margin-top: 4px;
+}
+.gr-actions {
+  display: flex; flex-direction: column; gap: 6px;
+  flex-shrink: 0;
+}
+.gr-btn {
+  padding: 6px 16px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  border: none;
+  transition: all .15s;
+  white-space: nowrap;
+}
+.gr-btn-done {
+  background: var(--amber);
+  color: #1a0e00;
+  font-weight: 600;
+}
+.gr-btn-done:hover { filter: brightness(1.1); }
+.gr-progress {
+  position: absolute;
+  bottom: 0; left: 0;
+  height: 3px;
+  background: var(--amber);
+  border-radius: 0 0 14px 14px;
+  animation: grCountdown 8s linear forwards;
+}
+@keyframes grCountdown {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+.greminder-enter-active { animation: grIn .35s ease; }
+.greminder-leave-active { animation: grOut .25s ease; }
+@keyframes grIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(-20px) scale(0.95); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes grOut {
+  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  to { opacity: 0; transform: translateX(-50%) translateY(-20px) scale(0.95); }
+}
+
+/* ── 基础布局 ── */
 .space-scr { flex: 1; overflow-y: auto; }
-.dash-wrap { padding: 20px 22px 32px; }
+.dash-wrap { padding: 20px 22px 32px; transition: background .2s; }
 .dash-hd { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
 .dash-avatar {
   width: 38px; height: 38px; border-radius: 9px;
@@ -446,49 +656,64 @@ onUnmounted(() => {
 
 /* ── 编辑布局按钮 ── */
 .dash-edit-btn {
-  margin-left: auto;
-  padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--bd2);
-  background: var(--s1);
-  color: var(--tx2);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all .2s;
-  white-space: nowrap;
+  margin-left: auto; padding: 6px 14px; border-radius: 8px;
+  border: 1px solid var(--bd2); background: var(--s1);
+  color: var(--tx2); font-size: 12px; cursor: pointer;
+  transition: all .2s; white-space: nowrap;
 }
 .dash-edit-btn:hover { border-color: var(--amber); color: var(--amber); }
 .dash-edit-btn.active {
-  background: var(--amber);
-  color: #1a0e00;
-  border-color: var(--amber);
-  font-weight: 600;
+  background: var(--amber); color: #1a0e00;
+  border-color: var(--amber); font-weight: 600;
 }
 
 /* ── 编辑模式 ── */
-.edit-mode .dw {
+.space-scr.edit-mode .dash-wrap {
+  background-image: radial-gradient(circle, rgba(212,132,74,.35) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.space-scr.edit-mode .dw {
   border: 1.5px dashed var(--amber) !important;
   cursor: grab;
 }
-.edit-mode .dw:active { cursor: grabbing; }
+.space-scr.edit-mode .dw:active { cursor: grabbing; }
+
+/* 拖拽手柄：右上角 */
 .dw-drag-handle {
+  display: none;
   position: absolute;
-  top: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 10px;
+  top: 8px; right: 10px;
   color: var(--amber);
-  opacity: 0.6;
+  font-size: 11px;
+  letter-spacing: 2px;
   cursor: grab;
+  z-index: 10;
   user-select: none;
-  letter-spacing: 1px;
 }
+.space-scr.edit-mode .dw-drag-handle { display: block; }
+
+/* 缩放手柄：右下角 SVG */
+.dw-resize-handle {
+  position: absolute;
+  bottom: 4px; right: 4px;
+  width: 14px; height: 14px;
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity .15s;
+  z-index: 10;
+}
+.space-scr.edit-mode .dw-resize-handle { opacity: .7; }
+
+/* 拖拽状态 */
+.dw.dragging { opacity: .5; border-color: var(--amber) !important; }
+.dw.drop-target { border-color: var(--amber) !important; background: var(--ad); }
 
 /* ── 12列网格 ── */
 .dash-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
 .dw {
   background: var(--s1); border: .5px solid var(--bd); border-radius: 14px;
   padding: 14px 16px; position: relative; transition: border-color .15s;
+  overflow: hidden;
 }
 .dw:hover { border-color: var(--bd2); }
 .dw-3 { grid-column: span 3; }
@@ -545,6 +770,34 @@ onUnmounted(() => {
 .tdo:hover .tdo-add-time { opacity: 0.5; }
 .tdo-add-time:hover { opacity: 1 !important; }
 
+/* ── 组件内提醒编辑器 ── */
+.reminder-editor {
+  display: flex; align-items: center; gap: 4px;
+  flex-shrink: 0;
+}
+.reminder-editor-input {
+  width: 80px; height: 24px;
+  background: var(--s2); border: 1px solid var(--amber);
+  border-radius: 5px; color: var(--tx); font-size: 11px;
+  padding: 0 6px; outline: none;
+  font-family: var(--fn);
+}
+.reminder-editor-input:focus { box-shadow: 0 0 0 2px rgba(245,158,11,.2); }
+.reminder-editor-ok, .reminder-editor-cancel {
+  width: 22px; height: 22px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; cursor: pointer; border: none;
+  transition: all .12s;
+}
+.reminder-editor-ok {
+  background: rgba(38,160,123,.15); color: var(--teal);
+}
+.reminder-editor-ok:hover { background: rgba(38,160,123,.3); }
+.reminder-editor-cancel {
+  background: rgba(255,100,100,.1); color: #f66;
+}
+.reminder-editor-cancel:hover { background: rgba(255,100,100,.2); }
+
 /* ── 小红花 ── */
 .flower {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
@@ -597,74 +850,31 @@ onUnmounted(() => {
 .prf { height: 100%; border-radius: 3px; transition: width .4s ease; }
 .prp { font-size: 10px; color: var(--tx3); width: 32px; text-align: right; flex-shrink: 0; }
 
-/* ── Token 图表 ── 放大字体，对齐原型 */
-.token-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 80px;
-  padding-bottom: 4px;
-}
-.sp-bar-wrap {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-.sp-bar {
-  width: 100%;
-  border-radius: 4px 4px 2px 2px;
-  transition: opacity .15s, height .2s;
-  min-height: 4px;
-}
+/* ── Token 图表 ── */
+.token-chart { display: flex; align-items: flex-end; gap: 4px; height: 80px; padding-bottom: 4px; }
+.sp-bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
+.sp-bar { width: 100%; border-radius: 4px 4px 2px 2px; transition: opacity .15s, height .2s; min-height: 4px; }
 .sp-lbl {
-  font-size: 12px;
-  color: var(--tx3);
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: all .15s;
-  min-height: 18px;
-  line-height: 1.4;
+  font-size: 12px; color: var(--tx3); text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: all .15s; min-height: 18px; line-height: 1.4;
 }
 .sp-lbl.active {
-  color: var(--amber);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: normal;
-  text-overflow: unset;
-  overflow: visible;
+  color: var(--amber); font-size: 11px; line-height: 1.5;
+  white-space: normal; text-overflow: unset; overflow: visible;
 }
 .sp-lbl-day { display: block; color: var(--tx2); font-size: 11px; }
 .sp-lbl-tok { display: block; color: var(--amber); font-weight: 600; font-size: 12px; }
 .sp-lbl-cny { display: block; color: var(--green); font-size: 11px; }
+.token-summary { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--tx3); }
+.token-summary strong { color: var(--tx2); font-weight: 600; }
 
-/* ── Token 汇总 ── */
-.token-summary {
-  display: flex;
-  gap: 16px;
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--tx3);
-}
-.token-summary strong {
-  color: var(--tx2);
-  font-weight: 600;
-}
-
-/* ── 响应式 ── */
-@media (max-width: 1200px) {
-  .dw-3 { grid-column: span 6; }
-  .dw-4 { grid-column: span 6; }
-  .dw-5 { grid-column: span 6; }
-  .dw-8 { grid-column: span 12; }
-}
-
-/* ── 内嵌日历 ── */
+/* ── 日历 ── */
 .space-cal { margin-top: 10px; }
+.cal-fade-enter-active { animation: calIn .25s ease; }
+.cal-fade-leave-active { animation: calOut .2s ease; }
+@keyframes calIn { from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 200px; } }
+@keyframes calOut { from { opacity: 1; max-height: 200px; } to { opacity: 0; max-height: 0; } }
 .sc-hd { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
 .sc-title { font-size: 11px; color: var(--tx2); font-weight: 500; }
 .sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; font-family: var(--fn); }
@@ -679,9 +889,17 @@ onUnmounted(() => {
 }
 .sc-day.other-month { color: var(--tx3); opacity: 0.35; }
 
+/* ── 响应式 ── */
+@media (max-width: 1200px) {
+  .dw-3 { grid-column: span 6; }
+  .dw-4 { grid-column: span 6; }
+  .dw-5 { grid-column: span 6; }
+  .dw-8 { grid-column: span 12; }
+}
 @media (max-width: 760px) {
   .dash-grid { grid-template-columns: 1fr 1fr; }
   .dw, .dw-3, .dw-4, .dw-5, .dw-6, .dw-8, .dw-12 { grid-column: span 2; }
   .ql-grid { grid-template-columns: repeat(4, 1fr); }
+  .global-reminder { min-width: auto; left: 12px; right: 12px; transform: none; }
 }
 </style>
