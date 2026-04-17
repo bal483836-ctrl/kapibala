@@ -45,6 +45,16 @@ async function upsertUser(opts: {
   })
 }
 
+function daysAgo(n: number) {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  return d
+}
+
+function randomScore(likes: number, views: number, comments: number) {
+  return Math.round((likes * 3 + comments * 5 + views * 0.1) * 10) / 10
+}
+
 async function main() {
   console.log('🌱 Seeding kapibala community data…')
 
@@ -97,7 +107,7 @@ async function main() {
     nickname: '温情',
     email: 'wenqing@example.com',
     avatar: 'https://i.pravatar.cc/200?img=32',
-    bio: '一只会写代码的水豚 🦫',
+    bio: '一只会写代码的水豚',
     role: 'CREATOR',
     level: 7,
     tags: ['教学', '研究']
@@ -112,14 +122,335 @@ async function main() {
     level: 6,
     tags: ['设计', '独立开发']
   })
+  const deepai = await upsertUser({
+    username: 'deepai',
+    nickname: 'DeepAI研究员',
+    email: 'deepai@example.com',
+    avatar: 'https://i.pravatar.cc/200?img=55',
+    bio: 'AI 研究 · 专注 LLM / RLHF / Agent',
+    role: 'CREATOR',
+    level: 10,
+    tags: ['LLM', 'RLHF', 'Agent']
+  })
+  const mlops = await upsertUser({
+    username: 'mlops_guru',
+    nickname: 'MLOps大师',
+    email: 'mlops@example.com',
+    avatar: 'https://i.pravatar.cc/200?img=41',
+    bio: '机器学习工程化实践者',
+    role: 'CREATOR',
+    level: 8,
+    tags: ['MLOps', '微调', 'RAG']
+  })
+  const diffuser = await upsertUser({
+    username: 'diffuser',
+    nickname: '扩散模型爱好者',
+    email: 'diffuser@example.com',
+    avatar: 'https://i.pravatar.cc/200?img=36',
+    bio: 'Stable Diffusion / DALL-E / Midjourney 深度用户',
+    role: 'CREATOR',
+    level: 7,
+    tags: ['Diffusion', '多模态', 'AIGC']
+  })
 
-  // ---- Posts -----------------------------------------------------------------
+  const allUsers = [admin, linshu, antonio, wenqing, soma, deepai, mlops, diffuser]
+
+  // ---- Follow relationships --------------------------------------------------
+  const followPairs = [
+    [linshu.id, admin.id],
+    [linshu.id, wenqing.id],
+    [linshu.id, antonio.id],
+    [antonio.id, linshu.id],
+    [antonio.id, wenqing.id],
+    [antonio.id, deepai.id],
+    [wenqing.id, linshu.id],
+    [wenqing.id, deepai.id],
+    [wenqing.id, mlops.id],
+    [soma.id, linshu.id],
+    [soma.id, antonio.id],
+    [deepai.id, wenqing.id],
+    [deepai.id, mlops.id],
+    [deepai.id, diffuser.id],
+    [mlops.id, deepai.id],
+    [mlops.id, wenqing.id],
+    [diffuser.id, deepai.id],
+    [diffuser.id, soma.id],
+    [admin.id, linshu.id],
+    [admin.id, antonio.id],
+    [admin.id, wenqing.id],
+  ]
+  for (const [from, to] of followPairs) {
+    await prisma.follow.upsert({
+      where: { fromUserId_toUserId: { fromUserId: from, toUserId: to } },
+      update: {},
+      create: { fromUserId: from, toUserId: to }
+    })
+  }
+
+  // ---- Posts (massively expanded) -------------------------------------------
   const postsData = [
+    // === LLM 话题 ===
+    {
+      authorId: deepai.id,
+      title: 'DeepSeek-V3 技术报告深度解读：MoE 架构的新突破',
+      excerpt: '详细分析 DeepSeek-V3 的 MoE 架构设计、训练策略和性能表现，对比 GPT-4 和 Claude 3.5。',
+      contentMarkdown: '# DeepSeek-V3 技术报告解读\n\n## 架构创新\n\nDeepSeek-V3 采用了改进的 MoE 架构...\n\n## 训练策略\n\n使用了 14.8T tokens 进行预训练...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', 'DeepSeek', 'MoE', '大模型'],
+      featured: true,
+      likesCount: 342,
+      commentsCount: 89,
+      collectsCount: 521,
+      viewsCount: 18200,
+      publishedAt: daysAgo(2)
+    },
+    {
+      authorId: wenqing.id,
+      title: '2024 小模型 on-device 推理横评：3B 还是 7B？',
+      excerpt: '在 M2 Air / RTX 3060 / iPhone 15 Pro 上实测 8 个开源小模型的 TPS 和显存占用。',
+      contentMarkdown: '# 小模型 on-device 横评\n\n| 模型 | 参数 | TPS | 显存 | 评分 |\n|---|---|---|---|---|\n| Gemma 2B | 2B | 38 | 2.1G | ⭐⭐⭐⭐ |\n| Phi-3-mini | 3.8B | 29 | 3.0G | ⭐⭐⭐⭐⭐ |\n\n## 结论\n\n3B 是目前 M2/3060 跑 on-device 的甜点位…',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', '大模型', '评测', 'on-device'],
+      featured: true,
+      likesCount: 256,
+      commentsCount: 88,
+      collectsCount: 421,
+      viewsCount: 15120,
+      publishedAt: daysAgo(5)
+    },
+    {
+      authorId: linshu.id,
+      title: 'LLM 应用开发的 10 个常见陷阱及解决方案',
+      excerpt: '从 prompt 工程到部署运维，总结 LLM 应用开发中最容易踩的坑。',
+      contentMarkdown: '# LLM 应用开发陷阱\n\n## 1. Prompt 注入攻击\n\n最常见的安全问题...\n\n## 2. 幻觉问题\n\n模型会自信地输出错误信息...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', 'AI', '应用开发', 'Prompt'],
+      featured: false,
+      likesCount: 189,
+      commentsCount: 56,
+      collectsCount: 310,
+      viewsCount: 9800,
+      publishedAt: daysAgo(3)
+    },
+
+    // === RAG 话题 ===
+    {
+      authorId: mlops.id,
+      title: '企业级 RAG 系统架构设计：从 POC 到生产',
+      excerpt: '分享我们团队将 RAG 系统从概念验证推向生产环境的完整经验，包括检索优化、重排序和评估体系。',
+      contentMarkdown: '# 企业级 RAG 架构\n\n## 检索层设计\n\n### 混合检索策略\n\n我们采用了 BM25 + Dense Retrieval 的混合方案...\n\n## 重排序\n\n使用 Cross-Encoder 进行精排...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['RAG', 'LLM', '向量数据库', '检索增强'],
+      featured: true,
+      likesCount: 278,
+      commentsCount: 72,
+      collectsCount: 456,
+      viewsCount: 12400,
+      publishedAt: daysAgo(4)
+    },
+    {
+      authorId: deepai.id,
+      title: 'RAG 评估框架对比：RAGAS vs TruLens vs Phoenix',
+      excerpt: '系统对比三大 RAG 评估框架的指标体系、易用性和适用场景。',
+      contentMarkdown: '# RAG 评估框架对比\n\n| 框架 | 指标丰富度 | 易用性 | 社区活跃度 |\n|---|---|---|---|\n| RAGAS | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ |\n| TruLens | ⭐⭐⭐⭐ | ⭐⭐⭐ | ⭐⭐⭐ |\n| Phoenix | ⭐⭐⭐ | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐ |',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['RAG', '评测', 'AI', '评估框架'],
+      featured: false,
+      likesCount: 156,
+      commentsCount: 43,
+      collectsCount: 234,
+      viewsCount: 7600,
+      publishedAt: daysAgo(6)
+    },
+
+    // === 微调话题 ===
+    {
+      authorId: mlops.id,
+      title: '用 LoRA 微调 Qwen2.5-7B 的完整实战指南',
+      excerpt: '从数据准备到模型部署，手把手教你用 LoRA 微调 Qwen2.5-7B 做垂直领域问答。',
+      contentMarkdown: '# LoRA 微调 Qwen2.5-7B\n\n## 环境准备\n\n```bash\npip install transformers peft accelerate\n```\n\n## 数据格式\n\n```json\n{"instruction": "...", "input": "...", "output": "..."}\n```',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['微调', 'LoRA', 'Qwen', 'LLM'],
+      featured: true,
+      likesCount: 312,
+      commentsCount: 95,
+      collectsCount: 567,
+      viewsCount: 21000,
+      publishedAt: daysAgo(1)
+    },
+    {
+      authorId: wenqing.id,
+      title: 'QLoRA vs Full Fine-tuning：什么时候该用哪个？',
+      excerpt: '从显存占用、训练速度、模型质量三个维度对比 QLoRA 和全量微调。',
+      contentMarkdown: '# QLoRA vs Full Fine-tuning\n\n## 显存对比\n\n| 方法 | 7B 模型显存 | 13B 模型显存 |\n|---|---|---|\n| Full FT | 56GB | 104GB |\n| QLoRA | 6GB | 10GB |',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['微调', 'QLoRA', 'LLM', '训练'],
+      featured: false,
+      likesCount: 198,
+      commentsCount: 67,
+      collectsCount: 345,
+      viewsCount: 11200,
+      publishedAt: daysAgo(7)
+    },
+
+    // === Agent 话题 ===
+    {
+      authorId: deepai.id,
+      title: 'AI Agent 架构演进：从 ReAct 到 Multi-Agent 协作',
+      excerpt: '梳理 AI Agent 的技术路线，从单 Agent 的 ReAct 模式到多 Agent 协作框架。',
+      contentMarkdown: '# AI Agent 架构演进\n\n## ReAct 模式\n\nReasoning + Acting 的交替执行...\n\n## Plan-and-Execute\n\n先规划再执行的两阶段方案...\n\n## Multi-Agent\n\nCrewAI / AutoGen / LangGraph 的多 Agent 协作...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['Agent', 'LLM', 'ReAct', '多Agent'],
+      featured: true,
+      likesCount: 267,
+      commentsCount: 78,
+      collectsCount: 412,
+      viewsCount: 14500,
+      publishedAt: daysAgo(3)
+    },
+    {
+      authorId: linshu.id,
+      title: '用 LangGraph 构建一个能自我纠错的 AI Agent',
+      excerpt: '实战演示如何用 LangGraph 的状态图实现 Agent 的反思和自我纠错能力。',
+      contentMarkdown: '# LangGraph 自纠错 Agent\n\n## 核心思路\n\n让 Agent 在执行后检查结果，如果不满意就回退重试...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['Agent', 'LangGraph', 'LLM', '自纠错'],
+      featured: false,
+      likesCount: 145,
+      commentsCount: 38,
+      collectsCount: 210,
+      viewsCount: 6800,
+      publishedAt: daysAgo(8)
+    },
+
+    // === 多模态话题 ===
+    {
+      authorId: diffuser.id,
+      title: 'GPT-4o 多模态能力全面测评：视觉理解到底有多强？',
+      excerpt: '用 50 个真实场景测试 GPT-4o 的图像理解、OCR、图表分析和视频理解能力。',
+      contentMarkdown: '# GPT-4o 多模态测评\n\n## 测试维度\n\n1. 自然图像理解\n2. 文档 OCR\n3. 图表分析\n4. 代码截图理解\n5. 视频帧分析',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['多模态', 'GPT-4o', 'VLM', '评测'],
+      featured: true,
+      likesCount: 389,
+      commentsCount: 112,
+      collectsCount: 623,
+      viewsCount: 25600,
+      publishedAt: daysAgo(1)
+    },
+    {
+      authorId: diffuser.id,
+      title: 'Stable Diffusion 3 架构解析：MMDiT 的设计哲学',
+      excerpt: '深入解析 SD3 的 MMDiT 架构，对比 UNet 和 DiT 的优劣。',
+      contentMarkdown: '# SD3 MMDiT 架构\n\n## 从 UNet 到 DiT\n\n传统的 Stable Diffusion 使用 UNet 作为去噪网络...\n\n## MMDiT 的创新\n\n多模态 DiT 将文本和图像 token 统一处理...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['Diffusion', '多模态', 'Stable Diffusion', 'AIGC'],
+      featured: false,
+      likesCount: 178,
+      commentsCount: 45,
+      collectsCount: 289,
+      viewsCount: 8900,
+      publishedAt: daysAgo(9)
+    },
+
+    // === RLHF 话题 ===
+    {
+      authorId: deepai.id,
+      title: 'RLHF 替代方案大盘点：DPO、KTO、ORPO 谁更好？',
+      excerpt: '系统对比 RLHF 的各种替代训练方法，分析各自的优缺点和适用场景。',
+      contentMarkdown: '# RLHF 替代方案\n\n## DPO (Direct Preference Optimization)\n\n去掉 reward model，直接优化偏好...\n\n## KTO (Kahneman-Tversky Optimization)\n\n只需要 thumbs up/down 数据...\n\n## ORPO\n\n将 SFT 和偏好对齐合并为一步...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['RLHF', 'DPO', 'LLM', '对齐'],
+      featured: true,
+      likesCount: 234,
+      commentsCount: 67,
+      collectsCount: 378,
+      viewsCount: 13200,
+      publishedAt: daysAgo(5)
+    },
+    {
+      authorId: mlops.id,
+      title: '实战：用 TRL 库实现 DPO 训练的完整流程',
+      excerpt: '从数据标注到模型训练，用 HuggingFace TRL 库完成 DPO 对齐训练。',
+      contentMarkdown: '# TRL DPO 实战\n\n## 数据准备\n\n需要 chosen/rejected 配对数据...\n\n```python\nfrom trl import DPOTrainer\n```',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['RLHF', 'DPO', '微调', 'TRL'],
+      featured: false,
+      likesCount: 167,
+      commentsCount: 52,
+      collectsCount: 278,
+      viewsCount: 8100,
+      publishedAt: daysAgo(10)
+    },
+
+    // === MCP 话题 ===
+    {
+      authorId: antonio.id,
+      title: 'MCP 协议详解：让 AI 模型安全调用外部工具',
+      excerpt: '深入理解 Model Context Protocol 的设计理念、通信机制和安全模型。',
+      contentMarkdown: '# MCP 协议详解\n\n## 什么是 MCP？\n\nModel Context Protocol 是 Anthropic 提出的开放协议...\n\n## 核心概念\n\n- Resources: 模型可读取的数据源\n- Tools: 模型可调用的函数\n- Prompts: 预定义的交互模板',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['MCP', 'Agent', 'AI', '协议'],
+      featured: true,
+      likesCount: 198,
+      commentsCount: 56,
+      collectsCount: 312,
+      viewsCount: 10500,
+      publishedAt: daysAgo(4)
+    },
+    {
+      authorId: soma.id,
+      title: '从零开发一个 MCP Server：文件系统工具实战',
+      excerpt: '手把手教你开发一个 MCP Server，让 Claude 能安全地读写本地文件。',
+      contentMarkdown: '# MCP Server 开发实战\n\n## 项目初始化\n\n```bash\nnpm init -y\nnpm install @modelcontextprotocol/sdk\n```',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['MCP', '开发', 'Node.js', '工具'],
+      featured: false,
+      likesCount: 134,
+      commentsCount: 41,
+      collectsCount: 198,
+      viewsCount: 6200,
+      publishedAt: daysAgo(6)
+    },
+
+    // === DeepSeek 话题 ===
+    {
+      authorId: deepai.id,
+      title: 'DeepSeek-R1 推理能力深度测试：数学和代码表现如何？',
+      excerpt: '用 MATH、GSM8K、HumanEval 等基准测试 DeepSeek-R1 的推理能力。',
+      contentMarkdown: '# DeepSeek-R1 推理测试\n\n## 数学推理\n\n| 基准 | DeepSeek-R1 | GPT-4 | Claude 3.5 |\n|---|---|---|---|\n| MATH | 92.3% | 90.1% | 88.7% |',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['DeepSeek', 'LLM', '推理', '评测'],
+      featured: true,
+      likesCount: 456,
+      commentsCount: 134,
+      collectsCount: 678,
+      viewsCount: 32000,
+      publishedAt: daysAgo(1)
+    },
+
+    // === 前端/设计话题 ===
     {
       authorId: linshu.id,
       title: '从 0 到 1 构建本地优先的笔记应用 — 我的设计笔记',
       excerpt: '用 WebGPU 做向量索引，用 CRDT 做协作，一步步把 Notion 重新想象一次。',
-      contentMarkdown: '# 本地优先的笔记应用\n\n在与 10 位重度笔记用户深谈之后，我意识到传统云笔记的三个致命问题…\n\n## 一、体验的断点\n\n* 同步延迟造成的「我是否丢失」焦虑\n* 跨设备格式不一致\n* 离线期间的 conflict\n\n## 二、本地优先的承诺\n\n> Local-first software, as defined by Ink & Switch, …\n\n## 三、技术选型\n\n- 存储: SQLite + FTS5\n- 索引: WebGPU 向量检索\n- 协作: Yjs CRDT over WebRTC\n\n期待和你一起讨论 👋',
+      contentMarkdown: '# 本地优先的笔记应用\n\n在与 10 位重度笔记用户深谈之后…',
       category: '设计',
       type: 'ARTICLE' as const,
       tags: ['设计', 'WebGPU', 'Notion', '本地优先'],
@@ -128,13 +459,13 @@ async function main() {
       commentsCount: 42,
       collectsCount: 312,
       viewsCount: 9840,
-      publishedAt: new Date()
+      publishedAt: daysAgo(8)
     },
     {
       authorId: antonio.id,
       title: '把一个 React 应用在 24 小时内迁移到 Vue 3 的真实记录',
-      excerpt: '只改 UI 不改状态逻辑，只改一次不漫 refactor，工程师如何在可控的节奏里迁移技术栈？',
-      contentMarkdown: '# 24h 迁移记录\n\n## 背景\n\n团队原有一个 45k 行的 React 17 代码，近期决定迁 Vue 3，原因是…\n\n## Day 1: 读遍所有组件，分三档\n- 可直接替换: 约 60%\n- 需轻微改写: 约 30%\n- 必须重写: 10% (主要是依赖 hooks 的)\n\n```ts\nexport function useSomething() {\n  // …\n}\n```\n',
+      excerpt: '只改 UI 不改状态逻辑，工程师如何在可控的节奏里迁移技术栈？',
+      contentMarkdown: '# 24h 迁移记录\n\n## 背景\n\n团队原有一个 45k 行的 React 17 代码…',
       category: '前端',
       type: 'ARTICLE' as const,
       tags: ['Vue', 'React', '迁移', '前端'],
@@ -143,28 +474,15 @@ async function main() {
       commentsCount: 31,
       collectsCount: 210,
       viewsCount: 5210,
-      publishedAt: new Date()
+      publishedAt: daysAgo(12)
     },
-    {
-      authorId: wenqing.id,
-      title: '2024 小模型 on-device 推理横评：3B 还是 7B ？',
-      excerpt: '在 M2 Air / RTX 3060 / iPhone 15 Pro 上实测 8 个开源小模型的 TPS 和显存占用。',
-      contentMarkdown: '# 小模型 on-device 横评\n\n| 模型 | 参数 | TPS | 显存 | 评分 |\n|---|---|---|---|---|\n| Gemma 2B | 2B | 38 | 2.1G | ⭐⭐⭐⭐ |\n| Phi-3-mini | 3.8B | 29 | 3.0G | ⭐⭐⭐⭐⭐ |\n| Qwen 1.5 4B | 4B | 22 | 3.5G | ⭐⭐⭐⭐ |\n\n## 结论\n\n3B 是目前 M2/3060 跑 on-device 的甜点位…',
-      category: 'AI',
-      type: 'ARTICLE' as const,
-      tags: ['大模型', 'AI', '评测', 'on-device'],
-      featured: true,
-      likesCount: 256,
-      commentsCount: 88,
-      collectsCount: 521,
-      viewsCount: 15120,
-      publishedAt: new Date()
-    },
+
+    // === 社区/问答 ===
     {
       authorId: soma.id,
       title: '请问有没有独立开发者使用 Cloudflare Workers + D1 的生产经验？',
-      excerpt: '想把一个 1000 DAU 的小工具搬到 CF 无服务器架构，主要关心冷启动、存储和成本。',
-      contentMarkdown: '# 关于 CF Workers + D1 的疑问\n\n我的应用场景：\n\n- 1000 DAU\n- 主要写入是每用户每天 20 条记录\n- 查询以列表 + 单条读为主\n\n担心:\n1. D1 现阶段的 beta 稳定性\n2. Workers 冷启动\n3. 跨区域复制延迟\n\n欢迎有经验的朋友分享 🙌',
+      excerpt: '想把一个 1000 DAU 的小工具搬到 CF 无服务器架构，主要关心冷启动和成本。',
+      contentMarkdown: '# 关于 CF Workers + D1 的疑问\n\n我的应用场景：1000 DAU…',
       category: '社区',
       type: 'QUESTION' as const,
       tags: ['Cloudflare', '架构', '独立开发'],
@@ -172,11 +490,13 @@ async function main() {
       commentsCount: 24,
       collectsCount: 31,
       viewsCount: 980,
-      publishedAt: new Date()
+      publishedAt: daysAgo(15)
     },
+
+    // === 公告 ===
     {
       authorId: admin.id,
-      title: '📢 kapibala 社区 1.0 上线：一起把学习变成一件温柔的事',
+      title: 'kapibala 社区 1.0 上线：一起把学习变成一件温柔的事',
       excerpt: '我们相信最深刻的学习来自温暖的社区。kapibala 正式开放注册，欢迎加入。',
       contentMarkdown: '## 写在上线前\n\nkapibala 的目标是…',
       category: '公告',
@@ -188,9 +508,219 @@ async function main() {
       commentsCount: 128,
       collectsCount: 980,
       viewsCount: 30200,
-      publishedAt: new Date()
-    }
+      publishedAt: daysAgo(30)
+    },
+
+    // === 更多 AI 文章以丰富各话题 ===
+    {
+      authorId: mlops.id,
+      title: 'vLLM vs TGI vs Ollama：LLM 推理框架选型指南',
+      excerpt: '从吞吐量、延迟、易用性三个维度对比主流 LLM 推理框架。',
+      contentMarkdown: '# LLM 推理框架对比\n\n## vLLM\n\n基于 PagedAttention...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', '推理', 'vLLM', 'MLOps'],
+      featured: false,
+      likesCount: 223,
+      commentsCount: 61,
+      collectsCount: 345,
+      viewsCount: 11800,
+      publishedAt: daysAgo(7)
+    },
+    {
+      authorId: wenqing.id,
+      title: 'Transformer 注意力机制可视化：从 Self-Attention 到 GQA',
+      excerpt: '用交互式可视化理解 Transformer 的各种注意力变体。',
+      contentMarkdown: '# 注意力机制可视化\n\n## Self-Attention\n\n最基础的注意力机制...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', 'Transformer', '可视化', '注意力'],
+      featured: false,
+      likesCount: 167,
+      commentsCount: 34,
+      collectsCount: 256,
+      viewsCount: 7800,
+      publishedAt: daysAgo(11)
+    },
+    {
+      authorId: deepai.id,
+      title: 'Mixture of Experts 深度解析：为什么 MoE 是大模型的未来？',
+      excerpt: '从 Switch Transformer 到 Mixtral，解析 MoE 架构的演进和工程挑战。',
+      contentMarkdown: '# MoE 深度解析\n\n## 稀疏激活的优势\n\n同样的参数量，只激活一部分专家...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', 'MoE', '大模型', '架构'],
+      featured: false,
+      likesCount: 198,
+      commentsCount: 52,
+      collectsCount: 312,
+      viewsCount: 9200,
+      publishedAt: daysAgo(9)
+    },
+    {
+      authorId: linshu.id,
+      title: 'AI 产品设计方法论：如何让用户信任 AI 的输出？',
+      excerpt: '从 UX 角度探讨 AI 产品中的信任设计，包括透明度、可控性和错误处理。',
+      contentMarkdown: '# AI 产品信任设计\n\n## 透明度原则\n\n让用户理解 AI 在做什么...',
+      category: '产品',
+      type: 'ARTICLE' as const,
+      tags: ['AI', '产品', '设计', 'UX'],
+      featured: false,
+      likesCount: 134,
+      commentsCount: 28,
+      collectsCount: 189,
+      viewsCount: 5600,
+      publishedAt: daysAgo(13)
+    },
+    {
+      authorId: diffuser.id,
+      title: 'ComfyUI 工作流分享：高质量人像生成的完整 pipeline',
+      excerpt: '分享一套经过调优的 ComfyUI 人像生成工作流，包含面部修复和超分辨率。',
+      contentMarkdown: '# ComfyUI 人像工作流\n\n## 基础模型选择\n\n推荐使用 SDXL 或 Juggernaut XL...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['Diffusion', 'ComfyUI', 'AIGC', 'Stable Diffusion'],
+      featured: false,
+      likesCount: 245,
+      commentsCount: 78,
+      collectsCount: 412,
+      viewsCount: 16800,
+      publishedAt: daysAgo(4)
+    },
+    {
+      authorId: mlops.id,
+      title: 'RAG 中的 Embedding 模型选型：BGE vs E5 vs Jina',
+      excerpt: '对比中文场景下主流 Embedding 模型的检索质量和推理性能。',
+      contentMarkdown: '# Embedding 模型选型\n\n## 评测方法\n\n使用 MTEB 中文子集...',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['RAG', 'Embedding', 'LLM', '向量'],
+      featured: false,
+      likesCount: 156,
+      commentsCount: 43,
+      collectsCount: 234,
+      viewsCount: 7200,
+      publishedAt: daysAgo(6)
+    },
+    {
+      authorId: antonio.id,
+      title: 'WebAssembly + ONNX Runtime：在浏览器中运行 AI 模型',
+      excerpt: '实战演示如何用 ONNX Runtime Web 在浏览器中运行轻量级 AI 模型。',
+      contentMarkdown: '# 浏览器端 AI 推理\n\n## 技术方案\n\nONNX Runtime Web 支持 WebAssembly 和 WebGPU 后端...',
+      category: '前端',
+      type: 'ARTICLE' as const,
+      tags: ['WebAssembly', 'AI', '前端', 'ONNX'],
+      featured: false,
+      likesCount: 112,
+      commentsCount: 29,
+      collectsCount: 178,
+      viewsCount: 4800,
+      publishedAt: daysAgo(14)
+    },
+
+    // === VIDEO 类型帖子 ===
+    {
+      authorId: wenqing.id,
+      title: '【视频】30 分钟搞懂 Transformer 架构',
+      excerpt: '用动画和代码演示 Transformer 的核心组件：Self-Attention、FFN、位置编码。',
+      contentMarkdown: '# Transformer 架构讲解视频\n\n本视频配套代码在 GitHub...',
+      cover: 'https://picsum.photos/seed/vp-1/640/360',
+      category: 'AI',
+      type: 'VIDEO' as const,
+      tags: ['LLM', 'Transformer', '教程', '视频'],
+      featured: false,
+      likesCount: 456,
+      commentsCount: 89,
+      collectsCount: 678,
+      viewsCount: 28000,
+      publishedAt: daysAgo(2)
+    },
+    {
+      authorId: deepai.id,
+      title: '【视频】RLHF 原理与实现：从 PPO 到 DPO',
+      excerpt: '用直觉和数学两种方式讲解 RLHF 的核心思想和实现细节。',
+      contentMarkdown: '# RLHF 视频教程\n\n## 大纲\n\n1. 为什么需要 RLHF\n2. PPO 算法\n3. DPO 简化方案',
+      cover: 'https://picsum.photos/seed/vp-2/640/360',
+      category: 'AI',
+      type: 'VIDEO' as const,
+      tags: ['RLHF', 'LLM', '教程', '视频'],
+      featured: true,
+      likesCount: 378,
+      commentsCount: 67,
+      collectsCount: 512,
+      viewsCount: 22000,
+      publishedAt: daysAgo(5)
+    },
+    {
+      authorId: mlops.id,
+      title: '【视频】LoRA 微调实战：从零训练一个中文对话模型',
+      excerpt: '完整录屏演示 LoRA 微调 Qwen 模型的全流程，包含数据准备和评估。',
+      contentMarkdown: '# LoRA 微调实战视频\n\n配套 Notebook 已上传...',
+      cover: 'https://picsum.photos/seed/vp-3/640/360',
+      category: 'AI',
+      type: 'VIDEO' as const,
+      tags: ['微调', 'LoRA', 'LLM', '视频'],
+      featured: false,
+      likesCount: 289,
+      commentsCount: 56,
+      collectsCount: 423,
+      viewsCount: 18500,
+      publishedAt: daysAgo(3)
+    },
+    {
+      authorId: linshu.id,
+      title: '【视频】AI 产品从 0 到 1：需求分析到原型设计',
+      excerpt: '分享 AI 产品设计的完整流程，从用户调研到交互原型。',
+      contentMarkdown: '# AI 产品设计视频\n\n本期分享产品设计的方法论...',
+      cover: 'https://picsum.photos/seed/vp-4/640/360',
+      category: '产品',
+      type: 'VIDEO' as const,
+      tags: ['产品', 'AI', '设计', '视频'],
+      featured: false,
+      likesCount: 167,
+      commentsCount: 34,
+      collectsCount: 245,
+      viewsCount: 9800,
+      publishedAt: daysAgo(7)
+    },
+    {
+      authorId: antonio.id,
+      title: '【视频】Vue 3 + TypeScript 最佳实践 2024',
+      excerpt: '分享 Vue 3 项目中 TypeScript 的最佳实践，包括组合式 API 类型推导。',
+      contentMarkdown: '# Vue 3 + TypeScript 最佳实践\n\n## Composition API 类型\n\n...',
+      cover: 'https://picsum.photos/seed/vp-5/640/360',
+      category: '前端',
+      type: 'VIDEO' as const,
+      tags: ['Vue', 'TypeScript', '前端', '视频'],
+      featured: false,
+      likesCount: 198,
+      commentsCount: 45,
+      collectsCount: 312,
+      viewsCount: 12000,
+      publishedAt: daysAgo(10)
+    },
+    {
+      authorId: diffuser.id,
+      title: '【视频】Stable Diffusion 从入门到精通：完整教程',
+      excerpt: '零基础学习 Stable Diffusion，从安装到高级技巧。',
+      contentMarkdown: '# SD 完整教程\n\n## 安装 WebUI\n\n...',
+      cover: 'https://picsum.photos/seed/vp-6/640/360',
+      category: 'AI',
+      type: 'VIDEO' as const,
+      tags: ['Diffusion', 'Stable Diffusion', 'AIGC', '视频'],
+      featured: false,
+      likesCount: 534,
+      commentsCount: 123,
+      collectsCount: 789,
+      viewsCount: 45000,
+      publishedAt: daysAgo(6)
+    },
   ]
+
+  // Compute scores for all posts
+  for (const p of postsData) {
+    ;(p as any).score = randomScore(p.likesCount, p.viewsCount, p.commentsCount)
+  }
 
   for (const p of postsData) {
     const existing = await prisma.post.findFirst({ where: { title: p.title, authorId: p.authorId } })
@@ -203,9 +733,11 @@ async function main() {
 
   // ---- Models / Datasets / Tools --------------------------------------------
   const modelsData = [
-    { authorId: wenqing.id, name: 'kapibala-zh-mini', displayName: 'kapibala-zh-mini 1.5B', description: '中英双语轻量级对话模型，面向移动端推理。', parameters: '1.5B', context: '8K', license: 'Apache-2.0', modality: 'text', tags: ['中文', '小模型', 'on-device'], downloadsCount: 3210, likesCount: 280 },
-    { authorId: linshu.id, name: 'notella-vector', displayName: 'NotellaVector 256d', description: '为笔记场景优化的 256 维句向量模型。', parameters: '110M', context: '512', license: 'MIT', modality: 'embedding', tags: ['embedding', '笔记'], downloadsCount: 1820, likesCount: 190 },
-    { authorId: antonio.id, name: 'glimpse-vl', displayName: 'Glimpse-VL 4B', description: '面向日常截图理解的多模态小模型。', parameters: '4B', context: '16K', license: 'Apache-2.0', modality: 'multimodal', tags: ['多模态', 'VLM'], downloadsCount: 2410, likesCount: 233 }
+    { authorId: wenqing.id, name: 'kapibala-zh-mini', displayName: 'kapibala-zh-mini 1.5B', description: '中英双语轻量级对话模型，面向移动端推理。', parameters: '1.5B', context: '8K', license: 'Apache-2.0', modality: 'text', tags: ['中文', '小模型', 'on-device', 'LLM'], downloadsCount: 3210, likesCount: 280 },
+    { authorId: linshu.id, name: 'notella-vector', displayName: 'NotellaVector 256d', description: '为笔记场景优化的 256 维句向量模型。', parameters: '110M', context: '512', license: 'MIT', modality: 'embedding', tags: ['embedding', '笔记', 'RAG'], downloadsCount: 1820, likesCount: 190 },
+    { authorId: antonio.id, name: 'glimpse-vl', displayName: 'Glimpse-VL 4B', description: '面向日常截图理解的多模态小模型。', parameters: '4B', context: '16K', license: 'Apache-2.0', modality: 'multimodal', tags: ['多模态', 'VLM', 'AI'], downloadsCount: 2410, likesCount: 233 },
+    { authorId: deepai.id, name: 'deepseek-coder-lite', displayName: 'DeepSeek-Coder-Lite 3B', description: '轻量级代码生成模型，支持 30+ 编程语言。', parameters: '3B', context: '16K', license: 'Apache-2.0', modality: 'text', tags: ['代码', 'LLM', 'DeepSeek'], downloadsCount: 5600, likesCount: 412 },
+    { authorId: mlops.id, name: 'bge-zh-large', displayName: 'BGE-zh-large', description: '中文检索增强生成场景的高质量 Embedding 模型。', parameters: '326M', context: '512', license: 'MIT', modality: 'embedding', tags: ['embedding', 'RAG', '中文', '检索'], downloadsCount: 8900, likesCount: 567 },
   ]
   for (const m of modelsData) {
     const existing = await prisma.model.findFirst({ where: { name: m.name } })
@@ -214,9 +746,11 @@ async function main() {
   }
 
   const datasetsData = [
-    { authorId: wenqing.id, name: '中文日常对话 100K', description: '从真实社区日常对话中脱敏筛选的中文对话集。', size: '62MB', rows: 100000, format: 'jsonl', license: 'CC-BY-4.0', tags: ['中文', '对话'], downloadsCount: 1210 },
-    { authorId: linshu.id, name: '笔记场景 QA', description: '围绕笔记使用场景的 QA 数据集，含 12k 问答。', size: '24MB', rows: 12000, format: 'jsonl', license: 'MIT', tags: ['笔记', 'QA'], downloadsCount: 540 },
-    { authorId: antonio.id, name: 'Glimpse Screenshots', description: '开发者常见界面截图理解训练集。', size: '1.2GB', rows: 20000, format: 'parquet', license: 'CC-BY-4.0', tags: ['截图', '多模态'], downloadsCount: 830 }
+    { authorId: wenqing.id, name: '中文日常对话 100K', description: '从真实社区日常对话中脱敏筛选的中文对话集。', size: '62MB', rows: 100000, format: 'jsonl', license: 'CC-BY-4.0', tags: ['中文', '对话', 'LLM'], downloadsCount: 1210 },
+    { authorId: linshu.id, name: '笔记场景 QA', description: '围绕笔记使用场景的 QA 数据集，含 12k 问答。', size: '24MB', rows: 12000, format: 'jsonl', license: 'MIT', tags: ['笔记', 'QA', 'RAG'], downloadsCount: 540 },
+    { authorId: antonio.id, name: 'Glimpse Screenshots', description: '开发者常见界面截图理解训练集。', size: '1.2GB', rows: 20000, format: 'parquet', license: 'CC-BY-4.0', tags: ['截图', '多模态', 'VLM'], downloadsCount: 830 },
+    { authorId: deepai.id, name: 'RLHF-Chinese-Pairs', description: '中文偏好对齐数据集，包含 50K 个 chosen/rejected 配对。', size: '180MB', rows: 50000, format: 'jsonl', license: 'Apache-2.0', tags: ['RLHF', 'DPO', '对齐', '中文'], downloadsCount: 3400 },
+    { authorId: mlops.id, name: 'RAG-Benchmark-ZH', description: '中文 RAG 评测基准数据集，覆盖 8 个领域。', size: '95MB', rows: 8000, format: 'jsonl', license: 'MIT', tags: ['RAG', '评测', '中文', '检索'], downloadsCount: 2100 },
   ]
   for (const d of datasetsData) {
     const existing = await prisma.dataset.findFirst({ where: { name: d.name } })
@@ -227,8 +761,10 @@ async function main() {
   const toolsData = [
     { authorId: linshu.id, name: 'Notella', slug: 'notella', tagline: '本地优先的 AI 笔记', description: '专注 · 无广告 · 完全离线可用的 AI 笔记工具。', category: '笔记', pricing: 'freemium', url: 'https://notella.kapibala.dev', stars: 2380, tags: ['笔记', 'AI', '离线'] },
     { authorId: antonio.id, name: 'Glimpse CLI', slug: 'glimpse-cli', tagline: '终端 LLM 多工具', description: '把 claude / gpt / deepseek 揉到一起的终端工具。', category: '终端', pricing: 'free', url: 'https://github.com/kapibala/glimpse', stars: 980, tags: ['终端', 'CLI', 'LLM'] },
-    { authorId: soma.id, name: 'Softpie Design', slug: 'softpie', tagline: '柔软的界面组件库', description: '一个以「温柔 · 清晰 · 可爱」为关键词的 Vue 组件库。', category: '设计', pricing: 'free', url: 'https://softpie.kapibala.dev', stars: 1540, tags: ['UI', '组件库'] },
-    { authorId: wenqing.id, name: 'Cappuccino', slug: 'cappuccino', tagline: '会议纪要自动生成', description: '一键把会议录音转纪要 + 待办。', category: '效率', pricing: 'paid', url: 'https://cappuccino.kapibala.dev', stars: 620, tags: ['会议', '效率'] }
+    { authorId: soma.id, name: 'Softpie Design', slug: 'softpie', tagline: '柔软的界面组件库', description: '一个以温柔清晰可爱为关键词的 Vue 组件库。', category: '设计', pricing: 'free', url: 'https://softpie.kapibala.dev', stars: 1540, tags: ['UI', '组件库', 'Vue'] },
+    { authorId: wenqing.id, name: 'Cappuccino', slug: 'cappuccino', tagline: '会议纪要自动生成', description: '一键把会议录音转纪要 + 待办。', category: '效率', pricing: 'paid', url: 'https://cappuccino.kapibala.dev', stars: 620, tags: ['会议', '效率', 'AI'] },
+    { authorId: deepai.id, name: 'LLM Bench', slug: 'llm-bench', tagline: 'LLM 评测一站式平台', description: '支持自定义评测集，一键对比多个模型的表现。', category: 'AI', pricing: 'freemium', url: 'https://llmbench.kapibala.dev', stars: 3200, tags: ['LLM', '评测', 'AI', '工具'] },
+    { authorId: mlops.id, name: 'RAG Studio', slug: 'rag-studio', tagline: 'RAG 应用可视化构建', description: '拖拽式构建 RAG pipeline，支持多种向量数据库。', category: 'AI', pricing: 'freemium', url: 'https://ragstudio.kapibala.dev', stars: 1890, tags: ['RAG', 'AI', '向量数据库', '工具'] },
   ]
   for (const t of toolsData) {
     await prisma.tool.upsert({
@@ -240,9 +776,12 @@ async function main() {
 
   // ---- Videos / Skills / MCP ------------------------------------------------
   const videosData = [
-    { authorId: linshu.id, title: '从草图到代码 · 48 分钟完成一个 Vue 3 小工具', cover: 'https://picsum.photos/seed/video-1/640/360', duration: 2880, playUrl: 'https://example.com/video-1.mp4', tags: ['Vue', '教程'], viewsCount: 5210, likesCount: 310, publishedAt: new Date() },
-    { authorId: wenqing.id, title: 'LLM 推理优化速通：KV-cache 到 speculative decoding', cover: 'https://picsum.photos/seed/video-2/640/360', duration: 1620, playUrl: 'https://example.com/video-2.mp4', tags: ['LLM', '推理'], viewsCount: 8120, likesCount: 512, publishedAt: new Date() },
-    { authorId: antonio.id, title: 'WebGPU 入门：第一个 compute shader', cover: 'https://picsum.photos/seed/video-3/640/360', duration: 840, playUrl: 'https://example.com/video-3.mp4', tags: ['WebGPU'], viewsCount: 3210, likesCount: 240, publishedAt: new Date() }
+    { authorId: linshu.id, title: '从草图到代码 · 48 分钟完成一个 Vue 3 小工具', cover: 'https://picsum.photos/seed/video-1/640/360', duration: 2880, playUrl: 'https://example.com/video-1.mp4', tags: ['Vue', '教程', '前端'], viewsCount: 5210, likesCount: 310, publishedAt: daysAgo(8) },
+    { authorId: wenqing.id, title: 'LLM 推理优化速通：KV-cache 到 speculative decoding', cover: 'https://picsum.photos/seed/video-2/640/360', duration: 1620, playUrl: 'https://example.com/video-2.mp4', tags: ['LLM', '推理', 'AI'], viewsCount: 8120, likesCount: 512, publishedAt: daysAgo(5) },
+    { authorId: antonio.id, title: 'WebGPU 入门：第一个 compute shader', cover: 'https://picsum.photos/seed/video-3/640/360', duration: 840, playUrl: 'https://example.com/video-3.mp4', tags: ['WebGPU', '前端'], viewsCount: 3210, likesCount: 240, publishedAt: daysAgo(12) },
+    { authorId: deepai.id, title: 'RLHF 从理论到实践：完整教程', cover: 'https://picsum.photos/seed/video-4/640/360', duration: 3600, playUrl: 'https://example.com/video-4.mp4', tags: ['RLHF', 'LLM', 'AI'], viewsCount: 12400, likesCount: 780, publishedAt: daysAgo(3) },
+    { authorId: mlops.id, title: 'RAG 系统搭建全流程演示', cover: 'https://picsum.photos/seed/video-5/640/360', duration: 2400, playUrl: 'https://example.com/video-5.mp4', tags: ['RAG', 'AI', '教程'], viewsCount: 6800, likesCount: 420, publishedAt: daysAgo(6) },
+    { authorId: diffuser.id, title: 'Stable Diffusion 高级技巧：ControlNet 完全指南', cover: 'https://picsum.photos/seed/video-6/640/360', duration: 1800, playUrl: 'https://example.com/video-6.mp4', tags: ['Diffusion', 'ControlNet', 'AIGC'], viewsCount: 15600, likesCount: 890, publishedAt: daysAgo(2) },
   ]
   for (const v of videosData) {
     const existing = await prisma.video.findFirst({ where: { title: v.title } })
@@ -251,9 +790,11 @@ async function main() {
   }
 
   const skillsData = [
-    { authorId: linshu.id, name: '产品评审提问清单', description: '在产品评审会前，模型会帮你整理 10 条针对性问题。', category: '产品', tags: ['产品', '评审'], prompt: '你是一名资深 PM，请基于以下产品方案给出…', downloadsCount: 820, likesCount: 130 },
-    { authorId: wenqing.id, name: '论文要点速读', description: '输入 PDF 链接，一分钟内输出 tl;dr + 3 条批判性阅读角度。', category: '学术', tags: ['学术', '阅读'], prompt: '请先读这篇论文，输出 tl;dr + 方法 + 限制…', downloadsCount: 1250, likesCount: 210 },
-    { authorId: antonio.id, name: '代码风格检查官', description: '基于你项目的 ESLint 规则给出风格建议 + 修改 patch。', category: '编程', tags: ['编码', 'Lint'], prompt: '你是一名严格的代码 reviewer…', downloadsCount: 610, likesCount: 88 }
+    { authorId: linshu.id, name: '产品评审提问清单', description: '在产品评审会前，模型会帮你整理 10 条针对性问题。', category: '产品', tags: ['产品', '评审', 'AI'], prompt: '你是一名资深 PM，请基于以下产品方案给出…', downloadsCount: 820, likesCount: 130 },
+    { authorId: wenqing.id, name: '论文要点速读', description: '输入 PDF 链接，一分钟内输出 tl;dr + 3 条批判性阅读角度。', category: '学术', tags: ['学术', '阅读', 'AI'], prompt: '请先读这篇论文，输出 tl;dr + 方法 + 限制…', downloadsCount: 1250, likesCount: 210 },
+    { authorId: antonio.id, name: '代码风格检查官', description: '基于你项目的 ESLint 规则给出风格建议 + 修改 patch。', category: '编程', tags: ['编码', 'Lint', 'AI'], prompt: '你是一名严格的代码 reviewer…', downloadsCount: 610, likesCount: 88 },
+    { authorId: deepai.id, name: 'Prompt 优化师', description: '帮你把模糊的 prompt 优化为结构化、高质量的指令。', category: 'AI', tags: ['Prompt', 'AI', 'LLM'], prompt: '你是一名 prompt 工程专家…', downloadsCount: 2100, likesCount: 340 },
+    { authorId: mlops.id, name: '数据清洗助手', description: '分析数据集质量问题并给出清洗建议和脚本。', category: '数据', tags: ['数据', '清洗', 'AI'], prompt: '你是一名数据工程师…', downloadsCount: 980, likesCount: 156 },
   ]
   for (const s of skillsData) {
     const existing = await prisma.skill.findFirst({ where: { name: s.name, authorId: s.authorId } })
@@ -262,11 +803,25 @@ async function main() {
   }
 
   const mcpData = [
-    { authorId: linshu.id, name: 'Notella MCP', slug: 'notella-mcp', description: '暴露本地笔记的读写能力给任意 Claude 客户端。', url: 'https://github.com/kapibala/notella-mcp', capabilities: ['read', 'write', 'search'], tags: ['笔记', 'mcp'], status: 'online' },
-    { authorId: antonio.id, name: 'ScreenSight MCP', slug: 'screensight-mcp', description: '让模型读取屏幕截图并回答上下文问题。', url: 'https://github.com/kapibala/screensight-mcp', capabilities: ['screenshot', 'vision'], tags: ['多模态', 'mcp'], status: 'online' }
+    { authorId: linshu.id, name: 'Notella MCP', slug: 'notella-mcp', description: '暴露本地笔记的读写能力给任意 Claude 客户端。', url: 'https://github.com/kapibala/notella-mcp', capabilities: ['read', 'write', 'search'], tags: ['笔记', 'MCP', 'AI'], status: 'online' },
+    { authorId: antonio.id, name: 'ScreenSight MCP', slug: 'screensight-mcp', description: '让模型读取屏幕截图并回答上下文问题。', url: 'https://github.com/kapibala/screensight-mcp', capabilities: ['screenshot', 'vision'], tags: ['多模态', 'MCP', 'AI'], status: 'online' },
+    { authorId: deepai.id, name: 'CodeReview MCP', slug: 'codereview-mcp', description: '自动化代码审查，支持 PR 级别的 review。', url: 'https://github.com/kapibala/codereview-mcp', capabilities: ['read', 'analyze', 'comment'], tags: ['代码', 'MCP', 'Agent'], status: 'online' },
+    { authorId: mlops.id, name: 'DataPipeline MCP', slug: 'datapipeline-mcp', description: '让 AI 模型操作数据处理 pipeline。', url: 'https://github.com/kapibala/datapipeline-mcp', capabilities: ['read', 'write', 'transform'], tags: ['数据', 'MCP', 'MLOps'], status: 'online' },
   ]
   for (const m of mcpData) {
     await prisma.mcpServer.upsert({ where: { slug: m.slug }, update: m, create: m })
+  }
+
+  // ---- Services (marketplace) -----------------------------------------------
+  const servicesData = [
+    { authorId: deepai.id, title: 'LLM 微调咨询服务', description: '提供 LLM 微调方案设计、数据准备和训练指导。', category: 'consulting', price: 500 as any, tags: ['LLM', '微调', '咨询'], status: 'ACTIVE' as const, rating: 4.8 as any, reviewsCount: 23, ordersCount: 45, responseTime: '24h' },
+    { authorId: mlops.id, title: 'RAG 系统架构设计', description: '为企业定制 RAG 系统架构方案，包含技术选型和部署建议。', category: 'consulting', price: 800 as any, tags: ['RAG', '架构', '咨询'], status: 'ACTIVE' as const, rating: 4.9 as any, reviewsCount: 15, ordersCount: 28, responseTime: '48h' },
+    { authorId: diffuser.id, title: 'AI 绘图模型训练', description: '定制 LoRA/DreamBooth 模型训练，支持人物、风格、产品图。', category: 'training', price: 300 as any, tags: ['Diffusion', 'LoRA', 'AIGC'], status: 'ACTIVE' as const, rating: 4.7 as any, reviewsCount: 34, ordersCount: 67, responseTime: '72h' },
+  ]
+  for (const s of servicesData) {
+    const existing = await prisma.service.findFirst({ where: { title: s.title, authorId: s.authorId } })
+    if (existing) await prisma.service.update({ where: { id: existing.id }, data: s })
+    else await prisma.service.create({ data: s })
   }
 
   // ---- Learn tracks ---------------------------------------------------------
@@ -297,7 +852,7 @@ async function main() {
   }
 
   // ---- Wallets for everyone -------------------------------------------------
-  for (const u of [admin, linshu, antonio, wenqing, soma]) {
+  for (const u of allUsers) {
     await prisma.wallet.upsert({
       where: { userId: u.id },
       update: {},
@@ -305,8 +860,8 @@ async function main() {
     })
   }
 
-  // ---- A couple of welcome notifications for the demo accounts --------------
-  for (const u of [linshu, antonio, wenqing, soma]) {
+  // ---- Welcome notifications ------------------------------------------------
+  for (const u of [linshu, antonio, wenqing, soma, deepai, mlops, diffuser]) {
     const existing = await prisma.notification.findFirst({ where: { userId: u.id, type: 'SYSTEM', title: '欢迎加入 kapibala' } })
     if (!existing) {
       await prisma.notification.create({
@@ -314,7 +869,7 @@ async function main() {
           userId: u.id,
           type: 'SYSTEM',
           title: '欢迎加入 kapibala',
-          body: '你的账户已准备就绪，点击右上角开始发布第一篇内容吧 ✨',
+          body: '你的账户已准备就绪，点击右上角开始发布第一篇内容吧',
           refUrl: '/space'
         }
       })

@@ -3,7 +3,7 @@ import type {
   AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
-  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer,
+  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, SearchResponse,
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage
 } from '@/types'
 
@@ -132,14 +132,14 @@ export const WalletApi = {
 
 // -------- Search --------
 export const SearchApi = {
-  global: (q: string, scope?: string) => apiGet<{
-    notes: NoteSearchResult[]
-    posts: Post[]
-    users: UserProfile[]
-    tools: Tool[]
-    models: Model[]
-    datasets: Dataset[]
-  }>('/search', { q, scope })
+  global: (q: string, scope?: string) => apiGet<SearchResponse>('/search', { q, scope }),
+  suggestions: (q: string) => apiGet<{ suggestions: string[] }>('/search/suggestions', { q })
+}
+
+// -------- Services --------
+export const ServiceApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
+  detail: (id: string) => apiGet<Service>(`/services/${id}`)
 }
 
 // -------- Notifications / Inbox --------

@@ -49,7 +49,7 @@ export function registerPostRoutes(app: FastifyInstance) {
       .object({
         page: z.coerce.number().min(1).default(1),
         pageSize: z.coerce.number().min(1).max(50).default(20),
-        tab: z.enum(['recommend', 'following', 'latest', 'featured']).default('latest'),
+        tab: z.enum(['recommend', 'following', 'latest', 'featured', 'video', 'hot']).default('latest'),
         tag: z.string().optional(),
         author: z.string().optional(),
         sort: z.enum(['latest', 'hot', 'featured']).optional()
@@ -62,6 +62,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     if (q.tag) where.tags = { has: q.tag }
     if (q.author) where.authorId = q.author
     if (q.tab === 'featured') where.featured = true
+    if (q.tab === 'video') where.type = 'VIDEO'
 
     if (q.tab === 'following' && req.user?.sub) {
       const follows = await app.prisma.follow.findMany({
@@ -74,8 +75,8 @@ export function registerPostRoutes(app: FastifyInstance) {
     const orderBy: any =
       q.tab === 'recommend'
         ? [{ score: 'desc' }, { createdAt: 'desc' }]
-        : q.sort === 'hot'
-          ? [{ likesCount: 'desc' }, { createdAt: 'desc' }]
+        : q.tab === 'hot' || q.sort === 'hot'
+          ? [{ score: 'desc' }, { likesCount: 'desc' }, { createdAt: 'desc' }]
           : [{ publishedAt: 'desc' }, { createdAt: 'desc' }]
 
     if (cacheKey) {

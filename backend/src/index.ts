@@ -162,7 +162,7 @@ export async function buildApp() {
 }
 
 // Boot
-if (process.argv[1] && process.argv[1].endsWith('index.js')) {
+if (process.argv[1] && (process.argv[1].endsWith('index.js') || process.argv[1].endsWith('index.ts'))) {
   const app = await buildApp()
   try {
     await app.listen({ port: env.PORT, host: env.HOST })

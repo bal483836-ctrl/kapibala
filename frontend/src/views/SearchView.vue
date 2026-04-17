@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { SearchApi, PostApi } from '@/api/endpoints'
+import type { SearchResponse } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 
 // ─── 搜索状态 ───────────────────────────────────────────────
 type SearchMode = 'kw' | 'ai'
-type ContentTab = 'all' | 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'tool'
+type ContentTab = 'all' | 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'tool' | 'service'
 type SortType = '综合' | '最新' | '收藏最多' | '热度最高'
 
 const query = ref((route.query.q as string) || '')
@@ -21,11 +23,10 @@ const aiDone = ref(false)
 
 // ─── AI 流式输出 ─────────────────────────────────────────────
 const aiAnswer = ref('')
-const aiTypingIndex = ref(0)
 const followInput = ref('')
 const followInputEl = ref<HTMLInputElement | null>(null)
 
-// ─── 搜索结果数据 ─────────────────────────────────────────────
+// ─── 搜索结果数据（统一视图模型）─────────────────────────────
 interface SearchResult {
   id: string
   type: ContentTab
@@ -40,11 +41,10 @@ interface SearchResult {
   icon?: string
   downloads?: number
   price?: string
-  // AI 模式右侧卡片专用
-  srcIcon?: string   // 来源图标文字（如 "K"）
-  srcColor?: string  // 来源图标背景色
-  srcName?: string   // 来源名称
-  cover?: string     // 封面图渐变色（CSS gradient 或 url）
+  srcIcon?: string
+  srcColor?: string
+  srcName?: string
+  cover?: string
 }
 
 const allResults = ref<SearchResult[]>([])
@@ -60,6 +60,7 @@ const contentTabs: { key: ContentTab; label: string }[] = [
   { key: 'skill',   label: 'Skills' },
   { key: 'mcp',     label: 'MCP'    },
   { key: 'tool',    label: '工具'   },
+  { key: 'service', label: '服务'   },
 ]
 
 const sortOptions: SortType[] = ['综合', '最新', '收藏最多', '热度最高']
@@ -80,38 +81,135 @@ function tabCount(key: ContentTab) {
   return allResults.value.filter(r => r.type === key).length
 }
 
-// ─── 模拟数据 ────────────────────────────────────────────────
-function buildMockResults(q: string): SearchResult[] {
-  const kw = q || 'AI'
-  const srcColors = ['#5a9fd4','#d4844a','#4a9d6f','#9d4a8a','#4a6d9d','#9d8a4a']
-  return [
-    { id:'1', type:'post', title:`从零实现 ${kw} 架构：深度解析与工程实践`, excerpt:`本文从数学推导出发，逐步实现 ${kw} 的核心机制，结合工程实践给出完整代码实现。涵盖原理、代码、调优三个维度，适合有一定基础的开发者阅读。`, author:'deeplearner_zh', date:'2026-04-15', views:24300, likes:891, comments:128, tags:[kw,'PyTorch','深度学习'], srcIcon:'D', srcColor:srcColors[0], srcName:'deeplearner_zh', cover:'linear-gradient(135deg,#1a2a4a 0%,#2d4a7a 100%)' },
-    { id:'2', type:'post', title:`${kw} 系统从 Naive 到 Advanced：完整实战指南`, excerpt:`详细讲解如何将一个简单的 ${kw} 系统逐步升级为生产级方案，包含多路召回、重排序、评估体系等关键环节。`, author:'rag_master', date:'2026-04-12', views:18200, likes:1024, comments:87, tags:[kw,'LangChain','RAG'], srcIcon:'R', srcColor:srcColors[1], srcName:'rag_master', cover:'linear-gradient(135deg,#3a1a0a 0%,#7a3a1a 100%)' },
-    { id:'3', type:'post', title:`${kw} 微调实战：LoRA 与全量微调对比`, excerpt:`系统对比 LoRA、QLoRA、全量微调在不同场景下的效果差异，给出选型建议和最佳实践。`, author:'finetune_lab', date:'2026-04-10', views:31100, likes:342, comments:45, tags:['LoRA','微调',kw], srcIcon:'F', srcColor:srcColors[2], srcName:'finetune_lab', cover:'linear-gradient(135deg,#0a2a1a 0%,#1a5a3a 100%)' },
-    { id:'4', type:'video', title:`【视频教程】${kw} 原理精讲 + 代码实战（3小时完整版）`, excerpt:`从基础概念到工程落地，3小时带你彻底搞懂 ${kw}，包含完整可运行代码。`, author:'ai_teacher', date:'2026-04-08', views:52000, likes:2100, comments:340, tags:[kw,'视频教程','入门'], srcIcon:'A', srcColor:srcColors[3], srcName:'ai_teacher', cover:'linear-gradient(135deg,#2a0a3a 0%,#5a1a7a 100%)' },
-    { id:'5', type:'video', title:`${kw} 最新进展：2026年技术综述`, excerpt:`梳理 ${kw} 领域2026年最重要的技术突破和研究方向，适合快速了解前沿动态。`, author:'research_weekly', date:'2026-04-05', views:16800, likes:780, comments:92, tags:[kw,'综述','前沿'], srcIcon:'R', srcColor:srcColors[4], srcName:'research_weekly', cover:'linear-gradient(135deg,#0a1a3a 0%,#1a3a6a 100%)' },
-    { id:'6', type:'model', title:`${kw}-7B-Instruct`, excerpt:`基于 ${kw} 架构的7B指令微调模型，在中文理解和代码生成任务上表现优异。`, author:'model_hub', date:'2026-03-28', views:8900, likes:456, downloads:12400, tags:[kw,'7B','指令微调'], icon:'🤖', srcIcon:'M', srcColor:srcColors[5], srcName:'model_hub', cover:'linear-gradient(135deg,#2a2a0a 0%,#5a5a1a 100%)' },
-    { id:'7', type:'model', title:`${kw}-Vision-13B`, excerpt:`多模态视觉语言模型，支持图文理解、OCR、图表分析等任务。`, author:'vision_lab', date:'2026-03-20', views:6700, likes:312, downloads:8900, tags:[kw,'Vision','多模态'], icon:'🤖', srcIcon:'V', srcColor:srcColors[0], srcName:'vision_lab', cover:'linear-gradient(135deg,#1a2a3a 0%,#2a4a6a 100%)' },
-    { id:'8', type:'dataset', title:`${kw}-SFT-500K 中文指令数据集`, excerpt:`50万条高质量中文指令微调数据，覆盖对话、推理、代码、数学等多个领域。`, author:'data_lab', date:'2026-03-15', views:4200, likes:269, downloads:12400, tags:[kw,'SFT','中文'], icon:'📦', srcIcon:'D', srcColor:srcColors[1], srcName:'data_lab', cover:'linear-gradient(135deg,#3a1a1a 0%,#6a2a2a 100%)' },
-    { id:'9', type:'dataset', title:`${kw}-Preference-200K 偏好数据集`, excerpt:`20万对人类偏好标注数据，适用于 RLHF/DPO 对齐训练。`, author:'align_lab', date:'2026-03-10', views:3100, likes:145, downloads:8100, tags:[kw,'RLHF','DPO'], icon:'📦', srcIcon:'A', srcColor:srcColors[2], srcName:'align_lab', cover:'linear-gradient(135deg,#0a2a2a 0%,#1a5a5a 100%)' },
-    { id:'10', type:'skill', title:`${kw}-RAG-Builder`, excerpt:`一键搭建基于 ${kw} 的 RAG 流水线，含多路召回和重排序，支持私有化部署。`, author:'skill_team', date:'2026-04-01', views:5600, likes:3100, downloads:4200, tags:[kw,'RAG','Skill'], icon:'✨', srcIcon:'S', srcColor:srcColors[3], srcName:'skill_team', cover:'linear-gradient(135deg,#2a1a3a 0%,#4a2a6a 100%)' },
-    { id:'11', type:'skill', title:`${kw}-Agent-Framework`, excerpt:`多工具 Agent 框架，支持规划-反思循环，内置 ${kw} 工具调用能力。`, author:'agent_lab', date:'2026-03-25', views:4800, likes:2900, downloads:3800, tags:[kw,'Agent','ReAct'], icon:'✨', srcIcon:'A', srcColor:srcColors[4], srcName:'agent_lab', cover:'linear-gradient(135deg,#0a2a1a 0%,#1a4a3a 100%)' },
-    { id:'12', type:'mcp', title:`${kw}-Search MCP`, excerpt:`接入 ${kw} 能力的智能搜索 MCP 服务，支持语义检索和实时问答。`, author:'mcp_team', date:'2026-04-02', views:3400, likes:890, downloads:2100, tags:[kw,'MCP','搜索'], icon:'🔌', srcIcon:'M', srcColor:srcColors[5], srcName:'mcp_team', cover:'linear-gradient(135deg,#2a2a1a 0%,#4a4a2a 100%)' },
-    { id:'13', type:'tool', title:`${kw} Playground`, excerpt:`在线体验 ${kw} 能力的交互式工具，支持参数调节、对比测试和结果导出。`, author:'tool_lab', date:'2026-04-03', views:7800, likes:1200, tags:[kw,'在线工具','体验'], icon:'🛠', price:'免费', srcIcon:'T', srcColor:srcColors[0], srcName:'tool_lab', cover:'linear-gradient(135deg,#1a1a3a 0%,#2a2a6a 100%)' },
-    { id:'14', type:'tool', title:`${kw} Fine-tuning Studio`, excerpt:`可视化微调工具，支持 ${kw} 系列模型的 LoRA/全量微调，自动配置显存。`, author:'studio_team', date:'2026-03-30', views:5600, likes:980, tags:[kw,'微调','可视化'], icon:'🛠', price:'¥99/月', srcIcon:'S', srcColor:srcColors[1], srcName:'studio_team', cover:'linear-gradient(135deg,#3a1a0a 0%,#6a3a1a 100%)' },
-  ]
+// ─── 将后端 SearchResponse 转换为统一的 SearchResult[] ──────
+const srcColors = ['#5a9fd4','#d4844a','#4a9d6f','#9d4a8a','#4a6d9d','#9d8a4a']
+
+function mapSearchResponse(data: SearchResponse): SearchResult[] {
+  const results: SearchResult[] = []
+  let ci = 0
+  const nextColor = () => srcColors[ci++ % srcColors.length]
+
+  // posts
+  for (const p of (data.posts || [])) {
+    results.push({
+      id: p.id, type: (p.type === 'video' ? 'video' : 'post') as ContentTab,
+      title: p.title, excerpt: p.excerpt,
+      author: p.author?.nickname || p.author?.username || '匿名',
+      date: p.createdAt?.slice(0, 10) || '', views: p.views || 0, likes: p.likes || 0,
+      comments: p.comments || 0, tags: p.tags || [],
+      srcIcon: (p.author?.nickname || 'K')[0].toUpperCase(), srcColor: nextColor(),
+      srcName: p.author?.nickname || p.author?.username || 'kapibala',
+      cover: `linear-gradient(135deg,#1a2a4a 0%,#2d4a7a 100%)`
+    })
+  }
+
+  // videos
+  for (const v of (data.videos || [])) {
+    results.push({
+      id: v.id, type: 'video',
+      title: v.title, excerpt: v.description,
+      author: ('nickname' in v.author ? v.author.nickname : v.author.name) || '匿名',
+      date: v.publishedAt?.slice(0, 10) || '', views: v.views || 0, likes: v.likes || 0,
+      tags: v.tags || [], icon: '🎬',
+      srcIcon: 'V', srcColor: nextColor(), srcName: ('nickname' in v.author ? v.author.nickname : v.author.name) || '',
+      cover: `linear-gradient(135deg,#2a0a3a 0%,#5a1a7a 100%)`
+    })
+  }
+
+  // models
+  for (const m of (data.models || [])) {
+    const authorName = 'nickname' in m.author ? m.author.nickname : m.author?.name
+    results.push({
+      id: m.id, type: 'model',
+      title: m.displayName || m.name, excerpt: m.description,
+      author: authorName || '匿名',
+      date: m.createdAt?.slice(0, 10) || '', views: m.downloads || 0, likes: m.likes || 0,
+      downloads: m.downloads, tags: m.tags || [], icon: '🤖',
+      srcIcon: 'M', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#2a2a0a 0%,#5a5a1a 100%)`
+    })
+  }
+
+  // datasets
+  for (const d of (data.datasets || [])) {
+    const authorName = 'nickname' in d.author ? d.author.nickname : d.author?.name
+    results.push({
+      id: d.id, type: 'dataset',
+      title: d.name, excerpt: d.description,
+      author: authorName || '匿名',
+      date: d.updatedAt?.slice(0, 10) || '', views: d.downloads || 0, likes: d.likes || 0,
+      downloads: d.downloads, tags: d.tags || [], icon: '📦',
+      srcIcon: 'D', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#3a1a1a 0%,#6a2a2a 100%)`
+    })
+  }
+
+  // tools
+  for (const t of (data.tools || [])) {
+    const authorName = t.author && 'nickname' in t.author ? t.author.nickname : t.author?.name
+    results.push({
+      id: t.id, type: 'tool',
+      title: t.name, excerpt: t.description || t.tagline,
+      author: authorName || '匿名',
+      date: '', views: t.stars || 0, likes: t.stars || 0,
+      tags: t.tags || [], icon: '🛠',
+      price: t.pricing === 'free' ? '免费' : t.pricing === 'paid' ? '付费' : '免费增值',
+      srcIcon: 'T', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#1a1a3a 0%,#2a2a6a 100%)`
+    })
+  }
+
+  // skills
+  for (const s of (data.skills || [])) {
+    const authorName = s.author && 'nickname' in s.author ? s.author.nickname : s.author?.name
+    results.push({
+      id: s.id, type: 'skill',
+      title: s.name, excerpt: s.description,
+      author: authorName || '匿名',
+      date: s.createdAt?.slice(0, 10) || '', views: s.downloads || 0, likes: s.likes || 0,
+      downloads: s.downloads, tags: s.tags || [], icon: '✨',
+      srcIcon: 'S', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#2a1a3a 0%,#4a2a6a 100%)`
+    })
+  }
+
+  // mcp
+  for (const m of (data.mcp || [])) {
+    const authorName = m.author && 'nickname' in m.author ? m.author.nickname : m.author?.name
+    results.push({
+      id: m.id, type: 'mcp',
+      title: m.name, excerpt: m.description,
+      author: authorName || '匿名',
+      date: m.createdAt?.slice(0, 10) || '', views: 0, likes: 0,
+      tags: m.tags || [], icon: '🔌',
+      srcIcon: 'M', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#2a2a1a 0%,#4a4a2a 100%)`
+    })
+  }
+
+  // services
+  for (const s of (data.services || [])) {
+    const authorName = s.author && 'nickname' in s.author ? s.author.nickname : ''
+    results.push({
+      id: s.id, type: 'service',
+      title: s.title, excerpt: s.description,
+      author: authorName || '匿名',
+      date: s.createdAt?.slice(0, 10) || '', views: s.ordersCount || 0, likes: s.reviewsCount || 0,
+      tags: s.tags || [], icon: '💼',
+      price: s.price > 0 ? `¥${s.price}` : '免费',
+      srcIcon: 'S', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#0a2a2a 0%,#1a5a5a 100%)`
+    })
+  }
+
+  return results
 }
 
-function buildRelatedKeywords(q: string): string[] {
-  const kw = q || 'AI'
-  return [`${kw} 入门教程`,`${kw} 原理详解`,`${kw} 微调方法`,`${kw} 工程实践`,`${kw} 开源模型`,`${kw} vs Transformer`,`${kw} 部署方案`,`${kw} 最新论文`,`${kw} 中文数据集`,`${kw} 性能评测`]
-}
-
-// ─── AI 回答内容（带来源引用角标）────────────────────────────
+// ─── AI 回答内容 ────────────────────────────────────────────
 interface AiSection {
   icon?: string
   heading?: string
-  paragraphs: string[]  // 每段可含 [N] 角标占位
+  paragraphs: string[]
 }
 
 const aiSections = computed((): AiSection[] => {
@@ -123,11 +221,7 @@ const aiSections = computed((): AiSection[] => {
         `它不同于传统的规则驱动系统，而是通过海量文本数据学习统计规律，从而具备上下文理解、推理和创作能力。[2]`
       ]
     },
-    {
-      icon: '💡',
-      heading: '主要特点与能力',
-      paragraphs: []
-    },
+    { icon: '💡', heading: '主要特点与能力', paragraphs: [] },
     {
       paragraphs: [
         `- **架构创新**：采用 Transformer 注意力机制，能够高效捕捉长距离依赖关系[1]`,
@@ -136,11 +230,7 @@ const aiSections = computed((): AiSection[] => {
         `- **生态完善**：拥有丰富的开源社区资源，包括预训练权重、数据集和工具链[4]`
       ]
     },
-    {
-      icon: '🛠',
-      heading: '推荐学习路径',
-      paragraphs: []
-    },
+    { icon: '🛠', heading: '推荐学习路径', paragraphs: [] },
     {
       paragraphs: [
         `1. 理解基础原理（Attention、Transformer 架构）[1]`,
@@ -152,7 +242,6 @@ const aiSections = computed((): AiSection[] => {
   ]
 })
 
-// 将 [N] 转换为角标 HTML
 function renderInlineCite(text: string): string {
   return text
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
@@ -160,65 +249,12 @@ function renderInlineCite(text: string): string {
     .replace(/\[(\d+)\]/g, '<sup class="ai-cite" data-n="$1">$1</sup>')
 }
 
-// ─── AI 流式输出（逐段显示）────────────────────────────────
-const aiVisibleSections = ref(0)
-const aiCurrentPara = ref(0)
-const aiCurrentChar = ref(0)
-const aiCurrentText = ref('')
-
+// ─── AI 流式输出 ────────────────────────────────────────────
 function startAiStream() {
   aiLoading.value = true
   aiDone.value = false
-  aiVisibleSections.value = 0
-  aiCurrentPara.value = 0
-  aiCurrentChar.value = 0
-  aiCurrentText.value = ''
 
   const sections = aiSections.value
-  let si = 0
-  let pi = 0
-  let ci = 0
-
-  function tick() {
-    if (si >= sections.value.length) {
-      aiLoading.value = false
-      aiDone.value = true
-      return
-    }
-    const sec = sections.value[si]
-    // 先显示 heading
-    if (pi === 0 && ci === 0 && (sec.heading || sec.icon)) {
-      aiVisibleSections.value = si + 1
-      pi = 0
-    }
-    if (sec.paragraphs.length === 0) {
-      si++
-      aiVisibleSections.value = si
-      setTimeout(tick, 60)
-      return
-    }
-    const para = sec.paragraphs[pi]
-    if (ci < para.length) {
-      aiCurrentText.value = para.slice(0, ci + 1)
-      ci++
-      setTimeout(tick, 12)
-    } else {
-      // 段落完成
-      pi++
-      ci = 0
-      aiCurrentText.value = ''
-      if (pi >= sec.paragraphs.length) {
-        si++
-        pi = 0
-        aiVisibleSections.value = si
-        setTimeout(tick, 80)
-      } else {
-        setTimeout(tick, 40)
-      }
-    }
-  }
-
-  // 简化版：直接用字符流式输出整个文本
   const fullText = sections.flatMap(s => {
     const lines: string[] = []
     if (s.heading) lines.push(`${s.icon || ''} ${s.heading}`)
@@ -240,7 +276,6 @@ function startAiStream() {
   }, 10)
 }
 
-// ─── 渲染 AI 回答 Markdown ────────────────────────────────────
 function renderAiMd(text: string): string {
   const lines = text.split('\n')
   let html = ''
@@ -254,7 +289,6 @@ function renderAiMd(text: string): string {
       if (inOl) { html += '</ol>'; inOl = false }
       continue
     }
-    // heading with emoji
     const headMatch = line.match(/^([^\w\s])\s+(.+)$/)
     if (headMatch && !line.startsWith('-') && !line.match(/^\d+\./)) {
       if (inUl) { html += '</ul>'; inUl = false }
@@ -262,7 +296,6 @@ function renderAiMd(text: string): string {
       html += `<div class="ai-section-head"><span class="ai-sec-icon">${headMatch[1]}</span><span>${renderInlineCite(headMatch[2])}</span></div>`
       continue
     }
-    // ul
     const ulMatch = line.match(/^[-•]\s+(.+)/)
     if (ulMatch) {
       if (inOl) { html += '</ol>'; inOl = false }
@@ -270,7 +303,6 @@ function renderAiMd(text: string): string {
       html += `<li>${renderInlineCite(ulMatch[1])}</li>`
       continue
     }
-    // ol
     const olMatch = line.match(/^\d+\.\s+(.+)/)
     if (olMatch) {
       if (inUl) { html += '</ul>'; inUl = false }
@@ -278,7 +310,6 @@ function renderAiMd(text: string): string {
       html += `<li>${renderInlineCite(olMatch[1])}</li>`
       continue
     }
-    // paragraph
     if (inUl) { html += '</ul>'; inUl = false }
     if (inOl) { html += '</ol>'; inOl = false }
     html += `<p>${renderInlineCite(line)}</p>`
@@ -288,7 +319,7 @@ function renderAiMd(text: string): string {
   return html
 }
 
-// ─── 执行搜索 ─────────────────────────────────────────────────
+// ─── 执行搜索（真实 API 调用）─────────────────────────────────
 async function doSearch() {
   if (!query.value.trim()) return
   loading.value = true
@@ -297,9 +328,23 @@ async function doSearch() {
 
   router.replace({ name: 'search', query: { q: query.value, mode: mode.value, tab: contentTab.value } })
 
-  await new Promise(r => setTimeout(r, 280))
-  allResults.value = buildMockResults(query.value)
-  relatedKeywords.value = buildRelatedKeywords(query.value)
+  try {
+    const data = await SearchApi.global(query.value)
+    allResults.value = mapSearchResponse(data)
+  } catch (e) {
+    console.warn('[SearchView] API search failed', e)
+    allResults.value = []
+  }
+
+  // 获取相关搜索建议
+  try {
+    const { suggestions } = await SearchApi.suggestions(query.value)
+    relatedKeywords.value = suggestions || []
+  } catch {
+    const kw = query.value
+    relatedKeywords.value = [`${kw} 入门教程`, `${kw} 原理详解`, `${kw} 微调方法`, `${kw} 工程实践`, `${kw} 开源模型`]
+  }
+
   loading.value = false
 
   if (mode.value === 'ai') startAiStream()
@@ -346,12 +391,12 @@ function formatNum(n: number) {
 }
 
 function typeLabel(t: ContentTab) {
-  const m: Record<ContentTab, string> = { all:'全部', post:'帖子', video:'视频', model:'模型', dataset:'数据集', skill:'Skill', mcp:'MCP', tool:'工具' }
+  const m: Record<ContentTab, string> = { all:'全部', post:'帖子', video:'视频', model:'模型', dataset:'数据集', skill:'Skill', mcp:'MCP', tool:'工具', service:'服务' }
   return m[t]
 }
 
 function typeIcon(t: ContentTab) {
-  const m: Record<ContentTab, string> = { all:'🌐', post:'📝', video:'🎬', model:'🤖', dataset:'📦', skill:'✨', mcp:'🔌', tool:'🛠' }
+  const m: Record<ContentTab, string> = { all:'🌐', post:'📝', video:'🎬', model:'🤖', dataset:'📦', skill:'✨', mcp:'🔌', tool:'🛠', service:'💼' }
   return m[t]
 }
 
@@ -495,7 +540,7 @@ watch(() => route.query.q, (newQ) => {
         <!-- 左侧：AI 回答区 -->
         <div class="sr-ai-col">
 
-          <!-- 问题气泡（类 Google AI 右上角） -->
+          <!-- 问题气泡 -->
           <div class="sr-ai-question-bubble">
             <span class="sr-ai-q-text">{{ query }}</span>
           </div>
@@ -508,15 +553,13 @@ watch(() => route.query.q, (newQ) => {
             <span style="font-size:11.5px;color:var(--tx3);margin-left:4px">AI 正在综合社区内容...</span>
           </div>
 
-
-
           <!-- AI 回答正文 -->
           <div class="sr-ai-answer-wrap">
             <div class="sr-ai-body" v-html="renderAiMd(aiAnswer)"></div>
             <span v-if="aiLoading && aiAnswer" class="sr-ai-cursor"></span>
           </div>
 
-          <!-- 来源角标说明（回答完成后显示） -->
+          <!-- 来源角标说明 -->
           <div v-if="aiDone && allResults.length" class="sr-ai-cites">
             <div v-for="(item, idx) in allResults.slice(0, 4)" :key="item.id" class="sr-ai-cite-row">
               <span class="sr-ai-cite-n">{{ idx + 1 }}</span>
@@ -545,7 +588,7 @@ watch(() => route.query.q, (newQ) => {
             <span class="sr-ai-disclaimer">AI 的回答未必完全准确，请注意核查</span>
           </div>
 
-          <!-- 继续追问输入框（固定在底部，类 Google AI） -->
+          <!-- 继续追问输入框 -->
           <div class="sr-ai-follow-wrap">
             <div class="sr-ai-follow" :class="{ active: followInput }">
               <button class="sr-ai-follow-plus">＋</button>
@@ -566,11 +609,10 @@ watch(() => route.query.q, (newQ) => {
           </div>
         </div>
 
-        <!-- 右侧：资源卡片列表（类 Google 右侧 Sources） -->
+        <!-- 右侧：资源卡片列表 -->
         <div class="sr-ai-side">
           <div class="sr-ai-side-header">
             <div class="sr-ai-side-ico-row">
-              <!-- 多个来源图标叠加 -->
               <div v-for="(item, i) in allResults.slice(0, 4)" :key="item.id"
                 class="sr-ai-side-ico" :style="`background:${item.srcColor};z-index:${4-i};margin-left:${i > 0 ? '-6px' : '0'}`">
                 {{ item.srcIcon }}
@@ -582,12 +624,10 @@ watch(() => route.query.q, (newQ) => {
 
           <div class="sr-ai-side-list">
             <div v-for="item in allResults.slice(0, 8)" :key="item.id" class="sr-ai-side-item">
-              <!-- 封面图 -->
               <div class="sr-ai-side-cover" :style="`background:${item.cover || item.srcColor}`">
                 <span class="sr-ai-side-cover-icon">{{ item.icon || typeIcon(item.type) }}</span>
                 <span class="sr-ai-side-cover-type">{{ typeLabel(item.type) }}</span>
               </div>
-              <!-- 信息 -->
               <div class="sr-ai-side-item-info">
                 <div class="sr-ai-side-item-title">{{ item.title }}</div>
                 <div class="sr-ai-side-item-meta">
@@ -658,7 +698,6 @@ watch(() => route.query.q, (newQ) => {
   flex-shrink: 0;
 }
 
-/* 模式切换按钮（独立，不在 toggle 容器内） */
 .sr-mode-btn {
   display: flex;
   align-items: center;
@@ -744,7 +783,6 @@ watch(() => route.query.q, (newQ) => {
 /* AI 语义模式                                               */
 /* ══════════════════════════════════════════════════════════ */
 
-/* 左侧 AI 回答列 */
 .sr-ai-col {
   flex: 1;
   overflow-y: auto;
@@ -755,7 +793,6 @@ watch(() => route.query.q, (newQ) => {
   border-right: .5px solid var(--bd);
 }
 
-/* 加载中 */
 .sr-ai-thinking {
   display: flex;
   align-items: center;
@@ -767,74 +804,6 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-dot:nth-child(3) { animation-delay: .4s; }
 @keyframes aiDot { 0%,80%,100%{opacity:.2;transform:scale(.8)} 40%{opacity:1;transform:scale(1)} }
 
-/* 快速引用卡片（类 Google 顶部小卡片） */
-.sr-ai-quicksrc {
-  margin-bottom: 18px;
-}
-.sr-ai-qs-lbl {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: var(--tx3);
-  margin-bottom: 10px;
-}
-.sr-ai-qs-cards {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.sr-ai-qs-card {
-  background: var(--s2);
-  border: .5px solid var(--bd2);
-  border-radius: 10px;
-  padding: 10px 11px;
-  cursor: pointer;
-  transition: border-color .12s;
-}
-.sr-ai-qs-card:hover { border-color: var(--amber); }
-.sr-ai-qs-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--tx);
-  line-height: 1.4;
-  margin-bottom: 5px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.sr-ai-qs-exc {
-  font-size: 11px;
-  color: var(--tx3);
-  line-height: 1.5;
-  margin-bottom: 8px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.sr-ai-qs-src {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10.5px;
-  color: var(--tx3);
-}
-.sr-ai-qs-ico {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-/* AI 回答正文 */
 .sr-ai-answer-wrap {
   position: relative;
   margin-bottom: 16px;
@@ -892,7 +861,6 @@ watch(() => route.query.q, (newQ) => {
 }
 @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
 
-/* 来源引用列表 */
 .sr-ai-cites {
   display: flex;
   flex-direction: column;
@@ -940,7 +908,6 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-cite-title { font-size: 12px; color: var(--tx); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .12s; }
 .sr-ai-cite-src { font-size: 10px; color: var(--tx3); margin-top: 1px; }
 
-/* 反馈操作 */
 .sr-ai-feedback {
   display: flex;
   align-items: center;
@@ -966,7 +933,6 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-fb-btn:hover { background: var(--s2); color: var(--tx); border-color: var(--bd3); }
 .sr-ai-disclaimer { margin-left: auto; font-size: 10.5px; color: var(--tx3); font-style: italic; }
 
-/* 继续追问输入框（固定底部） */
 .sr-ai-follow-wrap {
   position: sticky;
   bottom: 0;
@@ -1029,10 +995,10 @@ watch(() => route.query.q, (newQ) => {
   flex-shrink: 0;
   transition: all .12s;
 }
-.sr-ai-fsend.on { background: var(--amber); color: #1a0e00; border-color: var(--amber); }
+.sr-ai-fsend.on { background: var(--amber); color: #1a0e00; }
 .sr-ai-fsend:hover { background: var(--amber); color: #1a0e00; }
 
-/* ── 右侧资源卡片列（类 Google Sources 面板）/* AI 模式资源卡片（右侧） */
+/* ── 右侧资源卡片列 */
 .sr-ai-side {
   width: 300px;
   flex-shrink: 0;
@@ -1096,7 +1062,6 @@ watch(() => route.query.q, (newQ) => {
 
 .sr-ai-side-list { display: flex; flex-direction: column; }
 
-/* 右侧资源卡片（带封面） */
 .sr-ai-side-item {
   display: flex;
   flex-direction: column;
@@ -1110,7 +1075,6 @@ watch(() => route.query.q, (newQ) => {
 }
 .sr-ai-side-item:hover { border-color: var(--bd2); box-shadow: 0 2px 12px rgba(0,0,0,.2); transform: translateY(-1px); }
 
-/* 封面图区域 */
 .sr-ai-side-cover {
   width: 100%;
   height: 90px;
@@ -1140,7 +1104,6 @@ watch(() => route.query.q, (newQ) => {
   left: 8px;
 }
 
-/* 信息区域 */
 .sr-ai-side-item-info {
   padding: 9px 10px 10px;
   flex: 1;

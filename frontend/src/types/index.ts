@@ -406,3 +406,31 @@ export interface InboxBootstrap {
   notifications: NotificationItem[]
   dmThreads: DmThread[]
 }
+
+export interface Service {
+  id: Id
+  title: string
+  description: string
+  category: string
+  price: number
+  cover?: string
+  tags: string[]
+  rating: number
+  reviewsCount: number
+  ordersCount: number
+  createdAt?: ISODate
+  author?: UserProfile | { id?: Id; nickname?: string; avatar?: string }
+}
+
+export interface SearchResponse {
+  notes: NoteSearchResult[]
+  posts: Post[]
+  users: UserProfile[]
+  tools: Tool[]
+  models: Model[]
+  datasets: Dataset[]
+  videos: Video[]
+  skills: SkillCard[]
+  mcp: McpServer[]
+  services: Service[]
+}
