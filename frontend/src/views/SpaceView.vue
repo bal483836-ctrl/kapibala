@@ -292,9 +292,16 @@ function onResizeMouseDown(e: MouseEvent) {
 
   function onMove(ev: MouseEvent) {
     const dx = ev.clientX - startX, dy = ev.clientY - startY
-    dw.style.width = Math.max(180, startW + dx) + 'px'
-    dw.style.height = Math.max(100, startH + dy) + 'px'
-    dw.style.minHeight = Math.max(100, startH + dy) + 'px'
+    const newW = Math.max(180, startW + dx)
+    const newH = Math.max(100, startH + dy)
+    dw.style.width = newW + 'px'
+    dw.style.height = newH + 'px'
+    dw.style.minHeight = newH + 'px'
+    dw.style.gridColumn = 'auto'
+    // 实时检查时钟卡片日历显示
+    if (dw.id === 'dw-clock') {
+      showCal.value = newW >= 240 && newH >= 200
+    }
   }
   function onUp() {
     document.removeEventListener('mousemove', onMove)
@@ -715,7 +722,7 @@ onUnmounted(() => {
           <div class="add-field">
             <input class="add-input" v-model="addUrl" placeholder="https://example.com"
               @blur="fetchSiteInfo()" @keydown.enter="fetchSiteInfo()" />
-            <span class="add-fetch-btn" @click="fetchSiteInfo()" :class="{ spinning: addFetchingIcon }">🔄</span>
+
           </div>
 
           <!-- 名称输入 -->
@@ -848,7 +855,7 @@ onUnmounted(() => {
 .dash-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
 .dw {
   background: var(--s1); border: .5px solid var(--bd); border-radius: 14px;
-  padding: 14px 16px; position: relative; transition: border-color .15s; overflow: hidden;
+  padding: 14px 16px; position: relative; transition: border-color .15s; overflow: visible;
 }
 .dw:hover { border-color: var(--bd2); }
 .dw-3 { grid-column: span 3; }
@@ -1046,12 +1053,7 @@ onUnmounted(() => {
   font-family: var(--fn); transition: border-color .15s;
 }
 .add-input:focus { border-color: var(--amber); }
-.add-fetch-btn {
-  display: inline-block; cursor: pointer; font-size: 14px;
-  margin-top: 8px; transition: transform .3s;
-}
-.add-fetch-btn.spinning { animation: spin .6s linear; }
-@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
 
 .add-name-row { display: flex; align-items: center; gap: 10px; }
 .add-name-icon { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
