@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { PostApi } from '@/api/endpoints'
-import type { Post } from '@/types'
+import { PostApi, VideoApi } from '@/api/endpoints'
+import type { Post, Video } from '@/types'
 import { useUiStore } from '@/stores/ui'
 
 const router = useRouter()
@@ -13,6 +13,8 @@ const tab = ref<FeedTab>('recommend')
 const posts = ref<Post[]>([])
 const hot = ref<Post[]>([])
 const trending = ref<Array<{ tag: string; count: number }>>([])
+const videoItems = ref<Video[]>([])
+const videoLoading = ref(false)
 const loading = ref(false)
 const feedbackText = ref('')
 const page = ref(1)
@@ -46,15 +48,28 @@ const displayPosts = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const q: Record<string, unknown> = { tab: tab.value, page: page.value, pageSize: 20 }
-    if (activeTag.value) q.tag = activeTag.value
-    const res = await PostApi.list(q)
-    posts.value = res.items
-    hasMore.value = res.hasMore
-    total.value = res.total
+    if (tab.value === 'video') {
+      // 视频 Tab 使用独立的 Video API
+      videoLoading.value = true
+      const res = await VideoApi.list({ page: page.value, pageSize: 20 })
+      videoItems.value = res.items
+      hasMore.value = res.hasMore
+      total.value = res.total
+      posts.value = []
+      videoLoading.value = false
+    } else {
+      const q: Record<string, unknown> = { tab: tab.value, page: page.value, pageSize: 20 }
+      if (activeTag.value) q.tag = activeTag.value
+      const res = await PostApi.list(q)
+      posts.value = res.items
+      hasMore.value = res.hasMore
+      total.value = res.total
+      videoItems.value = []
+    }
   } catch (e) {
-    console.warn('[HomeView] load posts failed, using empty list', e)
+    console.warn('[HomeView] load failed, using empty list', e)
     posts.value = []
+    videoItems.value = []
   } finally {
     loading.value = false
   }
@@ -110,6 +125,31 @@ async function toggleLike(p: Post) {
   }
 }
 
+function goVideo(v: Video) {
+  router.push({ name: 'video', query: { id: v.id } })
+}
+
+function fmtDuration(sec: number) {
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+function fmtCount(n: number) {
+  if (n >= 10000) return (n / 10000).toFixed(1) + 'w'
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k'
+  return String(n)
+}
+
+function videoAuthorName(v: Video) {
+  return (v.author as any)?.nickname || (v.author as any)?.name || (v.author as any)?.username || '未知'
+}
+
+function videoAuthorBg(v: Video) {
+  const name = videoAuthorName(v)
+  return `hsl(${name.charCodeAt(0) * 37 % 360}, 55%, 40%)`
+}
+
 function submitFeedback() {
   if (!feedbackText.value.trim()) return
   feedbackText.value = ''
@@ -153,6 +193,60 @@ function formatTime(iso: string) {
       </div>
 
       <div class="flist">
+        <!-- 视频 Tab 内容 -->
+        <template v-if="tab === 'video'">
+          <template v-if="loading && !videoItems.length">
+            <div v-for="i in 3" :key="i" class="pcard" style="opacity:.5">
+              <div class="pmeta">
+                <div class="ava a20" style="background:var(--s3)"></div>
+                <span style="color:var(--tx3);font-size:11px">加载中…</span>
+              </div>
+              <div class="ptitle" style="background:var(--s2);height:16px;border-radius:4px;width:60%">&nbsp;</div>
+            </div>
+          </template>
+
+          <article v-for="v in videoItems" :key="v.id" class="pcard video-pcard" @click="goVideo(v)">
+            <div class="pmeta">
+              <div class="ava a20" :style="{ background: videoAuthorBg(v) }">{{ videoAuthorName(v).slice(0,1).toUpperCase() }}</div>
+              <span style="font-size:11px; color:var(--tx2)">{{ videoAuthorName(v) }}</span>
+              <div class="dot"></div>
+              <span style="font-size:10.5px; color:var(--tx3)">{{ formatTime(v.publishedAt) }}</span>
+              <span class="tag t-bl" style="margin-left:auto">🎬 视频</span>
+            </div>
+            <div class="video-card-body">
+              <div class="video-card-thumb">
+                <img v-if="v.cover" :src="v.cover" alt="" />
+                <div v-else class="video-card-thumb-ph">🎬</div>
+                <span class="video-card-dur">{{ fmtDuration(v.duration) }}</span>
+              </div>
+              <div class="video-card-info">
+                <div class="ptitle">{{ v.title }}</div>
+                <div v-if="v.description" class="pexc">{{ v.description }}</div>
+                <div v-if="v.tags?.length" class="ptags">
+                  <span class="tag" v-for="t in v.tags.slice(0,3)" :key="t">{{ t }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="pstats">
+              <span>👁 {{ fmtCount(v.views) }}</span>
+              <span>👍 {{ fmtCount(v.likes) }}</span>
+              <span>⏱ {{ fmtDuration(v.duration) }}</span>
+            </div>
+          </article>
+
+          <div v-if="hasMore && videoItems.length" class="load-more" @click="loadMore">
+            <span v-if="loading">加载中…</span>
+            <span v-else>加载更多</span>
+          </div>
+          <div v-if="!hasMore && videoItems.length" class="no-more">已经到底了</div>
+          <div v-if="!loading && !videoItems.length" style="text-align:center; padding:48px 0">
+            <div style="font-size:32px; margin-bottom:8px">🎬</div>
+            <div style="font-size:13px; color:var(--tx2)">暂无视频内容</div>
+          </div>
+        </template>
+
+        <!-- 帖子 Tab 内容 -->
+        <template v-else>
         <template v-if="loading && !posts.length">
           <div v-for="i in 3" :key="i" class="pcard" style="opacity:.5">
             <div class="pmeta">
@@ -163,7 +257,7 @@ function formatTime(iso: string) {
           </div>
         </template>
 
-        <article v-for="p in displayPosts" :key="p.id" class="pcard" @click="router.push({ name: 'post', params: { id: p.id } })">
+        <article v-for="p in displayPosts" :key="p.id" class="pcard" @click="p.type === 'video' ? router.push({ name: 'video', query: { id: p.id } }) : router.push({ name: 'post', params: { id: p.id } })">
           <div class="pmeta">
             <div class="ava a20" :style="{ background: `hsl(${(p.author.username || '').charCodeAt(0) * 37 % 360}, 55%, 45%)` }">{{ (p.author.nickname || p.author.username).slice(0,1).toUpperCase() }}</div>
             <span style="font-size:11px; color:var(--tx2)">{{ p.author.nickname || p.author.username }}</span>
@@ -215,10 +309,11 @@ function formatTime(iso: string) {
         </div>
 
         <!-- 通用空状态 -->
-        <div v-if="!loading && !activeTag && !displayPosts.length && tab !== 'following'" style="text-align:center; padding:48px 0">
+        <div v-if="!loading && !activeTag && !displayPosts.length && tab !== 'following' && tab !== 'video'" style="text-align:center; padding:48px 0">
           <div style="font-size:32px; margin-bottom:8px">📭</div>
           <div style="font-size:13px; color:var(--tx2)">暂无内容</div>
         </div>
+        </template>
       </div>
     </div>
 
@@ -368,5 +463,53 @@ function formatTime(iso: string) {
   padding: 16px 0;
   font-size: 11px;
   color: var(--tx3);
+}
+
+/* 视频卡片样式 */
+.video-pcard {
+  cursor: pointer;
+}
+.video-card-body {
+  display: flex;
+  gap: 14px;
+  margin: 8px 0;
+}
+.video-card-thumb {
+  position: relative;
+  width: 180px;
+  min-width: 180px;
+  aspect-ratio: 16/9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--s2);
+  flex-shrink: 0;
+}
+.video-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.video-card-thumb-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  opacity: .5;
+}
+.video-card-dur {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  background: rgba(0,0,0,.82);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  color: #fff;
+}
+.video-card-info {
+  flex: 1;
+  min-width: 0;
 }
 </style>

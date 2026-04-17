@@ -1,77 +1,150 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { VideoApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
+import type { Video } from '@/types'
 
+const route = useRoute()
+const router = useRouter()
 const ui = useUiStore()
 
-// ── 视频数据 ──
-type VideoItem = {
-  id: string; title: string; author: string; avatar: string; avatarBg: string
-  cover: string; icon: string; duration: string; views: string; danmaku: string
-  likes: string; coins: string; favorites: string; shares: string; date: string
-  category: string; followers: string; desc: string; tags: string[]
-  comments: { id?: string; avatar: string; bg: string; user: string; time: string; text: string; like: string }[]
-  next: string; recs: string[]
-}
-const videoDb: Record<string, VideoItem> = {
-  lora: { id: 'lora', title: '【实战】用 LoRA 微调 Qwen2.5，10分钟搞定', author: 'llmlab_cn', avatar: 'L', avatarBg: 'var(--td)', cover: 'linear-gradient(135deg,#1a2033,#2a3a55)', icon: '🎓', duration: '16:21', views: '5.2k', danmaku: '1.1k', likes: '1.6k', coins: '342', favorites: '521', shares: '88', date: '2025-04-01', category: 'AI 工程 / 微调实战', followers: '8.7k 粉丝', desc: '这支视频把 LoRA 微调的关键步骤串成了一条完整链路，包括训练前的数据整理、参数选择、显存预算和最终效果验证。', tags: ['LoRA', 'Qwen2.5', '微调实战', '训练参数'], comments: [{ avatar: 'R', bg: 'var(--pld)', user: 'rl_researcher', time: '2小时前', text: 'LoRA 的 rank 一般设多少比较合适？这期里讲参数取舍特别清楚。', like: '23' }, { avatar: 'N', bg: 'var(--ad)', user: 'newbie_ml', time: '5小时前', text: '终于理解从数据准备到训练落地的完整流程了，讲得非常顺。', like: '15' }], next: 'flash', recs: ['flash', 'rag', 'agent'] },
-  flash: { id: 'flash', title: 'Flash Attention v3 完整解析与实现', author: 'deeplearner_zh', avatar: 'D', avatarBg: 'linear-gradient(135deg,#5a9fd4,#2a5aa0)', cover: 'linear-gradient(135deg,#1a1028,#2d1a4a)', icon: '🧠', duration: '24:35', views: '8.1k', danmaku: '2.4k', likes: '1.2k', coins: '518', favorites: '804', shares: '126', date: '2025-03-28', category: '模型加速 / 算子优化', followers: '12.4k 粉丝', desc: '这是一支偏底层原理的技术解析视频，内容覆盖 attention 访存瓶颈、块级并行设计和实际性能收益。', tags: ['FlashAttention', 'CUDA', '性能优化', 'Transformer'], comments: [{ avatar: 'C', bg: '#7b58a6', user: 'cuda_dev', time: '1小时前', text: '把 v2 和 v3 的差异讲得很明白，尤其是并行粒度那部分。', like: '31' }], next: 'agent', recs: ['lora', 'mcp', 'rag'] },
-  rag: { id: 'rag', title: 'RAG 全流程实战：从检索到生成', author: 'rag_lab', avatar: 'R', avatarBg: '#5b8f4b', cover: 'linear-gradient(135deg,#1a2810,#2d4a1a)', icon: '🔗', duration: '12:08', views: '3.4k', danmaku: '620', likes: '860', coins: '198', favorites: '366', shares: '52', date: '2025-03-25', category: 'RAG / 检索增强生成', followers: '5.9k 粉丝', desc: '适合刚开始做知识库问答或企业检索增强场景的同学。视频从切片策略、召回配置到生成结果评估都做了串联。', tags: ['RAG', '向量检索', '知识库', '问答系统'], comments: [{ avatar: 'K', bg: '#1f6d88', user: 'kb_builder', time: '3小时前', text: '召回和 rerank 的边界讲得很实用，省了很多试错时间。', like: '14' }], next: 'mcp', recs: ['lora', 'mcp', 'sd3'] },
-  mcp: { id: 'mcp', title: 'MCP 协议入门：5分钟搭建 AI 工具链', author: 'mcp_studio', avatar: 'M', avatarBg: '#8b6232', cover: 'linear-gradient(135deg,#2a1c00,#1a0e1a)', icon: '⚡', duration: '08:45', views: '2.1k', danmaku: '288', likes: '540', coins: '87', favorites: '201', shares: '33', date: '2025-03-22', category: 'AI 工具链 / 协议入门', followers: '3.8k 粉丝', desc: '如果你想快速理解模型、工具和宿主之间的协作关系，这支视频会非常适合。', tags: ['MCP', '协议', '工具调用', 'Agent'], comments: [{ avatar: 'Q', bg: '#50306a', user: 'quick_start', time: '4小时前', text: '节奏很快，但很适合刚入门时建立整体认知。', like: '11' }], next: 'agent', recs: ['agent', 'flash', 'rag'] },
-  sd3: { id: 'sd3', title: 'Stable Diffusion 3 本地部署完全指南', author: 'sd_workshop', avatar: 'S', avatarBg: '#7b58a6', cover: 'linear-gradient(135deg,#2d1531,#50306a)', icon: '🎨', duration: '18:30', views: '6.8k', danmaku: '1.6k', likes: '1.1k', coins: '456', favorites: '718', shares: '95', date: '2025-03-20', category: 'AIGC / 本地部署', followers: '9.2k 粉丝', desc: '从环境配置、显存需求到模型加载和生成参数，视频梳理了 SD3 本地部署的关键路径。', tags: ['Stable Diffusion 3', '本地部署', 'AIGC', '显存优化'], comments: [{ avatar: 'G', bg: '#5a9fd4', user: 'gen_artist', time: '2天前', text: '部署部分非常清晰，照着做基本没有踩坑。', like: '19' }], next: 'lora', recs: ['lora', 'agent', 'flash'] },
-  agent: { id: 'agent', title: '从零构建 AI Agent：ReAct 框架实践', author: 'agent_builders', avatar: 'A', avatarBg: '#1f6d88', cover: 'linear-gradient(135deg,#0e2531,#18475e)', icon: '🤖', duration: '32:15', views: '4.5k', danmaku: '930', likes: '980', coins: '312', favorites: '472', shares: '74', date: '2025-03-18', category: 'Agent / 工作流编排', followers: '6.6k 粉丝', desc: '视频会从规划、记忆、工具调用和状态管理几部分讲解 Agent 的核心结构。', tags: ['Agent', 'ReAct', '工作流', '工具调用'], comments: [{ avatar: 'B', bg: '#2a5aa0', user: 'bot_lab', time: '3天前', text: '和 MCP 那期结合着看，理解会更完整。', like: '16' }], next: 'rag', recs: ['mcp', 'flash', 'sd3'] },
-}
-
-const videoList = [
-  { id: 'lora', cover: 'linear-gradient(135deg,#1a2033,#2a3a55)', icon: '🎓', badges: ['微调实战', '推荐'], dur: '16:21', views: '5.2k', coins: '342', avatar: 'L', avatarBg: 'var(--td)', author: 'llmlab_cn', date: '04-01', title: '【实战】用 LoRA 微调 Qwen2.5，10分钟搞定', tags: ['AI 工程', '训练参数', '适合初学者'] },
-  { id: 'flash', cover: 'linear-gradient(135deg,#1a1028,#2d1a4a)', icon: '🧠', badges: ['架构解析', '高能'], dur: '24:35', views: '8.1k', coins: '1.2k', avatar: 'D', avatarBg: 'linear-gradient(135deg,#5a9fd4,#2a5aa0)', author: 'deeplearner_zh', date: '03-28', title: 'Flash Attention v3 完整解析与实现', tags: ['性能优化', 'CUDA', '进阶向'] },
-  { id: 'rag', cover: 'linear-gradient(135deg,#1a2810,#2d4a1a)', icon: '🔗', badges: ['RAG', '实战'], dur: '12:08', views: '3.4k', coins: '198', avatar: 'R', avatarBg: '#5b8f4b', author: 'rag_lab', date: '03-25', title: 'RAG 全流程实战：从检索到生成', tags: ['知识库', '召回链路', '案例演示'] },
-  { id: 'mcp', cover: 'linear-gradient(135deg,#2a1c00,#1a0e1a)', icon: '⚡', badges: ['工具链', '入门'], dur: '08:45', views: '2.1k', coins: '87', avatar: 'M', avatarBg: '#8b6232', author: 'mcp_studio', date: '03-22', title: 'MCP 协议入门：5分钟搭建 AI 工具链', tags: ['协议角色', '连接器', '快速搭建'] },
-  { id: 'sd3', cover: 'linear-gradient(135deg,#2d1531,#50306a)', icon: '🎨', badges: ['AIGC', '部署指南'], dur: '18:30', views: '6.8k', coins: '456', avatar: 'S', avatarBg: '#7b58a6', author: 'sd_workshop', date: '03-20', title: 'Stable Diffusion 3 本地部署完全指南', tags: ['本地部署', '性能优化', '工作流'] },
-  { id: 'agent', cover: 'linear-gradient(135deg,#0e2531,#18475e)', icon: '🤖', badges: ['Agent', '专题'], dur: '32:15', views: '4.5k', coins: '312', avatar: 'A', avatarBg: '#1f6d88', author: 'agent_builders', date: '03-18', title: '从零构建 AI Agent：ReAct 框架实践', tags: ['规划执行', '工具调用', '状态管理'] },
-]
-
-const rankList = [
-  { id: 'flash', title: 'Flash Attention v3 完整解析与实现', meta: '8.1k 播放 · 1.2k 点赞' },
-  { id: 'sd3', title: 'Stable Diffusion 3 本地部署完全指南', meta: '6.8k 播放 · 456 收藏' },
-  { id: 'lora', title: '【实战】用 LoRA 微调 Qwen2.5，10分钟搞定', meta: '5.2k 播放 · 342 投币' },
-  { id: 'agent', title: '从零构建 AI Agent：ReAct 框架实践', meta: '4.5k 播放 · 312 点赞' },
-]
-
-// ── 状态 ──
-const currentVideoId = ref<string | null>(null)
-const currentVideo = computed(() => currentVideoId.value ? videoDb[currentVideoId.value] : null)
-const showDetail = ref(false)
+/* ── 列表状态 ── */
+const videos = ref<Video[]>([])
+const loading = ref(false)
+const page = ref(1)
+const hasMore = ref(true)
 const activeChip = ref('推荐')
 const activeFilter = ref('综合')
+
+/* ── 详情状态 ── */
+const currentVideo = ref<Video | null>(null)
+const showDetail = ref(false)
 const commentText = ref('')
 const liked = ref(false)
 const favorited = ref(false)
 
-function openVideoDetail(id: string) {
-  currentVideoId.value = id
-  showDetail.value = true
-  window.scrollTo(0, 0)
+/* ── 推荐列表（详情页右侧） ── */
+const recVideos = ref<Video[]>([])
+
+/* ── 格式化工具 ── */
+function fmtDuration(sec: number) {
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
+function fmtCount(n: number) {
+  if (n >= 10000) return (n / 10000).toFixed(1) + 'w'
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k'
+  return String(n)
+}
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+}
+function authorInitial(v: Video) {
+  const name = (v.author as any)?.nickname || (v.author as any)?.name || (v.author as any)?.username || '?'
+  return name.slice(0, 1).toUpperCase()
+}
+function authorName(v: Video) {
+  return (v.author as any)?.nickname || (v.author as any)?.name || (v.author as any)?.username || '未知'
+}
+function authorBg(v: Video) {
+  const name = authorName(v)
+  const hue = name.charCodeAt(0) * 37 % 360
+  return `hsl(${hue}, 55%, 40%)`
+}
+
+/* ── 加载列表 ── */
+async function loadList() {
+  loading.value = true
+  try {
+    const res = await VideoApi.list({ page: page.value, pageSize: 12 })
+    if (page.value === 1) {
+      videos.value = res.items
+    } else {
+      videos.value.push(...res.items)
+    }
+    hasMore.value = res.hasMore
+  } catch (e) {
+    console.warn('[VideoView] load failed', e)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMore() {
+  if (!hasMore.value || loading.value) return
+  page.value++
+  await loadList()
+}
+
+/* ── 打开视频详情 ── */
+async function openVideoDetail(id: string) {
+  try {
+    const v = await VideoApi.detail(id) as any
+    currentVideo.value = v
+    showDetail.value = true
+    liked.value = false
+    favorited.value = false
+    window.scrollTo(0, 0)
+    // 更新 URL（不触发导航）
+    router.replace({ name: 'video', query: { id } })
+    // 加载推荐
+    loadRecs()
+  } catch (e) {
+    ui.toast('视频加载失败', 'error')
+  }
+}
+
+async function loadRecs() {
+  try {
+    const res = await VideoApi.list({ page: 1, pageSize: 4 })
+    recVideos.value = res.items.filter(v => v.id !== currentVideo.value?.id).slice(0, 3)
+  } catch { /* ignore */ }
+}
+
 function backToList() {
   showDetail.value = false
-  currentVideoId.value = null
+  currentVideo.value = null
+  router.replace({ name: 'video' })
 }
-function getRecVideo(id: string) { return videoDb[id] || videoDb['lora'] }
 
-function doLike() {
+async function doLike() {
+  if (!currentVideo.value) return
   liked.value = !liked.value
-  ui.toast(liked.value ? '👍 已点赞' : '取消点赞', 'success')
+  ui.toast(liked.value ? '已点赞' : '取消点赞', 'success')
 }
 function doFavorite() {
   favorited.value = !favorited.value
-  ui.toast(favorited.value ? '⭐ 已收藏' : '取消收藏', 'success')
+  ui.toast(favorited.value ? '已收藏' : '取消收藏', 'success')
 }
 function sendComment() {
   if (!commentText.value.trim()) return
   ui.toast('评论已发布', 'success')
   commentText.value = ''
 }
+
+/* ── 热门榜单（取前4） ── */
+const rankList = computed(() =>
+  [...videos.value].sort((a, b) => b.views - a.views).slice(0, 4)
+)
+
+/* ── 初始化 ── */
+onMounted(async () => {
+  await loadList()
+  // 如果 URL 带了 ?id=xxx，直接打开详情
+  const qid = route.query.id as string
+  if (qid) {
+    openVideoDetail(qid)
+  }
+})
+
+// 监听路由 query 变化
+watch(() => route.query.id, (newId) => {
+  if (newId && typeof newId === 'string') {
+    openVideoDetail(newId)
+  }
+})
 </script>
 
 <template>
@@ -97,25 +170,27 @@ function sendComment() {
         <div class="video-feed-spotlight">
           <div class="video-focus-card">
             <div class="video-focus-top">
-              <div class="video-focus-kicker">推荐流升级 · 更接近 B 站的连续刷看体验</div>
-              <div class="video-focus-title">把视频列表重做成高密度卡片瀑布流，让缩略图、标题、作者和数据成为首屏浏览主角</div>
-              <div class="video-focus-desc">新版列表页弱化原本占空间较大的说明区，改为以多列卡片流承载主要内容。每张视频卡片都突出缩略图、时长、播放量与作者信息，并保留暗色主题，让整体观感更接近主流视频平台的首页浏览路径。</div>
+              <div class="video-focus-kicker">AI 技术视频专区 · 高质量原创内容</div>
+              <div class="video-focus-title">精选 AI 领域技术视频，从入门教程到前沿解析</div>
+              <div class="video-focus-desc">涵盖 LLM、Diffusion、Agent、RAG 等热门方向，由社区优质创作者出品。支持在线播放、点赞收藏和评论互动。</div>
             </div>
             <div class="video-focus-actions">
-              <button class="btn btn-p btn-sm" @click="openVideoDetail('lora')">进入热门视频</button>
-              <button class="btn btn-g btn-sm" @click="openVideoDetail('agent')">查看 Agent 专题</button>
+              <button v-if="videos.length" class="btn btn-p btn-sm" @click="openVideoDetail(videos[0].id)">观看热门视频</button>
             </div>
           </div>
           <div class="video-rank-card">
             <div class="video-rank-title">本周热视频榜</div>
-            <div class="video-rank-sub">更紧凑的信息层级，更适合连续浏览</div>
-            <div v-for="(r, i) in rankList" :key="r.id" class="video-rank-item" @click="openVideoDetail(r.id)">
-              <div class="video-rank-num">{{ i + 1 }}</div>
-              <div class="video-rank-copy">
-                <strong>{{ r.title }}</strong>
-                <span>{{ r.meta }}</span>
+            <div class="video-rank-sub">按播放量排序</div>
+            <template v-if="rankList.length">
+              <div v-for="(r, i) in rankList" :key="r.id" class="video-rank-item" @click="openVideoDetail(r.id)">
+                <span class="video-rank-num">{{ i + 1 }}</span>
+                <div class="video-rank-copy">
+                  <strong>{{ r.title }}</strong>
+                  <span>{{ fmtCount(r.views) }} 播放 · {{ fmtCount(r.likes) }} 点赞</span>
+                </div>
               </div>
-            </div>
+            </template>
+            <div v-else style="font-size:11px;color:var(--tx3);padding:8px 0">加载中…</div>
           </div>
         </div>
 
@@ -123,10 +198,10 @@ function sendComment() {
         <div class="video-feed-toolbar">
           <div class="video-feed-copy">
             <strong>为你推荐</strong>
-            <span>采用更像 B 站首页的缩略图优先卡片流结构，适合连续刷看与快速挑选内容。</span>
+            <span>{{ videos.length }} 个视频</span>
           </div>
           <div class="video-feed-filters">
-            <button v-for="f in ['综合','最新发布','播放最多','收藏优先']" :key="f"
+            <button v-for="f in ['综合','最新发布','播放最多']" :key="f"
                     class="video-chip" :class="{ on: activeFilter === f }"
                     @click="activeFilter = f">{{ f }}</button>
           </div>
@@ -134,35 +209,54 @@ function sendComment() {
 
         <!-- 视频卡片网格 -->
         <div class="vid-grid">
-          <div v-for="v in videoList" :key="v.id" class="vid-card" @click="openVideoDetail(v.id)">
-            <div class="vid-thumb" :style="{ background: v.cover }">
-              {{ v.icon }}
-              <div class="vid-topline">
-                <span v-for="b in v.badges" :key="b" class="vid-badge">{{ b }}</span>
+          <!-- 加载骨架 -->
+          <template v-if="loading && !videos.length">
+            <div v-for="i in 6" :key="i" class="vid-card" style="opacity:.5">
+              <div class="vid-thumb" style="background:var(--s2)"></div>
+              <div class="vid-meta" style="padding:12px">
+                <div style="width:28px;height:28px;border-radius:50%;background:var(--s3)"></div>
+                <div style="flex:1">
+                  <div style="height:12px;background:var(--s3);border-radius:4px;width:80%;margin-bottom:8px"></div>
+                  <div style="height:10px;background:var(--s3);border-radius:4px;width:50%"></div>
+                </div>
               </div>
+            </div>
+          </template>
+
+          <div v-for="v in videos" :key="v.id" class="vid-card" @click="openVideoDetail(v.id)">
+            <div class="vid-thumb">
+              <img v-if="v.cover" :src="v.cover" alt="" class="vid-thumb-img" />
+              <div v-else class="vid-thumb-placeholder">🎬</div>
               <div class="vid-play">▶</div>
-              <div class="vid-dur">{{ v.dur }}</div>
+              <div class="vid-dur">{{ fmtDuration(v.duration) }}</div>
               <div class="vid-statbar">
-                <span>{{ v.views }} 播放</span>
-                <span>{{ v.coins }} 投币</span>
+                <span>{{ fmtCount(v.views) }} 播放</span>
+                <span>{{ fmtCount(v.likes) }} 点赞</span>
               </div>
             </div>
             <div class="vid-meta">
-              <div class="ava a28" :style="{ background: v.avatarBg, fontSize: '10px' }">{{ v.avatar }}</div>
+              <div class="ava a28" :style="{ background: authorBg(v), fontSize: '10px' }">{{ authorInitial(v) }}</div>
               <div class="vid-copy">
                 <div class="vid-author">
-                  <span>{{ v.author }}</span>
+                  <span>{{ authorName(v) }}</span>
                   <span>·</span>
-                  <span>{{ v.date }}</span>
+                  <span>{{ fmtDate(v.publishedAt) }}</span>
                 </div>
                 <div class="vid-title">{{ v.title }}</div>
                 <div class="vid-info">
-                  <span v-for="t in v.tags" :key="t">{{ t }}</span>
+                  <span v-for="t in v.tags.slice(0, 3)" :key="t">{{ t }}</span>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        <!-- 加载更多 -->
+        <div v-if="hasMore && videos.length" class="load-more" @click="loadMore">
+          <span v-if="loading">加载中…</span>
+          <span v-else>加载更多</span>
+        </div>
+        <div v-if="!hasMore && videos.length" class="no-more">已经到底了</div>
       </div>
 
       <!-- ── 详情页 ── -->
@@ -171,18 +265,19 @@ function sendComment() {
           <button class="vd-back" @click="backToList()">← 返回列表</button>
           <div class="vd-layout">
             <div class="vd-main">
-              <!-- 播放器 -->
+              <!-- 视频播放器 -->
               <div class="vd-player">
-                <div class="vd-player-screen" :style="{ background: currentVideo.cover }"></div>
-                <div class="vd-player-overlay">
-                  <div class="vd-player-chip">▶ 正在播放</div>
-                  <div class="vd-player-icon">{{ currentVideo.icon }}</div>
-                  <div class="vd-player-bottom">
-                    <div>
-                      <div class="vd-player-label">{{ currentVideo.author }}</div>
-                      <div class="vd-player-sub">{{ currentVideo.category }}</div>
-                    </div>
-                    <button class="btn btn-g btn-sm" @click="ui.toast('已切换到全屏播放模式', 'info')">⛶ 全屏</button>
+                <video
+                  v-if="(currentVideo as any).playUrl"
+                  :src="(currentVideo as any).playUrl"
+                  controls
+                  autoplay
+                  class="vd-video-el"
+                  :poster="currentVideo.cover"
+                ></video>
+                <div v-else class="vd-player-screen" :style="{ backgroundImage: `url(${currentVideo.cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }">
+                  <div class="vd-player-overlay">
+                    <div class="vd-player-chip">暂无播放源</div>
                   </div>
                 </div>
               </div>
@@ -192,23 +287,20 @@ function sendComment() {
                 <h2 class="vd-title">{{ currentVideo.title }}</h2>
                 <div class="vd-meta-row">
                   <div class="vd-stats">
-                    <span>▶ {{ currentVideo.views }} 播放</span>
-                    <span>💬 {{ currentVideo.danmaku }} 弹幕</span>
-                    <span>{{ currentVideo.date }}</span>
+                    <span>▶ {{ fmtCount(currentVideo.views || (currentVideo as any).viewsCount || 0) }} 播放</span>
+                    <span>{{ fmtDuration(currentVideo.duration) }}</span>
+                    <span>{{ fmtDate(currentVideo.publishedAt || (currentVideo as any).createdAt) }}</span>
                     <span class="tag t-gn">已审核</span>
                   </div>
                   <div class="vd-actions">
                     <button class="vd-action" :class="{ primary: liked }" @click="doLike()">
-                      👍 点赞 {{ currentVideo.likes }}
-                    </button>
-                    <button class="vd-action" @click="ui.toast('💰 投币成功', 'success')">
-                      💰 投币 {{ currentVideo.coins }}
+                      {{ liked ? '👍' : '👍' }} 点赞 {{ fmtCount(currentVideo.likes || (currentVideo as any).likesCount || 0) }}
                     </button>
                     <button class="vd-action" :class="{ primary: favorited }" @click="doFavorite()">
-                      {{ favorited ? '⭐' : '☆' }} 收藏 {{ currentVideo.favorites }}
+                      {{ favorited ? '⭐' : '☆' }} 收藏
                     </button>
                     <button class="vd-action" @click="ui.toast('已复制分享链接', 'success')">
-                      ↗ 分享 {{ currentVideo.shares }}
+                      ↗ 分享
                     </button>
                   </div>
                 </div>
@@ -217,11 +309,11 @@ function sendComment() {
               <!-- 作者信息 -->
               <div class="vd-section">
                 <div class="vd-author-card">
-                  <div class="vd-author-main" @click="ui.toast('查看作者主页', 'info')">
-                    <div class="ava a44" :style="{ background: currentVideo.avatarBg }">{{ currentVideo.avatar }}</div>
+                  <div class="vd-author-main">
+                    <div class="ava a44" :style="{ background: authorBg(currentVideo) }">{{ authorInitial(currentVideo) }}</div>
                     <div class="vd-author-info">
-                      <strong>{{ currentVideo.author }}</strong>
-                      <span>{{ currentVideo.followers }}</span>
+                      <strong>{{ authorName(currentVideo) }}</strong>
+                      <span>{{ (currentVideo.author as any)?.followersCount || 0 }} 粉丝</span>
                     </div>
                   </div>
                   <div style="display:flex; gap:10px; align-items:center">
@@ -229,7 +321,9 @@ function sendComment() {
                     <button class="btn btn-p btn-sm" @click="ui.toast('已关注', 'success')">+ 关注</button>
                   </div>
                 </div>
-                <div class="vd-desc">{{ currentVideo.desc }}</div>
+                <div v-if="currentVideo.description || (currentVideo as any).description" class="vd-desc">
+                  {{ currentVideo.description || (currentVideo as any).description }}
+                </div>
                 <div class="vd-tag-row">
                   <span v-for="t in currentVideo.tags" :key="t" class="vd-tag">{{ t }}</span>
                 </div>
@@ -239,60 +333,34 @@ function sendComment() {
               <div class="vd-section">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px">
                   <div class="vd-side-title" style="margin-bottom:0">评论区</div>
-                  <div style="font-size:11px; color:var(--tx3)">{{ currentVideo.comments.length }} 条评论</div>
                 </div>
                 <div class="vd-comment-input">
                   <input class="fi" v-model="commentText" placeholder="发一条友善的评论..." style="flex:1"
                          @keydown.enter="sendComment()" />
                   <button class="btn btn-p btn-sm" @click="sendComment()">发送</button>
                 </div>
-                <div v-for="c in currentVideo.comments" :key="c.user + c.time" class="vd-comment-item">
-                  <div class="ava a32" :style="{ background: c.bg, fontSize: '11px', flexShrink: 0 }">{{ c.avatar }}</div>
-                  <div class="vd-comment-body">
-                    <div class="vd-comment-head">
-                      <span>{{ c.user }}</span>
-                      <span>{{ c.time }}</span>
-                    </div>
-                    <div class="vd-comment-text">{{ c.text }}</div>
-                    <div class="vd-comment-foot">
-                      <span style="cursor:pointer" @click="ui.toast('已点赞评论', 'success')">👍 {{ c.like }}</span>
-                      <span style="cursor:pointer" @click="ui.toast('已回复', 'success')">回复</span>
-                    </div>
-                  </div>
-                </div>
+                <div style="text-align:center;padding:24px 0;font-size:12px;color:var(--tx3)">暂无评论，来抢沙发吧</div>
               </div>
             </div>
 
             <!-- 右侧推荐 -->
             <aside class="vd-side">
               <div class="vd-side-card">
-                <div class="vd-side-title">接下来播放</div>
-                <div class="vd-upnext" @click="openVideoDetail(currentVideo.next)">
-                  <div v-if="getRecVideo(currentVideo.next)" style="display:flex; gap:10px; align-items:center; cursor:pointer">
-                    <div class="vd-rec-thumb" :style="{ background: getRecVideo(currentVideo.next).cover }">
-                      {{ getRecVideo(currentVideo.next).icon }}
-                    </div>
-                    <div class="vd-rec-body">
-                      <div class="vd-rec-title">{{ getRecVideo(currentVideo.next).title }}</div>
-                      <div class="vd-rec-meta">{{ getRecVideo(currentVideo.next).duration }} · {{ getRecVideo(currentVideo.next).views }} 播放</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="vd-side-card">
                 <div class="vd-side-title">相关推荐</div>
-                <div v-for="recId in currentVideo.recs" :key="recId"
-                     class="vd-rec-item" @click="openVideoDetail(recId)">
-                  <div class="vd-rec-thumb" :style="{ background: getRecVideo(recId).cover }">
-                    {{ getRecVideo(recId).icon }}
+                <div v-for="rec in recVideos" :key="rec.id"
+                     class="vd-rec-item" @click="openVideoDetail(rec.id)">
+                  <div class="vd-rec-thumb">
+                    <img v-if="rec.cover" :src="rec.cover" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:10px" />
+                    <span v-else style="font-size:24px">🎬</span>
                   </div>
                   <div class="vd-rec-body">
-                    <div class="vd-rec-title">{{ getRecVideo(recId).title }}</div>
+                    <div class="vd-rec-title">{{ rec.title }}</div>
                     <div class="vd-rec-meta">
-                      {{ getRecVideo(recId).author }} · {{ getRecVideo(recId).duration }}
+                      {{ authorName(rec) }} · {{ fmtDuration(rec.duration) }}
                     </div>
                   </div>
                 </div>
+                <div v-if="!recVideos.length" style="font-size:11px;color:var(--tx3);padding:8px 0">加载中…</div>
               </div>
             </aside>
           </div>
@@ -417,26 +485,25 @@ function sendComment() {
   font-size: 34px;
   color: #fff;
   overflow: hidden;
-  margin-bottom: 0;
+  background: var(--s2);
+}
+.vid-thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vid-thumb-placeholder {
+  font-size: 48px;
+  opacity: .5;
 }
 .vid-thumb::after {
   content: '';
   position: absolute;
   inset: 0;
   background: linear-gradient(180deg, rgba(0,0,0,.02), rgba(0,0,0,.06) 44%, rgba(0,0,0,.76) 100%);
-}
-.vid-topline { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; z-index: 2; }
-.vid-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: rgba(17,17,17,.72);
-  border: .5px solid rgba(255,255,255,.08);
-  backdrop-filter: blur(8px);
-  font-size: 10px;
-  color: #fff;
+  pointer-events: none;
 }
 .vid-play {
   position: absolute;
@@ -496,6 +563,23 @@ function sendComment() {
 }
 .vid-info { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: var(--tx3); }
 
+/* ── 加载更多 ── */
+.load-more {
+  text-align: center;
+  padding: 16px 0;
+  font-size: 12px;
+  color: var(--tx2);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.load-more:hover { color: var(--amber); }
+.no-more {
+  text-align: center;
+  padding: 16px 0;
+  font-size: 11px;
+  color: var(--tx3);
+}
+
 /* ── 详情页 ── */
 .video-detail { display: none; padding: 18px 0 24px; }
 .video-detail.active { display: block; }
@@ -526,15 +610,25 @@ function sendComment() {
   background: #000;
   border: .5px solid rgba(255,255,255,.05);
 }
-.vd-player-screen { position: absolute; inset: 0; }
+.vd-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.vd-player-screen {
+  position: absolute;
+  inset: 0;
+}
 .vd-player-overlay {
   position: absolute;
   inset: 0;
   padding: 20px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  background: linear-gradient(180deg,rgba(0,0,0,.24),rgba(0,0,0,.08) 35%,rgba(0,0,0,.68) 100%);
+  justify-content: center;
+  align-items: center;
+  background: rgba(0,0,0,.5);
 }
 .vd-player-chip {
   display: inline-flex;
@@ -548,10 +642,6 @@ function sendComment() {
   font-size: 11px;
   backdrop-filter: blur(8px);
 }
-.vd-player-icon { font-size: 76px; line-height: 1; align-self: center; opacity: .92; }
-.vd-player-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.vd-player-label { font-size: 13px; font-weight: 600; color: #fff; margin-bottom: 4px; }
-.vd-player-sub { font-size: 11px; color: rgba(255,255,255,.72); }
 .vd-section { background: var(--s1); border: .5px solid var(--bd); border-radius: 16px; padding: 16px; margin-top: 14px; }
 .vd-title { font-size: 22px; font-weight: 700; color: var(--tx); line-height: 1.35; margin: 0 0 10px; }
 .vd-meta-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -579,11 +669,6 @@ function sendComment() {
 .vd-tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .vd-tag { padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.03); border: .5px solid var(--bd); font-size: 11px; color: var(--tx3); }
 .vd-comment-input { display: flex; gap: 10px; margin-bottom: 8px; }
-.vd-comment-item { display: flex; gap: 10px; padding: 14px 0; border-top: .5px solid var(--bd); }
-.vd-comment-body { flex: 1; min-width: 0; }
-.vd-comment-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--tx3); }
-.vd-comment-text { font-size: 13px; color: var(--tx2); line-height: 1.75; margin-top: 6px; }
-.vd-comment-foot { display: flex; gap: 12px; font-size: 10px; color: var(--tx3); margin-top: 8px; }
 .vd-side { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; }
 .vd-side-card { background: var(--s1); border: .5px solid var(--bd); border-radius: 16px; padding: 14px; }
 .vd-side-title { font-size: 13px; font-weight: 600; color: var(--tx); margin-bottom: 12px; }
@@ -600,6 +685,7 @@ function sendComment() {
   color: #fff;
   overflow: hidden;
   flex-shrink: 0;
+  background: var(--s2);
 }
 .vd-rec-body { flex: 1; min-width: 0; }
 .vd-rec-title {
@@ -614,7 +700,6 @@ function sendComment() {
   overflow: hidden;
 }
 .vd-rec-meta { font-size: 10px; color: var(--tx3); line-height: 1.6; }
-.vd-upnext { padding: 10px; border-radius: 12px; background: rgba(255,255,255,.02); border: .5px solid var(--bd); }
 
 /* ── mini-srch ── */
 .mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
