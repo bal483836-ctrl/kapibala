@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -16,6 +16,25 @@ function updateClock() {
   const now = new Date()
   clockTime.value = now.toLocaleTimeString('zh-CN', { hour12: false })
   clockDate.value = now.toLocaleDateString('zh-CN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+}
+
+// ── 2026年中国法定节假日和调休数据 ──
+const cnHolidays: Record<string, 'holiday' | 'workday'> = {
+  '2026-1-1': 'holiday', '2026-1-2': 'holiday', '2026-1-3': 'holiday',
+  '2026-1-28': 'holiday', '2026-1-29': 'holiday', '2026-1-30': 'holiday',
+  '2026-1-31': 'holiday', '2026-2-1': 'holiday', '2026-2-2': 'holiday',
+  '2026-2-3': 'holiday', '2026-2-4': 'holiday',
+  '2026-1-24': 'workday', '2026-2-7': 'workday',
+  '2026-4-5': 'holiday', '2026-4-6': 'holiday',
+  '2026-5-1': 'holiday', '2026-5-2': 'holiday', '2026-5-3': 'holiday',
+  '2026-5-4': 'holiday', '2026-5-5': 'holiday',
+  '2026-4-26': 'workday',
+  '2026-6-19': 'holiday', '2026-6-20': 'holiday', '2026-6-21': 'holiday',
+  '2026-9-24': 'holiday', '2026-9-25': 'holiday', '2026-9-26': 'holiday',
+  '2026-10-1': 'holiday', '2026-10-2': 'holiday', '2026-10-3': 'holiday',
+  '2026-10-4': 'holiday', '2026-10-5': 'holiday', '2026-10-6': 'holiday',
+  '2026-10-7': 'holiday',
+  '2026-9-27': 'workday', '2026-10-10': 'workday',
 }
 
 // ── Token 趋势数据 ──
@@ -83,14 +102,13 @@ function cancelReminderEdit() {
   editingReminderTime.value = ''
 }
 
-// ── 右下角全局提醒通知 + 提示音 ──
+// ── 提醒通知：站内右下角提示（无音），站外浏览器通知+提示音 ──
 const globalReminder = ref<{ show: boolean; text: string; time: string }>({ show: false, text: '', time: '' })
 let globalReminderTimer: ReturnType<typeof setTimeout> | null = null
 
 function playNotificationSound() {
   try {
     const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
-    // 播放两声短促的提示音
     const playBeep = (startTime: number, freq: number) => {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
@@ -105,26 +123,43 @@ function playNotificationSound() {
       osc.stop(startTime + 0.3)
     }
     const now = ctx.currentTime
-    playBeep(now, 880)        // A5
-    playBeep(now + 0.3, 1047) // C6
-    playBeep(now + 0.6, 1319) // E6
-  } catch {
-    // AudioContext 不可用时静默
-  }
+    playBeep(now, 880)
+    playBeep(now + 0.3, 1047)
+    playBeep(now + 0.6, 1319)
+  } catch { /* silent fallback */ }
 }
 
 function showGlobalReminder(todo: TodoItem) {
-  globalReminder.value = { show: true, text: todo.text, time: todo.time || '' }
-  playNotificationSound()
-  if (globalReminderTimer) clearTimeout(globalReminderTimer)
-  globalReminderTimer = setTimeout(() => {
-    globalReminder.value.show = false
-  }, 10000)
+  if (document.hidden) {
+    // 站外（页面不可见）：浏览器原生通知 + 提示音
+    playNotificationSound()
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification('📋 待办提醒 - kapibala', {
+        body: `${todo.text}${todo.time ? ' (⏰ ' + todo.time + ')' : ''}`,
+        icon: '/favicon.ico',
+        tag: 'todo-reminder-' + todo.id,
+      })
+    }
+  } else {
+    // 站内（页面可见）：右下角提示，无提示音
+    globalReminder.value = { show: true, text: todo.text, time: todo.time || '' }
+    if (globalReminderTimer) clearTimeout(globalReminderTimer)
+    globalReminderTimer = setTimeout(() => {
+      globalReminder.value.show = false
+    }, 10000)
+  }
 }
 
 function dismissReminder() {
   globalReminder.value.show = false
   if (globalReminderTimer) clearTimeout(globalReminderTimer)
+}
+
+// 请求浏览器通知权限
+function requestNotificationPermission() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission()
+  }
 }
 
 function toggleTodo(id: number) {
@@ -270,25 +305,24 @@ function onResizeMouseDown(e: MouseEvent) {
   document.addEventListener('mouseup', onUp)
 }
 
-// ── 时钟卡片日历：默认显示，缩放过小时隐藏 ──
-const showCal = ref(true)
+// ── 时钟卡片日历：默认隐藏，拖拽放大到 w>=240 && h>=200 时显示 ──
+const showCal = ref(false)
 let clockResizeObserver: ResizeObserver | null = null
 
 function initClockObserver() {
   const dw0 = document.getElementById('dw-clock')
   if (!dw0 || !window.ResizeObserver) return
-  clockResizeObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      const { width, height } = entry.contentRect
-      // 当卡片太小时隐藏日历
-      showCal.value = width >= 160 && height >= 160
-    }
+  clockResizeObserver = new ResizeObserver(() => {
+    showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
   })
   clockResizeObserver.observe(dw0)
+  // 初始检查
+  showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
 }
 
-// ── 快捷入口（真实可用链接）──
-const quickLinks = [
+// ── 快捷入口 ──
+type QuickLink = { icon: string; label: string; bg: string; url?: string; route?: string; favicon?: string }
+const quickLinks = ref<QuickLink[]>([
   { icon: '🤖', label: 'ChatGPT', bg: 'rgba(16,163,127,.18)', url: 'https://chat.openai.com' },
   { icon: '✦', label: 'Claude', bg: 'rgba(204,120,92,.18)', url: 'https://claude.ai' },
   { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', url: 'https://chat.deepseek.com' },
@@ -296,14 +330,90 @@ const quickLinks = [
   { icon: '📝', label: '笔记', bg: 'var(--ad)', route: '/notes' },
   { icon: '🔑', label: 'API管理', bg: 'var(--gd)', route: '/settings/api' },
   { icon: '💰', label: '钱包', bg: 'var(--pld)', route: '/settings/wallet' },
-]
+])
 
-function handleQuickLink(ql: typeof quickLinks[0]) {
+function handleQuickLink(ql: QuickLink) {
   if (ql.url) {
     window.open(ql.url, '_blank', 'noopener,noreferrer')
   } else if (ql.route) {
     router.push(ql.route)
   }
+}
+
+// ── 自定义添加快捷入口 ──
+const showAddPanel = ref(false)
+const addUrl = ref('')
+const addName = ref('')
+const addIconMode = ref<'online' | 'color' | 'upload'>('online')
+const addFetchingIcon = ref(false)
+const addFaviconUrl = ref('')
+const addSelectedColor = ref('#f59e0b')
+const addOnlineIcons = ref<string[]>([])
+
+const colorOptions = ['#f59e0b', '#ef4444', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316']
+
+function extractDomain(url: string): string {
+  try {
+    const u = new URL(url.startsWith('http') ? url : 'https://' + url)
+    return u.hostname
+  } catch { return '' }
+}
+
+async function fetchSiteInfo() {
+  const domain = extractDomain(addUrl.value)
+  if (!domain) return
+  addFetchingIcon.value = true
+  // 使用 Google favicon 服务获取图标
+  addFaviconUrl.value = `https://www.google.com/s2/favicons?domain=${domain}&sz=64`
+  // 尝试多个 favicon 源
+  addOnlineIcons.value = [
+    `https://www.google.com/s2/favicons?domain=${domain}&sz=64`,
+    `https://favicon.im/${domain}`,
+    `https://icons.duckduckgo.com/ip3/${domain}.ico`,
+    `https://${domain}/favicon.ico`,
+  ]
+  // 自动填充名称（从域名提取）
+  if (!addName.value) {
+    const parts = domain.replace('www.', '').split('.')
+    addName.value = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
+  }
+  addFetchingIcon.value = false
+}
+
+function selectOnlineIcon(url: string) {
+  addFaviconUrl.value = url
+}
+
+function confirmAddQuickLink() {
+  if (!addUrl.value.trim() || !addName.value.trim()) {
+    ui.toast('请填写链接和名称', 'warning')
+    return
+  }
+  const fullUrl = addUrl.value.startsWith('http') ? addUrl.value : 'https://' + addUrl.value
+  const newLink: QuickLink = {
+    icon: '',
+    label: addName.value.trim(),
+    bg: addIconMode.value === 'color' ? addSelectedColor.value : 'var(--s2)',
+    url: fullUrl,
+    favicon: addIconMode.value === 'online' ? addFaviconUrl.value : undefined,
+  }
+  quickLinks.value.push(newLink)
+  resetAddPanel()
+  ui.toast('✅ 快捷入口已添加', 'success')
+}
+
+function resetAddPanel() {
+  showAddPanel.value = false
+  addUrl.value = ''
+  addName.value = ''
+  addFaviconUrl.value = ''
+  addOnlineIcons.value = []
+  addIconMode.value = 'online'
+}
+
+function removeQuickLink(index: number) {
+  quickLinks.value.splice(index, 1)
+  ui.toast('已移除', 'info')
 }
 
 // ── 最近文档 ──
@@ -335,7 +445,7 @@ const calYear = ref(new Date().getFullYear())
 const calMonth = ref(new Date().getMonth())
 const calTitle = computed(() => `${calYear.value}年${calMonth.value + 1}月`)
 
-interface CalDay { day: number | null; isToday: boolean; isOtherMonth: boolean }
+interface CalDay { day: number; isToday: boolean; isOtherMonth: boolean; hType?: 'holiday' | 'workday' }
 
 const calDays = computed((): CalDay[] => {
   const today = new Date()
@@ -347,8 +457,10 @@ const calDays = computed((): CalDay[] => {
   const cells: CalDay[] = []
   for (let i = offset - 1; i >= 0; i--) cells.push({ day: daysInPrev - i, isToday: false, isOtherMonth: true })
   for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${y}-${m + 1}-${d}`
     const isToday = y === today.getFullYear() && m === today.getMonth() && d === today.getDate()
-    cells.push({ day: d, isToday, isOtherMonth: false })
+    const hType = cnHolidays[key]
+    cells.push({ day: d, isToday, isOtherMonth: false, hType })
   }
   const remaining = 35 - cells.length
   for (let d = 1; d <= Math.max(0, remaining); d++) cells.push({ day: d, isToday: false, isOtherMonth: true })
@@ -369,6 +481,7 @@ onMounted(() => {
   clockTimer = setInterval(updateClock, 1000)
   todos.value.forEach(t => { if (t.time && !t.done) scheduleReminder(t) })
   nextTick(() => initClockObserver())
+  requestNotificationPermission()
 })
 
 onUnmounted(() => {
@@ -383,7 +496,7 @@ onUnmounted(() => {
 
 <template>
   <div id="page-space" class="page on" style="flex-direction:column; overflow:hidden">
-    <!-- 右下角全局提醒通知 -->
+    <!-- 右下角站内提醒通知 -->
     <Transition name="greminder">
       <div v-if="globalReminder.show" class="global-reminder">
         <div class="gr-icon-wrap">
@@ -422,7 +535,7 @@ onUnmounted(() => {
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
-            <!-- 内嵌日历：默认显示，缩放过小时隐藏 -->
+            <!-- 内嵌日历：拖拽放大到足够大时显示 -->
             <Transition name="cal-fade">
               <div v-if="showCal" class="space-cal">
                 <div class="sc-hd">
@@ -433,7 +546,11 @@ onUnmounted(() => {
                 <div class="sc-grid">
                   <div v-for="dow in ['一','二','三','四','五','六','日']" :key="dow" class="sc-dow">{{ dow }}</div>
                   <div v-for="(cell, i) in calDays" :key="i" class="sc-day"
-                    :class="{ today: cell.isToday, 'other-month': cell.isOtherMonth }">{{ cell.day }}</div>
+                    :class="{ today: cell.isToday, 'other-month': cell.isOtherMonth, holiday: cell.hType === 'holiday', workday: cell.hType === 'workday' }">
+                    {{ cell.day }}
+                    <div v-if="cell.hType === 'holiday' && !cell.isOtherMonth" class="sc-badge">休</div>
+                    <div v-if="cell.hType === 'workday' && !cell.isOtherMonth" class="sc-badge">调</div>
+                  </div>
                 </div>
               </div>
             </Transition>
@@ -445,11 +562,14 @@ onUnmounted(() => {
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
             <div class="ql-grid">
-              <div v-for="ql in quickLinks" :key="ql.label" class="ql" @click="handleQuickLink(ql)">
-                <div class="ql-ico" :style="{ background: ql.bg }">{{ ql.icon }}</div>
+              <div v-for="(ql, idx) in quickLinks" :key="ql.label + idx" class="ql" @click="handleQuickLink(ql)" @contextmenu.prevent="removeQuickLink(idx)">
+                <div class="ql-ico" :style="{ background: ql.bg }">
+                  <img v-if="ql.favicon" :src="ql.favicon" class="ql-favicon" @error="($event.target as HTMLImageElement).style.display='none'" />
+                  <span v-else>{{ ql.icon }}</span>
+                </div>
                 {{ ql.label }}
               </div>
-              <div class="ql ql-add" @click="ui.toast('添加快捷入口（开发中）', 'info')">
+              <div class="ql ql-add" @click="showAddPanel = true">
                 <div class="ql-ico" style="background:var(--s2); border:1px dashed var(--bd2)">＋</div>
                 添加
               </div>
@@ -481,7 +601,6 @@ onUnmounted(() => {
               <div v-for="todo in todos" :key="todo.id" class="tdo">
                 <div class="tdc" :class="{ ck: todo.done }" @click="toggleTodo(todo.id)">{{ todo.done ? '✓' : '' }}</div>
                 <span class="tdt" :class="{ ck: todo.done }">{{ todo.text }}</span>
-                <!-- 提醒时间：组件内编辑 -->
                 <template v-if="editingReminderId === todo.id">
                   <div class="reminder-editor" @click.stop>
                     <input class="reminder-editor-input" type="time" v-model="editingReminderTime"
@@ -496,14 +615,12 @@ onUnmounted(() => {
                 </template>
               </div>
             </div>
-            <!-- 全部完成小红花 -->
             <Transition name="flower">
               <div v-if="allDone" class="flower">
                 <span class="flower-icon">🌸</span>
                 <span>今日目标全部完成！</span>
               </div>
             </Transition>
-            <!-- 新建待办弹窗 -->
             <Transition name="modal">
               <div v-if="showTodoModal" class="todo-modal">
                 <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
@@ -583,37 +700,75 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- 自定义添加快捷入口面板 -->
+    <Transition name="add-panel">
+      <div v-if="showAddPanel" class="add-panel-overlay" @click.self="resetAddPanel">
+        <div class="add-panel">
+          <div class="add-panel-hd">
+            <span class="add-panel-back" @click="resetAddPanel">‹</span>
+            <span class="add-panel-title">自定义添加</span>
+            <button class="add-panel-done" @click="confirmAddQuickLink">完成</button>
+          </div>
+
+          <!-- URL 输入 -->
+          <div class="add-field">
+            <input class="add-input" v-model="addUrl" placeholder="https://example.com"
+              @blur="fetchSiteInfo()" @keydown.enter="fetchSiteInfo()" />
+            <span class="add-fetch-btn" @click="fetchSiteInfo()" :class="{ spinning: addFetchingIcon }">🔄</span>
+          </div>
+
+          <!-- 名称输入 -->
+          <div class="add-field">
+            <div class="add-name-row">
+              <img v-if="addFaviconUrl" :src="addFaviconUrl" class="add-name-icon" @error="addFaviconUrl = ''" />
+              <span v-else class="add-name-icon-placeholder">🌐</span>
+              <input class="add-input add-name-input" v-model="addName" placeholder="网站名称" />
+            </div>
+          </div>
+
+          <!-- 图标选择 -->
+          <div class="add-icon-tabs">
+            <button :class="{ active: addIconMode === 'online' }" @click="addIconMode = 'online'">在线图标</button>
+            <button :class="{ active: addIconMode === 'color' }" @click="addIconMode = 'color'">纯色图标</button>
+          </div>
+
+          <div v-if="addIconMode === 'online'" class="add-icon-grid">
+            <div v-for="ico in addOnlineIcons" :key="ico" class="add-icon-item"
+              :class="{ selected: addFaviconUrl === ico }" @click="selectOnlineIcon(ico)">
+              <img :src="ico" @error="($event.target as HTMLImageElement).parentElement!.style.display='none'" />
+            </div>
+            <div v-if="addOnlineIcons.length === 0" class="add-icon-hint">输入链接后自动获取图标</div>
+          </div>
+
+          <div v-if="addIconMode === 'color'" class="add-color-grid">
+            <div v-for="c in colorOptions" :key="c" class="add-color-item"
+              :class="{ selected: addSelectedColor === c }"
+              :style="{ background: c }" @click="addSelectedColor = c">
+              <span v-if="addName">{{ addName.charAt(0) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
 /* ── 右下角全局提醒通知 ── */
 .global-reminder {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 9999;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  position: fixed; bottom: 24px; right: 24px; z-index: 9999;
+  display: flex; align-items: flex-start; gap: 12px;
   background: linear-gradient(135deg, rgba(24,22,20,.98), rgba(32,28,24,.98));
-  border: 1.5px solid rgba(245,158,11,.4);
-  border-radius: 14px;
-  padding: 16px 18px;
-  min-width: 320px;
-  max-width: 420px;
+  border: 1.5px solid rgba(245,158,11,.4); border-radius: 14px;
+  padding: 16px 18px; min-width: 320px; max-width: 420px;
   box-shadow: 0 8px 32px rgba(0,0,0,.5), 0 0 20px rgba(245,158,11,.08);
-  backdrop-filter: blur(16px);
-  overflow: hidden;
+  backdrop-filter: blur(16px); overflow: hidden;
 }
-.gr-icon-wrap {
-  flex-shrink: 0;
-}
+.gr-icon-wrap { flex-shrink: 0; }
 .gr-icon {
-  font-size: 24px;
-  width: 42px; height: 42px;
-  background: rgba(245,158,11,.12);
-  border-radius: 11px;
+  font-size: 24px; width: 42px; height: 42px;
+  background: rgba(245,158,11,.12); border-radius: 11px;
   display: flex; align-items: center; justify-content: center;
   animation: grPulse 1.5s ease-in-out infinite;
 }
@@ -622,50 +777,25 @@ onUnmounted(() => {
   50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(245,158,11,0); }
 }
 .gr-body { flex: 1; min-width: 0; }
-.gr-title {
-  font-size: 14px; font-weight: 600; color: var(--amber);
-  margin-bottom: 6px;
-}
-.gr-text {
-  font-size: 13px; color: var(--tx);
-  line-height: 1.5;
-}
-.gr-time {
-  font-size: 11px; color: var(--tx3);
-  margin-top: 6px;
-}
+.gr-title { font-size: 14px; font-weight: 600; color: var(--amber); margin-bottom: 6px; }
+.gr-text { font-size: 13px; color: var(--tx); line-height: 1.5; }
+.gr-time { font-size: 11px; color: var(--tx3); margin-top: 6px; }
 .gr-close {
-  position: absolute;
-  top: 10px; right: 12px;
-  background: none; border: none;
-  color: var(--tx3); font-size: 14px;
-  cursor: pointer; padding: 2px 4px;
-  border-radius: 4px;
-  transition: all .15s;
+  position: absolute; top: 10px; right: 12px;
+  background: none; border: none; color: var(--tx3); font-size: 14px;
+  cursor: pointer; padding: 2px 4px; border-radius: 4px; transition: all .15s;
 }
 .gr-close:hover { color: var(--tx); background: var(--s2); }
 .gr-progress {
-  position: absolute;
-  bottom: 0; left: 0;
-  height: 3px;
+  position: absolute; bottom: 0; left: 0; height: 3px;
   background: linear-gradient(90deg, var(--amber), #f59e0b88);
-  border-radius: 0 0 14px 14px;
-  animation: grCountdown 10s linear forwards;
+  border-radius: 0 0 14px 14px; animation: grCountdown 10s linear forwards;
 }
-@keyframes grCountdown {
-  from { width: 100%; }
-  to { width: 0%; }
-}
+@keyframes grCountdown { from { width: 100%; } to { width: 0%; } }
 .greminder-enter-active { animation: grIn .35s ease; }
 .greminder-leave-active { animation: grOut .25s ease; }
-@keyframes grIn {
-  from { opacity: 0; transform: translateY(20px) scale(0.95); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes grOut {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to { opacity: 0; transform: translateY(20px) scale(0.95); }
-}
+@keyframes grIn { from { opacity: 0; transform: translateY(20px) scale(0.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes grOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(20px) scale(0.95); } }
 
 /* ── 基础布局 ── */
 .space-scr { flex: 1; overflow-y: auto; }
@@ -680,7 +810,6 @@ onUnmounted(() => {
 .dash-greeting { font-size: 17px; font-weight: 500; color: var(--tx); margin-bottom: 1px; }
 .dash-sub { font-size: 12px; color: var(--tx3); }
 
-/* ── 编辑布局按钮 ── */
 .dash-edit-btn {
   margin-left: auto; padding: 6px 14px; border-radius: 8px;
   border: 1px solid var(--bd2); background: var(--s1);
@@ -688,49 +817,30 @@ onUnmounted(() => {
   transition: all .2s; white-space: nowrap;
 }
 .dash-edit-btn:hover { border-color: var(--amber); color: var(--amber); }
-.dash-edit-btn.active {
-  background: var(--amber); color: #1a0e00;
-  border-color: var(--amber); font-weight: 600;
-}
+.dash-edit-btn.active { background: var(--amber); color: #1a0e00; border-color: var(--amber); font-weight: 600; }
 
 /* ── 编辑模式 ── */
 .space-scr.edit-mode .dash-wrap {
   background-image: radial-gradient(circle, rgba(212,132,74,.35) 1px, transparent 1px);
   background-size: 22px 22px;
 }
-.space-scr.edit-mode .dw {
-  border: 1.5px dashed var(--amber) !important;
-  cursor: grab;
-}
+.space-scr.edit-mode .dw { border: 1.5px dashed var(--amber) !important; cursor: grab; }
 .space-scr.edit-mode .dw:active { cursor: grabbing; }
 
-/* 拖拽手柄：右上角 */
 .dw-drag-handle {
-  display: none;
-  position: absolute;
-  top: 8px; right: 10px;
-  color: var(--amber);
-  font-size: 11px;
-  letter-spacing: 2px;
-  cursor: grab;
-  z-index: 10;
-  user-select: none;
+  display: none; position: absolute; top: 8px; right: 10px;
+  color: var(--amber); font-size: 11px; letter-spacing: 2px;
+  cursor: grab; z-index: 10; user-select: none;
 }
 .space-scr.edit-mode .dw-drag-handle { display: block; }
 
-/* 缩放手柄：右下角 SVG */
 .dw-resize-handle {
-  position: absolute;
-  bottom: 4px; right: 4px;
-  width: 14px; height: 14px;
-  cursor: nwse-resize;
-  opacity: 0;
-  transition: opacity .15s;
-  z-index: 10;
+  position: absolute; bottom: 4px; right: 4px;
+  width: 14px; height: 14px; cursor: nwse-resize;
+  opacity: 0; transition: opacity .15s; z-index: 10;
 }
 .space-scr.edit-mode .dw-resize-handle { opacity: .7; }
 
-/* 拖拽状态 */
 .dw.dragging { opacity: .5; border-color: var(--amber) !important; }
 .dw.drop-target { border-color: var(--amber) !important; background: var(--ad); }
 
@@ -738,8 +848,7 @@ onUnmounted(() => {
 .dash-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
 .dw {
   background: var(--s1); border: .5px solid var(--bd); border-radius: 14px;
-  padding: 14px 16px; position: relative; transition: border-color .15s;
-  overflow: hidden;
+  padding: 14px 16px; position: relative; transition: border-color .15s; overflow: hidden;
 }
 .dw:hover { border-color: var(--bd2); }
 .dw-3 { grid-column: span 3; }
@@ -767,9 +876,10 @@ onUnmounted(() => {
 .ql-ico {
   width: 32px; height: 32px; border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 16px; transition: transform .15s;
+  font-size: 16px; transition: transform .15s; overflow: hidden;
 }
 .ql:hover .ql-ico { transform: scale(1.08); }
+.ql-favicon { width: 20px; height: 20px; object-fit: contain; }
 .ql-add { color: var(--tx3); }
 
 /* ── 数据卡 ── */
@@ -794,68 +904,42 @@ onUnmounted(() => {
   cursor: pointer; transition: all .15s;
 }
 .tdo-time:hover { background: rgba(245,158,11,.2); }
-.tdo-add-time {
-  font-size: 11px; opacity: 0; cursor: pointer;
-  transition: opacity .15s;
-}
+.tdo-add-time { font-size: 11px; opacity: 0; cursor: pointer; transition: opacity .15s; }
 .tdo:hover .tdo-add-time { opacity: 0.5; }
 .tdo-add-time:hover { opacity: 1 !important; }
 
-/* ── 组件内提醒编辑器 ── */
-.reminder-editor {
-  display: flex; align-items: center; gap: 4px;
-  flex-shrink: 0;
-}
+.reminder-editor { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .reminder-editor-input {
-  width: 80px; height: 24px;
-  background: var(--s2); border: 1px solid var(--amber);
-  border-radius: 5px; color: var(--tx); font-size: 11px;
-  padding: 0 6px; outline: none;
-  font-family: var(--fn);
+  width: 80px; height: 24px; background: var(--s2); border: 1px solid var(--amber);
+  border-radius: 5px; color: var(--tx); font-size: 11px; padding: 0 6px; outline: none;
 }
 .reminder-editor-input:focus { box-shadow: 0 0 0 2px rgba(245,158,11,.2); }
 .reminder-editor-ok, .reminder-editor-cancel {
   width: 22px; height: 22px; border-radius: 5px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 10px; cursor: pointer; border: none;
-  transition: all .12s;
+  font-size: 10px; cursor: pointer; border: none; transition: all .12s;
 }
-.reminder-editor-ok {
-  background: rgba(38,160,123,.15); color: var(--teal);
-}
+.reminder-editor-ok { background: rgba(38,160,123,.15); color: var(--teal); }
 .reminder-editor-ok:hover { background: rgba(38,160,123,.3); }
-.reminder-editor-cancel {
-  background: rgba(255,100,100,.1); color: #f66;
-}
+.reminder-editor-cancel { background: rgba(255,100,100,.1); color: #f66; }
 .reminder-editor-cancel:hover { background: rgba(255,100,100,.2); }
 
 /* ── 小红花 ── */
 .flower {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
   background: linear-gradient(135deg, rgba(255,182,193,.15), rgba(255,105,180,.12));
-  border: 1px solid rgba(255,182,193,.4);
-  border-radius: 10px; padding: 8px 18px; font-size: 12px; color: #ff69b4;
+  border: 1px solid rgba(255,182,193,.4); border-radius: 10px;
+  padding: 8px 18px; font-size: 12px; color: #ff69b4;
   white-space: nowrap; display: flex; align-items: center; gap: 6px;
   box-shadow: 0 2px 12px rgba(255,105,180,.15);
 }
 .flower-icon { font-size: 16px; animation: flowerSpin 1s ease-in-out; }
-@keyframes flowerSpin {
-  0% { transform: scale(0) rotate(-180deg); }
-  60% { transform: scale(1.3) rotate(20deg); }
-  100% { transform: scale(1) rotate(0deg); }
-}
+@keyframes flowerSpin { 0% { transform: scale(0) rotate(-180deg); } 60% { transform: scale(1.3) rotate(20deg); } 100% { transform: scale(1) rotate(0deg); } }
 .flower-enter-active { animation: flowerIn .4s ease; }
 .flower-leave-active { animation: flowerOut .3s ease; }
-@keyframes flowerIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.9); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-}
-@keyframes flowerOut {
-  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-  to { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.9); }
-}
+@keyframes flowerIn { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.9); } to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
+@keyframes flowerOut { from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } to { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.9); } }
 
-/* ── 新建待办弹窗 ── */
 .todo-modal {
   position: absolute; bottom: 0; left: 0; right: 0;
   background: rgba(18,16,14,.98); border: .5px solid var(--bd2);
@@ -890,35 +974,138 @@ onUnmounted(() => {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: all .15s; min-height: 18px; line-height: 1.4;
 }
-.sp-lbl.active {
-  color: var(--amber); font-size: 11px; line-height: 1.5;
-  white-space: normal; text-overflow: unset; overflow: visible;
-}
+.sp-lbl.active { color: var(--amber); font-size: 11px; line-height: 1.5; white-space: normal; text-overflow: unset; overflow: visible; }
 .sp-lbl-day { display: block; color: var(--tx2); font-size: 11px; }
 .sp-lbl-tok { display: block; color: var(--amber); font-weight: 600; font-size: 12px; }
 .sp-lbl-cny { display: block; color: var(--green); font-size: 11px; }
 .token-summary { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--tx3); }
 .token-summary strong { color: var(--tx2); font-weight: 600; }
 
-/* ── 日历 ── */
+/* ── 日历（默认隐藏，拖拽放大后显示）── */
 .space-cal { margin-top: 10px; }
 .cal-fade-enter-active { animation: calIn .25s ease; }
 .cal-fade-leave-active { animation: calOut .2s ease; }
-@keyframes calIn { from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 200px; } }
-@keyframes calOut { from { opacity: 1; max-height: 200px; } to { opacity: 0; max-height: 0; } }
+@keyframes calIn { from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 220px; } }
+@keyframes calOut { from { opacity: 1; max-height: 220px; } to { opacity: 0; max-height: 0; } }
 .sc-hd { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
 .sc-title { font-size: 11px; color: var(--tx2); font-weight: 500; }
-.sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; font-family: var(--fn); }
+.sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; }
 .sc-nav:hover { color: var(--tx); }
 .sc-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .sc-dow { font-size: 9px; color: var(--tx3); text-align: center; padding: 2px 0; font-weight: 500; }
-.sc-day { font-size: 10px; text-align: center; padding: 3px 1px; border-radius: 5px; line-height: 1.4; color: var(--tx2); }
+.sc-day {
+  font-size: 10px; text-align: center; padding: 2px 1px; border-radius: 5px;
+  line-height: 1.3; color: var(--tx2); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; min-height: 22px;
+}
 .sc-day.today {
   background: var(--amber); color: #1a0e00; font-weight: 700;
-  border-radius: 50%; width: 20px; height: 20px;
-  display: flex; align-items: center; justify-content: center; margin: 0 auto;
+  border-radius: 50%; width: 20px; height: 20px; margin: 0 auto;
 }
 .sc-day.other-month { color: var(--tx3); opacity: 0.35; }
+.sc-day.holiday { color: var(--green); }
+.sc-day.workday { color: var(--red, #f87171); }
+.sc-badge { font-size: 7px; line-height: 1; margin-top: 1px; letter-spacing: -.3px; }
+.sc-day.holiday .sc-badge { color: var(--green); }
+.sc-day.workday .sc-badge { color: var(--red, #f87171); }
+
+/* ── 自定义添加快捷入口面板 ── */
+.add-panel-overlay {
+  position: fixed; inset: 0; z-index: 9998;
+  background: rgba(0,0,0,.5); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+}
+.add-panel {
+  width: 380px; max-height: 520px; overflow-y: auto;
+  background: var(--s1); border: 1px solid var(--bd2);
+  border-radius: 16px; padding: 0;
+  box-shadow: 0 16px 48px rgba(0,0,0,.4);
+}
+.add-panel-hd {
+  display: flex; align-items: center; padding: 16px 18px;
+  border-bottom: .5px solid var(--bd);
+}
+.add-panel-back {
+  font-size: 20px; cursor: pointer; color: var(--tx2);
+  padding: 0 8px 0 0; transition: color .15s;
+}
+.add-panel-back:hover { color: var(--tx); }
+.add-panel-title { flex: 1; font-size: 15px; font-weight: 600; color: var(--tx); }
+.add-panel-done {
+  padding: 6px 16px; border-radius: 8px; border: none;
+  background: var(--amber); color: #1a0e00; font-weight: 600;
+  font-size: 13px; cursor: pointer; transition: filter .15s;
+}
+.add-panel-done:hover { filter: brightness(1.1); }
+
+.add-field { padding: 14px 18px; }
+.add-input {
+  width: 100%; padding: 10px 12px; border-radius: 10px;
+  background: var(--s2); border: 1px solid var(--bd);
+  color: var(--tx); font-size: 13px; outline: none;
+  font-family: var(--fn); transition: border-color .15s;
+}
+.add-input:focus { border-color: var(--amber); }
+.add-fetch-btn {
+  display: inline-block; cursor: pointer; font-size: 14px;
+  margin-top: 8px; transition: transform .3s;
+}
+.add-fetch-btn.spinning { animation: spin .6s linear; }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+.add-name-row { display: flex; align-items: center; gap: 10px; }
+.add-name-icon { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; flex-shrink: 0; }
+.add-name-icon-placeholder {
+  width: 28px; height: 28px; border-radius: 6px;
+  background: var(--s2); display: flex; align-items: center; justify-content: center;
+  font-size: 16px; flex-shrink: 0;
+}
+.add-name-input { flex: 1; }
+
+.add-icon-tabs {
+  display: flex; gap: 0; padding: 0 18px; margin-bottom: 12px;
+}
+.add-icon-tabs button {
+  flex: 1; padding: 8px 0; border: none; background: var(--s2);
+  color: var(--tx3); font-size: 12px; cursor: pointer;
+  transition: all .15s;
+}
+.add-icon-tabs button:first-child { border-radius: 8px 0 0 8px; }
+.add-icon-tabs button:last-child { border-radius: 0 8px 8px 0; }
+.add-icon-tabs button.active { background: var(--amber); color: #1a0e00; font-weight: 600; }
+
+.add-icon-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  padding: 0 18px 18px;
+}
+.add-icon-item {
+  width: 60px; height: 60px; border-radius: 12px;
+  background: var(--s2); display: flex; align-items: center; justify-content: center;
+  cursor: pointer; border: 2px solid transparent; transition: all .15s;
+  overflow: hidden; margin: 0 auto;
+}
+.add-icon-item.selected { border-color: var(--amber); }
+.add-icon-item:hover { border-color: var(--bd2); }
+.add-icon-item img { width: 36px; height: 36px; object-fit: contain; }
+.add-icon-hint { grid-column: span 4; text-align: center; color: var(--tx3); font-size: 12px; padding: 16px 0; }
+
+.add-color-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+  padding: 0 18px 18px;
+}
+.add-color-item {
+  width: 60px; height: 60px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; border: 2px solid transparent; transition: all .15s;
+  font-size: 20px; font-weight: 700; color: #fff; margin: 0 auto;
+}
+.add-color-item.selected { border-color: #fff; box-shadow: 0 0 0 2px var(--amber); }
+.add-color-item:hover { transform: scale(1.05); }
+
+.add-panel-enter-active { animation: panelIn .25s ease; }
+.add-panel-leave-active { animation: panelOut .2s ease; }
+@keyframes panelIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+@keyframes panelOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.95); } }
 
 /* ── 响应式 ── */
 @media (max-width: 1200px) {
@@ -932,5 +1119,6 @@ onUnmounted(() => {
   .dw, .dw-3, .dw-4, .dw-5, .dw-6, .dw-8, .dw-12 { grid-column: span 2; }
   .ql-grid { grid-template-columns: repeat(4, 1fr); }
   .global-reminder { min-width: auto; left: 12px; right: 12px; bottom: 12px; }
+  .add-panel { width: calc(100vw - 32px); }
 }
 </style>
