@@ -5,24 +5,30 @@ import { useRoute, useRouter } from 'vue-router'
 import { NoteApi } from '@/api/endpoints'
 import type { Note, NoteFolder } from '@/types'
 import { useUiStore } from '@/stores/ui'
-import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
+import { renderMarkdown } from '@/utils/markdown'
 import {
-  aiChat, aiGhostStream, aiInline, aiChatStream, uploadFile,
+  aiGhostStream, aiChatStream, aiInline, uploadFile,
   getAllModels, type ChatMessage, type ChatResult, type ModelConfig
 } from '@/composables/useDeepSeekAi'
 
-/* ── Types ── */
+/* ═══════════════════════════════════════════════════════════
+   Types
+   ═══════════════════════════════════════════════════════════ */
 interface AiChatRow { id: string; role: 'user' | 'bot'; text: string; model?: string; provider?: string; streaming?: boolean }
 type AiOptionSection = 'context' | 'model' | 'skills' | null
 type SkillPreset = { key: string; label: string; prompt: string }
-type TreeCreateDraft = { kind: 'folder' | 'note'; parentId: string | null; value: string }
-type TreeMenuAction = 'new-child-folder' | 'new-child-note' | 'rename-folder' | 'delete-folder' | 'move-folder-root' | 'open-note' | 'delete-note'
+type TreeCreateDraft = { kind: 'folder' | 'note'; parentId: string | null; value: string; noteType?: 'markdown' | 'latex' }
+type TreeMenuAction = 'new-child-folder' | 'new-child-note' | 'new-child-latex' | 'rename-folder' | 'delete-folder' | 'move-folder-root' | 'open-note' | 'delete-note'
 type TreeContextMenuState = { visible: boolean; x: number; y: number; folder?: NoteFolder | null; note?: Note | null }
 type TreeDragPayload = { kind: 'folder' | 'note'; id: string; parentId?: string | null }
 type TreeDropPayload = { targetType: 'folder' | 'note' | 'root'; targetId?: string; targetParentId: string | null; targetIndex: number }
 interface UploadedFile { id: string; url: string; name: string; size: number }
+type EditorLayout = 'single' | 'dual'
+type NoteType = 'markdown' | 'latex'
 
-/* ── Refs ── */
+/* ═══════════════════════════════════════════════════════════
+   Refs & State
+   ═══════════════════════════════════════════════════════════ */
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
@@ -34,12 +40,20 @@ const selectedFolderId = ref('')
 const title = ref('')
 const content = ref('')
 const saving = ref(false)
+
+/* Editor refs */
+const editorWrapRef = ref<HTMLElement | null>(null)
 const editorRef = ref<HTMLDivElement | null>(null)
+const sourceEditorRef = ref<HTMLTextAreaElement | null>(null)
+const previewRef = ref<HTMLDivElement | null>(null)
 const titleEditorRef = ref<HTMLDivElement | null>(null)
 const leftSidebar = ref<HTMLElement | null>(null)
 const rightPanel = ref<HTMLElement | null>(null)
 const aiMessagesWrap = ref<HTMLElement | null>(null)
 const aiFileInput = ref<HTMLInputElement | null>(null)
+const inlineTextareaRef = ref<HTMLTextAreaElement | null>(null)
+
+/* AI state */
 const aiInput = ref('')
 const aiMessages = ref<AiChatRow[]>([])
 const aiLoading = ref(false)
@@ -48,42 +62,54 @@ const aiOptionFilter = ref('')
 const selectedModel = ref('deepseek-chat')
 const referCurrentFile = ref(true)
 const selectedSkill = ref<string | null>(null)
+const uploadedFiles = ref<UploadedFile[]>([])
+
+/* Layout state */
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 const leftWidth = ref(200)
 const rightWidth = ref(280)
 const showToc = ref(true)
 const tocActiveId = ref('')
-const uploadedFiles = ref<UploadedFile[]>([])
+const editorLayout = ref<EditorLayout>('single')
 
-/* ── Ghost Text state ── */
+/* Note type */
+const noteType = computed<NoteType>(() => {
+  if (!active.value) return 'markdown'
+  return (active.value.tags || []).includes('__type:latex') ? 'latex' : 'markdown'
+})
+
+/* Ghost Text state */
 const ghostText = ref('')
 const ghostStreaming = ref(false)
 const ghostVisible = ref(false)
 let ghostAbort: AbortController | null = null
 
-/* ── Inline AI state ── */
+/* Inline AI state */
 const inlinePopupVisible = ref(false)
 const inlinePrompt = ref('')
 const inlineSelection = ref('')
-const inlineResult = ref('')
 const inlineBusy = ref(false)
 const inlineStyle = ref<Record<string, string>>({})
 let savedSelectionRange: Range | null = null
 const inlineIsSelectionMode = ref(false)
 
-/* ── WYSIWYG mode ── */
-const wysiwygMode = ref(true) // true = WYSIWYG, false = raw markdown
-const renderedHtml = useLazyMarkdown(content, { immediate: true })
+/* Focused block (Typora-style: focused block shows source) */
+const focusedBlockIndex = ref<number | null>(null)
 
-/* ── Tree state ── */
+/* Tree state */
 const pendingTreeCreate = ref<TreeCreateDraft | null>(null)
 const treeMenu = ref<TreeContextMenuState>({ visible: false, x: 0, y: 0, folder: null, note: null })
 const draggingTreeItem = ref<TreeDragPayload | null>(null)
 const dragOverTreeKey = ref<string | null>(null)
 let treeCreateConfirming = false
 
-/* ── Skill presets ── */
+/* New note type selector */
+const showNewNoteTypeMenu = ref(false)
+const newNoteTypeMenuPos = ref({ x: 0, y: 0 })
+const newNoteParentId = ref<string | null>(null)
+
+/* Skill presets */
 const skillPresets: SkillPreset[] = [
   { key: 'code-review', label: 'Code Review', prompt: '请对当前内容进行代码审查，指出潜在问题并给出改进建议。' },
   { key: 'summarize', label: 'Summarize', prompt: '请总结当前内容的核心观点，并给出结构化摘要。' },
@@ -91,7 +117,7 @@ const skillPresets: SkillPreset[] = [
   { key: 'rewrite', label: 'Rewrite', prompt: '请基于当前内容进行润色，保持专业、清晰、紧凑。' }
 ]
 
-/* ── Model list ── */
+/* Model list */
 const allModels = ref<ModelConfig[]>(getAllModels())
 const activeModelLabel = computed(() => allModels.value.find(m => m.id === selectedModel.value)?.label || selectedModel.value)
 const filteredModels = computed(() => {
@@ -105,13 +131,15 @@ const filteredSkills = computed(() => {
   return skillPresets.filter(s => `${s.label} ${s.prompt}`.toLowerCase().includes(kw))
 })
 
-/* ── Timers ── */
+/* Timers */
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let ghostTimer: ReturnType<typeof setTimeout> | null = null
 let outsideClickHandler: ((e: MouseEvent) => void) | null = null
 let cleanupResize: (() => void) | null = null
 
-/* ── Helpers ── */
+/* ═══════════════════════════════════════════════════════════
+   Helpers
+   ═══════════════════════════════════════════════════════════ */
 function sortFoldersByTree(items: NoteFolder[]) {
   return [...items].sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (a.createdAt || '').localeCompare(b.createdAt || ''))
 }
@@ -124,141 +152,336 @@ function getSnippet(source: string, max = 140) {
 }
 function uid() { return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }
 
-/* ── Computed ── */
+function getNoteType(note: Note): NoteType {
+  return (note.tags || []).includes('__type:latex') ? 'latex' : 'markdown'
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Computed
+   ═══════════════════════════════════════════════════════════ */
 const rootFolders = computed(() => sortFoldersByTree(folders.value.filter(f => !f.parentId)))
 const uncategorizedNotes = computed(() => sortNotesByTree(notes.value.filter(n => !n.folderId)))
 const folderMap = computed(() => new Map(folders.value.map(f => [f.id, f] as const)))
 const wordCount = computed(() => content.value.trim() ? content.value.trim().replace(/\s+/g, '').length : 0)
 
-/* ── TOC ── */
-interface TocItem { id: string; level: number; text: string }
+/* ═══════════════════════════════════════════════════════════
+   TOC (Table of Contents)
+   ═══════════════════════════════════════════════════════════ */
+interface TocItem { id: string; level: number; text: string; index: number }
 const tocItems = computed<TocItem[]>(() => {
   const items: TocItem[] = []
   const lines = content.value.split('\n')
   let idx = 0
-  for (const line of lines) {
-    const m = line.match(/^(#{1,3})\s+(.+)/)
-    if (m) { items.push({ id: `toc-${idx}`, level: m[1].length, text: m[2] }); idx++ }
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(#{1,3})\s+(.+)/)
+    if (m) { items.push({ id: `toc-${idx}`, level: m[1].length, text: m[2], index: idx }); idx++ }
   }
   return items
 })
 
 function scrollToHeading(item: TocItem) {
   tocActiveId.value = item.id
-  if (!editorRef.value) return
-  // Find heading in WYSIWYG mode
-  const headings = editorRef.value.querySelectorAll('h1, h2, h3')
-  const idx = tocItems.value.findIndex(t => t.id === item.id)
-  if (idx >= 0 && headings[idx]) headings[idx].scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const container = editorLayout.value === 'dual' ? previewRef.value : editorRef.value
+  if (!container) return
+  const headings = container.querySelectorAll('h1, h2, h3')
+  if (item.index >= 0 && headings[item.index]) {
+    headings[item.index].scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
 }
 
-/* ── WYSIWYG: markdown ↔ HTML sync ── */
-function markdownToWysiwyg(md: string): string {
-  // Simple markdown → HTML for contenteditable WYSIWYG
-  let html = md
-  // Code blocks first
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang, code) => {
-    return `<div class="ecb" contenteditable="true"><div class="ecdl">${lang || 'code'}</div><pre class="ecb-code">${escapeHtml(code.trimEnd())}</pre></div>`
-  })
-  // Headings
-  html = html.replace(/^### (.+)$/gm, '<h3 class="eh2-h3">$1</h3>')
-  html = html.replace(/^## (.+)$/gm, '<h2 class="eh2">$1</h2>')
-  html = html.replace(/^# (.+)$/gm, '<h1 class="eh1-body">$1</h1>')
-  // Bold
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-  // Italic
-  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>')
-  // Inline code
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>')
-  // Paragraphs: split by double newline
-  const blocks = html.split(/\n\n+/)
-  html = blocks.map(block => {
-    const trimmed = block.trim()
-    if (!trimmed) return ''
-    if (trimmed.startsWith('<h') || trimmed.startsWith('<div class="ecb"')) return trimmed
-    return `<p class="epara">${trimmed.replace(/\n/g, '<br>')}</p>`
-  }).filter(Boolean).join('\n')
-  return html
+/* ═══════════════════════════════════════════════════════════
+   Markdown / LaTeX Rendering
+   ═══════════════════════════════════════════════════════════ */
+const renderedPreview = computed(() => {
+  if (!content.value) return ''
+  return renderMarkdown(content.value)
+})
+
+/* ═══════════════════════════════════════════════════════════
+   Block-level WYSIWYG (Typora-style)
+   ═══════════════════════════════════════════════════════════ */
+interface EditorBlock {
+  type: 'heading' | 'code' | 'paragraph' | 'list' | 'blockquote' | 'math' | 'hr' | 'table' | 'image' | 'empty'
+  raw: string
+  level?: number       // heading level
+  lang?: string        // code language
+  rendered?: string    // pre-rendered HTML
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
+const editorBlocks = computed<EditorBlock[]>(() => {
+  return parseContentToBlocks(content.value)
+})
 
-function wysiwygToMarkdown(el: HTMLElement): string {
-  const lines: string[] = []
-  for (const child of el.children) {
-    const tag = child.tagName.toLowerCase()
-    if (tag === 'h1') { lines.push(`# ${child.textContent || ''}`); lines.push('') }
-    else if (tag === 'h2') { lines.push(`## ${child.textContent || ''}`); lines.push('') }
-    else if (tag === 'h3') { lines.push(`### ${child.textContent || ''}`); lines.push('') }
-    else if (child.classList.contains('ecb')) {
-      const lang = child.querySelector('.ecdl')?.textContent || ''
-      const code = child.querySelector('.ecb-code')?.textContent || ''
-      lines.push(`\`\`\`${lang}`)
-      lines.push(code)
-      lines.push('```')
-      lines.push('')
-    } else if (tag === 'p' || child.classList.contains('epara')) {
-      const text = (child as HTMLElement).innerText || ''
-      // Restore bold/italic from HTML
-      let md = text
-      // innerText loses formatting, so we parse innerHTML
-      const inner = child.innerHTML || ''
-      md = inner
-        .replace(/<strong>(.*?)<\/strong>/g, '**$1**')
-        .replace(/<em>(.*?)<\/em>/g, '*$1*')
-        .replace(/<code>(.*?)<\/code>/g, '`$1`')
-        .replace(/<br\s*\/?>/g, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-      lines.push(md)
-      lines.push('')
-    } else {
-      // fallback: just grab text
-      const text = (child as HTMLElement).innerText || ''
-      if (text.trim()) { lines.push(text); lines.push('') }
+function parseContentToBlocks(md: string): EditorBlock[] {
+  const blocks: EditorBlock[] = []
+  const lines = md.split('\n')
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+
+    // Empty line
+    if (!line.trim()) {
+      // Merge consecutive empty lines
+      if (blocks.length === 0 || blocks[blocks.length - 1].type !== 'empty') {
+        blocks.push({ type: 'empty', raw: '' })
+      }
+      i++
+      continue
+    }
+
+    // Heading
+    const hMatch = line.match(/^(#{1,6})\s+(.+)/)
+    if (hMatch) {
+      const level = hMatch[1].length
+      blocks.push({ type: 'heading', raw: line, level, rendered: renderMarkdown(line) })
+      i++
+      continue
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      blocks.push({ type: 'hr', raw: line, rendered: '<hr/>' })
+      i++
+      continue
+    }
+
+    // Code block
+    const codeMatch = line.match(/^```(\w*)/)
+    if (codeMatch) {
+      const lang = codeMatch[1] || ''
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !lines[i].startsWith('```')) {
+        codeLines.push(lines[i])
+        i++
+      }
+      if (i < lines.length) i++ // skip closing ```
+      const raw = '```' + lang + '\n' + codeLines.join('\n') + '\n```'
+      blocks.push({ type: 'code', raw, lang, rendered: renderMarkdown(raw) })
+      continue
+    }
+
+    // Math block $$
+    if (line.startsWith('$$')) {
+      const mathLines: string[] = [line]
+      if (!line.endsWith('$$') || line === '$$') {
+        i++
+        while (i < lines.length) {
+          mathLines.push(lines[i])
+          if (lines[i].trimEnd().endsWith('$$')) { i++; break }
+          i++
+        }
+      } else { i++ }
+      const raw = mathLines.join('\n')
+      blocks.push({ type: 'math', raw, rendered: renderMarkdown(raw) })
+      continue
+    }
+
+    // Image
+    const imgMatch = line.match(/^!\[([^\]]*)\]\(([^)]+)\)/)
+    if (imgMatch) {
+      blocks.push({ type: 'image', raw: line, rendered: renderMarkdown(line) })
+      i++
+      continue
+    }
+
+    // Table (starts with |)
+    if (line.startsWith('|')) {
+      const tableLines: string[] = []
+      while (i < lines.length && lines[i].startsWith('|')) {
+        tableLines.push(lines[i])
+        i++
+      }
+      const raw = tableLines.join('\n')
+      blocks.push({ type: 'table', raw, rendered: renderMarkdown(raw) })
+      continue
+    }
+
+    // Blockquote
+    if (line.startsWith('>')) {
+      const bqLines: string[] = []
+      while (i < lines.length && (lines[i].startsWith('>') || (lines[i].trim() && !lines[i].startsWith('#')))) {
+        bqLines.push(lines[i])
+        if (!lines[i].startsWith('>') && lines[i].trim()) { i++; break }
+        i++
+      }
+      const raw = bqLines.join('\n')
+      blocks.push({ type: 'blockquote', raw, rendered: renderMarkdown(raw) })
+      continue
+    }
+
+    // List (ordered or unordered)
+    if (/^(\s*[-*+]|\s*\d+\.)\s/.test(line)) {
+      const listLines: string[] = []
+      while (i < lines.length && (/^(\s*[-*+]|\s*\d+\.)\s/.test(lines[i]) || (lines[i].startsWith('  ') && lines[i].trim()))) {
+        listLines.push(lines[i])
+        i++
+      }
+      const raw = listLines.join('\n')
+      blocks.push({ type: 'list', raw, rendered: renderMarkdown(raw) })
+      continue
+    }
+
+    // Paragraph (collect until empty line or special block start)
+    const paraLines: string[] = []
+    while (i < lines.length && lines[i].trim() && !lines[i].match(/^#{1,6}\s/) && !lines[i].startsWith('```') && !lines[i].startsWith('$$') && !lines[i].startsWith('|') && !lines[i].startsWith('>') && !/^(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]) && !/^(\s*[-*+]|\s*\d+\.)\s/.test(lines[i]) && !lines[i].match(/^!\[/)) {
+      paraLines.push(lines[i])
+      i++
+    }
+    if (paraLines.length) {
+      const raw = paraLines.join('\n')
+      blocks.push({ type: 'paragraph', raw, rendered: renderMarkdown(raw) })
     }
   }
-  // Clean trailing empty lines
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
-  return lines.join('\n')
+
+  return blocks
 }
 
-function syncFromWysiwyg() {
-  if (!editorRef.value || !wysiwygMode.value) return
-  const md = wysiwygToMarkdown(editorRef.value)
-  if (md !== content.value) content.value = md
+function blocksToMarkdown(blocks: EditorBlock[]): string {
+  return blocks.map(b => b.raw).join('\n\n')
 }
 
+/* Focus a block → show source; blur → re-render */
+function focusBlock(index: number) {
+  focusedBlockIndex.value = index
+  nextTick(() => {
+    const el = editorRef.value?.querySelector(`[data-block-index="${index}"] .block-source`) as HTMLElement | null
+    if (el) {
+      el.focus()
+      // Place cursor at end
+      const range = document.createRange()
+      const sel = window.getSelection()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+    }
+  })
+}
+
+function blurBlock(index: number) {
+  if (focusedBlockIndex.value === index) {
+    // Sync block content back
+    const el = editorRef.value?.querySelector(`[data-block-index="${index}"] .block-source`) as HTMLElement | null
+    if (el) {
+      const newRaw = el.innerText || ''
+      const blocks = [...editorBlocks.value]
+      if (blocks[index] && blocks[index].raw !== newRaw) {
+        blocks[index] = { ...blocks[index], raw: newRaw, rendered: renderMarkdown(newRaw) }
+        content.value = blocksToMarkdown(blocks)
+      }
+    }
+    focusedBlockIndex.value = null
+  }
+}
+
+function onBlockInput(index: number) {
+  // Live sync during editing
+  const el = editorRef.value?.querySelector(`[data-block-index="${index}"] .block-source`) as HTMLElement | null
+  if (el) {
+    const newRaw = el.innerText || ''
+    const blocks = [...editorBlocks.value]
+    if (blocks[index]) {
+      blocks[index] = { ...blocks[index], raw: newRaw }
+      content.value = blocksToMarkdown(blocks)
+    }
+  }
+  scheduleGhost()
+}
+
+function onBlockKeydown(event: KeyboardEvent, index: number) {
+  // Tab: accept ghost
+  if (event.key === 'Tab' && ghostVisible.value && ghostText.value) {
+    event.preventDefault()
+    acceptGhost()
+    return
+  }
+  // Esc: dismiss ghost or inline popup
+  if (event.key === 'Escape') {
+    if (ghostVisible.value) { event.preventDefault(); dismissGhost(); return }
+    if (inlinePopupVisible.value) { event.preventDefault(); closeInlinePopup(); return }
+  }
+  // Alt+I: inline AI
+  if (event.altKey && (event.key === 'i' || event.key === 'I')) {
+    event.preventDefault()
+    openInlinePopup()
+    return
+  }
+  // Enter: split block or create new
+  if (event.key === 'Enter' && !event.shiftKey) {
+    // Let default behavior for code blocks
+    const block = editorBlocks.value[index]
+    if (block?.type === 'code') return
+    event.preventDefault()
+    // Get cursor position and split
+    const el = event.target as HTMLElement
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0)
+      const preRange = document.createRange()
+      preRange.setStart(el, 0)
+      preRange.setEnd(range.startContainer, range.startOffset)
+      const before = preRange.toString()
+      const after = (el.innerText || '').slice(before.length)
+      const blocks = [...editorBlocks.value]
+      blocks[index] = { ...blocks[index], raw: before }
+      blocks.splice(index + 1, 0, { type: 'paragraph', raw: after, rendered: renderMarkdown(after) })
+      content.value = blocksToMarkdown(blocks)
+      nextTick(() => focusBlock(index + 1))
+    }
+  }
+  // Backspace at start: merge with previous block
+  if (event.key === 'Backspace') {
+    const el = event.target as HTMLElement
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0)
+      if (range.startOffset === 0 && range.collapsed && index > 0) {
+        event.preventDefault()
+        const blocks = [...editorBlocks.value]
+        const prevRaw = blocks[index - 1].raw
+        blocks[index - 1] = { ...blocks[index - 1], raw: prevRaw + blocks[index].raw }
+        blocks.splice(index, 1)
+        content.value = blocksToMarkdown(blocks)
+        nextTick(() => focusBlock(index - 1))
+      }
+    }
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Source editor (dual mode)
+   ═══════════════════════════════════════════════════════════ */
+function onSourceInput() {
+  if (sourceEditorRef.value) {
+    content.value = sourceEditorRef.value.value
+  }
+  scheduleGhost()
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Title editor
+   ═══════════════════════════════════════════════════════════ */
 function syncTitleFromEditor() {
   if (titleEditorRef.value) title.value = titleEditorRef.value.textContent || ''
 }
 
-function loadContentToEditor() {
-  if (!editorRef.value) return
-  if (wysiwygMode.value) {
-    const html = markdownToWysiwyg(content.value)
-    if (editorRef.value.innerHTML !== html) editorRef.value.innerHTML = html
-  } else {
-    if (editorRef.value.textContent !== content.value) editorRef.value.textContent = content.value
-  }
+/* ═══════════════════════════════════════════════════════════
+   Layout toggle
+   ═══════════════════════════════════════════════════════════ */
+function toggleLayout() {
+  editorLayout.value = editorLayout.value === 'single' ? 'dual' : 'single'
+  nextTick(() => {
+    if (editorLayout.value === 'dual' && sourceEditorRef.value) {
+      sourceEditorRef.value.value = content.value
+    }
+  })
 }
 
-function toggleWysiwygMode() {
-  if (wysiwygMode.value) {
-    // Switch to raw markdown
-    syncFromWysiwyg()
-    wysiwygMode.value = false
-  } else {
-    // Switch to WYSIWYG
-    content.value = editorRef.value?.textContent || content.value
-    wysiwygMode.value = true
-  }
-  nextTick(loadContentToEditor)
-}
-
-/* ── Data loading ── */
+/* ═══════════════════════════════════════════════════════════
+   Data loading
+   ═══════════════════════════════════════════════════════════ */
 async function loadFolders() {
   try { folders.value = await NoteApi.listFolders() } catch { folders.value = [] }
 }
@@ -268,7 +491,7 @@ async function loadNotes() {
     notes.value = [{
       id: 'demo', title: 'GQA 深度解析', owner: 'me', tags: ['attention', 'inference'],
       isPublic: false, pinned: true,
-      contentMarkdown: '# 从零实现 LLaMA3 架构：Group Query Attention 深度解析\n\n## 1. 背景与动机\n\n标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。\n\n## 2. 核心实现\n\n```python\nclass GroupQueryAttention(nn.Module):\n    def __init__(self, d_model, n_heads, n_kv_heads):\n        self.n_rep = n_heads // n_kv_heads\n        self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)\n```\n\n## 3. 实验结果\n\n在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 **2.3×**，MMLU 基准下降不超过 0.5%。',
+      contentMarkdown: '# 从零实现 LLaMA3 架构：Group Query Attention 深度解析\n\n## 1. 背景与动机\n\n标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。\n\n## 2. 核心实现\n\n```python\nclass GroupQueryAttention(nn.Module):\n    def __init__(self, d_model, n_heads, n_kv_heads):\n        self.n_rep = n_heads // n_kv_heads\n        self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)\n```\n\n## 3. 实验结果\n\n在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 **2.3×**，MMLU 基准下降不超过 0.5%。\n\n## 4. 总结\n\nGQA 是一种高效的注意力机制优化方案。',
       updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
     }]
   }
@@ -282,6 +505,7 @@ async function openNote(note: Note) {
   selectedFolderId.value = note.folderId || ''
   title.value = note.title
   content.value = note.contentMarkdown
+  focusedBlockIndex.value = null
   dismissGhost()
   closeInlinePopup()
   aiMessages.value = []
@@ -289,26 +513,38 @@ async function openNote(note: Note) {
   uploadedFiles.value = []
   router.replace({ name: 'notes', params: { id: note.id }, query: { noteId: note.id } })
   nextTick(() => {
-    if (titleEditorRef.value && titleEditorRef.value.textContent !== note.title) titleEditorRef.value.textContent = note.title
-    loadContentToEditor()
+    if (titleEditorRef.value && titleEditorRef.value.textContent !== note.title) {
+      titleEditorRef.value.textContent = note.title
+    }
+    if (editorLayout.value === 'dual' && sourceEditorRef.value) {
+      sourceEditorRef.value.value = note.contentMarkdown
+    }
   })
 }
 
-/* ── CRUD ── */
-async function createNote(preferredTitle?: string, folderId?: string | null) {
+/* ═══════════════════════════════════════════════════════════
+   CRUD
+   ═══════════════════════════════════════════════════════════ */
+async function createNote(preferredTitle?: string, folderId?: string | null, type: NoteType = 'markdown') {
+  const tags: string[] = type === 'latex' ? ['__type:latex'] : []
+  const defaultContent = type === 'latex'
+    ? '\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\n\\title{新文档}\n\\maketitle\n\n\\section{引言}\n\n\\end{document}'
+    : ''
   const payload: Partial<Note> = {
-    title: preferredTitle?.trim() || '新笔记', contentMarkdown: '', tags: [], isPublic: false,
+    title: preferredTitle?.trim() || (type === 'latex' ? '新 LaTeX 文档' : '新笔记'),
+    contentMarkdown: defaultContent, tags, isPublic: false,
     folderId: folderId === undefined ? (selectedFolderId.value || null) : folderId
   }
   try {
     const created = await NoteApi.create(payload)
     notes.value.unshift(created)
     await openNote(created)
-    ui.toast('已创建新笔记', 'success')
+    ui.toast('已创建', 'success')
   } catch {
     const localNote: Note = {
-      id: `local-${Date.now()}`, title: payload.title || '新笔记', owner: 'me', tags: [], isPublic: false,
-      pinned: false, folderId: payload.folderId ?? null, contentMarkdown: '',
+      id: `local-${Date.now()}`, title: payload.title || '新笔记', owner: 'me', tags,
+      isPublic: false, pinned: false, folderId: payload.folderId ?? null,
+      contentMarkdown: defaultContent,
       updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
     }
     notes.value.unshift(localNote)
@@ -326,7 +562,6 @@ async function createFolder(parentId?: string | null, preferredName?: string | n
     selectedFolderId.value = folder.id
     ui.toast('目录已创建', 'success', 1600)
   } catch {
-    // Local fallback
     const localFolder: NoteFolder = {
       id: `local-folder-${Date.now()}`, name, parentId: parentId ?? null, orderIndex: siblingCount,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
@@ -337,18 +572,36 @@ async function createFolder(parentId?: string | null, preferredName?: string | n
   }
 }
 
-/* ── Tree create (修复 autofocus/blur 竞态) ── */
-function beginTreeCreate(kind: 'folder' | 'note', parentId: string | null = null) {
+/* ═══════════════════════════════════════════════════════════
+   Tree create (new file/folder with type selection)
+   ═══════════════════════════════════════════════════════════ */
+function beginTreeCreate(kind: 'folder' | 'note', parentId: string | null = null, noteType: NoteType = 'markdown') {
   closeTreeMenu()
+  showNewNoteTypeMenu.value = false
   treeCreateConfirming = false
-  pendingTreeCreate.value = { kind, parentId, value: '' }
-  // Focus will be handled by nextTick in the template via ref
+  pendingTreeCreate.value = { kind, parentId, value: '', noteType }
   nextTick(() => {
     const input = document.querySelector('.nf-new-input') as HTMLInputElement | null
     input?.focus()
     input?.select()
   })
 }
+
+function showNoteTypeSelector(parentId: string | null, event?: MouseEvent) {
+  newNoteParentId.value = parentId
+  if (event) {
+    newNoteTypeMenuPos.value = { x: Math.min(window.innerWidth - 180, event.clientX), y: Math.min(window.innerHeight - 100, event.clientY) }
+  } else {
+    newNoteTypeMenuPos.value = { x: 120, y: 80 }
+  }
+  showNewNoteTypeMenu.value = true
+}
+
+function selectNoteType(type: NoteType) {
+  showNewNoteTypeMenu.value = false
+  beginTreeCreate('note', newNoteParentId.value, type)
+}
+
 function updateTreeCreateValue(value: string) {
   if (!pendingTreeCreate.value) return
   pendingTreeCreate.value = { ...pendingTreeCreate.value, value }
@@ -357,19 +610,24 @@ function cancelTreeCreate() {
   treeCreateConfirming = false
   pendingTreeCreate.value = null
 }
+function handleRootCreateBlur() {
+  setTimeout(() => { if (!treeCreateConfirming) cancelTreeCreate() }, 120)
+}
 async function confirmTreeCreate(payload: { kind: 'folder' | 'note'; parentId: string | null }) {
-  if (treeCreateConfirming) return // Prevent double-fire from blur + enter
+  if (treeCreateConfirming) return
   treeCreateConfirming = true
   const draft = pendingTreeCreate.value
   if (!draft) { treeCreateConfirming = false; return }
   pendingTreeCreate.value = null
-  const value = draft.value.trim() || (payload.kind === 'note' ? '新笔记' : '新文件夹')
-  if (payload.kind === 'note') { await createNote(value, payload.parentId) }
+  const value = draft.value.trim() || (payload.kind === 'note' ? (draft.noteType === 'latex' ? '新 LaTeX 文档' : '新笔记') : '新文件夹')
+  if (payload.kind === 'note') { await createNote(value, payload.parentId, draft.noteType || 'markdown') }
   else { await createFolder(payload.parentId, value) }
   treeCreateConfirming = false
 }
 
-/* ── Folder operations ── */
+/* ═══════════════════════════════════════════════════════════
+   Folder operations
+   ═══════════════════════════════════════════════════════════ */
 async function renameFolder(folder: NoteFolder) {
   const name = window.prompt('请输入新的目录名称', folder.name)?.trim()
   if (!name || name === folder.name) return
@@ -406,11 +664,13 @@ async function deleteNote(note: Note) {
   }
 }
 
-/* ── Tree context menu ── */
+/* ═══════════════════════════════════════════════════════════
+   Tree context menu
+   ═══════════════════════════════════════════════════════════ */
 function closeTreeMenu() { treeMenu.value = { visible: false, x: 0, y: 0, folder: null, note: null } }
 function openFolderMenu(payload: { event: MouseEvent; folder: NoteFolder }) {
   pendingTreeCreate.value = null
-  treeMenu.value = { visible: true, x: Math.min(window.innerWidth - 220, payload.event.clientX), y: Math.min(window.innerHeight - 220, payload.event.clientY), folder: payload.folder, note: null }
+  treeMenu.value = { visible: true, x: Math.min(window.innerWidth - 220, payload.event.clientX), y: Math.min(window.innerHeight - 260, payload.event.clientY), folder: payload.folder, note: null }
 }
 function openNoteMenu(payload: { event: MouseEvent; note: Note }) {
   pendingTreeCreate.value = null
@@ -420,7 +680,8 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
   const f = treeMenu.value.folder || null; const n = treeMenu.value.note || null
   closeTreeMenu()
   if (action === 'new-child-folder' && f) return beginTreeCreate('folder', f.id)
-  if (action === 'new-child-note' && f) return beginTreeCreate('note', f.id)
+  if (action === 'new-child-note' && f) return beginTreeCreate('note', f.id, 'markdown')
+  if (action === 'new-child-latex' && f) return beginTreeCreate('note', f.id, 'latex')
   if (action === 'rename-folder' && f) return renameFolder(f)
   if (action === 'delete-folder' && f) return removeFolder(f)
   if (action === 'move-folder-root' && f) return moveFolder(f, null, rootFolders.value.filter(x => x.id !== f.id).length)
@@ -428,7 +689,9 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
   if (action === 'delete-note' && n) return deleteNote(n)
 }
 
-/* ── Drag & drop (unchanged logic) ── */
+/* ═══════════════════════════════════════════════════════════
+   Drag & drop
+   ═══════════════════════════════════════════════════════════ */
 function isFolderDescendant(sourceId: string, candidateParentId?: string | null) {
   let cursor = candidateParentId ? folderMap.value.get(candidateParentId) : undefined
   while (cursor) { if (cursor.id === sourceId) return true; cursor = cursor.parentId ? folderMap.value.get(cursor.parentId) : undefined }
@@ -502,7 +765,9 @@ async function handleRootTreeDrop() {
   await moveNote(sn, null, uncategorizedNotes.value.filter(n => n.id !== source.id).length)
 }
 
-/* ── Auto save ── */
+/* ═══════════════════════════════════════════════════════════
+   Auto save
+   ═══════════════════════════════════════════════════════════ */
 async function autoSave() {
   if (!active.value) return
   saving.value = true
@@ -530,17 +795,14 @@ watch(() => [route.params.id, route.query.noteId], async ([id, queryNoteId]) => 
   if (found) await openNote(found)
 })
 
-/* ── Ghost Text (流式幽灵续写) ── */
+/* ═══════════════════════════════════════════════════════════
+   Ghost Text (streaming)
+   ═══════════════════════════════════════════════════════════ */
 function dismissGhost() {
   ghostText.value = ''
   ghostVisible.value = false
   ghostStreaming.value = false
   if (ghostAbort) { ghostAbort.abort(); ghostAbort = null }
-  // Remove ghost span from editor
-  if (editorRef.value) {
-    const ghostEl = editorRef.value.querySelector('.ghost-text')
-    if (ghostEl) ghostEl.remove()
-  }
 }
 
 function scheduleGhost() {
@@ -550,124 +812,111 @@ function scheduleGhost() {
 }
 
 function runGhostStream() {
-  if (!content.value.trim() || !editorRef.value) return
-  // Get cursor position context
-  const sel = window.getSelection()
-  let prefix = content.value
-  let suffix = ''
-  if (sel && sel.rangeCount > 0 && editorRef.value.contains(sel.anchorNode)) {
-    // Try to get cursor position in markdown
-    syncFromWysiwyg()
-    prefix = content.value
-  }
-  prefix = prefix.slice(-400)
-  suffix = ''
-
+  if (!content.value.trim()) return
+  const prefix = content.value.slice(-400)
   ghostText.value = ''
   ghostVisible.value = true
   ghostStreaming.value = true
 
-  // Insert ghost span at cursor or end of editor
-  insertGhostSpan()
-
   ghostAbort = aiGhostStream(
-    prefix, suffix, active.value?.title || '',
-    (delta) => {
-      ghostText.value += delta
-      updateGhostSpan()
-    },
-    (_fullText) => {
-      ghostStreaming.value = false
-    },
-    (_err) => {
-      dismissGhost()
-    }
+    prefix, '', active.value?.title || '',
+    (delta) => { ghostText.value += delta },
+    (_fullText) => { ghostStreaming.value = false },
+    (_err) => { dismissGhost() }
   )
 }
 
-function insertGhostSpan() {
-  if (!editorRef.value) return
-  // Remove existing ghost
-  const existing = editorRef.value.querySelector('.ghost-text')
-  if (existing) existing.remove()
-
-  const ghostSpan = document.createElement('span')
-  ghostSpan.className = 'ghost-text'
-  ghostSpan.contentEditable = 'false'
-  ghostSpan.setAttribute('data-ghost', 'true')
-
-  const sel = window.getSelection()
-  if (sel && sel.rangeCount > 0 && editorRef.value.contains(sel.anchorNode)) {
-    const range = sel.getRangeAt(0)
-    range.collapse(false)
-    range.insertNode(ghostSpan)
-  } else {
-    editorRef.value.appendChild(ghostSpan)
-  }
-}
-
-function updateGhostSpan() {
-  if (!editorRef.value) return
-  const ghostEl = editorRef.value.querySelector('.ghost-text')
-  if (ghostEl) ghostEl.textContent = ghostText.value
-}
-
 function acceptGhost() {
-  if (!ghostText.value || !editorRef.value) return
-  const ghostEl = editorRef.value.querySelector('.ghost-text')
-  if (ghostEl) {
-    // Replace ghost span with real text node
-    const textNode = document.createTextNode(ghostText.value)
-    ghostEl.parentNode?.replaceChild(textNode, ghostEl)
-    // Move cursor after inserted text
-    const sel = window.getSelection()
-    if (sel) {
-      const range = document.createRange()
-      range.setStartAfter(textNode)
-      range.collapse(true)
-      sel.removeAllRanges()
-      sel.addRange(range)
-    }
-  }
+  if (!ghostText.value) return
+  content.value = content.value + ghostText.value
   ghostText.value = ''
   ghostVisible.value = false
   ghostStreaming.value = false
   ghostAbort = null
-  syncFromWysiwyg()
-}
-
-/* ── Editor keyboard ── */
-function onEditorKeydown(event: KeyboardEvent) {
-  // Tab: accept ghost text
-  if (event.key === 'Tab' && ghostVisible.value && ghostText.value) {
-    event.preventDefault()
-    acceptGhost()
-    return
-  }
-  // Esc: dismiss ghost text
-  if (event.key === 'Escape') {
-    if (ghostVisible.value) { event.preventDefault(); dismissGhost(); return }
-    if (inlinePopupVisible.value) { event.preventDefault(); closeInlinePopup(); return }
-    return
-  }
-  // Alt+I: open inline AI
-  if (event.altKey && (event.key === 'i' || event.key === 'I')) {
-    event.preventDefault()
-    openInlinePopup()
-    return
-  }
-  // Any other key: dismiss ghost and schedule new one
-  if (ghostVisible.value && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
-    dismissGhost()
+  if (editorLayout.value === 'dual' && sourceEditorRef.value) {
+    sourceEditorRef.value.value = content.value
   }
 }
 
-function onEditorInput() {
-  syncFromWysiwyg()
-  scheduleGhost()
+/* ═══════════════════════════════════════════════════════════
+   Inline AI popup (selection isolation)
+   ═══════════════════════════════════════════════════════════ */
+function closeInlinePopup() {
+  inlinePopupVisible.value = false; inlinePrompt.value = ''; inlineSelection.value = ''
+  savedSelectionRange = null; inlineIsSelectionMode.value = false; inlineBusy.value = false
 }
 
-/* ── AI Chat ── */
+function openInlinePopup() {
+  const sel = window.getSelection()
+  const selected = sel?.toString().trim() || ''
+
+  if (sel && sel.rangeCount > 0 && selected) {
+    savedSelectionRange = sel.getRangeAt(0).cloneRange()
+    inlineIsSelectionMode.value = true
+    inlineSelection.value = selected
+  } else {
+    savedSelectionRange = null
+    inlineIsSelectionMode.value = false
+    inlineSelection.value = ''
+  }
+
+  // Position near selection or center
+  const editorEl = editorWrapRef.value || document.querySelector('.escr')
+  if (editorEl) {
+    const rect = editorEl.getBoundingClientRect()
+    let top = rect.top + 120
+    let left = rect.left + 80
+    if (savedSelectionRange) {
+      const selRect = savedSelectionRange.getBoundingClientRect()
+      top = Math.max(rect.top, Math.min(window.innerHeight - 200, selRect.bottom + 8))
+      left = Math.max(rect.left, Math.min(window.innerWidth - 500, selRect.left))
+    }
+    inlineStyle.value = { top: `${top}px`, left: `${left}px` }
+  }
+
+  inlinePopupVisible.value = true
+  nextTick(() => inlineTextareaRef.value?.focus())
+}
+
+function autoResizeInline() {
+  const el = inlineTextareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 110) + 'px' // ~5 lines
+}
+
+async function submitInlineAi() {
+  if (!inlinePrompt.value.trim() || inlineBusy.value) return
+  inlineBusy.value = true
+
+  const contextText = inlineIsSelectionMode.value ? inlineSelection.value : content.value
+
+  try {
+    const result = await aiInline(
+      inlineIsSelectionMode.value ? inlineSelection.value : '',
+      inlinePrompt.value,
+      contextText.slice(0, 2000),
+      selectedModel.value
+    )
+    // Insert result as ghost text at cursor/selection position
+    applyInlineGhost(result.text)
+  } catch {
+    ui.toast('AI 处理失败，请重试', 'error')
+  } finally { inlineBusy.value = false; closeInlinePopup() }
+}
+
+function applyInlineGhost(text: string) {
+  // Show as ghost text (different color from auto-ghost)
+  ghostText.value = text
+  ghostVisible.value = true
+  ghostStreaming.value = false
+  // The ghost will be shown in the template with a green-tinted background
+  // User can Tab to accept, Esc to dismiss
+}
+
+/* ═══════════════════════════════════════════════════════════
+   AI Chat (right panel)
+   ═══════════════════════════════════════════════════════════ */
 function appendAiMessage(role: 'user' | 'bot', text: string, result?: ChatResult, streaming = false) {
   aiMessages.value.push({ id: `${role}-${uid()}`, role, text, model: result?.model, provider: result?.provider, streaming })
   nextTick(() => { if (aiMessagesWrap.value) aiMessagesWrap.value.scrollTop = aiMessagesWrap.value.scrollHeight })
@@ -693,14 +942,12 @@ async function sendAiMessage() {
     messages.push({ role: 'system', content: `当前笔记标题：${title.value || active.value.title}\n请保持回答风格专业、简洁。` })
     messages.push({ role: 'system', content: `当前笔记内容摘要：${getSnippet(content.value, 1800)}` })
   }
-  // Add uploaded files context
   if (uploadedFiles.value.length) {
     const fileList = uploadedFiles.value.map(f => `- ${f.name} (${(f.size / 1024).toFixed(1)}KB)`).join('\n')
     messages.push({ role: 'system', content: `用户附加了以下文件：\n${fileList}` })
   }
   messages.push({ role: 'user', content: prompt })
 
-  // Use streaming for chat
   appendAiMessage('bot', '', undefined, true)
 
   chatAbort = aiChatStream(
@@ -717,10 +964,10 @@ function toggleOption(section: Exclude<AiOptionSection, null>) { aiOptionFilter.
 function chooseModel(modelId: string) { selectedModel.value = modelId; aiOptionSection.value = null }
 function toggleRefCurrent() { referCurrentFile.value = !referCurrentFile.value }
 
-/* ── AI File Upload ── */
-function triggerFileUpload() {
-  aiFileInput.value?.click()
-}
+/* ═══════════════════════════════════════════════════════════
+   AI File Upload
+   ═══════════════════════════════════════════════════════════ */
+function triggerFileUpload() { aiFileInput.value?.click() }
 
 async function handleFileUpload(event: Event) {
   const input = event.target as HTMLInputElement
@@ -731,108 +978,61 @@ async function handleFileUpload(event: Event) {
       const result = await uploadFile(file)
       uploadedFiles.value.push({ id: result.id, url: result.url, name: file.name, size: result.size })
       ui.toast(`已上传：${file.name}`, 'success', 1600)
-    } catch {
-      ui.toast(`上传失败：${file.name}`, 'error')
-    }
+    } catch { ui.toast(`上传失败：${file.name}`, 'error') }
   }
-  input.value = '' // Reset input
+  input.value = ''
 }
 
 function removeUploadedFile(fileId: string) {
   uploadedFiles.value = uploadedFiles.value.filter(f => f.id !== fileId)
 }
 
-/* ── Inline AI popup (选区隔离) ── */
-function closeInlinePopup() {
-  inlinePopupVisible.value = false; inlinePrompt.value = ''; inlineSelection.value = ''
-  inlineResult.value = ''; savedSelectionRange = null; inlineIsSelectionMode.value = false
-}
-
-function openInlinePopup() {
-  const sel = window.getSelection()
-  const selected = sel?.toString().trim() || ''
-
-  // Save selection range for later replacement
-  if (sel && sel.rangeCount > 0 && selected) {
-    savedSelectionRange = sel.getRangeAt(0).cloneRange()
-    inlineIsSelectionMode.value = true
-    inlineSelection.value = selected
-  } else {
-    savedSelectionRange = null
-    inlineIsSelectionMode.value = false
-    inlineSelection.value = '' // Global mode: will use full content
-  }
-
-  // Position near selection or center of editor
-  const editorEl = document.querySelector('.escr')
-  if (editorEl) {
-    const rect = editorEl.getBoundingClientRect()
-    let top = rect.top + 120
-    let left = rect.left + 80
-    if (savedSelectionRange) {
-      const selRect = savedSelectionRange.getBoundingClientRect()
-      top = Math.max(rect.top, Math.min(window.innerHeight - 260, selRect.bottom + 8))
-      left = Math.max(rect.left, Math.min(window.innerWidth - 640, selRect.left))
+/* ═══════════════════════════════════════════════════════════
+   Image paste/drop upload
+   ═══════════════════════════════════════════════════════════ */
+async function handleEditorPaste(event: ClipboardEvent) {
+  const items = event.clipboardData?.items
+  if (!items) return
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      event.preventDefault()
+      const file = item.getAsFile()
+      if (!file) continue
+      try {
+        const result = await uploadFile(file)
+        const imgMd = `![${file.name}](${result.url})`
+        content.value += '\n\n' + imgMd
+        if (editorLayout.value === 'dual' && sourceEditorRef.value) {
+          sourceEditorRef.value.value = content.value
+        }
+        ui.toast('图片已上传', 'success', 1600)
+      } catch { ui.toast('图片上传失败', 'error') }
     }
-    inlineStyle.value = { top: `${top}px`, left: `${left}px` }
   }
-
-  inlinePopupVisible.value = true
-  nextTick(() => { (document.getElementById('inline-ai-input') as HTMLInputElement | null)?.focus() })
 }
 
-async function submitInlineAi() {
-  if (!inlinePrompt.value.trim() || inlineBusy.value) return
-  inlineBusy.value = true
-  inlineResult.value = ''
-
-  const contextText = inlineIsSelectionMode.value
-    ? inlineSelection.value
-    : content.value // Global mode: full content
-
-  try {
-    const result = await aiInline(
-      inlineIsSelectionMode.value ? inlineSelection.value : '',
-      inlinePrompt.value,
-      contextText.slice(0, 2000),
-      selectedModel.value
-    )
-    inlineResult.value = result.text
-  } catch {
-    inlineResult.value = '当前无法完成内联处理，请稍后重试。'
-  } finally { inlineBusy.value = false }
-}
-
-function applyInlineResult() {
-  if (!inlineResult.value) return
-
-  if (inlineIsSelectionMode.value && savedSelectionRange && editorRef.value) {
-    // Replace selection with AI result (strict selection isolation)
-    const sel = window.getSelection()
-    if (sel) {
-      sel.removeAllRanges()
-      sel.addRange(savedSelectionRange)
-      // Delete selected content and insert result
-      savedSelectionRange.deleteContents()
-      const textNode = document.createTextNode(inlineResult.value)
-      savedSelectionRange.insertNode(textNode)
-      // Move cursor after inserted text
-      const range = document.createRange()
-      range.setStartAfter(textNode)
-      range.collapse(true)
-      sel.removeAllRanges()
-      sel.addRange(range)
+async function handleEditorDrop(event: DragEvent) {
+  const files = event.dataTransfer?.files
+  if (!files || !files.length) return
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      event.preventDefault()
+      try {
+        const result = await uploadFile(file)
+        const imgMd = `![${file.name}](${result.url})`
+        content.value += '\n\n' + imgMd
+        if (editorLayout.value === 'dual' && sourceEditorRef.value) {
+          sourceEditorRef.value.value = content.value
+        }
+        ui.toast('图片已上传', 'success', 1600)
+      } catch { ui.toast('图片上传失败', 'error') }
     }
-    syncFromWysiwyg()
-  } else {
-    // Global mode: append to content
-    content.value = content.value + '\n\n' + inlineResult.value
-    nextTick(loadContentToEditor)
   }
-  closeInlinePopup()
 }
 
-/* ── Sidebar resize ── */
+/* ═══════════════════════════════════════════════════════════
+   Sidebar resize
+   ═══════════════════════════════════════════════════════════ */
 function toggleLeftSidebar() { leftCollapsed.value = !leftCollapsed.value }
 function toggleRightPanel() { rightCollapsed.value = !rightCollapsed.value }
 
@@ -851,24 +1051,33 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
   cleanupResize = onUp
 }
 
-/* ── Global event handlers ── */
+/* ═══════════════════════════════════════════════════════════
+   Global event handlers
+   ═══════════════════════════════════════════════════════════ */
 function bindOutsideClick() {
   outsideClickHandler = (event: MouseEvent) => {
     const target = event.target as HTMLElement
     if (!target.closest('.nai-inp-area')) aiOptionSection.value = null
     if (!target.closest('.inline-ai-popup') && !target.closest('.escr')) closeInlinePopup()
     if (!target.closest('.nfs') && !target.closest('.tree-ctx-menu')) closeTreeMenu()
+    if (!target.closest('.note-type-menu')) showNewNoteTypeMenu.value = false
   }
   document.addEventListener('click', outsideClickHandler)
 }
 
 function bindGlobalHotkeys() {
   const handler = (event: KeyboardEvent) => {
+    // Ctrl+Esc: toggle focus between editor and AI input
     if ((event.ctrlKey || event.metaKey) && event.key === 'Escape') {
       event.preventDefault()
       const textarea = document.getElementById('naiInput') as HTMLTextAreaElement | null
       if (document.activeElement === textarea) editorRef.value?.focus()
       else textarea?.focus()
+    }
+    // Alt+I global
+    if (event.altKey && (event.key === 'i' || event.key === 'I') && !inlinePopupVisible.value) {
+      event.preventDefault()
+      openInlinePopup()
     }
   }
   window.addEventListener('keydown', handler)
@@ -876,6 +1085,13 @@ function bindGlobalHotkeys() {
 }
 
 let unbindGlobalHotkeys: (() => void) | null = null
+
+function autoResizeAiInput(event: Event) {
+  const el = event.target as HTMLTextAreaElement
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+}
 
 onMounted(async () => {
   await Promise.all([loadNotes(), loadFolders()])
@@ -895,351 +1111,680 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="page-notes" class="page on" :class="{ 'nfs-collapsed': leftCollapsed, 'nai-collapsed': rightCollapsed }">
-    <div class="nfs-expand-strip" title="展开文件目录" @click="toggleLeftSidebar"></div>
+  <div id="page-notes" class="page" :class="{ 'nfs-collapsed': leftCollapsed, 'nai-collapsed': rightCollapsed }">
 
-    <!-- ── 左侧文件树 ── -->
-    <aside ref="leftSidebar" class="nfs" :class="{ collapsed: leftCollapsed }" :style="leftCollapsed ? undefined : { width: `${leftWidth}px` }">
-      <div class="nfs-resizer" @mousedown="startResize('left', $event)"></div>
+    <!-- ═══ LEFT FILE TREE SIDEBAR ═══ -->
+    <aside ref="leftSidebar" class="nfs" :class="{ collapsed: leftCollapsed }" :style="{ width: leftCollapsed ? undefined : leftWidth + 'px' }">
       <div class="nfs-head">
         <span class="nfs-title">文件</span>
         <div class="nfs-acts">
-          <button class="nfs-btn" title="新建文件夹" @click.stop="beginTreeCreate('folder')">📁</button>
-          <button class="nfs-btn" title="新建文件" @click.stop="beginTreeCreate('note')">📄</button>
-          <button class="nfs-btn" title="折叠侧栏" @click="toggleLeftSidebar">‹</button>
+          <button class="nfs-btn" title="新建文件夹" @click="beginTreeCreate('folder', null)">📁</button>
+          <button class="nfs-btn" title="新建文件" @click="showNoteTypeSelector(null, $event)">📄</button>
+          <button class="nfs-btn" title="折叠" @click="toggleLeftSidebar">‹</button>
         </div>
       </div>
-
-      <div class="nfs-body" :style="dragOverTreeKey === 'root' ? { background: 'rgba(212,132,74,.06)' } : undefined"
-        @dragover.prevent="draggingTreeItem ? handleTreeDragOver({ targetType: 'root', targetParentId: null, targetIndex: 0 }) : null"
-        @drop.prevent="handleRootTreeDrop">
-
-        <!-- 根级新建行 -->
-        <div v-if="pendingTreeCreate && pendingTreeCreate.parentId === null" :class="pendingTreeCreate.kind === 'note' ? 'nf-new-item file' : 'nf-new-item'" @click.stop>
-          <span>{{ pendingTreeCreate.kind === 'note' ? '📄' : '📁' }}</span>
-          <input class="nf-new-input" :value="pendingTreeCreate.value"
-            :placeholder="pendingTreeCreate.kind === 'note' ? '文件名称...' : '文件夹名称...'"
-            @input="updateTreeCreateValue(($event.target as HTMLInputElement).value)"
-            @keydown.enter.prevent="confirmTreeCreate({ kind: pendingTreeCreate!.kind, parentId: null })"
-            @keydown.esc.prevent="cancelTreeCreate()"
-            @blur="confirmTreeCreate({ kind: pendingTreeCreate!.kind, parentId: null })" />
-        </div>
-
-        <!-- 文件夹树 -->
-        <NotesFolderTreeNode v-for="folder in rootFolders" :key="folder.id" :folder="folder" :folders="folders" :notes="notes"
-          :active-note-id="active?.id" :selected-folder-id="selectedFolderId" :pending-create="pendingTreeCreate"
-          :dragged-item="draggingTreeItem" :drag-over-key="dragOverTreeKey"
-          @select-folder="selectedFolderId = $event.id" @open-note="openNote" @context-folder="openFolderMenu" @context-note="openNoteMenu"
-          @update-create-value="updateTreeCreateValue" @confirm-create="confirmTreeCreate" @cancel-create="cancelTreeCreate"
-          @drag-start="startTreeDrag" @drag-over="handleTreeDragOver" @drop="handleTreeDrop" @drag-end="clearTreeDragState" />
-
-        <!-- 未归档笔记 -->
-        <template v-if="uncategorizedNotes.length">
-          <div class="nf-folder on" @click.stop><span class="nf-arrow open">▶</span><span>未归档</span></div>
-          <div v-for="(note, index) in uncategorizedNotes" :key="note.id" class="nf-file"
-            :class="{ on: active?.id === note.id, dragging: draggingTreeItem?.kind === 'note' && draggingTreeItem.id === note.id, 'drag-over': dragOverTreeKey === `note:${note.id}` }"
-            draggable="true" @click="openNote(note)" @contextmenu.prevent="openNoteMenu({ event: $event, note })"
-            @dragstart="startTreeDrag({ kind: 'note', id: note.id, parentId: null })"
-            @dragover.prevent="handleTreeDragOver({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
-            @drop.prevent="handleTreeDrop({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: index })"
-            @dragend="clearTreeDragState">
-            📄 {{ note.title || '未命名笔记' }}
+      <div class="nfs-body"
+           @dragover.prevent="handleTreeDragOver({ targetType: 'root', targetParentId: null, targetIndex: rootFolders.length + uncategorizedNotes.length })"
+           @drop.prevent="handleRootTreeDrop"
+           @dragend="clearTreeDragState">
+        <!-- Root folders -->
+        <NotesFolderTreeNode
+          v-for="folder in rootFolders" :key="folder.id"
+          :folder="folder" :all-folders="folders" :all-notes="notes"
+          :active-note-id="active?.id || ''"
+          :pending-create="pendingTreeCreate"
+          :drag-over-key="dragOverTreeKey"
+          @select-note="openNote"
+          @folder-context="openFolderMenu"
+          @note-context="openNoteMenu"
+          @create-input="updateTreeCreateValue"
+          @create-confirm="confirmTreeCreate"
+          @create-cancel="cancelTreeCreate"
+          @drag-start="startTreeDrag"
+          @drag-over="handleTreeDragOver"
+          @drop="handleTreeDrop"
+        />
+        <!-- Uncategorized notes -->
+        <div class="nf-children">
+          <div v-for="note in uncategorizedNotes" :key="note.id"
+               class="nf-file" :class="{ on: active?.id === note.id }"
+               draggable="true"
+               @click="openNote(note)"
+               @contextmenu.prevent="openNoteMenu({ event: $event, note })"
+               @dragstart="startTreeDrag({ kind: 'note', id: note.id, parentId: null })"
+               @dragover.prevent="handleTreeDragOver({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: uncategorizedNotes.indexOf(note) })"
+               @drop.prevent="handleTreeDrop({ targetType: 'note', targetId: note.id, targetParentId: null, targetIndex: uncategorizedNotes.indexOf(note) })">
+            <span style="font-size:12px;">{{ getNoteType(note) === 'latex' ? '📐' : '📄' }}</span>
+            <span>{{ note.title || '无标题' }}</span>
           </div>
-        </template>
-
-        <div v-if="!notes.length" style="padding:18px 14px; font-size:11px; color:var(--tx3)">还没有笔记，点击右上角创建第一篇。</div>
+        </div>
+        <!-- Pending create at root -->
+        <div v-if="pendingTreeCreate && !pendingTreeCreate.parentId" class="nf-new-item" :class="{ file: pendingTreeCreate.kind === 'note' }">
+          <span style="font-size:12px;">{{ pendingTreeCreate.kind === 'folder' ? '📁' : (pendingTreeCreate.noteType === 'latex' ? '📐' : '📄') }}</span>
+          <input class="nf-new-input"
+                 :value="pendingTreeCreate.value"
+                 :placeholder="pendingTreeCreate.kind === 'folder' ? '文件夹名称' : '笔记标题'"
+                 @input="updateTreeCreateValue(($event.target as HTMLInputElement).value)"
+                 @keydown.enter.prevent="confirmTreeCreate({ kind: pendingTreeCreate!.kind, parentId: null })"
+                 @keydown.escape.prevent="cancelTreeCreate"
+                 @blur="handleRootCreateBlur" />
+        </div>
       </div>
-
-      <!-- 右键菜单 -->
-      <div v-if="treeMenu.visible" class="tree-ctx-menu" :style="{ top: `${treeMenu.y}px`, left: `${treeMenu.x}px` }">
-        <template v-if="treeMenu.folder">
-          <button class="ctx-item" @click="executeTreeMenuAction('new-child-folder')">新建子目录</button>
-          <button class="ctx-item" @click="executeTreeMenuAction('new-child-note')">新建子笔记</button>
-          <button class="ctx-item" @click="executeTreeMenuAction('rename-folder')">重命名目录</button>
-          <button class="ctx-item" @click="executeTreeMenuAction('move-folder-root')">移回根目录</button>
-          <button class="ctx-item danger" @click="executeTreeMenuAction('delete-folder')">删除目录</button>
-        </template>
-        <template v-else-if="treeMenu.note">
-          <button class="ctx-item" @click="executeTreeMenuAction('open-note')">打开笔记</button>
-          <button class="ctx-item danger" @click="executeTreeMenuAction('delete-note')">删除笔记</button>
-        </template>
-      </div>
+      <div class="nfs-resizer" @mousedown="startResize('left', $event)"></div>
     </aside>
 
-    <!-- ── 笔记主体 ── -->
+    <!-- Left expand strip -->
+    <div class="nfs-expand-strip" @click="toggleLeftSidebar"></div>
+
+    <!-- ═══ NOTES BODY (TOC + Editor + AI) ═══ -->
     <div class="notes-body">
       <div class="notes-row">
-        <section class="ecent">
-          <div class="ework" id="nEditorWork">
-            <!-- TOC 目录 -->
-            <div class="ntoc" :class="{ show: showToc && tocItems.length > 0 }">
-              <div class="ntoc-head"><span>目录</span></div>
-              <div class="ntoc-body">
-                <div v-for="item in tocItems" :key="item.id" class="ntoc-item"
-                  :class="[item.level === 2 ? 'h2' : item.level === 3 ? 'h3' : '', tocActiveId === item.id ? 'on' : '']"
-                  @click="scrollToHeading(item)">{{ item.text }}</div>
-              </div>
-            </div>
 
-            <!-- 编辑器内容区 -->
-            <div style="flex:1; display:flex; flex-direction:column; overflow:hidden; position:relative">
-              <!-- 内联 AI 弹出框 -->
-              <div class="inline-ai-popup" :class="{ show: inlinePopupVisible }" :style="inlineStyle" @click.stop>
-                <div class="iap-hint" v-if="inlineIsSelectionMode">
-                  <span style="color:var(--amber)">⚡</span>
-                  <span>选区模式：AI 修改将严格限定在选中内容内</span>
+        <!-- ═══ TOC SIDEBAR ═══ -->
+        <div class="ntoc" :class="{ show: showToc && tocItems.length > 0 }">
+          <div class="ntoc-head">目录</div>
+          <div class="ntoc-body">
+            <div v-for="item in tocItems" :key="item.id"
+                 class="ntoc-item" :class="{ on: tocActiveId === item.id, h2: item.level === 2, h3: item.level >= 3 }"
+                 @click="scrollToHeading(item)">
+              {{ item.text }}
+            </div>
+          </div>
+        </div>
+
+        <!-- ═══ EDITOR CENTER ═══ -->
+        <div class="ecent" ref="editorWrapRef">
+          <div class="ework">
+            <!-- Single column: WYSIWYG (Typora-style block editing) -->
+            <div v-if="editorLayout === 'single'" class="escr"
+                 @paste="handleEditorPaste" @drop.prevent="handleEditorDrop" @dragover.prevent>
+              <div class="ein" ref="editorRef">
+                <!-- Title -->
+                <div class="eh1" ref="titleEditorRef" contenteditable="true"
+                     @input="syncTitleFromEditor"
+                     @keydown.enter.prevent
+                     :data-placeholder="noteType === 'latex' ? 'LaTeX 文档标题...' : '笔记标题...'"
+                >{{ title }}</div>
+
+                <!-- Blocks -->
+                <div v-for="(block, bIdx) in editorBlocks" :key="bIdx"
+                     class="editor-block" :data-block-index="bIdx"
+                     :class="{ focused: focusedBlockIndex === bIdx }">
+
+                  <!-- Focused: show source -->
+                  <template v-if="focusedBlockIndex === bIdx">
+                    <div class="block-source" contenteditable="true"
+                         :class="{
+                           'block-source--code': block.type === 'code',
+                           'block-source--heading': block.type === 'heading',
+                           'block-source--math': block.type === 'math'
+                         }"
+                         @blur="blurBlock(bIdx)"
+                         @input="onBlockInput(bIdx)"
+                         @keydown="onBlockKeydown($event, bIdx)"
+                         @paste="handleEditorPaste"
+                    >{{ block.raw }}</div>
+                  </template>
+
+                  <!-- Not focused: show rendered -->
+                  <template v-else>
+                    <div v-if="block.type === 'empty'" class="block-empty" @click="focusBlock(bIdx)">&nbsp;</div>
+                    <div v-else-if="block.type === 'heading'" class="block-rendered block-heading"
+                         :class="'block-h' + (block.level || 2)"
+                         @click="focusBlock(bIdx)"
+                         v-html="block.rendered"></div>
+                    <div v-else-if="block.type === 'code'" class="ecb" @click="focusBlock(bIdx)">
+                      <div v-if="block.lang" class="ecdl">{{ block.lang }}</div>
+                      <div v-html="block.rendered"></div>
+                    </div>
+                    <div v-else-if="block.type === 'math'" class="block-rendered block-math"
+                         @click="focusBlock(bIdx)" v-html="block.rendered"></div>
+                    <div v-else-if="block.type === 'image'" class="block-rendered block-image"
+                         @click="focusBlock(bIdx)" v-html="block.rendered"></div>
+                    <div v-else-if="block.type === 'table'" class="block-rendered block-table"
+                         @click="focusBlock(bIdx)" v-html="block.rendered"></div>
+                    <div v-else-if="block.type === 'hr'" class="block-rendered" @click="focusBlock(bIdx)"><hr/></div>
+                    <div v-else-if="block.type === 'list'" class="block-rendered block-list"
+                         @click="focusBlock(bIdx)" v-html="block.rendered"></div>
+                    <div v-else-if="block.type === 'blockquote'" class="block-rendered block-blockquote"
+                         @click="focusBlock(bIdx)" v-html="block.rendered"></div>
+                    <div v-else class="epara block-rendered" @click="focusBlock(bIdx)"
+                         v-html="block.rendered"></div>
+                  </template>
                 </div>
-                <div class="iap-hint" v-else>
-                  <span style="color:var(--tx3)">🌐</span>
-                  <span>全局模式：未选中文本，AI 将读取全篇上下文</span>
-                </div>
-                <div class="iap-bar">
-                  <span style="font-size:13px; color:var(--al)">✦</span>
-                  <input id="inline-ai-input" v-model="inlinePrompt" class="iap-inp"
-                    :placeholder="inlineIsSelectionMode ? '润色 / 翻译 / 格式化选中内容...' : '帮我写个总结... (Alt+I 唤醒)'"
-                    @keydown.enter.prevent="submitInlineAi" @keydown.esc="closeInlinePopup" />
-                  <span class="iap-tok">{{ inlineBusy ? '处理中…' : inlineIsSelectionMode ? `选区 ${inlineSelection.length} 字` : '全局' }}</span>
-                  <button class="btn btn-p btn-xs" :disabled="inlineBusy" @click="submitInlineAi">发送</button>
-                </div>
-                <template v-if="inlineResult">
-                  <div class="iap-result"><div style="white-space:pre-wrap">{{ inlineResult }}</div></div>
-                  <div style="display:flex; gap:6px; justify-content:flex-end; padding:8px 16px">
-                    <button class="btn btn-g btn-xs" @click="closeInlinePopup">取消</button>
-                    <button class="btn btn-p btn-xs" @click="applyInlineResult">{{ inlineIsSelectionMode ? '替换选区' : '插入结果' }}</button>
+
+                <!-- Ghost text (appears after last block) -->
+                <div v-if="ghostVisible && ghostText" class="ghost-text-block"
+                     :class="{ 'ghost-inline': inlineIsSelectionMode }">
+                  <span class="ghost-content">{{ ghostText }}</span>
+                  <span v-if="ghostStreaming" class="ghost-cursor">▌</span>
+                  <div class="ghost-hint">
+                    <span class="kbd">Tab</span> 采纳 &nbsp; <span class="kbd">Esc</span> 拒绝
                   </div>
-                </template>
-              </div>
-
-              <!-- 编辑器滚动区 -->
-              <div class="escr">
-                <div class="ein">
-                  <!-- 文章标题 -->
-                  <div ref="titleEditorRef" class="eh1" contenteditable="true" @input="syncTitleFromEditor" @keydown.enter.prevent></div>
-
-                  <!-- WYSIWYG 编辑器 -->
-                  <div ref="editorRef" class="wysiwyg-editor" :class="{ 'raw-mode': !wysiwygMode }"
-                    contenteditable="true" spellcheck="false"
-                    @input="onEditorInput" @keydown="onEditorKeydown"></div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
 
-        <div class="nai-expand-strip" title="展开 AI 助手" @click="toggleRightPanel"></div>
-
-        <!-- ── 右侧 AI 助手面板 ── -->
-        <aside ref="rightPanel" class="nai" :class="{ collapsed: rightCollapsed }" :style="rightCollapsed ? undefined : { width: `${rightWidth}px`, position: 'relative' }">
-          <div class="nai-resizer" @mousedown="startResize('right', $event)"></div>
-          <div class="nai-head">
-            <div class="nai-title"><span style="color:var(--al)">✦</span><span>AI 助手</span></div>
-            <div class="nai-acts">
-              <button class="nai-btn" title="历史对话">🕐</button>
-              <button class="nai-btn" title="新建对话" style="font-size:15px" @click="aiMessages = []">＋</button>
-              <button class="nai-btn" title="折叠" @click="toggleRightPanel">›</button>
-            </div>
-          </div>
-
-          <!-- 消息区 -->
-          <div ref="aiMessagesWrap" class="nai-msgs">
-            <div v-if="!aiMessages.length" class="nai-empty">
-              <div class="nai-robot">🤖</div>
-              <div class="nai-hint">
-                选中编辑器中的文本，按 <span class="kbd">Alt</span> <span class="kbd">I</span> 快速提问<br/>或在下方输入框中直接提问
+            <!-- Dual column: left=source, right=preview -->
+            <template v-if="editorLayout === 'dual'">
+              <div class="escr dual-source">
+                <div class="ein">
+                  <textarea ref="sourceEditorRef" class="source-textarea"
+                            :value="content"
+                            @input="onSourceInput"
+                            @paste="handleEditorPaste"
+                            @keydown.tab.prevent="acceptGhost"
+                            @keydown.escape="dismissGhost"
+                            :placeholder="noteType === 'latex' ? '在此输入 LaTeX...' : '在此输入 Markdown...'"
+                            spellcheck="false"></textarea>
+                </div>
               </div>
-            </div>
-            <template v-else>
-              <div v-for="message in aiMessages" :key="message.id" class="nai-msg" :class="message.role === 'user' ? 'user' : 'bot'">
-                <div style="white-space:pre-wrap">{{ message.text }}<span v-if="message.streaming" class="typing-cursor">▌</span></div>
-                <div v-if="message.model && !message.streaming" style="margin-top:6px; font-size:10px; opacity:.7">{{ message.provider }} · {{ message.model }}</div>
+              <div class="dual-divider"></div>
+              <div class="escr dual-preview" ref="previewRef">
+                <div class="ein">
+                  <div class="eh1">{{ title }}</div>
+                  <div class="md-body" v-html="renderedPreview"></div>
+                  <!-- Ghost text in dual mode -->
+                  <div v-if="ghostVisible && ghostText" class="ghost-text-block">
+                    <span class="ghost-content">{{ ghostText }}</span>
+                    <span v-if="ghostStreaming" class="ghost-cursor">▌</span>
+                  </div>
+                </div>
               </div>
             </template>
           </div>
 
-          <!-- AI 输入区 -->
+          <!-- Status bar -->
+          <div class="ebar">
+            <span>字数: {{ wordCount.toLocaleString() }}</span>
+            <span>{{ noteType === 'latex' ? 'LaTeX' : 'MD' }}</span>
+            <span style="cursor:pointer;" @click="toggleLayout">{{ editorLayout === 'single' ? '单栏' : '双栏' }}</span>
+            <span>⚡ {{ activeModelLabel }}</span>
+            <span><span class="kbd" style="font-size:9px;">Alt+I</span> 唤出 AI</span>
+            <span v-if="saving" style="color:var(--amber);">保存中...</span>
+          </div>
+        </div>
+
+        <!-- ═══ RIGHT AI PANEL ═══ -->
+        <div ref="rightPanel" class="nai" :class="{ collapsed: rightCollapsed }" :style="{ width: rightCollapsed ? undefined : rightWidth + 'px' }" style="position:relative;">
+          <div class="nai-resizer" @mousedown="startResize('right', $event)"></div>
+
+          <div class="nai-head">
+            <span class="nai-title">🤖 AI 助手</span>
+            <div class="nai-acts">
+              <button class="nai-btn" title="清空对话" @click="aiMessages = []">🗑</button>
+              <button class="nai-btn" title="折叠" @click="toggleRightPanel">›</button>
+            </div>
+          </div>
+
+          <!-- Empty state -->
+          <div v-if="!aiMessages.length" class="nai-empty">
+            <div class="nai-robot">🤖</div>
+            <div class="nai-hint">
+              选中编辑器中的文本，按 <span class="kbd">Alt</span> <span class="kbd">I</span> 快速提问<br/>
+              或在下方输入框中直接提问
+            </div>
+          </div>
+
+          <!-- Messages -->
+          <div v-else ref="aiMessagesWrap" class="nai-msgs">
+            <div v-for="msg in aiMessages" :key="msg.id" class="nai-msg" :class="msg.role">
+              <div v-if="msg.role === 'bot'" v-html="renderMarkdown(msg.text || (msg.streaming ? '...' : ''))"></div>
+              <div v-else>{{ msg.text }}</div>
+              <span v-if="msg.streaming" class="ghost-cursor" style="font-size:12px;">▌</span>
+            </div>
+          </div>
+
+          <!-- Input area -->
           <div class="nai-inp-area">
-            <!-- 已上传文件列表 -->
-            <div v-if="uploadedFiles.length" class="nai-uploaded-files">
-              <div v-for="file in uploadedFiles" :key="file.id" class="nai-uploaded-chip">
-                <span>📎 {{ file.name }}</span>
-                <button class="nai-chip-remove" @click="removeUploadedFile(file.id)">×</button>
-              </div>
-            </div>
-
-            <div class="nai-opt-panel" :class="{ show: !!aiOptionSection }">
-              <div v-if="aiOptionSection !== 'context'" class="nai-opt-filter">
-                <input v-model="aiOptionFilter" type="text" placeholder="Filter actions..." />
-              </div>
-              <div v-show="aiOptionSection === 'context'" class="nai-opt-section">
-                <div class="nai-opt-label">Context</div>
-                <div class="nai-opt-item" @click="toggleRefCurrent"><span>📄 引用当前文件</span><div class="nai-opt-toggle" :class="{ on: referCurrentFile }"></div></div>
-                <div class="nai-opt-item" @click="aiMessages = []"><span>Clear conversation</span></div>
-              </div>
-              <div v-show="aiOptionSection === 'model'" class="nai-opt-section">
-                <div class="nai-opt-label">Model</div>
-                <div v-for="model in filteredModels" :key="model.id" class="nai-opt-item" :class="{ active: selectedModel === model.id }" @click="chooseModel(model.id)">
-                  <span>{{ model.label }}</span>
-                  <span v-if="!model.enabled" class="nai-opt-item-right">即将接入</span>
-                  <span v-else-if="selectedModel === model.id" class="nai-opt-item-right">Default (recommended)</span>
+            <!-- Option panels (model/skills/context) -->
+            <div class="nai-opt-panel" :class="{ show: aiOptionSection !== null }">
+              <!-- Model section -->
+              <template v-if="aiOptionSection === 'model'">
+                <div class="nai-opt-filter">
+                  <input v-model="aiOptionFilter" placeholder="搜索模型..." />
                 </div>
-              </div>
-              <div v-show="aiOptionSection === 'skills'" class="nai-opt-section">
-                <div class="nai-opt-label">Skills</div>
-                <div v-for="skill in filteredSkills" :key="skill.key" class="nai-opt-item" :class="{ active: selectedSkill === skill.key }" @click="applySkill(skill)">⚡ {{ skill.label }}</div>
-              </div>
+                <div class="nai-opt-section">
+                  <div class="nai-opt-label">模型</div>
+                  <div v-for="m in filteredModels" :key="m.id"
+                       class="nai-opt-item" :class="{ active: selectedModel === m.id }"
+                       @click="chooseModel(m.id)">
+                    <span>{{ m.label }}</span>
+                    <span class="nai-opt-item-right">{{ m.provider }}</span>
+                  </div>
+                </div>
+              </template>
+              <!-- Skills section -->
+              <template v-if="aiOptionSection === 'skills'">
+                <div class="nai-opt-filter">
+                  <input v-model="aiOptionFilter" placeholder="搜索技能..." />
+                </div>
+                <div class="nai-opt-section">
+                  <div class="nai-opt-label">技能预设</div>
+                  <div v-for="s in filteredSkills" :key="s.key"
+                       class="nai-opt-item" :class="{ active: selectedSkill === s.key }"
+                       @click="applySkill(s)">
+                    <span>{{ s.label }}</span>
+                  </div>
+                </div>
+              </template>
+              <!-- Context section -->
+              <template v-if="aiOptionSection === 'context'">
+                <div class="nai-opt-section">
+                  <div class="nai-opt-label">上下文</div>
+                  <div class="nai-opt-item" @click="toggleRefCurrent">
+                    <span>引用当前文件</span>
+                    <div class="nai-opt-toggle" :class="{ on: referCurrentFile }"></div>
+                  </div>
+                  <!-- Uploaded files -->
+                  <div v-for="f in uploadedFiles" :key="f.id" class="nai-opt-item">
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎 {{ f.name }}</span>
+                    <span class="nai-opt-item-right" style="cursor:pointer;color:var(--tx3);" @click="removeUploadedFile(f.id)">✕</span>
+                  </div>
+                </div>
+              </template>
             </div>
 
+            <!-- Composer -->
             <div class="nai-composer">
               <div class="nai-composer-text">
-                <textarea id="naiInput" v-model="aiInput" class="nai-composer-textarea" rows="2"
-                  placeholder="ctrl esc to focus or unfocus AI..." @keydown.enter.exact.prevent="sendAiMessage"></textarea>
+                <textarea id="naiInput" class="nai-composer-textarea" rows="1"
+                          v-model="aiInput"
+                          placeholder="输入问题或指令..."
+                          @keydown.enter.exact.prevent="sendAiMessage"
+                          @input="autoResizeAiInput"></textarea>
               </div>
               <div class="nai-composer-divider"></div>
               <div class="nai-composer-bar">
-                <button class="nai-cb-btn" title="上传文件" @click.stop="triggerFileUpload">+</button>
-                <input ref="aiFileInput" type="file" multiple style="display:none" @change="handleFileUpload" />
-                <button class="nai-cb-btn" :class="{ active: aiOptionSection === 'skills' }" title="Skills" @click.stop="toggleOption('skills')">⚡ Skills</button>
-                <button class="nai-cb-btn nai-cb-file" :class="{ active: referCurrentFile }" @click.stop="toggleRefCurrent">
-                  <span>📄</span><span class="nai-cb-file-name">{{ active?.title || '当前文件' }}</span>
+                <button class="nai-cb-btn" title="上传文件" @click="triggerFileUpload">＋</button>
+                <button class="nai-cb-btn" :class="{ active: referCurrentFile }" @click="toggleOption('context')">
+                  📎 {{ referCurrentFile ? '当前文件' : '上下文' }}
                 </button>
-                <button class="nai-cb-btn" :class="{ active: aiOptionSection === 'model' }" title="切换模型" @click.stop="toggleOption('model')">
-                  <span>{{ activeModelLabel }}</span><span style="font-size:8px; opacity:.6">▾</span>
-                </button>
-                <button class="nai-cb-send" :disabled="aiLoading" title="发送" @click="sendAiMessage">↑</button>
+                <button class="nai-cb-btn" :class="{ active: selectedSkill }" @click="toggleOption('skills')">⚡ Skills</button>
+                <button class="nai-cb-btn" @click="toggleOption('model')">🧠 {{ activeModelLabel }}</button>
+                <button class="nai-cb-send" :disabled="aiLoading" @click="sendAiMessage">↑</button>
               </div>
             </div>
+            <input ref="aiFileInput" type="file" multiple style="display:none;" @change="handleFileUpload" />
           </div>
-        </aside>
-      </div>
+        </div>
 
-      <!-- 底部状态栏 -->
-      <div class="ebar">
-        <span>字数: {{ wordCount.toLocaleString() }}</span>
-        <span class="ebar-mode" @click="toggleWysiwygMode" style="cursor:pointer" :title="wysiwygMode ? '切换到 Markdown 源码模式' : '切换到所见即所得模式'">
-          {{ wysiwygMode ? 'WYSIWYG' : 'MD' }}
-        </span>
-        <span style="color:var(--green)">⚡ {{ activeModelLabel }}</span>
-        <span v-if="ghostVisible" style="color:var(--amber)">Ghost ✦ {{ ghostStreaming ? '生成中...' : 'Tab 采纳 / Esc 拒绝' }}</span>
-        <span style="margin-left:auto; color:var(--tx3)">Alt+I 唤出 AI</span>
+        <!-- Right expand strip -->
+        <div class="nai-expand-strip" @click="toggleRightPanel"></div>
       </div>
+    </div>
+
+    <!-- ═══ INLINE AI POPUP ═══ -->
+    <div class="inline-ai-popup" :class="{ show: inlinePopupVisible }" :style="inlineStyle">
+      <div class="iap-hint" v-if="inlineIsSelectionMode">
+        <span style="color:var(--amber);">●</span> 选区模式 — AI 修改将锁定在选中文本内
+      </div>
+      <div class="iap-hint" v-else>
+        <span style="color:var(--tx3);">●</span> 全局模式 — AI 将读取全篇上下文
+      </div>
+      <div class="iap-bar">
+        <textarea ref="inlineTextareaRef" class="iap-inp" rows="1"
+                  v-model="inlinePrompt"
+                  :placeholder="inlineIsSelectionMode ? '对选中内容执行操作...' : '输入 AI 指令...'"
+                  @keydown.enter.exact.prevent="submitInlineAi"
+                  @keydown.escape.prevent="closeInlinePopup"
+                  @input="autoResizeInline"
+                  style="resize:none;overflow:hidden;min-height:22px;max-height:110px;line-height:1.55;"></textarea>
+        <span v-if="inlineBusy" class="iap-tok">处理中...</span>
+        <span v-else class="iap-tok" style="cursor:pointer;" @click="submitInlineAi">↵</span>
+      </div>
+    </div>
+
+    <!-- ═══ TREE CONTEXT MENU ═══ -->
+    <div v-if="treeMenu.visible" class="tree-ctx-menu" :style="{ left: treeMenu.x + 'px', top: treeMenu.y + 'px' }">
+      <template v-if="treeMenu.folder">
+        <div class="tcm-item" @click="executeTreeMenuAction('new-child-folder')">📁 新建子文件夹</div>
+        <div class="tcm-item" @click="executeTreeMenuAction('new-child-note')">📄 新建 Markdown</div>
+        <div class="tcm-item" @click="executeTreeMenuAction('new-child-latex')">📐 新建 LaTeX</div>
+        <div class="tcm-sep"></div>
+        <div class="tcm-item" @click="executeTreeMenuAction('rename-folder')">✏️ 重命名</div>
+        <div class="tcm-item" @click="executeTreeMenuAction('move-folder-root')">📤 移到根目录</div>
+        <div class="tcm-sep"></div>
+        <div class="tcm-item tcm-danger" @click="executeTreeMenuAction('delete-folder')">🗑 删除目录</div>
+      </template>
+      <template v-else-if="treeMenu.note">
+        <div class="tcm-item" @click="executeTreeMenuAction('open-note')">📝 打开</div>
+        <div class="tcm-sep"></div>
+        <div class="tcm-item tcm-danger" @click="executeTreeMenuAction('delete-note')">🗑 删除笔记</div>
+      </template>
+    </div>
+
+    <!-- ═══ NOTE TYPE SELECTOR ═══ -->
+    <div v-if="showNewNoteTypeMenu" class="note-type-menu" :style="{ left: newNoteTypeMenuPos.x + 'px', top: newNoteTypeMenuPos.y + 'px' }">
+      <div class="tcm-item" @click="selectNoteType('markdown')">📄 Markdown 笔记</div>
+      <div class="tcm-item" @click="selectNoteType('latex')">📐 LaTeX 文档</div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.ntoc-head { display: flex; align-items: center; }
-.ntoc-body { padding: 6px 0; overflow-y: auto; flex: 1; }
-.ntoc-item.on { color: var(--al); }
+/* ═══ AI Input auto-resize helper ═══ */
+.nai-composer-textarea {
+  overflow: hidden;
+}
 
-/* WYSIWYG editor */
-.wysiwyg-editor {
-  min-height: 300px;
+/* ═══ WYSIWYG Block Editor ═══ */
+.editor-block {
+  position: relative;
+  cursor: text;
+}
+.editor-block.focused {
+  outline: 1px solid rgba(212,132,74,.25);
+  border-radius: 4px;
+}
+
+/* Source editing mode (monospace) */
+.block-source {
+  font-family: 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--tx);
+  line-height: 1.7;
+  padding: 4px 6px;
   outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 1.7em;
+  background: rgba(20,19,17,.4);
+  border-radius: 4px;
+}
+.block-source--code {
+  background: var(--s1);
+  border-left: 2.5px solid var(--amber);
+  border-radius: 7px;
+  padding: 14px 16px;
+  font-size: 12px;
+}
+.block-source--heading {
+  font-size: 15px;
+  font-weight: 600;
+}
+.block-source--math {
+  color: var(--amber);
+}
+
+/* Rendered blocks */
+.block-rendered {
+  transition: background .12s;
+  border-radius: 4px;
+  padding: 2px 0;
+}
+.block-rendered:hover {
+  background: rgba(255,255,255,.02);
+}
+.block-heading {
+  margin: 20px 0 8px;
+}
+.block-h1 { font-size: 26px; font-weight: 700; color: var(--tx); line-height: 1.35; }
+.block-h2 { font-size: 16px; font-weight: 600; color: var(--tx); }
+.block-h3 { font-size: 14px; font-weight: 600; color: var(--tx2); }
+.block-empty {
+  height: 1.5em;
+  cursor: text;
+}
+.block-list { margin: 4px 0; }
+.block-list :deep(ul), .block-list :deep(ol) {
+  padding-left: 20px;
+  margin: 4px 0;
+}
+.block-list :deep(li) {
   font-size: 13.5px;
   color: var(--tx2);
   line-height: 1.8;
 }
-.wysiwyg-editor.raw-mode {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+.block-blockquote :deep(blockquote) {
+  border-left: 3px solid var(--amber);
+  padding: 8px 14px;
+  margin: 8px 0;
+  background: rgba(212,132,74,.06);
+  border-radius: 0 6px 6px 0;
+  color: var(--tx2);
+  font-size: 13px;
+}
+.block-image :deep(img) {
+  max-width: 100%;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+.block-table :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
   font-size: 12.5px;
-  white-space: pre-wrap;
+}
+.block-table :deep(th), .block-table :deep(td) {
+  border: .5px solid var(--bd);
+  padding: 6px 10px;
+  text-align: left;
   color: var(--tx2);
 }
-.wysiwyg-editor :deep(h1) { font-size: 22px; font-weight: 700; color: var(--tx); margin: 20px 0 12px; }
-.wysiwyg-editor :deep(h2) { font-size: 16px; font-weight: 600; color: var(--tx); margin: 20px 0 8px; }
-.wysiwyg-editor :deep(h3) { font-size: 14px; font-weight: 600; color: var(--tx); margin: 16px 0 6px; }
-.wysiwyg-editor :deep(p) { margin-bottom: 12px; }
-.wysiwyg-editor :deep(strong) { font-weight: 700; color: var(--tx); }
-.wysiwyg-editor :deep(em) { font-style: italic; }
-.wysiwyg-editor :deep(code) { background: var(--s2); padding: 1px 5px; border-radius: 3px; font-size: 12px; font-family: monospace; }
-.wysiwyg-editor :deep(.ecb) { background: var(--s1); border: .5px solid var(--bd); border-left: 2.5px solid var(--amber); border-radius: 7px; padding: 14px 16px; margin: 12px 0; font-family: monospace; font-size: 12px; }
-.wysiwyg-editor :deep(.ecdl) { font-size: 9.5px; color: var(--tx3); letter-spacing: .5px; text-transform: uppercase; margin-bottom: 8px; }
-.wysiwyg-editor :deep(.ecb-code) { margin: 0; white-space: pre-wrap; color: var(--tx2); outline: none; }
+.block-table :deep(th) {
+  background: var(--s1);
+  font-weight: 600;
+  color: var(--tx);
+}
+.block-math {
+  text-align: center;
+  padding: 12px 0;
+}
 
-/* Ghost text */
-.wysiwyg-editor :deep(.ghost-text) {
+/* ═══ Ghost Text ═══ */
+.ghost-text-block {
+  position: relative;
+  padding: 8px 12px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: rgba(212,132,74,.08);
+  border: .5px dashed rgba(212,132,74,.3);
+}
+.ghost-text-block.ghost-inline {
+  background: rgba(91,171,110,.1);
+  border-color: rgba(91,171,110,.3);
+}
+.ghost-content {
   color: var(--tx3);
-  opacity: 0.5;
   font-style: italic;
-  background: rgba(212, 132, 74, 0.08);
-  border-radius: 2px;
-  padding: 0 2px;
-  pointer-events: none;
-  user-select: none;
+  font-size: 13.5px;
+  line-height: 1.8;
+  opacity: .6;
+  white-space: pre-wrap;
 }
-
-/* Typing cursor animation */
-.typing-cursor {
-  animation: blink 0.8s infinite;
+.ghost-inline .ghost-content {
+  color: rgba(91,171,110,.8);
+}
+.ghost-cursor {
   color: var(--amber);
+  animation: blink 1s step-end infinite;
 }
-@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes blink { 50% { opacity: 0; } }
+.ghost-hint {
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--tx3);
+}
+.ghost-hint .kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--s2);
+  border: .5px solid var(--bd2);
+  font-family: monospace;
+  font-size: 9px;
+  color: var(--tx2);
+}
 
-/* Tree context menu */
+/* ═══ Dual column mode ═══ */
+.dual-source {
+  flex: 1;
+  border-right: .5px solid var(--bd);
+}
+.dual-preview {
+  flex: 1;
+}
+.dual-divider {
+  width: 0;
+}
+.source-textarea {
+  width: 100%;
+  height: 100%;
+  min-height: 400px;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--tx);
+  line-height: 1.7;
+  resize: none;
+  tab-size: 2;
+}
+.source-textarea::placeholder {
+  color: var(--tx3);
+}
+
+/* ═══ Title placeholder ═══ */
+.eh1[data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: var(--tx3);
+  pointer-events: none;
+}
+
+/* ═══ Markdown rendered body ═══ */
+.md-body :deep(h1) { font-size: 26px; font-weight: 700; color: var(--tx); line-height: 1.35; margin: 20px 0 12px; }
+.md-body :deep(h2) { font-size: 16px; font-weight: 600; color: var(--tx); margin: 20px 0 8px; }
+.md-body :deep(h3) { font-size: 14px; font-weight: 600; color: var(--tx2); margin: 16px 0 6px; }
+.md-body :deep(p) { font-size: 13.5px; color: var(--tx2); line-height: 1.8; margin-bottom: 12px; }
+.md-body :deep(strong) { color: var(--tx); font-weight: 600; }
+.md-body :deep(em) { font-style: italic; }
+.md-body :deep(code) {
+  background: var(--s2);
+  border: .5px solid var(--bd);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: 'Fira Code', monospace;
+  font-size: 11.5px;
+  color: var(--al);
+}
+.md-body :deep(pre) {
+  background: var(--s1);
+  border: .5px solid var(--bd);
+  border-left: 2.5px solid var(--amber);
+  border-radius: 7px;
+  padding: 14px 16px;
+  font-family: 'Fira Code', 'Cascadia Code', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--tx2);
+  margin: 12px 0;
+  overflow-x: auto;
+}
+.md-body :deep(pre code) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+.md-body :deep(blockquote) {
+  border-left: 3px solid var(--amber);
+  padding: 8px 14px;
+  margin: 8px 0;
+  background: rgba(212,132,74,.06);
+  border-radius: 0 6px 6px 0;
+  color: var(--tx2);
+  font-size: 13px;
+}
+.md-body :deep(ul), .md-body :deep(ol) { padding-left: 20px; margin: 4px 0; }
+.md-body :deep(li) { font-size: 13.5px; color: var(--tx2); line-height: 1.8; }
+.md-body :deep(img) { max-width: 100%; border-radius: 8px; margin: 8px 0; }
+.md-body :deep(table) { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+.md-body :deep(th), .md-body :deep(td) { border: .5px solid var(--bd); padding: 6px 10px; text-align: left; color: var(--tx2); }
+.md-body :deep(th) { background: var(--s1); font-weight: 600; color: var(--tx); }
+.md-body :deep(hr) { border: none; border-top: .5px solid var(--bd); margin: 16px 0; }
+
+/* ═══ Rendered block inline styles ═══ */
+.block-rendered :deep(p) { font-size: 13.5px; color: var(--tx2); line-height: 1.8; margin-bottom: 4px; }
+.block-rendered :deep(strong) { color: var(--al); font-weight: 600; }
+.block-rendered :deep(em) { font-style: italic; }
+.block-rendered :deep(code) {
+  background: var(--s2);
+  border: .5px solid var(--bd);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: 'Fira Code', monospace;
+  font-size: 11.5px;
+  color: var(--al);
+}
+.block-rendered :deep(pre) {
+  background: var(--s1);
+  border: .5px solid var(--bd);
+  border-left: 2.5px solid var(--amber);
+  border-radius: 7px;
+  padding: 14px 16px;
+  font-family: 'Fira Code', 'Cascadia Code', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--tx2);
+  overflow-x: auto;
+}
+.block-rendered :deep(pre code) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+.block-heading :deep(h1), .block-heading :deep(h2), .block-heading :deep(h3) {
+  margin: 0;
+}
+.block-h1 :deep(h1) { font-size: 26px; font-weight: 700; color: var(--tx); }
+.block-h2 :deep(h2) { font-size: 16px; font-weight: 600; color: var(--tx); }
+.block-h3 :deep(h3) { font-size: 14px; font-weight: 600; color: var(--tx2); }
+
+/* ═══ Tree context menu ═══ */
 .tree-ctx-menu {
   position: fixed;
-  z-index: 18;
-  min-width: 172px;
-  padding: 6px;
-  border-radius: 12px;
+  z-index: 500;
   background: var(--s1);
   border: .5px solid var(--bd2);
-  box-shadow: 0 4px 20px rgba(0,0,0,.3);
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  padding: 4px 0;
+  min-width: 180px;
 }
-.ctx-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 7px 12px;
-  border: none;
-  background: none;
-  color: var(--tx2);
+.tcm-item {
+  padding: 7px 14px;
   font-size: 12px;
-  border-radius: 6px;
+  color: var(--tx2);
   cursor: pointer;
   transition: background .12s;
-}
-.ctx-item:hover { background: var(--s2); }
-.ctx-item.danger { color: var(--red, #e74c3c); }
-.ctx-item.danger:hover { background: rgba(231, 76, 60, 0.1); }
-
-/* Uploaded files chips */
-.nai-uploaded-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 10px 0;
-}
-.nai-uploaded-chip {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  background: var(--s2);
-  border: .5px solid var(--bd);
-  border-radius: 6px;
-  font-size: 11px;
-  color: var(--tx2);
+  gap: 6px;
 }
-.nai-chip-remove {
-  border: none;
-  background: none;
-  color: var(--tx3);
-  font-size: 13px;
-  cursor: pointer;
-  padding: 0 2px;
-  line-height: 1;
-}
-.nai-chip-remove:hover { color: var(--red, #e74c3c); }
+.tcm-item:hover { background: var(--s2); color: var(--tx); }
+.tcm-danger { color: #e55; }
+.tcm-danger:hover { background: rgba(238,85,85,.1); color: #f66; }
+.tcm-sep { height: .5px; background: var(--bd); margin: 4px 8px; }
 
-/* Mode toggle in ebar */
-.ebar-mode {
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--s2);
-  border: .5px solid var(--bd);
-  font-size: 10px;
-  font-weight: 600;
+/* ═══ Note type selector menu ═══ */
+.note-type-menu {
+  position: fixed;
+  z-index: 500;
+  background: var(--s1);
+  border: .5px solid var(--bd2);
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  padding: 4px 0;
+  min-width: 160px;
 }
-.ebar-mode:hover { background: var(--ad); color: var(--al); }
+
+/* ═══ AI auto-resize ═══ */
 </style>
+
+
