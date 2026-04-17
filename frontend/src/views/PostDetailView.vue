@@ -677,8 +677,9 @@ function authorColor(name: string): string {
       </template>
     </div>
 
-    <!-- 底部操作栏（固定在 pd-page 底部） -->
-    <div class="pdbar" v-if="post">
+    <!-- 底部操作栏（固定在视口底部，与中间内容居中对齐） -->
+    <div class="pdbar-wrapper" v-if="post">
+    <div class="pdbar">
       <div class="pdact" :class="{ on: post.isLiked }" @click="toggleLike">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg></div>
         <div class="pdact-lbl">{{ post.likes }}</div>
@@ -703,6 +704,7 @@ function authorColor(name: string): string {
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></div>
         <div class="pdact-lbl">顶部</div>
       </div>
+    </div>
     </div>
   </div>
 </template>
@@ -1104,17 +1106,27 @@ function authorColor(name: string): string {
 .acmi:hover { color: var(--al); }
 
 /* ── 底部操作栏 ── */
-.pdbar {
+.pdbar-wrapper {
+  position: fixed;
+  bottom: 0;
+  left: 180px; /* 左侧目录宽度 */
+  right: 240px; /* 右侧作者栏宽度 */
+  z-index: 50;
+  display: flex;
+  justify-content: center;
   background: rgba(15,14,12,.97);
   border-top: .5px solid var(--bd);
+  backdrop-filter: blur(10px);
+}
+
+.pdbar {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   padding: 8px 16px;
-  z-index: 50;
-  backdrop-filter: blur(10px);
-  flex-shrink: 0;
+  max-width: 860px;
+  width: 100%;
 }
 
 .pdact {
@@ -1205,10 +1217,12 @@ function authorColor(name: string): string {
 /* ── 响应式 ── */
 @media (max-width: 1200px) {
   .pdtoc { display: none; }
+  .pdbar-wrapper { left: 0; }
 }
 
 @media (max-width: 900px) {
   .pdright { display: none; }
   .pdin { padding: 20px 16px 80px; }
+  .pdbar-wrapper { left: 0; right: 0; }
 }
 </style>
