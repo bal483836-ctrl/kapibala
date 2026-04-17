@@ -66,8 +66,34 @@ function initials(text?: string) {
   return text.trim().slice(0, 1).toUpperCase()
 }
 
-// 搜索模式切换
+// 搜索框
 const searchMode = ref<'kw' | 'ai'>('kw')
+const searchInput = ref('')
+const searchFocused = ref(false)
+
+function onSearchFocus() {
+  searchFocused.value = true
+}
+
+function onSearchBlur() {
+  setTimeout(() => { searchFocused.value = false }, 150)
+}
+
+function doNavSearch() {
+  const q = searchInput.value.trim()
+  router.push({ name: 'search', query: { q: q || undefined, mode: searchMode.value } })
+  searchFocused.value = false
+}
+
+function onSearchKeydown(e: KeyboardEvent) {
+  if (e.key === 'Enter') {
+    doNavSearch()
+  }
+  if (e.key === 'Escape') {
+    searchFocused.value = false
+    ;(e.target as HTMLElement).blur()
+  }
+}
 </script>
 
 <template>
@@ -91,13 +117,20 @@ const searchMode = ref<'kw' | 'ai'>('kw')
     <button class="nl" :class="{ on: navIs('video') }" @click="go('video')">视频</button>
 
     <div class="nav-r">
-      <!-- 搜索框（对齐原型：含模式切换）-->
-      <div class="nsearch" @click="ui.openSearch()">
+      <!-- 搜索框（可直接输入，Enter 跳转搜索页）-->
+      <div class="nsearch" :class="{ focused: searchFocused }">
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style="flex-shrink:0;color:var(--tx3)">
           <circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.2"/>
           <line x1="7.8" y1="7.8" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
-        <span style="flex:1;color:var(--tx3);font-size:11.5px">搜索...</span>
+        <input
+          v-model="searchInput"
+          class="nsearch-inp"
+          placeholder="搜索..."
+          @focus="onSearchFocus"
+          @blur="onSearchBlur"
+          @keydown="onSearchKeydown"
+        />
         <div class="smtog" @click.stop>
           <button class="smb" :class="{ on: searchMode === 'kw' }" @click="searchMode = 'kw'">关键词</button>
           <button class="smb" :class="{ on: searchMode === 'ai' }" @click="searchMode = 'ai'">AI</button>

@@ -3,6 +3,7 @@ import NProgress from 'nprogress'
 
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { title: '首页' } },
+  { path: '/search', name: 'search', component: () => import('@/views/SearchView.vue'), meta: { title: '搜索' } },
   { path: '/space', name: 'space', component: () => import('@/views/SpaceView.vue'), meta: { title: '我的空间', requireAuth: true } },
   { path: '/notes/:id?', name: 'notes', component: () => import('@/views/NotesView.vue'), meta: { title: '笔记', requireAuth: true } },
   { path: '/plaza', name: 'plaza', component: () => import('@/views/PlazaView.vue'), meta: { title: '广场' } },

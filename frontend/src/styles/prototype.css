@@ -23,7 +23,11 @@ nav{height:var(--nh);background:rgba(15,14,12,.97);border-bottom:.5px solid var(
 /* 导航栏搜索框 / Nav search bar */
 .nsearch{background:var(--s1);border:.5px solid var(--bd2);border-radius:8px;padding:0 10px;height:30px;width:200px;cursor:pointer;display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--tx3);flex-shrink:0;transition:border-color .15s}
 .nsearch:hover{border-color:var(--bd3)}
+.nsearch.focused{border-color:var(--amber)}
 .nsearch svg{color:var(--tx3);flex-shrink:0}
+/* 导航搜索框输入框 */
+.nsearch-inp{flex:1;background:none;border:none;color:var(--tx);font-size:11.5px;font-family:var(--fn);outline:none;min-width:0}
+.nsearch-inp::placeholder{color:var(--tx3)}
 /* 搜索模式切换 / Search mode toggle */
 .smtog{display:flex;gap:3px;margin-left:auto;flex-shrink:0}
 .smb{padding:2px 7px;border-radius:4px;font-size:10px;border:none;background:transparent;color:var(--tx3);cursor:pointer;font-family:var(--fn);transition:all .12s}
