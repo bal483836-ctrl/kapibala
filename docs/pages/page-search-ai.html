@@ -1,0 +1,191 @@
+<!-- 搜索页：AI 语义模式 -->
+<div class="search-page">
+
+  <!-- 主体：左侧 AI 回答 + 右侧资源卡片 -->
+  <div style="display:flex;gap:0;height:calc(100vh - 48px);overflow:hidden;">
+
+    <!-- 左侧：AI 回答区 -->
+    <div style="flex:1;min-width:0;padding:20px 24px 80px;overflow-y:auto;position:relative;">
+
+      <!-- 问题气泡（右对齐，类 Google AI） -->
+      <div style="display:flex;justify-content:flex-end;margin-bottom:20px;">
+        <span style="background:var(--s2);border:.5px solid var(--bd2);border-radius:18px;padding:8px 16px;font-size:14px;font-weight:500;color:var(--tx);max-width:80%;">LLM</span>
+      </div>
+
+      <!-- AI 回答正文 -->
+      <div style="font-size:13.5px;color:var(--tx);line-height:1.85;margin-bottom:16px;">
+        <p><strong style="color:var(--al);">LLM</strong> 是指通过大规模预训练获得通用语言理解与生成能力的深度学习模型，是当前人工智能领域的核心技术之一，在自然语言处理、代码生成和多模态理解等方向均有广泛应用。<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">1</sup></p>
+        <p>它不同于传统的规则驱动系统，而是通过海量文本数据学习统计规律，从而具备上下文理解、推理和创作能力。<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">2</sup></p>
+
+        <div style="display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--tx);margin:16px 0 8px;">
+          <span style="font-size:16px;">💡</span> 主要特点与能力
+        </div>
+        <ul style="margin:6px 0 10px 18px;list-style:disc;">
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;"><strong style="color:var(--al);">架构创新</strong>：采用 Transformer 注意力机制，能够高效捕捉长距离依赖关系<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">1</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;"><strong style="color:var(--al);">规模效应</strong>：随着参数量增加，模型在多项基准测试上展现出涌现能力<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">3</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;"><strong style="color:var(--al);">工程落地</strong>：支持 LoRA、QLoRA 等高效微调方法，大幅降低了部署门槛<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">2</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;"><strong style="color:var(--al);">生态完善</strong>：拥有丰富的开源社区资源，包括预训练权重、数据集和工具链<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">4</sup></li>
+        </ul>
+
+        <div style="display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--tx);margin:16px 0 8px;">
+          <span style="font-size:16px;">🛠</span> 推荐学习路径
+        </div>
+        <ol style="margin:6px 0 10px 18px;">
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;">理解基础原理（Attention、Transformer 架构）<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">1</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;">动手实现核心组件（参考社区帖子和视频教程）<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">2</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;">选择合适的预训练模型进行微调<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">3</sup></li>
+          <li style="margin-bottom:5px;color:var(--tx2);font-size:13px;">结合业务场景进行工程优化与评估<sup style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--s3);border:.5px solid var(--bd2);font-size:9px;color:var(--tx3);font-weight:600;cursor:pointer;vertical-align:middle;margin-left:1px;">4</sup></li>
+        </ol>
+      </div>
+
+      <!-- 来源引用列表 -->
+      <div style="background:var(--s1);border:.5px solid var(--bd);border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <span style="width:18px;height:18px;border-radius:50%;background:var(--amber);color:#1a0e00;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">1</span>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#5a9fd4,#2a5aa0);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0;">D</div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">从零实现 LLM 架构：深度解析与工程实践</div>
+              <div style="font-size:10.5px;color:var(--tx3);">deeplearner_zh · kapibala.com</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <span style="width:18px;height:18px;border-radius:50%;background:var(--s3);color:var(--tx3);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">2</span>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#e07b54,#c0392b);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0;">R</div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">LLM 系统从 Naive 到 Advanced：完整实战指南</div>
+              <div style="font-size:10.5px;color:var(--tx3);">rag_master · kapibala.com</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <span style="width:18px;height:18px;border-radius:50%;background:var(--s3);color:var(--tx3);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">3</span>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#f59e0b,#d97706);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0;">F</div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">LLM 微调实战：LoRA 与全量微调对比</div>
+              <div style="font-size:10.5px;color:var(--tx3);">finetune_lab · kapibala.com</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <span style="width:18px;height:18px;border-radius:50%;background:var(--s3);color:var(--tx3);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">4</span>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#a78bfa,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0;">A</div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">【视频教程】LLM 原理精讲 + 代码实战（3小时完整版）</div>
+              <div style="font-size:10.5px;color:var(--tx3);">ai_teacher · kapibala.com</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 反馈操作 -->
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+        <button style="display:flex;align-items:center;gap:5px;background:var(--s2);border:.5px solid var(--bd2);border-radius:7px;padding:5px 10px;font-size:11.5px;color:var(--tx3);cursor:pointer;">👍 有帮助</button>
+        <button style="display:flex;align-items:center;gap:5px;background:var(--s2);border:.5px solid var(--bd2);border-radius:7px;padding:5px 10px;font-size:11.5px;color:var(--tx3);cursor:pointer;">⚠ 不准确</button>
+        <button style="display:flex;align-items:center;gap:5px;background:var(--s2);border:.5px solid var(--bd2);border-radius:7px;padding:5px 10px;font-size:11.5px;color:var(--tx3);cursor:pointer;">↺ 重新生成</button>
+        <span style="font-size:10.5px;color:var(--tx3);margin-left:auto;">AI 的回答未必完全准确，请注意核查</span>
+      </div>
+
+      <!-- 底部追问输入框（固定在底部） -->
+      <div style="position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding-top:16px;">
+        <div style="background:var(--s1);border:.5px solid var(--bd2);border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:10px;">
+          <button style="width:26px;height:26px;border-radius:7px;background:var(--s2);border:.5px solid var(--bd2);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--tx3);">＋</button>
+          <input type="text" placeholder="提出任何问题" style="flex:1;background:transparent;border:none;color:var(--tx);font-size:13px;outline:none;" />
+          <button style="width:28px;height:28px;border-radius:8px;background:var(--s3);border:.5px solid var(--bd2);cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--tx3);">→</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧：资源卡片面板 -->
+    <div style="width:300px;flex-shrink:0;border-left:.5px solid var(--bd);overflow-y:auto;padding:14px 12px;background:var(--s1);">
+      <!-- 面板头部 -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div style="display:flex;">
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#5a9fd4,#2a5aa0);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;z-index:4;position:relative;">D</div>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#e07b54,#c0392b);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;margin-left:-6px;z-index:3;position:relative;">R</div>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#f59e0b,#d97706);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;margin-left:-6px;z-index:2;position:relative;">F</div>
+            <div style="width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#a78bfa,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;margin-left:-6px;z-index:1;position:relative;">A</div>
+          </div>
+          <span style="font-size:12px;color:var(--tx2);">14 个资源</span>
+        </div>
+        <button style="width:22px;height:22px;border-radius:50%;background:transparent;border:none;color:var(--tx3);cursor:pointer;font-size:14px;">⋯</button>
+      </div>
+
+      <!-- 资源卡片列表 -->
+      <div style="display:flex;flex-direction:column;gap:10px;">
+
+        <!-- 帖子卡片 -->
+        <div style="border-radius:10px;cursor:pointer;border:.5px solid var(--bd);overflow:hidden;background:var(--s1);">
+          <div style="width:100%;height:90px;background:linear-gradient(135deg,#1a2a3a,#2a4a6a);display:flex;align-items:flex-end;padding:8px;position:relative;">
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;opacity:.4;">📝</div>
+            <span style="background:rgba(0,0,0,.5);backdrop-filter:blur(4px);border-radius:4px;padding:2px 7px;font-size:10px;color:rgba(255,255,255,.8);position:relative;z-index:1;">帖子</span>
+          </div>
+          <div style="padding:9px 10px 10px;">
+            <div style="font-size:12px;font-weight:500;color:var(--tx);line-height:1.45;margin-bottom:7px;">从零实现 LLM 架构：深度解析与工程实践</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);">
+                <div style="width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#5a9fd4,#2a5aa0);display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#fff;">D</div>
+                deeplearner_zh
+              </div>
+              <span style="font-size:10.5px;color:var(--tx3);">👍 891</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 帖子卡片 2 -->
+        <div style="border-radius:10px;cursor:pointer;border:.5px solid var(--bd);overflow:hidden;background:var(--s1);">
+          <div style="width:100%;height:90px;background:linear-gradient(135deg,#2a1a1a,#4a2a2a);display:flex;align-items:flex-end;padding:8px;position:relative;">
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;opacity:.4;">📝</div>
+            <span style="background:rgba(0,0,0,.5);backdrop-filter:blur(4px);border-radius:4px;padding:2px 7px;font-size:10px;color:rgba(255,255,255,.8);position:relative;z-index:1;">帖子</span>
+          </div>
+          <div style="padding:9px 10px 10px;">
+            <div style="font-size:12px;font-weight:500;color:var(--tx);line-height:1.45;margin-bottom:7px;">LLM 系统从 Naive 到 Advanced：完整实战指南</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);">
+                <div style="width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#e07b54,#c0392b);display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#fff;">R</div>
+                rag_master
+              </div>
+              <span style="font-size:10.5px;color:var(--tx3);">👍 1.0k</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 视频卡片 -->
+        <div style="border-radius:10px;cursor:pointer;border:.5px solid var(--bd);overflow:hidden;background:var(--s1);">
+          <div style="width:100%;height:90px;background:linear-gradient(135deg,#1a1a3a,#2a2a5a);display:flex;align-items:flex-end;padding:8px;position:relative;">
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;opacity:.4;">🎬</div>
+            <span style="background:rgba(0,0,0,.5);backdrop-filter:blur(4px);border-radius:4px;padding:2px 7px;font-size:10px;color:rgba(255,255,255,.8);position:relative;z-index:1;">视频</span>
+          </div>
+          <div style="padding:9px 10px 10px;">
+            <div style="font-size:12px;font-weight:500;color:var(--tx);line-height:1.45;margin-bottom:7px;">【视频教程】LLM 原理精讲 + 代码实战（3小时完整版）</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);">
+                <div style="width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#a78bfa,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#fff;">A</div>
+                ai_teacher
+              </div>
+              <span style="font-size:10.5px;color:var(--tx3);">👍 2.1k</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模型卡片 -->
+        <div style="border-radius:10px;cursor:pointer;border:.5px solid var(--bd);overflow:hidden;background:var(--s1);">
+          <div style="width:100%;height:90px;background:linear-gradient(135deg,#1a2a1a,#1a3a2a);display:flex;align-items:flex-end;padding:8px;position:relative;">
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;opacity:.4;">🤖</div>
+            <span style="background:rgba(0,0,0,.5);backdrop-filter:blur(4px);border-radius:4px;padding:2px 7px;font-size:10px;color:rgba(255,255,255,.8);position:relative;z-index:1;">模型</span>
+          </div>
+          <div style="padding:9px 10px 10px;">
+            <div style="font-size:12px;font-weight:500;color:var(--tx);line-height:1.45;margin-bottom:7px;">LLM-7B-Instruct</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);">
+                <div style="width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#34d399,#059669);display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;color:#fff;">M</div>
+                model_hub
+              </div>
+              <span style="font-size:10.5px;color:var(--tx3);">👍 456</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
