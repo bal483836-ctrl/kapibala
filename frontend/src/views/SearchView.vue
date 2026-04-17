@@ -44,7 +44,7 @@ interface SearchResult {
   srcIcon?: string   // 来源图标文字（如 "K"）
   srcColor?: string  // 来源图标背景色
   srcName?: string   // 来源名称
-  imgUrl?: string    // 封面图（可选）
+  cover?: string     // 封面图渐变色（CSS gradient 或 url）
 }
 
 const allResults = ref<SearchResult[]>([])
@@ -85,20 +85,20 @@ function buildMockResults(q: string): SearchResult[] {
   const kw = q || 'AI'
   const srcColors = ['#5a9fd4','#d4844a','#4a9d6f','#9d4a8a','#4a6d9d','#9d8a4a']
   return [
-    { id:'1', type:'post', title:`从零实现 ${kw} 架构：深度解析与工程实践`, excerpt:`本文从数学推导出发，逐步实现 ${kw} 的核心机制，结合工程实践给出完整代码实现。涵盖原理、代码、调优三个维度，适合有一定基础的开发者阅读。`, author:'deeplearner_zh', date:'2026-04-15', views:24300, likes:891, comments:128, tags:[kw,'PyTorch','深度学习'], srcIcon:'D', srcColor:srcColors[0], srcName:'deeplearner_zh' },
-    { id:'2', type:'post', title:`${kw} 系统从 Naive 到 Advanced：完整实战指南`, excerpt:`详细讲解如何将一个简单的 ${kw} 系统逐步升级为生产级方案，包含多路召回、重排序、评估体系等关键环节。`, author:'rag_master', date:'2026-04-12', views:18200, likes:1024, comments:87, tags:[kw,'LangChain','RAG'], srcIcon:'R', srcColor:srcColors[1], srcName:'rag_master' },
-    { id:'3', type:'post', title:`${kw} 微调实战：LoRA 与全量微调对比`, excerpt:`系统对比 LoRA、QLoRA、全量微调在不同场景下的效果差异，给出选型建议和最佳实践。`, author:'finetune_lab', date:'2026-04-10', views:31100, likes:342, comments:45, tags:['LoRA','微调',kw], srcIcon:'F', srcColor:srcColors[2], srcName:'finetune_lab' },
-    { id:'4', type:'video', title:`【视频教程】${kw} 原理精讲 + 代码实战（3小时完整版）`, excerpt:`从基础概念到工程落地，3小时带你彻底搞懂 ${kw}，包含完整可运行代码。`, author:'ai_teacher', date:'2026-04-08', views:52000, likes:2100, comments:340, tags:[kw,'视频教程','入门'], srcIcon:'A', srcColor:srcColors[3], srcName:'ai_teacher' },
-    { id:'5', type:'video', title:`${kw} 最新进展：2026年技术综述`, excerpt:`梳理 ${kw} 领域2026年最重要的技术突破和研究方向，适合快速了解前沿动态。`, author:'research_weekly', date:'2026-04-05', views:16800, likes:780, comments:92, tags:[kw,'综述','前沿'], srcIcon:'R', srcColor:srcColors[4], srcName:'research_weekly' },
-    { id:'6', type:'model', title:`${kw}-7B-Instruct`, excerpt:`基于 ${kw} 架构的7B指令微调模型，在中文理解和代码生成任务上表现优异。`, author:'model_hub', date:'2026-03-28', views:8900, likes:456, downloads:12400, tags:[kw,'7B','指令微调'], icon:'🤖', srcIcon:'M', srcColor:srcColors[5], srcName:'model_hub' },
-    { id:'7', type:'model', title:`${kw}-Vision-13B`, excerpt:`多模态视觉语言模型，支持图文理解、OCR、图表分析等任务。`, author:'vision_lab', date:'2026-03-20', views:6700, likes:312, downloads:8900, tags:[kw,'Vision','多模态'], icon:'🤖', srcIcon:'V', srcColor:srcColors[0], srcName:'vision_lab' },
-    { id:'8', type:'dataset', title:`${kw}-SFT-500K 中文指令数据集`, excerpt:`50万条高质量中文指令微调数据，覆盖对话、推理、代码、数学等多个领域。`, author:'data_lab', date:'2026-03-15', views:4200, likes:269, downloads:12400, tags:[kw,'SFT','中文'], icon:'📦', srcIcon:'D', srcColor:srcColors[1], srcName:'data_lab' },
-    { id:'9', type:'dataset', title:`${kw}-Preference-200K 偏好数据集`, excerpt:`20万对人类偏好标注数据，适用于 RLHF/DPO 对齐训练。`, author:'align_lab', date:'2026-03-10', views:3100, likes:145, downloads:8100, tags:[kw,'RLHF','DPO'], icon:'📦', srcIcon:'A', srcColor:srcColors[2], srcName:'align_lab' },
-    { id:'10', type:'skill', title:`${kw}-RAG-Builder`, excerpt:`一键搭建基于 ${kw} 的 RAG 流水线，含多路召回和重排序，支持私有化部署。`, author:'skill_team', date:'2026-04-01', views:5600, likes:3100, downloads:4200, tags:[kw,'RAG','Skill'], icon:'✨', srcIcon:'S', srcColor:srcColors[3], srcName:'skill_team' },
-    { id:'11', type:'skill', title:`${kw}-Agent-Framework`, excerpt:`多工具 Agent 框架，支持规划-反思循环，内置 ${kw} 工具调用能力。`, author:'agent_lab', date:'2026-03-25', views:4800, likes:2900, downloads:3800, tags:[kw,'Agent','ReAct'], icon:'✨', srcIcon:'A', srcColor:srcColors[4], srcName:'agent_lab' },
-    { id:'12', type:'mcp', title:`${kw}-Search MCP`, excerpt:`接入 ${kw} 能力的智能搜索 MCP 服务，支持语义检索和实时问答。`, author:'mcp_team', date:'2026-04-02', views:3400, likes:890, downloads:2100, tags:[kw,'MCP','搜索'], icon:'🔌', srcIcon:'M', srcColor:srcColors[5], srcName:'mcp_team' },
-    { id:'13', type:'tool', title:`${kw} Playground`, excerpt:`在线体验 ${kw} 能力的交互式工具，支持参数调节、对比测试和结果导出。`, author:'tool_lab', date:'2026-04-03', views:7800, likes:1200, tags:[kw,'在线工具','体验'], icon:'🛠', price:'免费', srcIcon:'T', srcColor:srcColors[0], srcName:'tool_lab' },
-    { id:'14', type:'tool', title:`${kw} Fine-tuning Studio`, excerpt:`可视化微调工具，支持 ${kw} 系列模型的 LoRA/全量微调，自动配置显存。`, author:'studio_team', date:'2026-03-30', views:5600, likes:980, tags:[kw,'微调','可视化'], icon:'🛠', price:'¥99/月', srcIcon:'S', srcColor:srcColors[1], srcName:'studio_team' },
+    { id:'1', type:'post', title:`从零实现 ${kw} 架构：深度解析与工程实践`, excerpt:`本文从数学推导出发，逐步实现 ${kw} 的核心机制，结合工程实践给出完整代码实现。涵盖原理、代码、调优三个维度，适合有一定基础的开发者阅读。`, author:'deeplearner_zh', date:'2026-04-15', views:24300, likes:891, comments:128, tags:[kw,'PyTorch','深度学习'], srcIcon:'D', srcColor:srcColors[0], srcName:'deeplearner_zh', cover:'linear-gradient(135deg,#1a2a4a 0%,#2d4a7a 100%)' },
+    { id:'2', type:'post', title:`${kw} 系统从 Naive 到 Advanced：完整实战指南`, excerpt:`详细讲解如何将一个简单的 ${kw} 系统逐步升级为生产级方案，包含多路召回、重排序、评估体系等关键环节。`, author:'rag_master', date:'2026-04-12', views:18200, likes:1024, comments:87, tags:[kw,'LangChain','RAG'], srcIcon:'R', srcColor:srcColors[1], srcName:'rag_master', cover:'linear-gradient(135deg,#3a1a0a 0%,#7a3a1a 100%)' },
+    { id:'3', type:'post', title:`${kw} 微调实战：LoRA 与全量微调对比`, excerpt:`系统对比 LoRA、QLoRA、全量微调在不同场景下的效果差异，给出选型建议和最佳实践。`, author:'finetune_lab', date:'2026-04-10', views:31100, likes:342, comments:45, tags:['LoRA','微调',kw], srcIcon:'F', srcColor:srcColors[2], srcName:'finetune_lab', cover:'linear-gradient(135deg,#0a2a1a 0%,#1a5a3a 100%)' },
+    { id:'4', type:'video', title:`【视频教程】${kw} 原理精讲 + 代码实战（3小时完整版）`, excerpt:`从基础概念到工程落地，3小时带你彻底搞懂 ${kw}，包含完整可运行代码。`, author:'ai_teacher', date:'2026-04-08', views:52000, likes:2100, comments:340, tags:[kw,'视频教程','入门'], srcIcon:'A', srcColor:srcColors[3], srcName:'ai_teacher', cover:'linear-gradient(135deg,#2a0a3a 0%,#5a1a7a 100%)' },
+    { id:'5', type:'video', title:`${kw} 最新进展：2026年技术综述`, excerpt:`梳理 ${kw} 领域2026年最重要的技术突破和研究方向，适合快速了解前沿动态。`, author:'research_weekly', date:'2026-04-05', views:16800, likes:780, comments:92, tags:[kw,'综述','前沿'], srcIcon:'R', srcColor:srcColors[4], srcName:'research_weekly', cover:'linear-gradient(135deg,#0a1a3a 0%,#1a3a6a 100%)' },
+    { id:'6', type:'model', title:`${kw}-7B-Instruct`, excerpt:`基于 ${kw} 架构的7B指令微调模型，在中文理解和代码生成任务上表现优异。`, author:'model_hub', date:'2026-03-28', views:8900, likes:456, downloads:12400, tags:[kw,'7B','指令微调'], icon:'🤖', srcIcon:'M', srcColor:srcColors[5], srcName:'model_hub', cover:'linear-gradient(135deg,#2a2a0a 0%,#5a5a1a 100%)' },
+    { id:'7', type:'model', title:`${kw}-Vision-13B`, excerpt:`多模态视觉语言模型，支持图文理解、OCR、图表分析等任务。`, author:'vision_lab', date:'2026-03-20', views:6700, likes:312, downloads:8900, tags:[kw,'Vision','多模态'], icon:'🤖', srcIcon:'V', srcColor:srcColors[0], srcName:'vision_lab', cover:'linear-gradient(135deg,#1a2a3a 0%,#2a4a6a 100%)' },
+    { id:'8', type:'dataset', title:`${kw}-SFT-500K 中文指令数据集`, excerpt:`50万条高质量中文指令微调数据，覆盖对话、推理、代码、数学等多个领域。`, author:'data_lab', date:'2026-03-15', views:4200, likes:269, downloads:12400, tags:[kw,'SFT','中文'], icon:'📦', srcIcon:'D', srcColor:srcColors[1], srcName:'data_lab', cover:'linear-gradient(135deg,#3a1a1a 0%,#6a2a2a 100%)' },
+    { id:'9', type:'dataset', title:`${kw}-Preference-200K 偏好数据集`, excerpt:`20万对人类偏好标注数据，适用于 RLHF/DPO 对齐训练。`, author:'align_lab', date:'2026-03-10', views:3100, likes:145, downloads:8100, tags:[kw,'RLHF','DPO'], icon:'📦', srcIcon:'A', srcColor:srcColors[2], srcName:'align_lab', cover:'linear-gradient(135deg,#0a2a2a 0%,#1a5a5a 100%)' },
+    { id:'10', type:'skill', title:`${kw}-RAG-Builder`, excerpt:`一键搭建基于 ${kw} 的 RAG 流水线，含多路召回和重排序，支持私有化部署。`, author:'skill_team', date:'2026-04-01', views:5600, likes:3100, downloads:4200, tags:[kw,'RAG','Skill'], icon:'✨', srcIcon:'S', srcColor:srcColors[3], srcName:'skill_team', cover:'linear-gradient(135deg,#2a1a3a 0%,#4a2a6a 100%)' },
+    { id:'11', type:'skill', title:`${kw}-Agent-Framework`, excerpt:`多工具 Agent 框架，支持规划-反思循环，内置 ${kw} 工具调用能力。`, author:'agent_lab', date:'2026-03-25', views:4800, likes:2900, downloads:3800, tags:[kw,'Agent','ReAct'], icon:'✨', srcIcon:'A', srcColor:srcColors[4], srcName:'agent_lab', cover:'linear-gradient(135deg,#0a2a1a 0%,#1a4a3a 100%)' },
+    { id:'12', type:'mcp', title:`${kw}-Search MCP`, excerpt:`接入 ${kw} 能力的智能搜索 MCP 服务，支持语义检索和实时问答。`, author:'mcp_team', date:'2026-04-02', views:3400, likes:890, downloads:2100, tags:[kw,'MCP','搜索'], icon:'🔌', srcIcon:'M', srcColor:srcColors[5], srcName:'mcp_team', cover:'linear-gradient(135deg,#2a2a1a 0%,#4a4a2a 100%)' },
+    { id:'13', type:'tool', title:`${kw} Playground`, excerpt:`在线体验 ${kw} 能力的交互式工具，支持参数调节、对比测试和结果导出。`, author:'tool_lab', date:'2026-04-03', views:7800, likes:1200, tags:[kw,'在线工具','体验'], icon:'🛠', price:'免费', srcIcon:'T', srcColor:srcColors[0], srcName:'tool_lab', cover:'linear-gradient(135deg,#1a1a3a 0%,#2a2a6a 100%)' },
+    { id:'14', type:'tool', title:`${kw} Fine-tuning Studio`, excerpt:`可视化微调工具，支持 ${kw} 系列模型的 LoRA/全量微调，自动配置显存。`, author:'studio_team', date:'2026-03-30', views:5600, likes:980, tags:[kw,'微调','可视化'], icon:'🛠', price:'¥99/月', srcIcon:'S', srcColor:srcColors[1], srcName:'studio_team', cover:'linear-gradient(135deg,#3a1a0a 0%,#6a3a1a 100%)' },
   ]
 }
 
@@ -371,23 +371,23 @@ watch(() => route.query.q, (newQ) => {
 
     <!-- ── 顶部搜索栏 ─────────────────────────────────────── -->
     <div class="sr-top">
+      <!-- 搜索框行 -->
       <div class="sr-bar">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="color:var(--amber);flex-shrink:0">
-          <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/>
-          <line x1="10.2" y1="10.2" x2="14" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style="color:var(--tx3);flex-shrink:0">
+          <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="10.2" y1="10.2" x2="14" y2="14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
         </svg>
         <input v-model="inputVal" class="sr-inp" placeholder="搜索帖子、模型、工具、数据集..." @keydown="onKeydown" />
         <button class="sr-btn" @click="onSearch">搜索</button>
-        <div class="sr-mtog">
-          <button class="sr-mb" :class="{ on: mode === 'kw' }" @click="switchMode('kw')">
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style="flex-shrink:0"><circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.3"/><line x1="7.8" y1="7.8" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-            关键词
-          </button>
-          <button class="sr-mb" :class="{ on: mode === 'ai' }" @click="switchMode('ai')">
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style="flex-shrink:0"><path d="M6 1.5L7.2 4.8L10.5 6L7.2 7.2L6 10.5L4.8 7.2L1.5 6L4.8 4.8Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
-            AI 语义
-          </button>
-        </div>
+        <div class="sr-divider"></div>
+        <button class="sr-mode-btn" :class="{ on: mode === 'kw' }" @click="switchMode('kw')">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.3"/><line x1="7.8" y1="7.8" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          关键词
+        </button>
+        <button class="sr-mode-btn ai" :class="{ on: mode === 'ai' }" @click="switchMode('ai')">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5L7.2 4.8L10.5 6L7.2 7.2L6 10.5L4.8 7.2L1.5 6L4.8 4.8Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+          AI 语义
+        </button>
       </div>
 
       <!-- 分类 Tab + 排序 -->
@@ -593,17 +593,22 @@ watch(() => route.query.q, (newQ) => {
 
           <div class="sr-ai-side-list">
             <div v-for="item in allResults.slice(0, 8)" :key="item.id" class="sr-ai-side-item">
-              <div class="sr-ai-side-item-left">
-                <div class="sr-ai-side-item-ico" :style="`background:${item.srcColor}`">{{ item.srcIcon }}</div>
-                <div class="sr-ai-side-item-info">
-                  <div class="sr-ai-side-item-title">{{ item.title }}</div>
-                  <div class="sr-ai-side-item-meta">
-                    <span class="tag" style="font-size:9px;padding:1px 5px">{{ typeLabel(item.type) }}</span>
-                    <span style="color:var(--tx3);font-size:10px">{{ item.srcName }}</span>
+              <!-- 封面图 -->
+              <div class="sr-ai-side-cover" :style="`background:${item.cover || item.srcColor}`">
+                <span class="sr-ai-side-cover-icon">{{ item.icon || typeIcon(item.type) }}</span>
+                <span class="sr-ai-side-cover-type">{{ typeLabel(item.type) }}</span>
+              </div>
+              <!-- 信息 -->
+              <div class="sr-ai-side-item-info">
+                <div class="sr-ai-side-item-title">{{ item.title }}</div>
+                <div class="sr-ai-side-item-meta">
+                  <div class="sr-ai-side-item-src">
+                    <div class="sr-ai-side-item-ico" :style="`background:${item.srcColor}`">{{ item.srcIcon }}</div>
+                    <span>{{ item.srcName }}</span>
                   </div>
+                  <span class="sr-ai-side-item-stat">👍 {{ formatNum(item.likes) }}</span>
                 </div>
               </div>
-              <button class="sr-ai-side-item-more">⋯</button>
             </div>
           </div>
         </div>
@@ -618,20 +623,76 @@ watch(() => route.query.q, (newQ) => {
 #page-search { flex-direction: column; overflow: hidden; }
 
 /* ── 顶部搜索栏 ─────────────────────────────────────────────── */
-.sr-top { flex-shrink: 0; border-bottom: .5px solid var(--bd); background: var(--s1); }
+.sr-top { flex-shrink: 0; border-bottom: .5px solid var(--bd); background: var(--bg); }
 
-.sr-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: .5px solid var(--bd); }
+.sr-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: .5px solid var(--bd);
+  background: var(--s1);
+}
 
-.sr-inp { flex: 1; background: var(--s2); border: .5px solid var(--bd2); border-radius: 7px; padding: 7px 12px; color: var(--tx); font-size: 13px; font-family: var(--fn); outline: none; transition: border-color .15s; }
-.sr-inp:focus { border-color: var(--amber); }
+.sr-inp {
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 6px 4px;
+  color: var(--tx);
+  font-size: 13.5px;
+  font-family: var(--fn);
+  outline: none;
+}
 .sr-inp::placeholder { color: var(--tx3); }
 
-.sr-btn { height: 32px; padding: 0 16px; border-radius: 7px; background: var(--amber); color: #1a0e00; font-size: 12px; font-weight: 600; border: none; cursor: pointer; font-family: var(--fn); transition: background .15s; flex-shrink: 0; }
+.sr-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #1a0e00;
+  font-size: 12px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+  font-family: var(--fn);
+  transition: background .15s;
+  flex-shrink: 0;
+}
 .sr-btn:hover { background: var(--al); }
 
-.sr-mtog { display: flex; gap: 3px; flex-shrink: 0; background: var(--s2); border: .5px solid var(--bd2); border-radius: 7px; padding: 3px; }
-.sr-mb { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 5px; font-size: 11px; border: none; background: transparent; color: var(--tx3); cursor: pointer; font-family: var(--fn); transition: all .12s; white-space: nowrap; }
-.sr-mb.on { background: var(--amber); color: #1a0e00; font-weight: 500; }
+.sr-divider {
+  width: .5px;
+  height: 16px;
+  background: var(--bd2);
+  flex-shrink: 0;
+}
+
+/* 模式切换按钮（独立，不在 toggle 容器内） */
+.sr-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  border: .5px solid var(--bd);
+  background: transparent;
+  color: var(--tx3);
+  cursor: pointer;
+  font-family: var(--fn);
+  transition: all .12s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sr-mode-btn:hover { color: var(--tx); border-color: var(--bd2); }
+.sr-mode-btn.on { border-color: var(--bd2); color: var(--tx2); background: var(--s2); }
+.sr-mode-btn.ai.on {
+  background: linear-gradient(135deg, var(--ad), rgba(212,132,74,.08));
+  border-color: var(--amber);
+  color: var(--al);
+}
 
 .sr-tabs-row { display: flex; align-items: center; justify-content: space-between; padding: 0 16px; gap: 12px; }
 .sr-tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
@@ -982,12 +1043,12 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-fsend.on { background: var(--amber); color: #1a0e00; border-color: var(--amber); }
 .sr-ai-fsend:hover { background: var(--amber); color: #1a0e00; }
 
-/* ── 右侧资源卡片列（类 Google Sources 面板） ─────────────── */
+/* ── 右侧资源卡片列（类 Google Sources 面板）/* AI 模式资源卡片（右侧） */
 .sr-ai-side {
-  width: 280px;
+  width: 300px;
   flex-shrink: 0;
   overflow-y: auto;
-  padding: 16px 14px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -1046,60 +1107,94 @@ watch(() => route.query.q, (newQ) => {
 
 .sr-ai-side-list { display: flex; flex-direction: column; }
 
+/* 右侧资源卡片（带封面） */
 .sr-ai-side-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 8px;
-  border-radius: 8px;
+  flex-direction: column;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background .12s;
-  gap: 8px;
+  transition: all .12s;
+  margin-bottom: 10px;
+  border: .5px solid var(--bd);
+  overflow: hidden;
+  background: var(--s1);
 }
-.sr-ai-side-item:hover { background: var(--s2); }
-.sr-ai-side-item-left { display: flex; align-items: flex-start; gap: 9px; flex: 1; min-width: 0; }
-.sr-ai-side-item-ico {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+.sr-ai-side-item:hover { border-color: var(--bd2); box-shadow: 0 2px 12px rgba(0,0,0,.2); transform: translateY(-1px); }
+
+/* 封面图区域 */
+.sr-ai-side-cover {
+  width: 100%;
+  height: 90px;
+  position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
+  align-items: flex-end;
+  padding: 8px;
   flex-shrink: 0;
 }
-.sr-ai-side-item-info { flex: 1; min-width: 0; }
+.sr-ai-side-cover-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -60%);
+  font-size: 28px;
+  opacity: .7;
+}
+.sr-ai-side-cover-type {
+  font-size: 9.5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(0,0,0,.5);
+  color: rgba(255,255,255,.8);
+  backdrop-filter: blur(4px);
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+}
+
+/* 信息区域 */
+.sr-ai-side-item-info {
+  padding: 9px 10px 10px;
+  flex: 1;
+}
 .sr-ai-side-item-title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--tx);
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-bottom: 4px;
+  margin-bottom: 7px;
   transition: color .12s;
 }
 .sr-ai-side-item:hover .sr-ai-side-item-title { color: var(--al); }
-.sr-ai-side-item-meta { display: flex; align-items: center; gap: 5px; }
-.sr-ai-side-item-more {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: transparent;
-  border: none;
+.sr-ai-side-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sr-ai-side-item-src {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
   color: var(--tx3);
-  cursor: pointer;
-  font-size: 13px;
+}
+.sr-ai-side-item-ico {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 8px;
+  font-weight: 700;
+  color: #fff;
   flex-shrink: 0;
-  opacity: 0;
-  transition: all .12s;
 }
-.sr-ai-side-item:hover .sr-ai-side-item-more { opacity: 1; background: var(--s3); }
+.sr-ai-side-item-stat {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
 </style>
