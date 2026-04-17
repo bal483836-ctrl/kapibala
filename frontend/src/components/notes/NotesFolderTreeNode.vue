@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Note, NoteFolder } from '@/types'
 
 type TreeCreateDraft = {
@@ -65,14 +65,30 @@ const ownNotes = computed(() => props.notes
 const expanded = ref(true)
 const hasChildren = computed(() => children.value.length > 0 || ownNotes.value.length > 0)
 const isCreateTarget = computed(() => props.pendingCreate?.parentId === props.folder.id)
+const createInputRef = ref<HTMLInputElement | null>(null)
+let blurConfirmTimer: ReturnType<typeof setTimeout> | null = null
+
 const folderDragClass = computed(() => ({
   on: expanded.value,
   dragging: props.draggedItem?.kind === 'folder' && props.draggedItem.id === props.folder.id,
   'drag-over': props.dragOverKey === `folder:${props.folder.id}`
 }))
 
+// Auto-expand and focus when this folder becomes create target
+watch(isCreateTarget, (val) => {
+  if (val) {
+    expanded.value = true
+    nextTick(() => {
+      // Use nextTick twice to ensure DOM is rendered
+      nextTick(() => {
+        createInputRef.value?.focus()
+        createInputRef.value?.select()
+      })
+    })
+  }
+})
+
 function toggleExpanded() {
-  if (!hasChildren.value && !isCreateTarget.value) return
   expanded.value = !expanded.value
 }
 
@@ -88,7 +104,20 @@ function openNoteContext(event: MouseEvent, note: Note) {
 
 function handleCreateEnter() {
   if (!props.pendingCreate) return
+  // Clear any pending blur timer
+  if (blurConfirmTimer) { clearTimeout(blurConfirmTimer); blurConfirmTimer = null }
   emit('confirm-create', { kind: props.pendingCreate.kind, parentId: props.folder.id })
+}
+
+function handleCreateBlur() {
+  if (!props.pendingCreate) return
+  // Delay blur confirm to avoid racing with Enter key
+  blurConfirmTimer = setTimeout(() => {
+    if (props.pendingCreate?.parentId === props.folder.id) {
+      emit('confirm-create', { kind: props.pendingCreate.kind, parentId: props.folder.id })
+    }
+    blurConfirmTimer = null
+  }, 120)
 }
 
 function handleFolderDragStart(event: DragEvent) {
@@ -140,7 +169,7 @@ function handleNoteDrop(event: DragEvent, note: Note, index: number) {
 </script>
 
 <template>
-  <!-- 文件夹行：与原型一致，只有箭头+图标+名称 -->
+  <!-- 文件夹行 -->
   <div
     class="nf-folder"
     :class="folderDragClass"
@@ -160,21 +189,21 @@ function handleNoteDrop(event: DragEvent, note: Note, index: number) {
   <!-- 子内容（展开时显示） -->
   <div v-if="expanded || isCreateTarget" class="nf-children">
     <!-- 新建行（简约风格） -->
-    <div v-if="isCreateTarget && pendingCreate" :class="pendingCreate.kind === 'note' ? 'nf-new-item file' : 'nf-new-item'">
+    <div v-if="isCreateTarget && pendingCreate" :class="pendingCreate.kind === 'note' ? 'nf-new-item file' : 'nf-new-item'" @click.stop>
       <span>{{ pendingCreate.kind === 'note' ? '📄' : '📁' }}</span>
       <input
+        ref="createInputRef"
         class="nf-new-input"
         :value="pendingCreate.value"
         :placeholder="pendingCreate.kind === 'note' ? '文件名称...' : '文件夹名称...'"
-        autofocus
         @input="emit('update-create-value', ($event.target as HTMLInputElement).value)"
         @keydown.enter.prevent="handleCreateEnter"
         @keydown.esc.prevent="emit('cancel-create')"
-        @blur="handleCreateEnter"
+        @blur="handleCreateBlur"
       />
     </div>
 
-    <!-- 文件行：与原型一致，只有图标+名称 -->
+    <!-- 文件行 -->
     <div
       v-for="(note, index) in ownNotes"
       :key="note.id"
