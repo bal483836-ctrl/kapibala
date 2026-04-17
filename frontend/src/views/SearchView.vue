@@ -390,8 +390,8 @@ watch(() => route.query.q, (newQ) => {
         </button>
       </div>
 
-      <!-- 分类 Tab + 排序 -->
-      <div class="sr-tabs-row">
+      <!-- 分类 Tab + 排序（仅关键词模式显示） -->
+      <div class="sr-tabs-row" v-if="mode === 'kw'">
         <div class="sr-tabs">
           <button v-for="t in contentTabs" :key="t.key" class="sr-tab" :class="{ on: contentTab === t.key }" @click="switchTab(t.key)">
             {{ t.label }}
@@ -503,23 +503,7 @@ watch(() => route.query.q, (newQ) => {
             <span style="font-size:11.5px;color:var(--tx3);margin-left:4px">AI 正在综合社区内容...</span>
           </div>
 
-          <!-- 来自网络的快速搜索结果（类 Google 顶部引用块） -->
-          <div v-if="allResults.length" class="sr-ai-quicksrc">
-            <div class="sr-ai-qs-lbl">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style="color:var(--amber)"><path d="M6 1.5L7.2 4.8L10.5 6L7.2 7.2L6 10.5L4.8 7.2L1.5 6L4.8 4.8Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
-              来自社区的快速参考：
-            </div>
-            <div class="sr-ai-qs-cards">
-              <div v-for="item in allResults.slice(0, 3)" :key="item.id" class="sr-ai-qs-card">
-                <div class="sr-ai-qs-title">{{ item.title }}</div>
-                <div class="sr-ai-qs-exc">{{ (item.excerpt || '').slice(0, 60) }}...</div>
-                <div class="sr-ai-qs-src">
-                  <div class="sr-ai-qs-ico" :style="`background:${item.srcColor}`">{{ item.srcIcon }}</div>
-                  <span>{{ item.srcName }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+
 
           <!-- AI 回答正文 -->
           <div class="sr-ai-answer-wrap">
