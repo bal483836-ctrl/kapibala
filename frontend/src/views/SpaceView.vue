@@ -298,9 +298,13 @@ function onResizeMouseDown(e: MouseEvent) {
     dw.style.height = newH + 'px'
     dw.style.minHeight = newH + 'px'
     dw.style.gridColumn = 'auto'
-    // 实时检查时钟卡片日历显示
+    // 实时检查时钟卡片日历显示（直接操作 DOM class，和原型一致）
     if (dw.id === 'dw-clock') {
-      showCal.value = newW >= 240 && newH >= 200
+      const cal = document.getElementById('spaceCal')
+      if (cal) {
+        const shouldShow = newW >= 240 && newH >= 200
+        cal.classList.toggle('show', shouldShow)
+      }
     }
   }
   function onUp() {
@@ -313,18 +317,20 @@ function onResizeMouseDown(e: MouseEvent) {
 }
 
 // ── 时钟卡片日历：默认隐藏，拖拽放大到 w>=240 && h>=200 时显示 ──
-const showCal = ref(false)
 let clockResizeObserver: ResizeObserver | null = null
 
 function initClockObserver() {
   const dw0 = document.getElementById('dw-clock')
-  if (!dw0 || !window.ResizeObserver) return
+  const cal = document.getElementById('spaceCal')
+  if (!dw0 || !cal || !window.ResizeObserver) return
   clockResizeObserver = new ResizeObserver(() => {
-    showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+    const show = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+    cal.classList.toggle('show', show)
   })
   clockResizeObserver.observe(dw0)
   // 初始检查
-  showCal.value = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+  const show = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
+  cal.classList.toggle('show', show)
 }
 
 // ── 快捷入口 ──
@@ -542,9 +548,8 @@ onUnmounted(() => {
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
-            <!-- 内嵌日历：拖拽放大到足够大时显示 -->
-            <Transition name="cal-fade">
-              <div v-if="showCal" class="space-cal">
+            <!-- 内嵌日历：拖拽放大到足够大时显示（始终渲染，用 CSS class 控制） -->
+              <div class="space-cal" id="spaceCal">
                 <div class="sc-hd">
                   <button class="sc-nav" @click="calNav(-1)">‹</button>
                   <span class="sc-title">{{ calTitle }}</span>
@@ -560,7 +565,6 @@ onUnmounted(() => {
                   </div>
                 </div>
               </div>
-            </Transition>
           </div>
 
           <!-- 卡片1：快捷入口 -->
@@ -988,12 +992,7 @@ onUnmounted(() => {
 .token-summary { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--tx3); }
 .token-summary strong { color: var(--tx2); font-weight: 600; }
 
-/* ── 日历（默认隐藏，拖拽放大后显示）── */
-.space-cal { margin-top: 10px; }
-.cal-fade-enter-active { animation: calIn .25s ease; }
-.cal-fade-leave-active { animation: calOut .2s ease; }
-@keyframes calIn { from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 220px; } }
-@keyframes calOut { from { opacity: 1; max-height: 220px; } to { opacity: 0; max-height: 0; } }
+/* ── 日历（默认隐藏，拖拽放大后显示，由全局 prototype.css 控制 .space-cal / .space-cal.show）── */
 .sc-hd { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
 .sc-title { font-size: 11px; color: var(--tx2); font-weight: 500; }
 .sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; }
