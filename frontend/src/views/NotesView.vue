@@ -1111,7 +1111,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="page-notes" class="page" :class="{ 'nfs-collapsed': leftCollapsed, 'nai-collapsed': rightCollapsed }">
+  <div id="page-notes" class="page on" :class="{ 'nfs-collapsed': leftCollapsed, 'nai-collapsed': rightCollapsed }">
 
     <!-- ═══ LEFT FILE TREE SIDEBAR ═══ -->
     <aside ref="leftSidebar" class="nfs" :class="{ collapsed: leftCollapsed }" :style="{ width: leftCollapsed ? undefined : leftWidth + 'px' }">
