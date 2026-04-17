@@ -31,6 +31,9 @@ interface TocItem { id: string; text: string; level: number; active: boolean }
 const toc = ref<TocItem[]>([])
 const activeTocId = ref('')
 
+// 作者其他文章
+const authorOtherPosts = ref<{ id: string; title: string }[]>([])
+
 // 相关推荐（fallback）
 const relatedPosts = [
   { id: 'r1', title: 'Flash Attention v3 全面解析' },
@@ -194,6 +197,16 @@ async function load() {
     ])
     post.value = postData
     comments.value = commentsData
+    // 获取作者其他文章
+    if (postData.author?.id) {
+      try {
+        const authorPosts = await PostApi.list({ author: postData.author.id, pageSize: 4 })
+        authorOtherPosts.value = (authorPosts.items || [])
+          .filter((p: any) => p.id !== postData.id)
+          .slice(0, 3)
+          .map((p: any) => ({ id: p.id, title: p.title }))
+      } catch { /* ignore */ }
+    }
   } catch {
     // API 未接入时使用 fallback 数据
     post.value = fallbackPost
@@ -644,9 +657,12 @@ function authorColor(name: string): string {
           <!-- TA 的其他文章 -->
           <div class="acmore">
             <div class="acmore-t">TA 的其他文章</div>
-            <div class="acmi" @click="ui.toast('即将跳转...')">Flash Attention v3 全面解析 →</div>
-            <div class="acmi" @click="ui.toast('即将跳转...')">LLaMA3 完整架构解读 →</div>
-            <div class="acmi" @click="ui.toast('即将跳转...')">从零实现 Transformer →</div>
+            <template v-if="authorOtherPosts.length">
+              <div v-for="ap in authorOtherPosts" :key="ap.id" class="acmi" @click="router.push({ name: 'post', params: { id: ap.id } })">{{ ap.title }} →</div>
+            </template>
+            <template v-else>
+              <div class="acmi" style="color:var(--tx3);cursor:default">暂无其他文章</div>
+            </template>
           </div>
         </div>
 
@@ -664,19 +680,27 @@ function authorColor(name: string): string {
     <!-- 底部操作栏（固定在 pd-page 底部） -->
     <div class="pdbar" v-if="post">
       <div class="pdact" :class="{ on: post.isLiked }" @click="toggleLike">
-        <div class="pdact-ico">👍</div>
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg></div>
         <div class="pdact-lbl">{{ post.likes }}</div>
       </div>
       <div class="pdact" :class="{ on: post.isBookmarked }" @click="toggleBookmark">
-        <div class="pdact-ico">{{ post.isBookmarked ? '★' : '☆' }}</div>
-        <div class="pdact-lbl">{{ post.isBookmarked ? '已收藏' : '收藏' }}</div>
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
+        <div class="pdact-lbl">收藏</div>
       </div>
       <div class="pdact" @click="share">
-        <div class="pdact-ico">🔗</div>
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
         <div class="pdact-lbl">分享</div>
       </div>
+      <div class="pdact" @click="ui.toast('打赏功能即将上线')">
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
+        <div class="pdact-lbl">打赏</div>
+      </div>
+      <div class="pdact" @click="ui.toast('举报已提交，感谢反馈')">
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg></div>
+        <div class="pdact-lbl">举报</div>
+      </div>
       <div class="pdact" @click="scrollToTop">
-        <div class="pdact-ico">↑</div>
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg></div>
         <div class="pdact-lbl">顶部</div>
       </div>
     </div>
@@ -1112,6 +1136,21 @@ function authorColor(name: string): string {
 .pdact-ico {
   font-size: 18px;
   line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tx3);
+}
+
+.pdact-ico svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pdact.on .pdact-ico svg {
+  stroke: var(--al);
+  fill: var(--al);
+  fill-opacity: 0.15;
 }
 
 .pdact-lbl {

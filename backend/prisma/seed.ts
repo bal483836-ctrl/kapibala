@@ -745,6 +745,64 @@ async function main() {
     }
   }
 
+  // ---- Comments for posts ---------------------------------------------------
+  const allPosts = await prisma.post.findMany({ take: 10, orderBy: { viewsCount: 'desc' } })
+  const commentUsers = [deepai, mlops, wenqing, diffuser, antonio, linshu, soma]
+  const commentTemplates = [
+    '非常清晰！请问 repeat_kv 会有额外显存开销吗？',
+    '写得太好了，收藏了！期待后续更新。',
+    '实测下来确实效果不错，推荐大家试试。',
+    '请问这个方案在生产环境中稳定吗？',
+    '感谢分享！学到了很多新知识。',
+    '这个对比非常有价值，建议补充一下延迟数据。',
+    '终于有人把这个讲清楚了，之前一直没搞懂。',
+    '代码示例非常实用，已经在项目中用上了。',
+    '请问作者有没有考虑过 xxx 的方案？',
+    '这篇文章质量很高，希望能看到更多类似的内容。',
+    '补充一下：在 A100 上测试结果会更好。',
+    '请问数据集是公开的吗？想复现一下。',
+    '非常详细的教程，跟着做了一遍，成功了！',
+    '建议加上和 baseline 的对比图表。',
+    '这个思路很新颖，值得深入研究。',
+  ]
+  const replyTemplates = [
+    '确实会有一些，但相比 MHA 还是省了很多。',
+    '谢谢！后续会继续更新的。',
+    '生产环境用了半年了，非常稳定。',
+    '可以参考官方文档的 benchmark 部分。',
+    '同意，延迟数据确实很重要。',
+    '不客气，一起学习进步！',
+  ]
+  for (const post of allPosts) {
+    const existingComments = await prisma.comment.count({ where: { postId: post.id } })
+    if (existingComments > 0) continue
+    const numComments = 3 + Math.floor(Math.random() * 5)
+    for (let i = 0; i < numComments; i++) {
+      const author = commentUsers[i % commentUsers.length]
+      const comment = await prisma.comment.create({
+        data: {
+          postId: post.id,
+          authorId: author.id,
+          content: commentTemplates[i % commentTemplates.length],
+          likesCount: Math.floor(Math.random() * 30),
+        }
+      })
+      // Add 1-2 replies to some comments
+      if (i < 3) {
+        const replyAuthor = commentUsers[(i + 2) % commentUsers.length]
+        await prisma.comment.create({
+          data: {
+            postId: post.id,
+            authorId: replyAuthor.id,
+            parentId: comment.id,
+            content: replyTemplates[i % replyTemplates.length],
+            likesCount: Math.floor(Math.random() * 15),
+          }
+        })
+      }
+    }
+  }
+
   // ---- Models / Datasets / Tools --------------------------------------------
   const modelsData = [
     { authorId: wenqing.id, name: 'kapibala-zh-mini', displayName: 'kapibala-zh-mini 1.5B', description: '中英双语轻量级对话模型，面向移动端推理。', parameters: '1.5B', context: '8K', license: 'Apache-2.0', modality: 'text', tags: ['中文', '小模型', 'on-device', 'LLM'], downloadsCount: 3210, likesCount: 280 },

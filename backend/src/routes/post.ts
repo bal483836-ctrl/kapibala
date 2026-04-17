@@ -28,14 +28,19 @@ function postToDto(post: any) {
           username: post.author.username,
           nickname: post.author.nickname,
           avatar: post.author.avatar,
-          bio: post.author.bio
+          bio: post.author.bio,
+          followersCount: post.author._count?.followers ?? post.author.followersCount ?? 0,
+          postsCount: post.author._count?.posts ?? post.author.postsCount ?? 0,
+          likesCount: post.author.likesReceived ?? post.author.likesCount ?? 0,
         }
       : undefined,
     tags: post.tags,
     category: post.category,
     type: post.type.toLowerCase(),
+    isPaid: post.isPaid ?? false,
     likes: post.likesCount,
     comments: post.commentsCount,
+    commentsCount: post.commentsCount,
     views: post.viewsCount,
     collects: post.collectsCount,
     createdAt: post.createdAt,
@@ -146,7 +151,16 @@ export function registerPostRoutes(app: FastifyInstance) {
 
   app.get('/posts/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
-    const post = await app.prisma.post.findUnique({ where: { id }, include: { author: true } })
+    const post = await app.prisma.post.findUnique({
+      where: { id },
+      include: {
+        author: {
+          include: {
+            _count: { select: { followers: true, posts: true } }
+          }
+        }
+      }
+    })
     if (!post || post.deletedAt) throw app.httpErrors.notFound()
 
     app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
@@ -277,15 +291,20 @@ export function registerPostRoutes(app: FastifyInstance) {
       postId: comment.postId,
       content: comment.content,
       likes: comment.likesCount,
+      isLiked: false,
       createdAt: comment.createdAt,
       author: comment.author
-        ? { id: comment.author.id, nickname: comment.author.nickname, avatar: comment.author.avatar }
+        ? { id: comment.author.id, username: comment.author.username, nickname: comment.author.nickname, avatar: comment.author.avatar }
         : undefined,
       replies: comment.replies.map((reply: (typeof comment.replies)[number]) => ({
         id: reply.id,
+        postId: reply.postId,
         content: reply.content,
+        likes: reply.likesCount ?? 0,
+        isLiked: false,
         createdAt: reply.createdAt,
-        author: reply.author ? { id: reply.author.id, nickname: reply.author.nickname, avatar: reply.author.avatar } : undefined
+        author: reply.author ? { id: reply.author.id, username: reply.author.username, nickname: reply.author.nickname, avatar: reply.author.avatar } : undefined,
+        replies: []
       }))
     }))
   })
