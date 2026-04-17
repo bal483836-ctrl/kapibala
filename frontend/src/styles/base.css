@@ -19,7 +19,7 @@ body { overscroll-behavior: none; }
 .no-scrollbar { scrollbar-width: none; }
 
 /* Basic focus ring override */
-:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+:focus-visible { outline: none; }
 
 /* Vue router transition helper */
 .route-enter-active, .route-leave-active { transition: opacity .18s ease, transform .18s ease; }

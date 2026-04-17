@@ -16,12 +16,14 @@ const showForgot = ref(false)          // 是否显示忘记密码表单
 const loginAccount = ref('')   // 手机号 / 邮箱 / 用户名
 const loginPassword = ref('')
 const loginRemember = ref(false)
+const showLoginPwd = ref(false)  // 密码显示/隐藏
 
 // 注册表单
 const regPhone = ref('')
 const regCode = ref('')
 const regPassword = ref('')
 const regNickname = ref('')
+const showRegPwd = ref(false)  // 注册密码显示/隐藏
 
 // 忘记密码表单
 const forgotAccount = ref('')
@@ -53,6 +55,8 @@ function resetAll() {
   loginAccount.value = ''
   loginPassword.value = ''
   loginRemember.value = false
+  showLoginPwd.value = false
+  showRegPwd.value = false
   regPhone.value = ''
   regCode.value = ''
   regPassword.value = ''
@@ -136,7 +140,9 @@ async function doLogin() {
     ui.toast('🎉 登录成功', 'success')
     ui.closeLogin()
   } catch (err: any) {
-    ui.toast(err?.message || '账号或密码错误', 'error')
+    const msg = err?.response?.data?.message || err?.message || '登录失败'
+    ui.toast(msg, 'error')
+    console.error('[Login Error]', err)
   } finally {
     loading.value = false
   }
@@ -267,7 +273,13 @@ async function thirdPartyAuth(provider: string) {
               <span class="fl" style="margin-top:0">用户名 / 手机号 / 邮箱</span>
               <input class="fi" id="loginPhone" v-model="loginAccount" placeholder="请输入用户名、手机号或邮箱" @keyup.enter="doLogin" />
               <span class="fl">密码</span>
-              <input class="fi" type="password" v-model="loginPassword" placeholder="请输入密码" @keyup.enter="doLogin" />
+              <div class="pwd-wrap">
+                <input class="fi pwd-input" :type="showLoginPwd ? 'text' : 'password'" v-model="loginPassword" placeholder="请输入密码" @keyup.enter="doLogin" />
+                <button type="button" class="pwd-toggle" @click="showLoginPwd = !showLoginPwd" tabindex="-1" :title="showLoginPwd ? '隐藏密码' : '显示密码'">
+                  <svg v-if="!showLoginPwd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                </button>
+              </div>
               <div style="display:flex;justify-content:space-between;margin-top:6px;margin-bottom:16px">
                 <label style="font-size:10px;color:var(--tx3);display:flex;align-items:center;gap:4px;cursor:pointer">
                   <input type="checkbox" v-model="loginRemember" style="accent-color:var(--amber)" /> 记住登录
@@ -302,7 +314,13 @@ async function thirdPartyAuth(provider: string) {
                 >{{ regCodeCountdown > 0 ? `${regCodeCountdown}s` : '获取验证码' }}</button>
               </div>
               <span class="fl">设置密码</span>
-              <input class="fi" type="password" v-model="regPassword" placeholder="至少8位，包含字母和数字" />
+              <div class="pwd-wrap">
+                <input class="fi pwd-input" :type="showRegPwd ? 'text' : 'password'" v-model="regPassword" placeholder="至少8位，包含字母和数字" />
+                <button type="button" class="pwd-toggle" @click="showRegPwd = !showRegPwd" tabindex="-1" :title="showRegPwd ? '隐藏密码' : '显示密码'">
+                  <svg v-if="!showRegPwd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                </button>
+              </div>
               <span class="fl">昵称</span>
               <input class="fi" v-model="regNickname" placeholder="给自己起个名字吧" maxlength="20" />
               <button class="btn btn-p" @click="doRegister" :disabled="loading" style="width:100%;justify-content:center;height:36px;margin-top:16px">
@@ -513,5 +531,35 @@ async function thirdPartyAuth(provider: string) {
   width: 20px;
   height: 20px;
   display: block;
+}
+
+/* 密码输入框显示/隐藏切换 */
+.pwd-wrap {
+  position: relative;
+  width: 100%;
+}
+.pwd-input {
+  padding-right: 36px !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+.pwd-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--tx3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: color .15s;
+}
+.pwd-toggle:hover {
+  color: var(--tx);
 }
 </style>

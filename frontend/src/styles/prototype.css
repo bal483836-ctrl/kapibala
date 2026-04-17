@@ -72,7 +72,7 @@ nav{height:var(--nh);background:rgba(15,14,12,.97);border-bottom:.5px solid var(
 .sep{height:.5px;background:var(--bd);margin:12px 0}
 .sec-lbl{font-size:9.5px;font-weight:500;color:var(--tx3);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px}
 .fi{width:100%;background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:7px 10px;color:var(--tx);font-size:12px;font-family:var(--fn);outline:none;transition:border-color .15s}
-.fi:focus{border-color:var(--amber)}.fi::placeholder{color:var(--tx3)}
+.fi:focus{border-color:var(--bd2)}.fi::placeholder{color:var(--tx3)}
 textarea.fi{resize:none}
 /* ─── MODAL ─── */
 .mo{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);z-index:500;align-items:center;justify-content:center}
@@ -86,7 +86,7 @@ textarea.fi{resize:none}
 .fl{font-size:11.5px;color:var(--tx2);margin-bottom:4px;margin-top:11px}
 .fl:first-child{margin-top:0}
 .fi{width:100%;background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:7px 10px;color:var(--tx);font-size:12px;font-family:var(--fn);outline:none;transition:border-color .15s}
-.fi:focus{border-color:var(--amber)}
+.fi:focus{border-color:var(--bd2)}
 .fi::placeholder{color:var(--tx3)}
 
 /* ─── SEARCH OVERLAY ─── */
