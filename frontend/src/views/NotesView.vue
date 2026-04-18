@@ -219,6 +219,7 @@ const filteredSkills = computed(() => {
 /* Timers */
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let ghostTimer: ReturnType<typeof setTimeout> | null = null;
+let blockRenderTimer: ReturnType<typeof setTimeout> | null = null;
 let outsideClickHandler: ((e: MouseEvent) => void) | null = null;
 let cleanupResize: (() => void) | null = null;
 
@@ -608,13 +609,21 @@ function focusBlock(index: number) {
   });
 }
 
+function commitBlockToRendered(index: number) {
+  if (focusedBlockIndex.value !== index) return;
+  syncBlockContent(index, false, true);
+  focusedBlockIndex.value = null;
+  rebuildBlocks();
+}
+
 function blurBlock(index: number) {
   isEditorComposing.value = false;
+  if (blockRenderTimer) {
+    clearTimeout(blockRenderTimer);
+    blockRenderTimer = null;
+  }
   if (focusedBlockIndex.value === index) {
-    syncBlockContent(index, false, true);
-    // Clear focus THEN rebuild to pick up any type changes
-    focusedBlockIndex.value = null;
-    rebuildBlocks();
+    commitBlockToRendered(index);
   }
 }
 
@@ -623,11 +632,12 @@ function syncBlockContent(
   shouldScheduleGhost = true,
   commitToBlocks = false,
 ) {
+  let newRaw = "";
   const el = editorRef.value?.querySelector(
     `[data-block-index="${index}"] .block-source`,
   ) as HTMLElement | null;
   if (el) {
-    const newRaw = el.innerText || "";
+    newRaw = el.innerText || "";
     const nextBlocks = editorBlocks.value.map((block, blockIndex) =>
       blockIndex === index ? { ...block, raw: newRaw } : block,
     );
@@ -641,11 +651,63 @@ function syncBlockContent(
     content.value = blocksToMarkdown(nextBlocks);
   }
   if (shouldScheduleGhost) scheduleGhost();
+  return newRaw;
+}
+
+function hasBalancedInlineSyntax(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+
+  const fenceMatches = trimmed.match(/```/g)?.length || 0;
+  if (fenceMatches >= 2 && fenceMatches % 2 === 0) return true;
+
+  const mathFenceMatches = trimmed.match(/\$\$/g)?.length || 0;
+  if (mathFenceMatches >= 2 && mathFenceMatches % 2 === 0) return true;
+
+  const strikeMatches = trimmed.match(/~~/g)?.length || 0;
+  if (strikeMatches >= 2 && strikeMatches % 2 === 0) return true;
+
+  const strongMatches = trimmed.match(/\*\*|__/g)?.length || 0;
+  if (strongMatches >= 2 && strongMatches % 2 === 0) return true;
+
+  const codeMatches = trimmed.match(/`/g)?.length || 0;
+  if (codeMatches >= 2 && codeMatches % 2 === 0) return true;
+
+  if (/!\[[^\]]*\]\([^\)]+\)$/.test(trimmed)) return true;
+  if (/\[[^\]]+\]\([^\)]+\)$/.test(trimmed)) return true;
+
+  return false;
+}
+
+function shouldAutoRenderBlock(raw: string, triggerKey = "") {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^```[\s\S]*```\s*$/.test(trimmed)) return true;
+  if (/^\$\$[\s\S]*\$\$\s*$/.test(trimmed)) return true;
+  if (/^!\[[^\]]*\]\([^\)]+\)$/.test(trimmed)) return true;
+  if (/^\|.+\|$/.test(trimmed)) return triggerKey === "|";
+  if (/^#{1,6}\s+.+/.test(trimmed)) return triggerKey === " ";
+  if (/^(\s*[-*+]\s+.+|\s*\d+\.\s+.+)$/.test(trimmed)) return triggerKey === " ";
+  if (/^>\s?.+/.test(trimmed)) return triggerKey === " ";
+  if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(trimmed))
+    return ["-", "*", "_"].includes(triggerKey);
+  return hasBalancedInlineSyntax(trimmed);
+}
+
+function scheduleBlockAutoRender(index: number, raw: string, triggerKey = "") {
+  if (blockRenderTimer) clearTimeout(blockRenderTimer);
+  if (!shouldAutoRenderBlock(raw, triggerKey)) return;
+  blockRenderTimer = setTimeout(() => {
+    blockRenderTimer = null;
+    if (isEditorComposing.value || focusedBlockIndex.value !== index) return;
+    commitBlockToRendered(index);
+  }, 220);
 }
 
 function onBlockInput(index: number) {
   if (isEditorComposing.value) return;
-  syncBlockContent(index);
+  const raw = syncBlockContent(index);
+  scheduleBlockAutoRender(index, raw);
 }
 
 function onEditorCompositionStart() {
@@ -656,7 +718,8 @@ function onEditorCompositionStart() {
 
 function onBlockCompositionEnd(index: number) {
   isEditorComposing.value = false;
-  syncBlockContent(index, false);
+  const raw = syncBlockContent(index, false);
+  scheduleBlockAutoRender(index, raw);
 }
 
 function onBlockKeydown(event: KeyboardEvent, index: number) {
@@ -743,7 +806,13 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
 function onBlockKeyup(event: KeyboardEvent, index: number) {
   if (isEditorComposing.value) return;
   if (event.key === "Backspace" || event.key === "Delete") {
-    syncBlockContent(index, false);
+    const raw = syncBlockContent(index, false);
+    scheduleBlockAutoRender(index, raw, event.key);
+    return;
+  }
+  if (["*", "_", "`", ")", "]", "$", "~", " ", "|", "-"].includes(event.key)) {
+    const raw = syncBlockContent(index, false);
+    scheduleBlockAutoRender(index, raw, event.key);
   }
 }
 
@@ -1816,6 +1885,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
   if (ghostTimer) clearTimeout(ghostTimer);
+  if (blockRenderTimer) clearTimeout(blockRenderTimer);
   if (ghostAbort) ghostAbort.abort();
   if (chatAbort) chatAbort.abort();
   if (outsideClickHandler)
@@ -2483,23 +2553,22 @@ onBeforeUnmount(() => {
   cursor: text;
 }
 .editor-block.focused {
-  outline: 1px solid rgba(212, 132, 74, 0.25);
-  border-radius: 4px;
+  outline: none;
 }
 
 /* Source editing mode (monospace) */
 .block-source {
-  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
-  font-size: 13px;
-  color: var(--tx);
-  line-height: 1.7;
-  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--tx2);
+  line-height: 1.8;
+  padding: 0;
   outline: none;
   white-space: pre-wrap;
   word-break: break-word;
-  min-height: 1.7em;
-  background: rgba(20, 19, 17, 0.4);
-  border-radius: 4px;
+  min-height: 1.8em;
+  background: transparent;
+  border-radius: 0;
 }
 .block-source--code {
   background: var(--s1);
@@ -2507,23 +2576,28 @@ onBeforeUnmount(() => {
   border-radius: 7px;
   padding: 14px 16px;
   font-size: 12px;
+  line-height: 1.7;
+  color: var(--tx);
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
 }
 .block-source--heading {
   font-size: 15px;
   font-weight: 600;
+  color: var(--tx);
 }
 .block-source--math {
   color: var(--amber);
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
 }
 
 /* Rendered blocks */
 .block-rendered {
-  transition: background 0.12s;
-  border-radius: 4px;
+  transition: color 0.12s;
+  border-radius: 0;
   padding: 2px 0;
 }
 .block-rendered:hover {
-  background: rgba(255, 255, 255, 0.02);
+  background: transparent;
 }
 .block-heading {
   margin: 20px 0 8px;
