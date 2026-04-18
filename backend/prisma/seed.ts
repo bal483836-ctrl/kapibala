@@ -790,14 +790,94 @@ async function main() {
 
   // ---- Services (marketplace) -----------------------------------------------
   const servicesData = [
-    { authorId: deepai.id, title: 'LLM 微调咨询服务', description: '提供 LLM 微调方案设计、数据准备和训练指导。', category: 'consulting', price: 500 as any, tags: ['LLM', '微调', '咨询'], status: 'ACTIVE' as const, rating: 4.8 as any, reviewsCount: 23, ordersCount: 45, responseTime: '24h' },
-    { authorId: mlops.id, title: 'RAG 系统架构设计', description: '为企业定制 RAG 系统架构方案，包含技术选型和部署建议。', category: 'consulting', price: 800 as any, tags: ['RAG', '架构', '咨询'], status: 'ACTIVE' as const, rating: 4.9 as any, reviewsCount: 15, ordersCount: 28, responseTime: '48h' },
-    { authorId: diffuser.id, title: 'AI 绘图模型训练', description: '定制 LoRA/DreamBooth 模型训练，支持人物、风格、产品图。', category: 'training', price: 300 as any, tags: ['Diffusion', 'LoRA', 'AIGC'], status: 'ACTIVE' as const, rating: 4.7 as any, reviewsCount: 34, ordersCount: 67, responseTime: '72h' },
+    {
+      authorId: deepai.id,
+      title: 'AI 模型生产部署全流程咨询',
+      description: '提供从模型选型、量化、推理框架部署到监控告警的完整生产部署咨询，适合需要把 LLM 或多模态模型真正上线的团队。',
+      category: 'deploy',
+      price: 299 as any,
+      cover: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1200&q=80',
+      tags: ['部署', 'LLM', 'vLLM', 'K8s'],
+      status: 'ACTIVE' as const,
+      rating: 5.0 as any,
+      reviewsCount: 28,
+      ordersCount: 28,
+      responseTime: '1h内'
+    },
+    {
+      authorId: mlops.id,
+      title: '企业级 RAG 系统架构设计',
+      description: '围绕知识库切分、向量检索、重排序和在线评测，提供企业级 RAG 系统方案设计与实施建议，支持从 POC 到生产演进。',
+      category: 'dev',
+      price: 1999 as any,
+      cover: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80',
+      tags: ['RAG', '架构', '检索增强', '评测'],
+      status: 'ACTIVE' as const,
+      rating: 4.9 as any,
+      reviewsCount: 15,
+      ordersCount: 15,
+      responseTime: '24h内'
+    },
+    {
+      authorId: diffuser.id,
+      title: 'AIGC 视觉资产定制与 LoRA 训练',
+      description: '提供人物风格 LoRA、商品图生成、品牌视觉一致性训练与工作流搭建服务，适合营销与内容团队快速建立高质量出图体系。',
+      category: 'other',
+      price: 899 as any,
+      cover: 'https://images.unsplash.com/photo-1516321497487-e288fb19713f?auto=format&fit=crop&w=1200&q=80',
+      tags: ['AIGC', 'LoRA', 'Diffusion', '视觉'],
+      status: 'ACTIVE' as const,
+      rating: 4.8 as any,
+      reviewsCount: 34,
+      ordersCount: 34,
+      responseTime: '12h内'
+    },
+    {
+      authorId: antonio.id,
+      title: 'AI 应用代码审查与性能优化',
+      description: '针对 Vue、Node、推理服务与前端工程化链路提供代码审查、架构优化和性能诊断，适合已有项目的迭代提效。',
+      category: 'review',
+      price: 599 as any,
+      cover: 'https://images.unsplash.com/photo-1515879218367-8466d910aaa4?auto=format&fit=crop&w=1200&q=80',
+      tags: ['代码审查', '性能优化', 'Vue', 'Node'],
+      status: 'ACTIVE' as const,
+      rating: 4.9 as any,
+      reviewsCount: 12,
+      ordersCount: 12,
+      responseTime: '6h内'
+    },
   ]
+  const seededServices = [] as Array<any>
   for (const s of servicesData) {
     const existing = await prisma.service.findFirst({ where: { title: s.title, authorId: s.authorId } })
-    if (existing) await prisma.service.update({ where: { id: existing.id }, data: s })
-    else await prisma.service.create({ data: s })
+    const service = existing
+      ? await prisma.service.update({ where: { id: existing.id }, data: s })
+      : await prisma.service.create({ data: s })
+    seededServices.push(service)
+  }
+
+  const serviceOrdersData = [
+    { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: linshu.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 5, review: '非常专业，部署路径和监控方案都能直接落地。', requirement: '需要为 7B 模型搭建线上推理集群。' },
+    { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: antonio.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 5, review: '沟通清晰，推理框架选型很到位。', requirement: '希望比较 vLLM 与 TGI 的上线成本。' },
+    { serviceTitle: '企业级 RAG 系统架构设计', buyerId: wenqing.id, sellerId: mlops.id, amount: 1999 as any, status: 'COMPLETED' as const, rating: 5, review: '从索引设计到评测指标都给得很完整。', requirement: '需要支持公司内部知识库问答。' },
+    { serviceTitle: 'AI 应用代码审查与性能优化', buyerId: soma.id, sellerId: antonio.id, amount: 599 as any, status: 'COMPLETED' as const, rating: 4, review: '前端与服务端瓶颈都定位得很准，建议可操作性强。', requirement: '希望优化 Web 端首屏与接口耗时。' },
+  ]
+  for (const order of serviceOrdersData) {
+    const service = seededServices.find((item) => item.title === order.serviceTitle)
+    if (!service) continue
+    const existing = await prisma.serviceOrder.findFirst({
+      where: {
+        serviceId: service.id,
+        buyerId: order.buyerId,
+        sellerId: order.sellerId,
+        requirement: order.requirement,
+      }
+    })
+    if (existing) {
+      await prisma.serviceOrder.update({ where: { id: existing.id }, data: { ...order, serviceId: service.id } })
+    } else {
+      await prisma.serviceOrder.create({ data: { ...order, serviceId: service.id } })
+    }
   }
 
   // ---- Learn tracks ---------------------------------------------------------

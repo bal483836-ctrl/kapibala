@@ -7,6 +7,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/space', name: 'space', component: () => import('@/views/SpaceView.vue'), meta: { title: '我的空间', requireAuth: true } },
   { path: '/notes/:id?', name: 'notes', component: () => import('@/views/NotesView.vue'), meta: { title: '笔记', requireAuth: true } },
   { path: '/plaza', name: 'plaza', component: () => import('@/views/PlazaView.vue'), meta: { title: '广场' } },
+  { path: '/plaza/:kind/:id', name: 'plaza-detail', component: () => import('@/views/PlazaDetailView.vue'), meta: { title: '广场详情' } },
   { path: '/tools', name: 'tools', component: () => import('@/views/ToolsView.vue'), meta: { title: 'AI 工具' } },
   { path: '/video/:id', name: 'videoDetail', component: () => import('@/views/VideoDetailView.vue'), meta: { title: '视频播放' } },
   { path: '/video', name: 'video', component: () => import('@/views/VideoView.vue'), meta: { title: '视频专区' } },
