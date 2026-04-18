@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kapibala 独立管理后台</title>
+  <meta name="description" content="Kapibala 管理专用站点，独立于社区前台的后台控制台原型。" />
+  <style>
+
+:root{
+  --bg:#0b0d12;
+  --bg2:#10131a;
+  --bg3:#141923;
+  --panel:#12161f;
+  --panel2:#171c27;
+  --bd:rgba(255,255,255,.08);
+  --bd2:rgba(255,255,255,.14);
+  --tx:#eef2ff;
+  --tx2:#b4bfd5;
+  --tx3:#7f8ba3;
+  --gold:#f4c58e;
+  --gold2:#ffb766;
+  --blue:#7bb8ff;
+  --green:#49d18d;
+  --red:#ff7f7f;
+  --amber:#ffc86b;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:radial-gradient(circle at top right, rgba(123,184,255,.12), transparent 24%),linear-gradient(180deg,#090b10 0%,#0c1017 100%);color:var(--tx);font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif}
+body{min-height:100vh}
+a{color:inherit}
+.page{min-height:100vh;display:block}
+.secure-topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:14px 24px;border-bottom:1px solid var(--bd);backdrop-filter:blur(14px);background:rgba(7,9,14,.72)}
+.secure-topbar-title{display:flex;align-items:center;gap:12px}
+.secure-logo{width:42px;height:42px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,rgba(255,183,102,.2),rgba(123,184,255,.18));border:1px solid rgba(255,255,255,.08);font-size:20px;box-shadow:0 12px 30px rgba(0,0,0,.28)}
+.secure-title-main{font-size:16px;font-weight:700;letter-spacing:.02em}
+.secure-title-sub{font-size:12px;color:var(--tx3);margin-top:2px}
+.secure-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.secure-badge{padding:7px 10px;border:1px solid var(--bd);border-radius:999px;background:rgba(255,255,255,.04);font-size:11px;color:var(--tx2)}
+.secure-badge strong{color:var(--gold)}
+.btn{appearance:none;border:none;border-radius:10px;padding:0 14px;height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font-size:12px;font-weight:600;transition:.18s ease;background:#232938;color:var(--tx);border:1px solid rgba(255,255,255,.06)}
+.btn:hover{transform:translateY(-1px);filter:brightness(1.05)}
+.btn-sm{height:32px;padding:0 12px}
+.btn-xs{height:28px;padding:0 10px;border-radius:8px;font-size:11px}
+.btn-p{background:linear-gradient(135deg,rgba(255,183,102,.22),rgba(255,183,102,.12));color:#ffd4a7;border-color:rgba(255,183,102,.22)}
+.btn-g{background:rgba(255,255,255,.04);color:var(--tx2);border-color:rgba(255,255,255,.08)}
+.fi{width:100%;height:40px;border-radius:12px;padding:0 14px;border:1px solid var(--bd);background:rgba(255,255,255,.03);color:var(--tx);outline:none;transition:.18s ease}
+.fi:focus{border-color:rgba(123,184,255,.38);box-shadow:0 0 0 3px rgba(123,184,255,.12)}
+textarea.fi{height:auto;padding:12px 14px;resize:vertical}
+.fl{display:block;margin:0 0 8px;font-size:12px;color:var(--tx2)}
+.tag{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid transparent;white-space:nowrap}
+.t-bl{background:rgba(123,184,255,.12);color:#b9d8ff;border-color:rgba(123,184,255,.2)}
+.t-gn{background:rgba(73,209,141,.12);color:#8be1b2;border-color:rgba(73,209,141,.2)}
+.t-am{background:rgba(255,200,107,.12);color:#ffd692;border-color:rgba(255,200,107,.2)}
+.t-rd{background:rgba(255,127,127,.12);color:#ffb3b3;border-color:rgba(255,127,127,.2)}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(12px);padding:11px 16px;border-radius:12px;background:rgba(18,22,31,.94);border:1px solid rgba(255,255,255,.08);color:var(--tx);font-size:12px;box-shadow:0 18px 40px rgba(0,0,0,.36);opacity:0;pointer-events:none;transition:.2s ease;z-index:80}
+#toast.sh{opacity:1;transform:translateX(-50%) translateY(0)}
+.admin-msg-overlay{position:fixed;inset:0;background:rgba(6,8,12,.58);backdrop-filter:blur(2px);opacity:0;pointer-events:none;transition:.2s ease;z-index:70}
+.admin-msg-overlay.on{opacity:1;pointer-events:auto}
+.admin-msg-drawer{position:fixed;top:0;right:0;width:420px;max-width:100%;height:100vh;background:linear-gradient(180deg,#10141d 0%,#0c1118 100%);border-left:1px solid var(--bd);box-shadow:-18px 0 40px rgba(0,0,0,.35);transform:translateX(100%);transition:.24s ease;z-index:71;display:flex;flex-direction:column}
+.admin-msg-drawer.on{transform:translateX(0)}
+.admin-msg-head{padding:18px 18px 14px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.admin-msg-title{font-size:15px;font-weight:700}
+.admin-msg-sub{font-size:12px;color:var(--tx3);margin-top:4px}
+.admin-msg-body{flex:1;overflow:auto;padding:14px 18px 20px;display:flex;flex-direction:column;gap:12px}
+.admin-msg-thread{padding:14px;border-radius:16px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06)}
+.admin-msg-thread-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.admin-msg-thread-title{font-size:13px;font-weight:700}
+.admin-msg-thread-meta{font-size:11px;color:var(--tx3)}
+.admin-msg-bubble{padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.6;margin-top:8px}
+.admin-msg-bubble.peer{background:rgba(255,255,255,.04);color:var(--tx2)}
+.admin-msg-bubble.self{background:rgba(255,183,102,.12);color:#ffd7aa;border:1px solid rgba(255,183,102,.14)}
+.admin-msg-empty{margin:auto 0;text-align:center;color:var(--tx3);font-size:12px;padding:40px 10px}
+@media (max-width: 960px){
+  .secure-topbar{padding:12px 14px;align-items:flex-start;gap:10px;flex-direction:column}
+  .admin-msg-drawer{width:100%}
+}
+
+#page-admin{overflow:hidden}
+.admin-layout{display:flex;flex:1;height:100%;min-height:0;overflow:hidden}
+.admin-side{width:286px;min-width:286px;background:linear-gradient(180deg,#141311 0%,#110f0d 100%);border-right:.5px solid var(--bd);padding:18px 14px 16px;overflow-y:auto;flex-shrink:0}
+.admin-main{flex:1;overflow:hidden;display:flex;flex-direction:column;background:radial-gradient(circle at top right,rgba(90,159,212,.08),transparent 24%),var(--bg)}
+.admin-brand{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.admin-brand-main{display:flex;align-items:center;gap:10px}
+.admin-brand-icon{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--amber),#b35f28);display:flex;align-items:center;justify-content:center;font-size:19px;color:#1c1208;box-shadow:0 10px 26px rgba(212,132,74,.2)}
+.admin-brand-title{font-size:15px;font-weight:600;color:var(--tx)}
+.admin-brand-sub{font-size:10.5px;color:var(--tx3);margin-top:2px}
+.admin-trust-card{background:var(--s1);border:.5px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:16px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.admin-mini-label{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--al);margin-bottom:7px}
+.admin-trust-title{font-size:15px;font-weight:600;color:var(--tx)}
+.admin-trust-desc{font-size:11px;color:var(--tx2);line-height:1.7;margin-top:6px}
+.admin-trust-actions{display:flex;gap:8px;margin-top:12px}
+.admin-nav-group{margin-bottom:14px}
+.admin-nav-group-title{font-size:10px;color:var(--tx3);letter-spacing:.08em;text-transform:uppercase;margin-bottom:7px;padding:0 6px}
+.admin-nav-item{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border-radius:10px;cursor:pointer;border:.5px solid transparent;transition:all .16s;margin-bottom:4px}
+.admin-nav-item:hover{background:var(--s1);border-color:var(--bd)}
+.admin-nav-item.active{background:var(--ad);border-color:rgba(212,132,74,.3);box-shadow:inset 0 0 0 1px rgba(212,132,74,.06)}
+.admin-nav-ico{width:30px;height:30px;border-radius:9px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0}
+.admin-nav-item.active .admin-nav-ico{background:rgba(212,132,74,.18);color:var(--al)}
+.admin-nav-copy{min-width:0;flex:1}
+.admin-nav-name{font-size:12px;font-weight:600;color:var(--tx)}
+.admin-nav-desc{font-size:10.5px;color:var(--tx3);margin-top:2px;line-height:1.5}
+.admin-login-gate{flex:1;overflow:auto;padding:26px;display:flex}
+.admin-login-shell{width:100%;display:grid;grid-template-columns:1.2fr .9fr;gap:18px}
+.admin-login-hero,.admin-login-panel{background:var(--s1);border:.5px solid var(--bd);border-radius:18px;box-shadow:0 18px 40px rgba(0,0,0,.18)}
+.admin-login-hero{padding:28px;background:linear-gradient(135deg,rgba(212,132,74,.14),rgba(90,159,212,.08)),var(--s1)}
+.admin-login-kicker{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--al);margin-bottom:12px}
+.admin-login-hero h2{font-size:28px;line-height:1.2;margin-bottom:10px}
+.admin-login-hero p{font-size:12.5px;color:var(--tx2);line-height:1.8;max-width:560px}
+.admin-login-points{display:grid;gap:12px;margin-top:24px}
+.admin-login-point{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:12px;background:rgba(255,255,255,.03);border:.5px solid rgba(255,255,255,.05)}
+.admin-login-point span{width:30px;height:30px;border-radius:50%;background:var(--ad);color:var(--al);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
+.admin-login-point strong{display:block;font-size:13px;color:var(--tx);margin-bottom:4px}
+.admin-login-point p{font-size:11px;color:var(--tx2);line-height:1.7}
+.admin-login-panel{padding:22px 20px;display:flex;flex-direction:column;justify-content:center}
+.admin-login-title{font-size:20px;font-weight:600;color:var(--tx)}
+.admin-login-sub{font-size:11px;color:var(--tx2);line-height:1.7;margin-top:6px;margin-bottom:10px}
+.admin-check-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx2);margin-top:10px;cursor:pointer}
+.admin-check-row input{accent-color:var(--amber)}
+.admin-workspace{display:none;flex:1;flex-direction:column;min-height:0}
+.admin-topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 22px;border-bottom:.5px solid var(--bd);background:rgba(15,14,12,.76);backdrop-filter:blur(20px);flex-shrink:0}
+.admin-breadcrumb{font-size:11px;color:var(--tx3);letter-spacing:.04em;margin-bottom:6px}
+#adminPageTitle{font-size:24px;font-weight:600;color:var(--tx)}
+.admin-top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.admin-content{flex:1;overflow:auto;padding:20px 22px 26px}
+.admin-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.admin-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.admin-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.admin-card{padding:16px;border-radius:14px}
+.admin-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+.admin-card-title{font-size:14px;font-weight:600;color:var(--tx)}
+.admin-card-sub{font-size:11px;color:var(--tx3);margin-top:3px;line-height:1.6}
+.admin-metric{background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--s1);border:.5px solid var(--bd);border-radius:14px;padding:16px}
+.admin-metric-label{font-size:10.5px;color:var(--tx3);letter-spacing:.04em}
+.admin-metric-value{font-size:28px;font-weight:700;color:var(--tx);margin-top:8px}
+.admin-metric-trend{font-size:11px;color:var(--green);margin-top:8px}
+.admin-chart-wrap{height:220px;background:rgba(255,255,255,.015);border:.5px solid rgba(255,255,255,.04);border-radius:12px;padding:8px}
+.admin-list{display:grid;gap:10px}
+.admin-list-item{display:flex;justify-content:space-between;gap:12px;padding:12px;border-radius:12px;background:var(--s2);border:.5px solid rgba(255,255,255,.05)}
+.admin-list-copy strong{font-size:12px;color:var(--tx);display:block}
+.admin-list-copy p{font-size:11px;color:var(--tx2);line-height:1.7;margin-top:4px}
+.admin-list-meta{font-size:10px;color:var(--tx3);margin-top:6px}
+.admin-table-card{padding:0;overflow:hidden}
+.admin-table-wrap{overflow:auto}
+.admin-table{width:100%;border-collapse:collapse}
+.admin-table th,.admin-table td{padding:12px 14px;border-bottom:.5px solid var(--bd);text-align:left;font-size:11.5px;vertical-align:top}
+.admin-table th{font-size:10.5px;color:var(--tx3);letter-spacing:.06em;text-transform:uppercase;background:rgba(255,255,255,.02);position:sticky;top:0;z-index:1}
+.admin-table td{color:var(--tx2)}
+.admin-table td strong{color:var(--tx);font-weight:600}
+.admin-inline-actions{display:flex;gap:6px;flex-wrap:wrap}
+.admin-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:14px}
+.admin-select-list{display:grid;gap:8px}
+.admin-select-item{padding:12px;border-radius:12px;border:.5px solid var(--bd);background:var(--s1);cursor:pointer;transition:all .15s}
+.admin-select-item:hover{border-color:var(--bd2)}
+.admin-select-item.active{background:var(--ad);border-color:rgba(212,132,74,.32)}
+.admin-select-item strong{font-size:12px;color:var(--tx);display:block}
+.admin-select-item p{font-size:10.5px;color:var(--tx2);line-height:1.6;margin-top:5px}
+.admin-preview{background:var(--s1);border:.5px solid var(--bd);border-radius:14px;padding:16px;min-height:100%}
+.admin-preview-copy{font-size:12px;color:var(--tx2);line-height:1.9;margin:14px 0;padding:14px;border-radius:12px;background:var(--s2);border:.5px solid rgba(255,255,255,.04)}
+.admin-meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.admin-meta-cell{background:var(--s2);border:.5px solid rgba(255,255,255,.04);border-radius:12px;padding:12px}
+.admin-meta-cell span{display:block;font-size:10px;color:var(--tx3);margin-bottom:5px}
+.admin-meta-cell strong{font-size:13px;color:var(--tx)}
+.admin-toolbar-line{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.admin-banner-grid,.admin-tool-grid,.admin-recommend-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.admin-mini-card{background:var(--s2);border:.5px solid rgba(255,255,255,.05);border-radius:12px;padding:14px}
+.admin-mini-card strong{display:block;font-size:12px;color:var(--tx)}
+.admin-mini-card p{font-size:11px;color:var(--tx2);line-height:1.7;margin-top:6px}
+.admin-mini-card .admin-mini-row{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:10.5px;color:var(--tx3)}
+.admin-risk-card{padding:16px;border-radius:14px;background:var(--s1);border:.5px solid var(--bd)}
+.admin-risk-card + .admin-risk-card{margin-top:12px}
+.admin-risk-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.admin-risk-title{font-size:14px;font-weight:600;color:var(--tx)}
+.admin-risk-desc{font-size:11px;color:var(--tx2);line-height:1.8;margin-top:7px}
+.admin-risk-flags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.admin-role-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.admin-role-card{background:var(--s1);border:.5px solid var(--bd);border-radius:14px;padding:14px}
+.admin-role-card strong{display:block;font-size:13px;color:var(--tx)}
+.admin-role-card p{font-size:11px;color:var(--tx2);line-height:1.7;margin:6px 0 10px}
+.admin-role-card .admin-mini-row{font-size:10.5px;color:var(--tx3)}
+.admin-checkbox{width:16px;height:16px;accent-color:var(--amber)}
+.admin-security-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:14px}
+.admin-policy-list{display:grid;gap:10px}
+.admin-policy-item{padding:12px;border-radius:12px;background:var(--s2);border:.5px solid rgba(255,255,255,.05)}
+.admin-policy-item strong{display:block;font-size:12px;color:var(--tx);margin-bottom:5px}
+.admin-policy-item p{font-size:11px;color:var(--tx2);line-height:1.7}
+.admin-help-note{font-size:10.5px;color:var(--tx3);line-height:1.7;margin-top:10px}
+.admin-empty{display:flex;align-items:center;justify-content:center;height:200px;border-radius:14px;background:var(--s1);border:.5px dashed var(--bd2);font-size:12px;color:var(--tx3)}
+@media (max-width: 1280px){
+  .admin-grid-4,.admin-grid-3,.admin-grid-2,.admin-role-cards,.admin-banner-grid,.admin-tool-grid,.admin-recommend-grid,.admin-security-grid{grid-template-columns:1fr}
+  .admin-split,.admin-login-shell{grid-template-columns:1fr}
+}
+  </style>
+</head>
+<body>
+  <header class="secure-topbar">
+    <div class="secure-topbar-title">
+      <div class="secure-logo">🛡</div>
+      <div>
+        <div class="secure-title-main">Kapibala 独立管理后台</div>
+        <div class="secure-title-sub">与社区前台分离，仅供运营、审核、交易与风控管理者访问</div>
+      </div>
+    </div>
+    <div class="secure-badges">
+      <span class="secure-badge"><strong>独立站点</strong> 不混入社区页面</span>
+      <span class="secure-badge"><strong>安全访问</strong> 用户名 + 密码 + U 盾 OTP</span>
+      <span class="secure-badge"><strong>受信设备</strong> 最长记住 30 天</span>
+    </div>
+  </header>
+<div id="page-admin" class="page">
+  <div class="admin-layout">
+    <aside class="admin-side">
+      <div class="admin-brand">
+        <div class="admin-brand-main">
+          <div class="admin-brand-icon">🛡</div>
+          <div>
+            <div class="admin-brand-title">Kapibala 独立管理后台</div>
+            <div class="admin-brand-sub">独立站点 / 管理专用 / 安全隔离</div>
+          </div>
+        </div>
+        <button class="btn btn-g btn-xs" onclick="adminLogout()">退出</button>
+      </div>
+
+      <div class="admin-trust-card">
+        <div class="admin-mini-label">安全登录</div>
+        <div class="admin-trust-title" id="adminTrustTitle">未登录</div>
+        <div class="admin-trust-desc" id="adminTrustDesc">启用用户名、密码、U 盾 OTP 与受信设备策略，仅用于模拟管理员访问控制。</div>
+        <div class="admin-trust-actions">
+          <button class="btn btn-p btn-sm" onclick="openAdminLogin()">立即登录</button>
+          <button class="btn btn-g btn-sm" onclick="adminSelectPage('system.security')">安全策略</button>
+        </div>
+      </div>
+
+      <div id="adminNavGroups"></div>
+    </aside>
+
+    <section class="admin-main">
+      <div id="adminLoginGate" class="admin-login-gate">
+        <div class="admin-login-shell">
+          <div class="admin-login-hero">
+            <div class="admin-login-kicker">Admin Secure Access</div>
+            <h2>后台管理安全登录</h2>
+            <p>用户名、密码与 U 盾验证码缺一不可。设备被信任后，可在 30 天内免二次校验，并保留风险审计记录。</p>
+            <div class="admin-login-points">
+              <div class="admin-login-point"><span>01</span><div><strong>三因子校验</strong><p>用户名 + 密码 + 6 位硬件 OTP</p></div></div>
+              <div class="admin-login-point"><span>02</span><div><strong>设备可信</strong><p>可勾选“记住设备 30 天”，到期自动失效</p></div></div>
+              <div class="admin-login-point"><span>03</span><div><strong>操作留痕</strong><p>登录、冻结账号、退款等动作全部写入审计日志</p></div></div>
+            </div>
+          </div>
+          <div class="admin-login-panel">
+            <div class="admin-login-title">管理员登录</div>
+            <div class="admin-login-sub">演示规则：用户名与密码任意非空，U 盾验证码固定为 <strong>246810</strong>。</div>
+            <label class="fl" style="margin-top:0">用户名</label>
+            <input class="fi" id="adminLoginUser" placeholder="请输入管理员用户名">
+            <label class="fl">密码</label>
+            <input class="fi" id="adminLoginPwd" type="password" placeholder="请输入登录密码">
+            <label class="fl">U 盾验证码</label>
+            <input class="fi" id="adminLoginOtp" inputmode="numeric" maxlength="6" placeholder="请输入 6 位 OTP">
+            <label class="admin-check-row"><input type="checkbox" id="adminRememberDevice" checked> 记住设备 30 天</label>
+            <button class="btn btn-p" style="width:100%;justify-content:center;margin-top:14px" onclick="adminLogin()">安全登录后台</button>
+            <button class="btn btn-g" style="width:100%;justify-content:center;margin-top:8px" onclick="seedAdminDemo()">填入演示验证码</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="adminWorkspace" class="admin-workspace">
+        <div class="admin-topbar">
+          <div>
+            <div class="admin-breadcrumb" id="adminBreadcrumb">后台管理 / 仪表盘</div>
+            <h2 id="adminPageTitle">概览</h2>
+          </div>
+          <div class="admin-top-actions">
+            <span class="tag t-bl" id="adminTopStatus">独立管理站</span>
+            <button class="btn btn-g btn-sm" onclick="adminSelectPage('ops.notice')">发布公告</button>
+            <button class="btn btn-p btn-sm" onclick="adminOpenMessageCenter();toast('已打开站内信中心')">查看站内信</button>
+          </div>
+        </div>
+        <div id="adminContent" class="admin-content"></div>
+      </div>
+    </section>
+  </div>
+</div>
+  <div id="adminMsgOverlay" class="admin-msg-overlay" onclick="adminCloseMessageCenter()"></div>
+  <aside id="adminMsgDrawer" class="admin-msg-drawer">
+    <div class="admin-msg-head">
+      <div>
+        <div class="admin-msg-title">站内信中心</div>
+        <div class="admin-msg-sub">仅展示后台管理过程中产生的用户私信与系统通知</div>
+      </div>
+      <button class="btn btn-g btn-sm" onclick="adminCloseMessageCenter()">关闭</button>
+    </div>
+    <div id="adminMsgBody" class="admin-msg-body"></div>
+  </aside>
+  <div id="toast"></div>
+  <script>
+
+var MSG_DRAWER_STATE = {
+  items: [
+    {
+      tab:'dm',
+      name:'平台通知助手',
+      preview:'后台回复、审核结果与冻结通知会集中展示在这里。',
+      time:'刚刚',
+      quickReplies:['收到','继续跟进','请补充信息'],
+      messages:[
+        {role:'peer', text:'这是独立管理站点中的站内信中心，用于查看管理员回复、审核私信和风控通知。', time:'刚刚'}
+      ]
+    }
+  ]
+};
+function gp(){ return; }
+function togglePanel(type){ if(type === 'msg') adminOpenMessageCenter(); }
+function toast(msg){
+  var t = document.getElementById('toast');
+  if(!t) return;
+  t.textContent = msg;
+  t.classList.add('sh');
+  clearTimeout(t._t);
+  t._t = setTimeout(function(){ t.classList.remove('sh'); }, 2200);
+}
+function adminOpenMessageCenter(){
+  adminRenderMessageCenter();
+  var drawer = document.getElementById('adminMsgDrawer');
+  var overlay = document.getElementById('adminMsgOverlay');
+  if(drawer) drawer.classList.add('on');
+  if(overlay) overlay.classList.add('on');
+}
+function adminCloseMessageCenter(){
+  var drawer = document.getElementById('adminMsgDrawer');
+  var overlay = document.getElementById('adminMsgOverlay');
+  if(drawer) drawer.classList.remove('on');
+  if(overlay) overlay.classList.remove('on');
+}
+function adminRenderMessageCenter(){
+  var host = document.getElementById('adminMsgBody');
+  if(!host) return;
+  var items = (MSG_DRAWER_STATE && Array.isArray(MSG_DRAWER_STATE.items)) ? MSG_DRAWER_STATE.items.filter(function(item){ return item.tab === 'dm'; }) : [];
+  if(!items.length){
+    host.innerHTML = '<div class="admin-msg-empty">暂时还没有可查看的站内信线程。</div>';
+    return;
+  }
+  host.innerHTML = items.map(function(item){
+    var msgs = Array.isArray(item.messages) ? item.messages.map(function(msg){
+      var cls = msg.role === 'self' ? 'self' : 'peer';
+      return '<div class="admin-msg-bubble '+cls+'">'+ String(msg.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') +'<div class="admin-msg-thread-meta" style="margin-top:6px">'+ String(msg.time || '') +'</div></div>';
+    }).join('') : '';
+    return '<section class="admin-msg-thread"><div class="admin-msg-thread-head"><div><div class="admin-msg-thread-title">'+ String(item.name || '未命名会话').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') +'</div><div class="admin-msg-thread-meta">'+ String(item.preview || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') +'</div></div><span class="tag t-bl">私信</span></div>'+ msgs +'</section>';
+  }).join('');
+}
+
+  </script>
+  <script>
+var ADMIN_STATE = {
+  initialized:false,
+  authenticated:false,
+  current:'dashboard.overview',
+  selectedAudit:'audit-1',
+  selectedReport:'report-1',
+  selectedOrder:'order-1',
+  nav:[
+    {group:'仪表盘', icon:'📊', items:[{key:'dashboard.overview', label:'概览', desc:'日活折线图与待处理事项'}]},
+    {group:'运营管理', icon:'📣', items:[{key:'ops.notice', label:'公告管理', desc:'发布、定时与历史公告'},{key:'ops.stats', label:'数据统计', desc:'用户、内容、交易、AI 图表'},{key:'ops.feedback', label:'用户反馈', desc:'反馈列表与站内信回复'}]},
+    {group:'内容管理', icon:'🧩', items:[{key:'content.audit', label:'内容审核', desc:'列表、内容预览与官方私信'},{key:'content.report', label:'举报处理', desc:'举报列表、预览与处理'},{key:'content.distribution', label:'内容管理', desc:'帖子/视频算法权重限时加推与下架'},{key:'content.editorial', label:'编辑推荐', desc:'AI 工具推荐与 Banner 轮播'}]},
+    {group:'交易管理', icon:'💳', items:[{key:'trade.funds', label:'资金交易', desc:'充值、打赏、提现、购买'},{key:'trade.orders', label:'订单管理', desc:'订单列表与详情'},{key:'trade.disputes', label:'订单纠纷', desc:'退款、延长收货与处理记录'},{key:'trade.income', label:'平台收入', desc:'抽成、订阅与 AI 额度收入'}]},
+    {group:'产品配置', icon:'🛠', items:[{key:'product.models', label:'模型市场', desc:'便捷添加与编辑模型'},{key:'product.tools', label:'AI 工具管理', desc:'工具列表与排版配置'},{key:'product.video', label:'视频管理', desc:'视频列表、封面与 Banner'},{key:'product.recommend', label:'推荐内容', desc:'推荐帖子与推荐视频'}]},
+    {group:'系统', icon:'🧱', items:[{key:'system.logs', label:'操作日志', desc:'只读审计与行为留痕'},{key:'system.anomaly', label:'异常反馈', desc:'风险监控、告警处置、冻结账号'},{key:'system.roles', label:'权限管理', desc:'账号与低权限模块配置'},{key:'system.security', label:'安全登录', desc:'U 盾、设备信任与策略配置'}]}
+  ],
+  dau:{labels:['04/12','04/13','04/14','04/15','04/16','04/17','04/18'], values:[12680,13120,13640,14850,15220,16080,16840]},
+  todo:[
+    {title:'处理高风险 API 滥用告警', detail:'同一账号 15 分钟内触发 4 次模型切换与超额调用', owner:'风控系统 · 紧急'},
+    {title:'复核视频《从零构建 Agent》举报单', detail:'举报理由为“标题党与误导宣传”，需人工复看封面与描述', owner:'内容审核 · 今日'},
+    {title:'发布节日活动公告', detail:'活动 Banner 已设计完成，待选择 4 月 20 日 10:00 定时投放', owner:'运营公告 · 今日'},
+    {title:'处理订单纠纷 #KPB-20391', detail:'买家申请部分退款，卖家要求延长 48 小时交付', owner:'交易中台 · 待跟进'},
+    {title:'冻结可疑刷量账号', detail:'账号 tech_fastnews 在 3 小时内连续触发异常互动与异常登录', owner:'异常监控 · 高风险'}
+  ],
+  notices:[
+    {id:'notice-1', title:'五一创作激励计划上线', status:'已发布', schedule:'立即发布', reach:'全站用户', operator:'Luna', updated:'10 分钟前'},
+    {id:'notice-2', title:'视频专区 Banner 改版预告', status:'待定时', schedule:'04-20 10:00', reach:'视频频道', operator:'Mika', updated:'今天 09:12'},
+    {id:'notice-3', title:'模型市场服务条款调整', status:'草稿', schedule:'待确认', reach:'模型市场', operator:'Rex', updated:'昨天 18:40'}
+  ],
+  stats:{
+    users:[820,910,980,1040,1170,1250],
+    contents:[132,148,156,171,168,182],
+    trades:[38,46,52,57,63,71],
+    ai:[12600,13800,14900,15300,16100,17600]
+  },
+  feedbacks:[
+    {id:'fb-1', user:'Lydia_AI', category:'体验优化', content:'建议在学习树里增加“收藏节点”入口，方便下次继续学。', status:'待回复', reply:'我们已纳入学习树下一轮迭代，会优先补齐“收藏节点”和“继续学习”入口，并在站内信通知你。'},
+    {id:'fb-2', user:'PromptMason', category:'功能建议', content:'希望视频页能支持稍后再看与置顶收藏。', status:'待回复', reply:'已收到你的建议，我们会把“稍后再看”和“个人收藏”纳入视频改版需求池，后续会通过站内信同步进度。'},
+    {id:'fb-3', user:'DataJuno', category:'Bug 反馈', content:'订单页切换到“已退款”后偶尔会白屏，刷新后恢复。', status:'已回复', reply:'技术同学已定位到列表状态切换时的渲染异常，修复后会第一时间通过站内信告知你。'}
+  ],
+  audits:[
+    {id:'audit-1', type:'帖子', title:'从零搭建企业 RAG 闭环', author:'RAGCraft', status:'待审核', reason:'内容命中“企业案例”标签，需要人工核验真实性与商业承诺。', preview:'文章主体围绕召回、重排、权限隔离和工单联动展开，包含 3 张架构图与 2 段客户案例节选。', actionNote:'审核通过后，请以官方私信提醒作者补充“适用范围”和“真实效果边界”。'},
+    {id:'audit-2', type:'视频', title:'10 分钟学会 Qwen2.5 微调', author:'TuneLab', status:'待审核', reason:'封面使用“十倍提效”描述，需复核是否存在夸大宣传。', preview:'视频展示数据准备、LoRA 参数选择和训练日志，封面带有“10x”文案。', actionNote:'若通过，建议发送官方私信要求作者补充实验环境与显卡配置。'},
+    {id:'audit-3', type:'帖子', title:'Stable Diffusion 3 商拍工作流', author:'VisualForge', status:'待补充', reason:'文章含多张商拍案例图，需确认版权来源。', preview:'内容完整，但素材来源说明不足，作者暂未上传授权凭证。', actionNote:'打回后引导作者补充授权说明，并说明再次提交所需材料。'}
+  ],
+  reports:[
+    {id:'report-1', title:'视频《AI 副业 3 天回本》', targetUser:'growth_hack_x', reason:'标题夸大 + 疑似引导站外交易', status:'待处理', preview:'用户举报该视频在简介中引导加微信购买课程，并承诺“包赚”。', risk:'高风险'},
+    {id:'report-2', title:'帖子《免费分享 GPT-4o Key》', targetUser:'open_key_house', reason:'疑似违规传播密钥', status:'待处理', preview:'帖子正文公开张贴疑似第三方 API Key 截图，评论区已有 12 条跟帖索取。', risk:'高风险'},
+    {id:'report-3', title:'视频《手把手刷播放量》', targetUser:'boost_play_lab', reason:'刷量教学', status:'观察中', preview:'内容涉及批量设备切换与自动化脚本，可能诱导刷量。', risk:'中风险'}
+  ],
+  distribution:[
+    {id:'dist-1', type:'帖子', title:'RAG 系统从 Naive 到 Advanced', weight:72, uplift:'+22%', until:'未加推', status:'正常'},
+    {id:'dist-2', type:'视频', title:'从零构建 AI Agent：ReAct 框架实践', weight:88, uplift:'+41%', until:'2026-04-19 20:00', status:'加推中'},
+    {id:'dist-3', type:'视频', title:'Stable Diffusion 3 本地部署完全指南', weight:64, uplift:'+16%', until:'未加推', status:'正常'},
+    {id:'dist-4', type:'帖子', title:'一张表管理微调实验变量', weight:91, uplift:'+55%', until:'2026-04-21 10:00', status:'加推中'}
+  ],
+  editorial:{
+    tools:[
+      {name:'Perplexity AI', slot:'本周主推', note:'适合放在 AI 搜索类首位曝光，维持现有点击热度。'},
+      {name:'DeepSeek', slot:'模型编辑推荐', note:'与 API 配置中心联动，建议继续放在首屏。'},
+      {name:'Cursor', slot:'效率工具推荐', note:'用户留资与收藏率持续上升，可增加专题推荐位。'}
+    ],
+    banners:[
+      {id:'banner-1', position:'首页轮播 1', content:'五一创作激励计划', status:'启用'},
+      {id:'banner-2', position:'视频频道轮播 1', content:'连续学习周挑战', status:'启用'},
+      {id:'banner-3', position:'AI 工具频道轮播 2', content:'编辑推荐：Perplexity AI', status:'待上线'}
+    ]
+  },
+  funds:{
+    summary:[
+      {label:'今日资金流入', value:'¥ 68,420', trend:'+12.6%'},
+      {label:'待处理提现', value:'18 笔', trend:'需复核 3 笔'},
+      {label:'打赏流水', value:'¥ 9,820', trend:'+8.4%'},
+      {label:'购买转化', value:'312 单', trend:'+5.1%'}
+    ],
+    list:[
+      {id:'tx-1', type:'充值', user:'LoraCamp', amount:'¥ 299', status:'成功', time:'10:21'},
+      {id:'tx-2', type:'打赏', user:'llmlab_cn', amount:'¥ 66', status:'成功', time:'10:06'},
+      {id:'tx-3', type:'提现', user:'visualforge', amount:'¥ 2,400', status:'待审核', time:'09:48'},
+      {id:'tx-4', type:'购买', user:'prod_ops', amount:'¥ 1,299', status:'成功', time:'09:22'},
+      {id:'tx-5', type:'充值', user:'rag_builder', amount:'¥ 999', status:'成功', time:'08:51'}
+    ]
+  },
+  orders:[
+    {id:'order-1', buyer:'prod_ops', seller:'deeplearner_zh', title:'AI 模型部署咨询', amount:'¥ 1,299', status:'待收货', detail:'卖家已交付部署文档、脚本和环境说明，当前等待买家验收。'},
+    {id:'order-2', buyer:'ops_chen', seller:'prompt_lab', title:'Prompt 优化诊断', amount:'¥ 399', status:'待补充信息', detail:'卖家请求补充业务背景、目标用户和失败案例。'},
+    {id:'order-3', buyer:'kb_builder', seller:'rag_lab', title:'企业知识库接入服务', amount:'¥ 2,999', status:'服务中', detail:'项目进入接口联调阶段，预计 2 天内完成测试交付。'}
+  ],
+  disputes:[
+    {id:'dp-1', orderId:'#KPB-20391', buyer:'growth_pm', seller:'prompt_lab', claim:'效果未达预期，申请部分退款', status:'待处理'},
+    {id:'dp-2', orderId:'#KPB-20288', buyer:'aigc_team', seller:'visualforge', claim:'买家要求延长 48 小时收货', status:'处理中'},
+    {id:'dp-3', orderId:'#KPB-20110', buyer:'model_ops', seller:'deploy_studio', claim:'交付缺少部署脚本，申请全额退款', status:'待处理'}
+  ],
+  income:{
+    bars:[42000,36500,18800,12400],
+    monthly:[
+      {month:'2026-01', commission:'¥ 118,000', subscription:'¥ 72,000', ai:'¥ 54,000'},
+      {month:'2026-02', commission:'¥ 124,000', subscription:'¥ 79,000', ai:'¥ 61,000'},
+      {month:'2026-03', commission:'¥ 136,000', subscription:'¥ 83,000', ai:'¥ 68,000'}
+    ]
+  },
+  models:[
+    {name:'DeepSeek-V3', vendor:'DeepSeek', type:'文本生成', price:'¥ 0.8 / 1M', status:'启用'},
+    {name:'GPT-4o-mini', vendor:'OpenAI', type:'多模态', price:'¥ 1.5 / 1M', status:'启用'},
+    {name:'Qwen2.5-7B', vendor:'阿里云', type:'开源模型', price:'平台托管', status:'草稿'},
+    {name:'Claude 3.5 Sonnet', vendor:'Anthropic', type:'推理与写作', price:'¥ 3.2 / 1M', status:'启用'}
+  ],
+  aiTools:[
+    {name:'ChatGPT', layout:'首屏卡片 1', visible:'显示', ops:'支持标签轮播与收藏'},
+    {name:'DeepSeek', layout:'首屏卡片 2', visible:'显示', ops:'与模型市场联动推荐'},
+    {name:'Midjourney', layout:'视觉工具区', visible:'显示', ops:'保留付费标识与 Banner 位'},
+    {name:'Cursor', layout:'效率工具区', visible:'隐藏', ops:'准备在下一期上线'}
+  ],
+  videos:[
+    {title:'【实战】用 LoRA 微调 Qwen2.5', cover:'封面 A', banner:'视频 Banner 1', status:'推荐中'},
+    {title:'从零构建 AI Agent：ReAct 框架实践', cover:'封面 B', banner:'视频 Banner 2', status:'推荐中'},
+    {title:'RAG 全流程实战：从检索到生成', cover:'封面 C', banner:'待分配', status:'正常'},
+    {title:'Stable Diffusion 3 本地部署完全指南', cover:'封面 D', banner:'候补 Banner', status:'正常'}
+  ],
+  recommend:{
+    posts:[
+      {title:'RAG 系统从 Naive 到 Advanced', reason:'与学习树、检索增强主题强相关'},
+      {title:'一张表管理微调实验变量', reason:'适合接在视频实战之后继续阅读'},
+      {title:'从评测误差反推下一轮训练方向', reason:'适合作为训练专题延展内容'}
+    ],
+    videos:[
+      {title:'从零构建 AI Agent：ReAct 框架实践', reason:'当前热视频，完播率与收藏率均高'},
+      {title:'Flash Attention v3 完整解析与实现', reason:'技术深度高，适合作为学习树推荐'},
+      {title:'RAG 全流程实战：从检索到生成', reason:'新用户转化路径表现稳定'}
+    ]
+  },
+  logs:[
+    {time:'2026-04-18 10:42', actor:'Luna', action:'发布公告', target:'五一创作激励计划', result:'成功'},
+    {time:'2026-04-18 10:35', actor:'Rex', action:'加推内容 72 小时', target:'从零构建 AI Agent：ReAct 框架实践', result:'成功'},
+    {time:'2026-04-18 10:31', actor:'Mika', action:'处理举报', target:'免费分享 GPT-4o Key', result:'已下架待复核'},
+    {time:'2026-04-18 10:20', actor:'System', action:'异常预警', target:'tech_fastnews', result:'推送高风险告警'},
+    {time:'2026-04-18 09:58', actor:'Aiden', action:'权限变更', target:'财务只读账号', result:'新增“订单管理-只读”权限'}
+  ],
+  anomalies:[
+    {id:'an-1', type:'频繁登录失败', user:'tech_fastnews', detail:'30 分钟内连续失败登录 17 次，且设备指纹切换 5 次。', risk:'高风险', status:'待处置', signals:['异地 IP','设备切换','密码爆破']},
+    {id:'an-2', type:'异常大额充值', user:'topup_wave', detail:'单账号 15 分钟内连续发起 6 笔接近风控阈值的充值。', risk:'高风险', status:'待处置', signals:['连续大额','同卡多次','时段异常']},
+    {id:'an-3', type:'刷量行为', user:'boost_play_lab', detail:'同一内容在极短时间内出现高重复来源流量与异常互动比。', risk:'高风险', status:'观察中', signals:['播放激增','互动失衡','同源设备']},
+    {id:'an-4', type:'API 滥用', user:'api_spike_07', detail:'免费额度账号 10 分钟内切换 4 个模型并持续打满限额。', risk:'高风险', status:'待处置', signals:['高频调用','模型切换','额度耗尽']},
+    {id:'an-5', type:'异常提现', user:'visualforge', detail:'新绑定收款账户后立即申请高额提现，历史行为不一致。', risk:'中风险', status:'待复核', signals:['新账户','高额提现','行为突变']},
+    {id:'an-6', type:'内容搬运', user:'copy_hunter', detail:'连续 3 篇帖子与站外文章高度相似，原创度异常偏低。', risk:'中风险', status:'观察中', signals:['相似度高','短时间多篇','外链引用异常']}
+  ],
+  roles:[
+    {id:'role-1', name:'超级管理员', account:'admin_root', scope:'全部模块', perms:['dashboard','ops','content','trade','product','system_logs','system_anomaly','system_roles','system_security']},
+    {id:'role-2', name:'内容审核员', account:'content_reviewer', scope:'内容与举报', perms:['dashboard','content','system_logs']},
+    {id:'role-3', name:'财务只读', account:'finance_viewer', scope:'交易与收入只读', perms:['dashboard','trade','system_logs']}
+  ],
+  trustedDevices:[
+    {device:'MacBook Pro · Chrome', region:'上海', expires:'未启用', status:'待信任'},
+    {device:'Windows 11 · Edge', region:'深圳', expires:'2026-04-30', status:'已信任'}
+  ]
+};
+
+var ADMIN_PERMISSION_MODULES = [
+  {key:'dashboard', label:'仪表盘'},
+  {key:'ops', label:'运营管理'},
+  {key:'content', label:'内容管理'},
+  {key:'trade', label:'交易管理'},
+  {key:'product', label:'产品配置'},
+  {key:'system_logs', label:'操作日志'},
+  {key:'system_anomaly', label:'异常反馈'},
+  {key:'system_roles', label:'权限管理'},
+  {key:'system_security', label:'安全登录'}
+];
+
+function adminEsc(value){
+  return String(value == null ? '' : value)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/\"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+function adminTag(text, cls){
+  return '<span class="tag '+cls+'">'+adminEsc(text)+'</span>';
+}
+
+function adminStatusCls(text){
+  var t = String(text || '');
+  if(t.indexOf('高风险')>-1 || t.indexOf('待处置')>-1 || t.indexOf('待处理')>-1 || t.indexOf('下架')>-1 || t.indexOf('已冻结')>-1) return 't-rd';
+  if(t.indexOf('已发布')>-1 || t.indexOf('启用')>-1 || t.indexOf('成功')>-1 || t.indexOf('推荐中')>-1 || t.indexOf('加推中')>-1 || t.indexOf('正常')>-1) return 't-gn';
+  if(t.indexOf('待')>-1 || t.indexOf('观察')>-1 || t.indexOf('处理中')>-1 || t.indexOf('草稿')>-1) return 't-am';
+  return 't-bl';
+}
+
+function adminNowText(){
+  var d = new Date();
+  var y = d.getFullYear();
+  var m = String(d.getMonth()+1).padStart(2,'0');
+  var day = String(d.getDate()).padStart(2,'0');
+  var hh = String(d.getHours()).padStart(2,'0');
+  var mm = String(d.getMinutes()).padStart(2,'0');
+  return y+'-'+m+'-'+day+' '+hh+':'+mm;
+}
+
+function adminAfterHours(hours){
+  var d = new Date(Date.now() + hours*3600000);
+  var y = d.getFullYear();
+  var m = String(d.getMonth()+1).padStart(2,'0');
+  var day = String(d.getDate()).padStart(2,'0');
+  var hh = String(d.getHours()).padStart(2,'0');
+  var mm = String(d.getMinutes()).padStart(2,'0');
+  return y+'-'+m+'-'+day+' '+hh+':'+mm;
+}
+
+function adminFindMeta(key){
+  for(var i=0;i<ADMIN_STATE.nav.length;i++){
+    var group = ADMIN_STATE.nav[i];
+    for(var j=0;j<group.items.length;j++){
+      if(group.items[j].key === key){
+        return {group:group.group, label:group.items[j].label, desc:group.items[j].desc};
+      }
+    }
+  }
+  return {group:'后台管理', label:'概览', desc:''};
+}
+
+function adminLineChart(labels, values, color){
+  var w = 760, h = 220, pad = 24;
+  var max = Math.max.apply(null, values) * 1.08;
+  var min = Math.min.apply(null, values) * 0.92;
+  var span = Math.max(max - min, 1);
+  var pts = values.map(function(v, idx){
+    var x = pad + ((w - pad*2) * (labels.length === 1 ? 0 : idx / (labels.length - 1)));
+    var y = h - pad - ((h - pad*2) * ((v - min) / span));
+    return {x:x, y:y, v:v, label:labels[idx]};
+  });
+  var path = pts.map(function(p, idx){ return (idx===0?'M':'L') + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+  var area = path + ' L ' + pts[pts.length-1].x.toFixed(1) + ' ' + (h-pad) + ' L ' + pts[0].x.toFixed(1) + ' ' + (h-pad) + ' Z';
+  return '<svg viewBox="0 0 '+w+' '+h+'" width="100%" height="100%">'
+    + '<defs><linearGradient id="adminLineFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+color+'" stop-opacity="0.32"/><stop offset="100%" stop-color="'+color+'" stop-opacity="0.02"/></linearGradient></defs>'
+    + [0,1,2,3].map(function(n){ var y=pad + ((h-pad*2)/3)*n; return '<line x1="'+pad+'" y1="'+y+'" x2="'+(w-pad)+'" y2="'+y+'" stroke="rgba(255,255,255,.06)" stroke-dasharray="3 5"/>'; }).join('')
+    + '<path d="'+area+'" fill="url(#adminLineFill)"/>'
+    + '<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'
+    + pts.map(function(p){ return '<circle cx="'+p.x+'" cy="'+p.y+'" r="4.5" fill="'+color+'" stroke="#0f0e0c" stroke-width="2"/>'; }).join('')
+    + pts.map(function(p){ return '<text x="'+p.x+'" y="'+(h-6)+'" text-anchor="middle" fill="rgba(255,255,255,.4)" font-size="10">'+p.label+'</text>'; }).join('')
+    + '</svg>';
+}
+
+function adminBarChart(values, color){
+  var max = Math.max.apply(null, values.concat([1]));
+  return '<div style="display:flex;align-items:flex-end;gap:10px;height:190px;padding:10px 6px 6px">'
+    + values.map(function(v, idx){
+      var h = Math.max(18, Math.round((v/max)*150));
+      return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px;height:100%">'
+        + '<div style="font-size:10px;color:var(--tx3)">'+adminEsc(v)+'</div>'
+        + '<div style="width:100%;max-width:44px;height:'+h+'px;border-radius:10px 10px 4px 4px;background:'+color+';box-shadow:inset 0 1px 0 rgba(255,255,255,.15)"></div>'
+        + '<div style="font-size:10px;color:var(--tx3)">T'+(idx+1)+'</div>'
+        + '</div>';
+    }).join('')
+    + '</div>';
+}
+
+function adminMetrics(items){
+  return '<div class="admin-grid-4">' + items.map(function(item){
+    return '<div class="admin-metric"><div class="admin-metric-label">'+adminEsc(item.label)+'</div><div class="admin-metric-value">'+adminEsc(item.value)+'</div><div class="admin-metric-trend">'+adminEsc(item.trend || '')+'</div></div>';
+  }).join('') + '</div>';
+}
+
+function adminCard(title, sub, body, extraClass){
+  return '<div class="card admin-card '+(extraClass||'')+'"><div class="admin-card-head"><div><div class="admin-card-title">'+adminEsc(title)+'</div><div class="admin-card-sub">'+adminEsc(sub || '')+'</div></div></div>'+body+'</div>';
+}
+
+function buildAdminNav(){
+  var host = document.getElementById('adminNavGroups');
+  if(!host) return;
+  host.innerHTML = ADMIN_STATE.nav.map(function(group){
+    return '<div class="admin-nav-group"><div class="admin-nav-group-title">'+adminEsc(group.group)+'</div>'
+      + group.items.map(function(item){
+        return '<div class="admin-nav-item" id="admin-nav-'+item.key.replace(/\./g,'-')+'" onclick="adminSelectPage(\''+item.key+'\')">'
+          + '<div class="admin-nav-ico">'+adminEsc(group.icon)+'</div>'
+          + '<div class="admin-nav-copy"><div class="admin-nav-name">'+adminEsc(item.label)+'</div><div class="admin-nav-desc">'+adminEsc(item.desc)+'</div></div>'
+          + '</div>';
+      }).join('')
+      + '</div>';
+  }).join('');
+}
+
+function adminRestoreTrustedLogin(){
+  try {
+    var trustedUntil = localStorage.getItem('kapibala_admin_trusted_until');
+    if(trustedUntil && Number(trustedUntil) > Date.now()){
+      ADMIN_STATE.authenticated = true;
+      ADMIN_STATE.trustedDevices[0].expires = new Date(Number(trustedUntil)).toLocaleDateString('zh-CN');
+      ADMIN_STATE.trustedDevices[0].status = '已信任';
+    }
+  } catch(err) {}
+}
+
+function adminUpdateAuthUi(){
+  var gate = document.getElementById('adminLoginGate');
+  var workspace = document.getElementById('adminWorkspace');
+  if(gate) gate.style.display = ADMIN_STATE.authenticated ? 'none' : 'flex';
+  if(workspace) workspace.style.display = ADMIN_STATE.authenticated ? 'flex' : 'none';
+  var title = document.getElementById('adminTrustTitle');
+  var desc = document.getElementById('adminTrustDesc');
+  if(title) title.textContent = ADMIN_STATE.authenticated ? '已通过安全登录' : '未登录';
+  if(desc){
+    desc.textContent = ADMIN_STATE.authenticated
+      ? '当前设备已通过后台安全校验，可继续访问敏感模块；所有关键操作均写入审计日志。'
+      : '启用用户名、密码与 U 盾验证码的三因子演示流程，并支持记住设备 30 天。';
+  }
+}
+
+function initAdminCenter(){
+  if(!ADMIN_STATE.initialized){
+    buildAdminNav();
+    adminRestoreTrustedLogin();
+    ADMIN_STATE.initialized = true;
+  }
+  adminUpdateAuthUi();
+}
+
+function openAdminPage(){
+  if(typeof gp === 'function') gp('admin');
+  initAdminCenter();
+  adminSelectPage(ADMIN_STATE.current || 'dashboard.overview');
+}
+
+function openAdminLogin(){
+  if(typeof gp === 'function') gp('admin');
+  initAdminCenter();
+  ADMIN_STATE.authenticated = false;
+  adminUpdateAuthUi();
+}
+
+function seedAdminDemo(){
+  var otp = document.getElementById('adminLoginOtp');
+  if(otp) otp.value = '246810';
+  var user = document.getElementById('adminLoginUser');
+  if(user && !user.value) user.value = 'admin_root';
+  var pwd = document.getElementById('adminLoginPwd');
+  if(pwd && !pwd.value) pwd.value = 'Kapi@2026';
+  toast('已填入演示登录信息');
+}
+
+function adminLogin(){
+  var user = document.getElementById('adminLoginUser');
+  var pwd = document.getElementById('adminLoginPwd');
+  var otp = document.getElementById('adminLoginOtp');
+  var remember = document.getElementById('adminRememberDevice');
+  if(!user || !pwd || !otp) return;
+  if(!user.value.trim() || !pwd.value.trim()){
+    toast('请先填写用户名和密码');
+    return;
+  }
+  if(otp.value.trim() !== '246810'){
+    toast('U 盾验证码错误，请输入 246810');
+    return;
+  }
+  ADMIN_STATE.authenticated = true;
+  if(remember && remember.checked){
+    var until = Date.now() + 30*24*3600000;
+    try { localStorage.setItem('kapibala_admin_trusted_until', String(until)); } catch(err) {}
+    ADMIN_STATE.trustedDevices[0].expires = new Date(until).toLocaleDateString('zh-CN');
+    ADMIN_STATE.trustedDevices[0].status = '已信任';
+  } else {
+    try { localStorage.removeItem('kapibala_admin_trusted_until'); } catch(err) {}
+    ADMIN_STATE.trustedDevices[0].expires = '本次会话';
+    ADMIN_STATE.trustedDevices[0].status = '临时信任';
+  }
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:user.value.trim(), action:'后台安全登录', target:'U 盾 + 设备信任校验', result:'成功'});
+  adminUpdateAuthUi();
+  adminSelectPage(ADMIN_STATE.current || 'dashboard.overview');
+  toast((remember && remember.checked) ? '安全登录成功，设备已信任 30 天' : '安全登录成功');
+}
+
+function adminLogout(){
+  ADMIN_STATE.authenticated = false;
+  try { localStorage.removeItem('kapibala_admin_trusted_until'); } catch(err) {}
+  ADMIN_STATE.trustedDevices[0].expires = '未启用';
+  ADMIN_STATE.trustedDevices[0].status = '待信任';
+  adminUpdateAuthUi();
+  toast('已退出后台登录');
+}
+
+function adminSelectPage(key){
+  initAdminCenter();
+  ADMIN_STATE.current = key;
+  document.querySelectorAll('.admin-nav-item').forEach(function(el){ el.classList.remove('active'); });
+  var target = document.getElementById('admin-nav-'+key.replace(/\./g,'-'));
+  if(target) target.classList.add('active');
+  var meta = adminFindMeta(key);
+  var bc = document.getElementById('adminBreadcrumb');
+  var pt = document.getElementById('adminPageTitle');
+  var st = document.getElementById('adminTopStatus');
+  if(bc) bc.textContent = '后台管理 / ' + meta.group;
+  if(pt) pt.textContent = meta.label;
+  if(st) st.textContent = meta.desc || '演示环境';
+  adminUpdateAuthUi();
+  if(ADMIN_STATE.authenticated) renderAdminContent();
+}
+
+function adminPushSiteMessage(user, title, text){
+  if(typeof MSG_DRAWER_STATE !== 'object' || !Array.isArray(MSG_DRAWER_STATE.items)) return;
+  var existing = MSG_DRAWER_STATE.items.find(function(item){ return item.tab === 'dm' && item.name === user; });
+  var now = new Date();
+  var timeStr = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+  if(!existing){
+    existing = {
+      id:'admin-dm-'+user.toLowerCase().replace(/[^a-z0-9]+/ig,'-'),
+      tab:'dm',
+      kind:'chat',
+      name:user,
+      avatar:user.slice(0,1).toUpperCase(),
+      avatarStyle:'background:linear-gradient(135deg,#8b6232,#4a3317)',
+      title:title,
+      preview:text,
+      meta:'官方私信 · 刚刚',
+      tag:'私信',
+      unread:true,
+      quickReplies:['收到，谢谢','已了解','还有其他建议吗'],
+      messages:[]
+    };
+    MSG_DRAWER_STATE.items.unshift(existing);
+  }
+  existing.title = title;
+  existing.preview = text;
+  existing.meta = '官方私信 · 刚刚';
+  existing.unread = true;
+  existing.messages = existing.messages || [];
+  existing.messages.push({role:'peer', text:text, time:timeStr});
+  if(typeof initMsgDrawer === 'function') initMsgDrawer();
+}
+
+function renderAdminDashboard(){
+  var metrics = adminMetrics([
+    {label:'今日活跃用户', value:'16,840', trend:'+4.7% 较昨日'},
+    {label:'待处理内容审核', value:String(ADMIN_STATE.audits.filter(function(i){return i.status.indexOf('待')>-1;}).length), trend:'含 1 条待补充'},
+    {label:'待处理纠纷', value:String(ADMIN_STATE.disputes.filter(function(i){return i.status.indexOf('待')>-1;}).length), trend:'2 单需要今日结论'},
+    {label:'异常告警', value:String(ADMIN_STATE.anomalies.filter(function(i){return i.status.indexOf('待')>-1;}).length), trend:'高风险 4 条'}
+  ]);
+  var todo = '<div class="admin-list">'+ADMIN_STATE.todo.map(function(item){
+    return '<div class="admin-list-item"><div class="admin-list-copy"><strong>'+adminEsc(item.title)+'</strong><p>'+adminEsc(item.detail)+'</p><div class="admin-list-meta">'+adminEsc(item.owner)+'</div></div><div>'+adminTag('待处理','t-am')+'</div></div>';
+  }).join('')+'</div>';
+  var logs = '<div class="admin-list">'+ADMIN_STATE.logs.slice(0,4).map(function(item){
+    return '<div class="admin-list-item"><div class="admin-list-copy"><strong>'+adminEsc(item.action)+'</strong><p>'+adminEsc(item.target)+'</p><div class="admin-list-meta">'+adminEsc(item.actor)+' · '+adminEsc(item.time)+'</div></div><div>'+adminTag(item.result, adminStatusCls(item.result))+'</div></div>';
+  }).join('')+'</div>';
+  return metrics
+    + '<div class="admin-grid-2" style="margin-top:14px">'
+    + adminCard('日活趋势','最近 7 天 DAU 走势，峰值来自视频专区与学习树联动推荐。','<div class="admin-chart-wrap">'+adminLineChart(ADMIN_STATE.dau.labels, ADMIN_STATE.dau.values, '#e8a96e')+'</div>')
+    + adminCard('待处理事项','按风险优先级聚合运营、内容、交易与风控待办。',todo)
+    + '</div>'
+    + '<div class="admin-grid-2" style="margin-top:14px">'
+    + adminCard('最新处理队列','最近 4 条后台变更与待办动态。',logs)
+    + adminCard('今日重点','聚焦公告、视频流量调度与异常账户处置。','<div class="admin-list">'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>公告待定时</strong><p>“视频专区 Banner 改版预告”已完成文案校对，待 4 月 20 日 10:00 自动发布。</p><div class="admin-list-meta">运营管理</div></div><div>'+adminTag('待定时','t-am')+'</div></div>'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>推荐流加推中</strong><p>视频《从零构建 AI Agent：ReAct 框架实践》仍处在 24 小时加推窗口，建议观察完播率后决定是否续期。</p><div class="admin-list-meta">内容管理</div></div><div>'+adminTag('加推中','t-gn')+'</div></div>'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>异常充值待复核</strong><p>账号 topup_wave 的充值轨迹与历史画像差异较大，建议与支付风控联动核查。</p><div class="admin-list-meta">交易 / 风控</div></div><div>'+adminTag('高风险','t-rd')+'</div></div>'
+      + '</div>')
+    + '</div>';
+}
+
+function renderAdminNotice(){
+  var metrics = adminMetrics([
+    {label:'已发布公告', value:'18', trend:'本月 +5'},
+    {label:'待定时公告', value:'2', trend:'最近 48 小时'},
+    {label:'草稿数', value:'4', trend:'待审校'},
+    {label:'平均打开率', value:'31.8%', trend:'+2.1%'}
+  ]);
+  var rows = ADMIN_STATE.notices.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.title)+'</strong><div class="admin-help-note">'+adminEsc(item.reach)+'</div></td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td><td>'+adminEsc(item.schedule)+'</td><td>'+adminEsc(item.operator)+'</td><td>'+adminEsc(item.updated)+'</td><td><div class="admin-inline-actions"><button class="btn btn-g btn-xs" onclick="toast(\'已打开公告编辑器\')">编辑</button><button class="btn btn-p btn-xs" onclick="adminPublishNotice(\''+item.id+'\')">发布</button></div></td></tr>';
+  }).join('');
+  return metrics + '<div style="margin-top:14px">'
+    + adminCard('公告发布队列','支持即时发布、定时投放和历史回溯。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>公告</th><th>状态</th><th>发布时间</th><th>操作者</th><th>最近更新</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>','admin-table-card')
+    + '</div>';
+}
+
+function renderAdminStats(){
+  return '<div class="admin-grid-2">'
+    + adminCard('用户增长','新增用户与回流用户的整体趋势。','<div class="admin-chart-wrap">'+adminBarChart(ADMIN_STATE.stats.users,'linear-gradient(180deg,#e8a96e,#b76531)')+'</div>')
+    + adminCard('内容供给','帖子与视频提交审核量，周中波峰明显。','<div class="admin-chart-wrap">'+adminBarChart(ADMIN_STATE.stats.contents,'linear-gradient(180deg,#5a9fd4,#2a5aa0)')+'</div>')
+    + adminCard('交易转化','充值、下单与付费内容购买单量走势。','<div class="admin-chart-wrap">'+adminBarChart(ADMIN_STATE.stats.trades,'linear-gradient(180deg,#5bab6e,#2f7d48)')+'</div>')
+    + adminCard('AI 调用量','API 与工具调用总体呈稳定增长。','<div class="admin-chart-wrap">'+adminBarChart(ADMIN_STATE.stats.ai,'linear-gradient(180deg,#9b5cda,#5b2b92)')+'</div>')
+    + '</div>'
+    + '<div style="margin-top:14px">'+adminCard('统计说明','按用户、内容、交易与 AI 四个维度统一展示，便于运营决策和资源调度。','<div class="admin-list">'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>用户维度</strong><p>建议结合新用户次日留存与学习树启动率做联动分析。</p></div><div>'+adminTag('留存优先','t-bl')+'</div></div>'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>内容维度</strong><p>视频审核与帖子推荐位表现强相关，适合拉通观察。</p></div><div>'+adminTag('联动观察','t-gn')+'</div></div>'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>交易维度</strong><p>购买单量增长主要来自咨询服务与 AI 工具付费入口。</p></div><div>'+adminTag('转化上升','t-gn')+'</div></div>'
+      + '<div class="admin-list-item"><div class="admin-list-copy"><strong>AI 维度</strong><p>高频调用主要集中在 API 中转与工具目录页跳转。</p></div><div>'+adminTag('容量关注','t-am')+'</div></div>'
+      + '</div>')+'</div>';
+}
+
+function renderAdminFeedback(){
+  var rows = ADMIN_STATE.feedbacks.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.user)+'</strong></td><td>'+adminEsc(item.category)+'</td><td>'+adminEsc(item.content)+'</td><td>'+adminTag('站内信', 't-bl')+'</td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td><td><div class="admin-inline-actions"><button class="btn btn-p btn-xs" onclick="adminReplyFeedback(\''+item.id+'\')">回复用户</button></div></td></tr>';
+  }).join('');
+  return adminCard('用户反馈列表','只收录用户主动提交的建议与体验反馈；处理结果通过站内信发送给特定用户。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>用户</th><th>类型</th><th>反馈内容</th><th>回复渠道</th><th>状态</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="admin-help-note">回复动作会写入消息中心的“私信”面板，便于前台用户查看。</div>','admin-table-card');
+}
+
+function renderAdminAudit(){
+  var selected = ADMIN_STATE.audits.find(function(item){ return item.id === ADMIN_STATE.selectedAudit; }) || ADMIN_STATE.audits[0];
+  var list = '<div class="admin-select-list">'+ADMIN_STATE.audits.map(function(item){
+    return '<div class="admin-select-item '+(selected.id===item.id?'active':'')+'" onclick="adminPickAudit(\''+item.id+'\')"><strong>'+adminEsc(item.type)+' · '+adminEsc(item.title)+'</strong><p>'+adminEsc(item.reason)+'</p><div class="admin-toolbar-line"><span class="admin-help-note">作者：'+adminEsc(item.author)+'</span>'+adminTag(item.status, adminStatusCls(item.status))+'</div></div>';
+  }).join('')+'</div>';
+  var preview = '<div class="admin-preview"><div class="admin-card-head"><div><div class="admin-card-title">'+adminEsc(selected.title)+'</div><div class="admin-card-sub">'+adminEsc(selected.type)+' · 作者 '+adminEsc(selected.author)+'</div></div>'+adminTag(selected.status, adminStatusCls(selected.status))+'</div><div class="admin-preview-copy">'+adminEsc(selected.preview)+'</div><div class="admin-preview-copy">审核说明：'+adminEsc(selected.reason)+'</div><div class="admin-preview-copy">私信建议：'+adminEsc(selected.actionNote)+'</div><div class="admin-inline-actions"><button class="btn btn-p btn-sm" onclick="adminHandleAudit(\''+selected.id+'\',\'approved\')">通过并私信</button><button class="btn btn-g btn-sm" onclick="adminHandleAudit(\''+selected.id+'\',\'revise\')">打回并私信</button></div></div>';
+  return '<div class="admin-split"><div>'+list+'</div><div>'+preview+'</div></div>';
+}
+
+function renderAdminReport(){
+  var selected = ADMIN_STATE.reports.find(function(item){ return item.id === ADMIN_STATE.selectedReport; }) || ADMIN_STATE.reports[0];
+  var list = '<div class="admin-select-list">'+ADMIN_STATE.reports.map(function(item){
+    return '<div class="admin-select-item '+(selected.id===item.id?'active':'')+'" onclick="adminPickReport(\''+item.id+'\')"><strong>'+adminEsc(item.title)+'</strong><p>'+adminEsc(item.reason)+'</p><div class="admin-toolbar-line"><span class="admin-help-note">被举报用户：'+adminEsc(item.targetUser)+'</span>'+adminTag(item.risk, adminStatusCls(item.risk))+'</div></div>';
+  }).join('')+'</div>';
+  var preview = '<div class="admin-preview"><div class="admin-card-head"><div><div class="admin-card-title">'+adminEsc(selected.title)+'</div><div class="admin-card-sub">举报对象：'+adminEsc(selected.targetUser)+'</div></div>'+adminTag(selected.status, adminStatusCls(selected.status))+'</div><div class="admin-preview-copy">举报摘要：'+adminEsc(selected.preview)+'</div><div class="admin-preview-copy">风险等级：'+adminEsc(selected.risk)+'，处理建议：优先判断是否需要立即下架内容，再决定是否冻结账号或进入观察名单。</div><div class="admin-inline-actions"><button class="btn btn-p btn-sm" onclick="adminHandleReport(\''+selected.id+'\',\'remove\')">下架处理</button><button class="btn btn-g btn-sm" onclick="adminHandleReport(\''+selected.id+'\',\'observe\')">加入观察</button></div></div>';
+  return '<div class="admin-split"><div>'+list+'</div><div>'+preview+'</div></div>';
+}
+
+function renderAdminDistribution(){
+  var rows = ADMIN_STATE.distribution.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.type)+' · '+adminEsc(item.title)+'</strong></td><td>'+adminEsc(item.weight)+'</td><td>'+adminEsc(item.uplift)+'</td><td>'+adminEsc(item.until)+'</td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td><td><div class="admin-inline-actions"><button class="btn btn-p btn-xs" onclick="adminBoostContent(\''+item.id+'\',24,12)">加推 24h</button><button class="btn btn-g btn-xs" onclick="adminBoostContent(\''+item.id+'\',72,20)">加推 72h</button><button class="btn btn-g btn-xs" onclick="adminTakeDownContent(\''+item.id+'\')">下架</button></div></td></tr>';
+  }).join('');
+  return adminCard('帖子 / 视频流量管理','“加大推送”按限时算法权重实现，仅对帖子和视频生效。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>内容</th><th>当前权重</th><th>流量增幅</th><th>有效期</th><th>状态</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="admin-help-note">加推会提升推荐流与频道曝光；下架将同时从推荐池与 Banner 候选池移除。</div>','admin-table-card');
+}
+
+function renderAdminEditorial(){
+  var tools = ADMIN_STATE.editorial.tools.map(function(item){
+    return '<div class="admin-mini-card"><strong>'+adminEsc(item.name)+'</strong><p>'+adminEsc(item.note)+'</p><div class="admin-mini-row"><span>'+adminEsc(item.slot)+'</span><button class="btn btn-g btn-xs" onclick="toast(\'已打开编辑推荐配置\')">调整</button></div></div>';
+  }).join('');
+  var banners = ADMIN_STATE.editorial.banners.map(function(item){
+    return '<div class="admin-mini-card"><strong>'+adminEsc(item.position)+'</strong><p>'+adminEsc(item.content)+'</p><div class="admin-mini-row"><span>'+adminEsc(item.status)+'</span><button class="btn btn-p btn-xs" onclick="adminToggleBanner(\''+item.id+'\')">切换状态</button></div></div>';
+  }).join('');
+  return '<div class="admin-grid-2">'
+    + adminCard('AI 工具编辑推荐','维护首页与工具频道的编辑推荐位。','<div class="admin-tool-grid">'+tools+'</div>')
+    + adminCard('Banner 轮播配置','支持首页、视频页与工具页的轮播位管理。','<div class="admin-banner-grid">'+banners+'</div>')
+    + '</div>';
+}
+
+function renderAdminFunds(){
+  var metrics = adminMetrics(ADMIN_STATE.funds.summary);
+  var rows = ADMIN_STATE.funds.list.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.id)+'</strong></td><td>'+adminEsc(item.type)+'</td><td>'+adminEsc(item.user)+'</td><td>'+adminEsc(item.amount)+'</td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td><td>'+adminEsc(item.time)+'</td></tr>';
+  }).join('');
+  return metrics + '<div style="margin-top:14px">'+adminCard('资金流水','覆盖充值、打赏、提现与购买四类交易。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>流水号</th><th>类型</th><th>用户</th><th>金额</th><th>状态</th><th>时间</th></tr></thead><tbody>'+rows+'</tbody></table></div>','admin-table-card')+'</div>';
+}
+
+function renderAdminOrders(){
+  var selected = ADMIN_STATE.orders.find(function(item){ return item.id === ADMIN_STATE.selectedOrder; }) || ADMIN_STATE.orders[0];
+  var list = '<div class="admin-select-list">'+ADMIN_STATE.orders.map(function(item){
+    return '<div class="admin-select-item '+(selected.id===item.id?'active':'')+'" onclick="adminPickOrder(\''+item.id+'\')"><strong>'+adminEsc(item.title)+'</strong><p>'+adminEsc(item.buyer)+' → '+adminEsc(item.seller)+' · '+adminEsc(item.amount)+'</p><div class="admin-toolbar-line"><span class="admin-help-note">'+adminEsc(item.id)+'</span>'+adminTag(item.status, adminStatusCls(item.status))+'</div></div>';
+  }).join('')+'</div>';
+  var detail = '<div class="admin-preview"><div class="admin-card-head"><div><div class="admin-card-title">'+adminEsc(selected.title)+'</div><div class="admin-card-sub">买家 '+adminEsc(selected.buyer)+' / 卖家 '+adminEsc(selected.seller)+'</div></div>'+adminTag(selected.status, adminStatusCls(selected.status))+'</div><div class="admin-preview-copy">'+adminEsc(selected.detail)+'</div><div class="admin-meta-grid"><div class="admin-meta-cell"><span>订单编号</span><strong>'+adminEsc(selected.id)+'</strong></div><div class="admin-meta-cell"><span>订单金额</span><strong>'+adminEsc(selected.amount)+'</strong></div></div><div class="admin-inline-actions" style="margin-top:14px"><button class="btn btn-g btn-sm" onclick="toast(\'已打开订单详情\')">查看详情</button><button class="btn btn-p btn-sm" onclick="toast(\'已通知双方更新订单状态\')">催办</button></div></div>';
+  return '<div class="admin-split"><div>'+list+'</div><div>'+detail+'</div></div>';
+}
+
+function renderAdminDisputes(){
+  return ADMIN_STATE.disputes.map(function(item){
+    return '<div class="admin-risk-card"><div class="admin-risk-top"><div><div class="admin-risk-title">'+adminEsc(item.orderId)+' · '+adminEsc(item.claim)+'</div><div class="admin-risk-desc">买家：'+adminEsc(item.buyer)+'；卖家：'+adminEsc(item.seller)+'。当前状态：'+adminEsc(item.status)+'。</div></div>'+adminTag(item.status, adminStatusCls(item.status))+'</div><div class="admin-inline-actions" style="margin-top:14px"><button class="btn btn-p btn-sm" onclick="adminResolveDispute(\''+item.id+'\',\'refund\')">退款</button><button class="btn btn-g btn-sm" onclick="adminResolveDispute(\''+item.id+'\',\'extend\')">延长收货</button><button class="btn btn-g btn-sm" onclick="adminResolveDispute(\''+item.id+'\',\'reject\')">驳回</button></div></div>';
+  }).join('');
+}
+
+function renderAdminIncome(){
+  var metrics = adminMetrics([
+    {label:'平台抽成', value:'¥ 42,000', trend:'+8.3%'},
+    {label:'订阅收入', value:'¥ 36,500', trend:'+6.1%'},
+    {label:'AI 额度收入', value:'¥ 18,800', trend:'+11.4%'},
+    {label:'其他服务费', value:'¥ 12,400', trend:'+3.9%'}
+  ]);
+  var rows = ADMIN_STATE.income.monthly.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.month)+'</strong></td><td>'+adminEsc(item.commission)+'</td><td>'+adminEsc(item.subscription)+'</td><td>'+adminEsc(item.ai)+'</td></tr>';
+  }).join('');
+  return metrics + '<div class="admin-grid-2" style="margin-top:14px">'
+    + adminCard('收入结构','按抽成、订阅、AI 额度与服务费聚合。','<div class="admin-chart-wrap">'+adminBarChart(ADMIN_STATE.income.bars,'linear-gradient(180deg,#e8a96e,#5a9fd4)')+'</div>')
+    + adminCard('月度收入明细','方便财务对账与预算预估。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>月份</th><th>平台抽成</th><th>订阅收入</th><th>AI 额度收入</th></tr></thead><tbody>'+rows+'</tbody></table></div>','admin-table-card')
+    + '</div>';
+}
+
+function renderAdminModels(){
+  var rows = ADMIN_STATE.models.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.name)+'</strong></td><td>'+adminEsc(item.vendor)+'</td><td>'+adminEsc(item.type)+'</td><td>'+adminEsc(item.price)+'</td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td><td><button class="btn btn-g btn-xs" onclick="toast(\'已打开模型编辑表单\')">编辑</button></td></tr>';
+  }).join('');
+  return adminCard('模型市场配置','供 API 配置中心直接引用，支持快速新增与编辑。','<div class="admin-toolbar-line"><div class="admin-help-note">当前展示 4 个模型条目，支持供应商、模型类型、价格与状态编辑。</div><button class="btn btn-p btn-sm" onclick="toast(\'已打开新增模型表单\')">新增模型</button></div><div class="admin-table-wrap" style="margin-top:12px"><table class="admin-table"><thead><tr><th>模型</th><th>供应商</th><th>类型</th><th>定价</th><th>状态</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>','admin-table-card');
+}
+
+function renderAdminTools(){
+  var cards = ADMIN_STATE.aiTools.map(function(item){
+    return '<div class="admin-mini-card"><strong>'+adminEsc(item.name)+'</strong><p>'+adminEsc(item.ops)+'</p><div class="admin-mini-row"><span>排位：'+adminEsc(item.layout)+'</span><span>'+adminTag(item.visible, adminStatusCls(item.visible))+'</span></div><div class="admin-inline-actions" style="margin-top:10px"><button class="btn btn-g btn-xs" onclick="toast(\'已打开工具配置\')">编辑</button><button class="btn btn-p btn-xs" onclick="toast(\'已保存排版配置\')">保存排版</button></div></div>';
+  }).join('');
+  return adminCard('AI 工具管理','维护工具列表、曝光顺序和频道排版配置。','<div class="admin-tool-grid">'+cards+'</div>');
+}
+
+function renderAdminVideo(){
+  var cards = ADMIN_STATE.videos.map(function(item){
+    return '<div class="admin-mini-card"><strong>'+adminEsc(item.title)+'</strong><p>封面：'+adminEsc(item.cover)+'；Banner：'+adminEsc(item.banner)+'。</p><div class="admin-mini-row"><span>'+adminEsc(item.status)+'</span><button class="btn btn-g btn-xs" onclick="toast(\'已打开视频配置\')">调整封面</button></div></div>';
+  }).join('');
+  return adminCard('视频列表与 Banner 配置','统一管理视频曝光位、封面版本与轮播映射。','<div class="admin-banner-grid">'+cards+'</div>');
+}
+
+function renderAdminRecommend(){
+  var posts = ADMIN_STATE.recommend.posts.map(function(item, idx){
+    return '<div class="admin-mini-card"><strong>'+(idx+1)+'. '+adminEsc(item.title)+'</strong><p>'+adminEsc(item.reason)+'</p><div class="admin-mini-row"><span>帖子推荐</span><button class="btn btn-g btn-xs" onclick="toast(\'已同步到前台推荐池\')">同步前台</button></div></div>';
+  }).join('');
+  var videos = ADMIN_STATE.recommend.videos.map(function(item, idx){
+    return '<div class="admin-mini-card"><strong>'+(idx+1)+'. '+adminEsc(item.title)+'</strong><p>'+adminEsc(item.reason)+'</p><div class="admin-mini-row"><span>视频推荐</span><button class="btn btn-g btn-xs" onclick="toast(\'已同步到前台推荐池\')">同步前台</button></div></div>';
+  }).join('');
+  return '<div class="admin-grid-2">'
+    + adminCard('推荐帖子','与前台原型的帖子推荐模块保持一致。','<div class="admin-recommend-grid">'+posts+'</div>')
+    + adminCard('推荐视频','与前台视频推荐流一致，支持人工调序。','<div class="admin-recommend-grid">'+videos+'</div>')
+    + '</div>';
+}
+
+function renderAdminLogs(){
+  var rows = ADMIN_STATE.logs.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.time)+'</strong></td><td>'+adminEsc(item.actor)+'</td><td>'+adminEsc(item.action)+'</td><td>'+adminEsc(item.target)+'</td><td>'+adminTag(item.result, adminStatusCls(item.result))+'</td></tr>';
+  }).join('');
+  return adminCard('管理员操作日志','只读展示所有关键后台行为，便于审计追踪。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th></tr></thead><tbody>'+rows+'</tbody></table></div>','admin-table-card');
+}
+
+function renderAdminAnomaly(){
+  var metrics = adminMetrics([
+    {label:'高风险告警', value:'4', trend:'需今日处理'},
+    {label:'观察中', value:'2', trend:'继续跟踪'},
+    {label:'已冻结账号', value:String(ADMIN_STATE.anomalies.filter(function(item){return item.status.indexOf('冻结')>-1;}).length), trend:'可手动解冻'},
+    {label:'风控覆盖类型', value:'6', trend:'登录 / 充值 / 刷量 / API / 提现 / 搬运'}
+  ]);
+  var cards = ADMIN_STATE.anomalies.map(function(item){
+    return '<div class="admin-risk-card"><div class="admin-risk-top"><div><div class="admin-risk-title">'+adminEsc(item.type)+' · '+adminEsc(item.user)+'</div><div class="admin-risk-desc">'+adminEsc(item.detail)+'</div></div>'+adminTag(item.risk, adminStatusCls(item.risk))+'</div><div class="admin-risk-flags">'+item.signals.map(function(sig){ return adminTag(sig,'t-bl'); }).join('')+'</div><div class="admin-inline-actions" style="margin-top:14px"><button class="btn btn-p btn-sm" onclick="adminFreezeByAnomaly(\''+item.id+'\')">冻结账号</button><button class="btn btn-g btn-sm" onclick="adminMarkAnomaly(\''+item.id+'\',\'观察中\')">标记观察</button><button class="btn btn-g btn-sm" onclick="adminMarkAnomaly(\''+item.id+'\',\'已关闭\')">关闭告警</button></div></div>';
+  }).join('');
+  return metrics + '<div style="margin-top:14px">'+cards+'</div>';
+}
+
+function renderAdminRoles(){
+  var cards = '<div class="admin-role-cards">'+ADMIN_STATE.roles.map(function(role){
+    return '<div class="admin-role-card"><strong>'+adminEsc(role.name)+'</strong><p>账号：'+adminEsc(role.account)+'；可见范围：'+adminEsc(role.scope)+'。</p><div class="admin-mini-row">已分配模块：'+role.perms.length+' 个</div><div class="admin-inline-actions" style="margin-top:10px"><button class="btn btn-g btn-xs" onclick="toast(\'已打开账号编辑界面\')">编辑账号</button><button class="btn btn-p btn-xs" onclick="toast(\'已保存权限模板\')">保存模板</button></div></div>';
+  }).join('')+'</div>';
+  var header = '<tr><th>模块</th>'+ADMIN_STATE.roles.map(function(role){ return '<th>'+adminEsc(role.name)+'</th>'; }).join('')+'</tr>';
+  var body = ADMIN_PERMISSION_MODULES.map(function(module){
+    return '<tr><td><strong>'+adminEsc(module.label)+'</strong><div class="admin-help-note">模块可见 / 可操作</div></td>' + ADMIN_STATE.roles.map(function(role){
+      var checked = role.perms.indexOf(module.key) > -1;
+      return '<td><label class="admin-check-row"><input class="admin-checkbox" type="checkbox" '+(checked?'checked':'')+' onchange="adminToggleRolePermission(\''+role.id+'\',\''+module.key+'\',this.checked)"> 可见</label></td>';
+    }).join('') + '</tr>';
+  }).join('');
+  return cards + adminCard('权限配置','支持低权限账号按模块勾选可见范围。','<div class="admin-table-wrap"><table class="admin-table"><thead>'+header+'</thead><tbody>'+body+'</tbody></table></div><div class="admin-help-note">建议为内容审核、财务只读、运营公告编辑分别建立独立模板，避免权限过宽。</div>','admin-table-card');
+}
+
+function renderAdminSecurity(){
+  var deviceRows = ADMIN_STATE.trustedDevices.map(function(item){
+    return '<tr><td><strong>'+adminEsc(item.device)+'</strong></td><td>'+adminEsc(item.region)+'</td><td>'+adminEsc(item.expires)+'</td><td>'+adminTag(item.status, adminStatusCls(item.status))+'</td></tr>';
+  }).join('');
+  return '<div class="admin-security-grid">'
+    + adminCard('U 盾登录策略','登录页采用“用户名 + 密码 + U 盾验证码”三因子方案，并支持记住设备 30 天。','<div class="admin-policy-list">'
+      + '<div class="admin-policy-item"><strong>OTP 校验</strong><p>模拟 6 位硬件 OTP，错误 5 次自动触发高风险登录告警。</p></div>'
+      + '<div class="admin-policy-item"><strong>设备信任</strong><p>勾选“记住设备 30 天”后，仅当前设备可免重复 OTP，过期自动失效。</p></div>'
+      + '<div class="admin-policy-item"><strong>审计留痕</strong><p>登录、退出、权限变更、冻结账号等操作统一进入只读日志。</p></div>'
+      + '</div>')
+    + adminCard('可信设备列表','支持查看设备来源与信任到期时间。','<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>设备</th><th>地区</th><th>信任到期</th><th>状态</th></tr></thead><tbody>'+deviceRows+'</tbody></table></div>','admin-table-card')
+    + '</div>';
+}
+
+function renderAdminContent(){
+  var host = document.getElementById('adminContent');
+  if(!host) return;
+  var key = ADMIN_STATE.current;
+  var html = '';
+  switch(key){
+    case 'dashboard.overview': html = renderAdminDashboard(); break;
+    case 'ops.notice': html = renderAdminNotice(); break;
+    case 'ops.stats': html = renderAdminStats(); break;
+    case 'ops.feedback': html = renderAdminFeedback(); break;
+    case 'content.audit': html = renderAdminAudit(); break;
+    case 'content.report': html = renderAdminReport(); break;
+    case 'content.distribution': html = renderAdminDistribution(); break;
+    case 'content.editorial': html = renderAdminEditorial(); break;
+    case 'trade.funds': html = renderAdminFunds(); break;
+    case 'trade.orders': html = renderAdminOrders(); break;
+    case 'trade.disputes': html = renderAdminDisputes(); break;
+    case 'trade.income': html = renderAdminIncome(); break;
+    case 'product.models': html = renderAdminModels(); break;
+    case 'product.tools': html = renderAdminTools(); break;
+    case 'product.video': html = renderAdminVideo(); break;
+    case 'product.recommend': html = renderAdminRecommend(); break;
+    case 'system.logs': html = renderAdminLogs(); break;
+    case 'system.anomaly': html = renderAdminAnomaly(); break;
+    case 'system.roles': html = renderAdminRoles(); break;
+    case 'system.security': html = renderAdminSecurity(); break;
+    default: html = '<div class="admin-empty">页面建设中</div>';
+  }
+  host.innerHTML = html;
+}
+
+function adminPublishNotice(id){
+  var item = ADMIN_STATE.notices.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = '已发布';
+  item.schedule = '立即发布';
+  item.updated = '刚刚';
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Luna', action:'发布公告', target:item.title, result:'成功'});
+  renderAdminContent();
+  toast('公告已发布');
+}
+
+function adminReplyFeedback(id){
+  var item = ADMIN_STATE.feedbacks.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = '已回复';
+  adminPushSiteMessage(item.user, '关于你提交的反馈', item.reply);
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Luna', action:'回复用户反馈', target:item.user, result:'站内信已发送'});
+  renderAdminContent();
+  toast('已通过站内信回复 '+item.user);
+}
+
+function adminPickAudit(id){
+  ADMIN_STATE.selectedAudit = id;
+  renderAdminContent();
+}
+
+function adminHandleAudit(id, action){
+  var item = ADMIN_STATE.audits.find(function(n){ return n.id === id; });
+  if(!item) return;
+  if(action === 'approved'){
+    item.status = '已通过';
+    adminPushSiteMessage(item.author, '你的内容已审核通过', '你好，你提交的“'+item.title+'”已审核通过。建议继续补充适用范围、真实效果边界和实验环境说明，以提升转化。');
+    ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'内容审核员', action:'内容审核通过', target:item.title, result:'已发送官方私信'});
+    toast('已通过并发送官方私信');
+  } else {
+    item.status = '待补充';
+    adminPushSiteMessage(item.author, '你的内容需补充信息', '你好，你提交的“'+item.title+'”还需补充版权/实验环境/效果边界等信息，补齐后即可再次提交审核。');
+    ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'内容审核员', action:'内容审核打回', target:item.title, result:'已发送官方私信'});
+    toast('已打回并发送官方私信');
+  }
+  renderAdminContent();
+}
+
+function adminPickReport(id){
+  ADMIN_STATE.selectedReport = id;
+  renderAdminContent();
+}
+
+function adminHandleReport(id, action){
+  var item = ADMIN_STATE.reports.find(function(n){ return n.id === id; });
+  if(!item) return;
+  if(action === 'remove'){
+    item.status = '已下架';
+    ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Mika', action:'下架内容', target:item.title, result:'举报成立'});
+    toast('已下架并记录处理结果');
+  } else {
+    item.status = '观察中';
+    ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Mika', action:'加入观察名单', target:item.title, result:'持续监控'});
+    toast('已加入观察名单');
+  }
+  renderAdminContent();
+}
+
+function adminBoostContent(id, hours, delta){
+  var item = ADMIN_STATE.distribution.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.weight = Number(item.weight) + delta;
+  item.until = adminAfterHours(hours);
+  item.status = '加推中';
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Rex', action:'加推内容 '+hours+'h', target:item.title, result:'权重 +'+delta});
+  renderAdminContent();
+  toast('已为内容开启限时加推');
+}
+
+function adminTakeDownContent(id){
+  var item = ADMIN_STATE.distribution.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = '已下架';
+  item.until = '已移出推荐池';
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Rex', action:'下架内容', target:item.title, result:'已移出推荐池'});
+  renderAdminContent();
+  toast('内容已下架');
+}
+
+function adminToggleBanner(id){
+  var item = ADMIN_STATE.editorial.banners.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = item.status === '启用' ? '待上线' : '启用';
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'运营编辑', action:'切换 Banner 状态', target:item.content, result:item.status});
+  renderAdminContent();
+  toast('Banner 状态已更新');
+}
+
+function adminPickOrder(id){
+  ADMIN_STATE.selectedOrder = id;
+  renderAdminContent();
+}
+
+function adminResolveDispute(id, action){
+  var item = ADMIN_STATE.disputes.find(function(n){ return n.id === id; });
+  if(!item) return;
+  if(action === 'refund') item.status = '已退款';
+  if(action === 'extend') item.status = '已延长收货';
+  if(action === 'reject') item.status = '已驳回';
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'交易中台', action:'处理订单纠纷', target:item.orderId, result:item.status});
+  renderAdminContent();
+  toast('纠纷状态已更新');
+}
+
+function adminMarkAnomaly(id, status){
+  var item = ADMIN_STATE.anomalies.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = status;
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'风控系统', action:'更新异常状态', target:item.user, result:status});
+  renderAdminContent();
+  toast('异常状态已更新为 '+status);
+}
+
+function adminFreezeByAnomaly(id){
+  var item = ADMIN_STATE.anomalies.find(function(n){ return n.id === id; });
+  if(!item) return;
+  item.status = '已冻结账号';
+  adminPushSiteMessage(item.user, '你的账号已被临时冻结', '由于系统检测到“'+item.type+'”相关高风险行为，你的账号已被临时冻结。请在站内信中回复申诉材料，我们会继续人工复核。');
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'风控系统', action:'冻结账号', target:item.user, result:'异常处置完成'});
+  renderAdminContent();
+  toast('账号已冻结并发送站内信通知');
+}
+
+function adminToggleRolePermission(roleId, moduleKey, checked){
+  var role = ADMIN_STATE.roles.find(function(n){ return n.id === roleId; });
+  if(!role) return;
+  var idx = role.perms.indexOf(moduleKey);
+  if(checked && idx === -1) role.perms.push(moduleKey);
+  if(!checked && idx > -1) role.perms.splice(idx, 1);
+  ADMIN_STATE.logs.unshift({time:adminNowText(), actor:'Aiden', action:'权限变更', target:role.account+' / '+moduleKey, result:checked ? '授予' : '移除'});
+  toast('权限已更新');
+}
+  </script>
+  <script>
+
+document.addEventListener('DOMContentLoaded', function(){
+  initAdminCenter();
+  adminUpdateAuthUi();
+  adminSelectPage(ADMIN_STATE.current || 'dashboard.overview');
+  adminRenderMessageCenter();
+  var user = document.getElementById('adminLoginUser');
+  var pwd = document.getElementById('adminLoginPwd');
+  var otp = document.getElementById('adminLoginOtp');
+  if(user && !user.value) user.value = 'admin_root';
+  if(pwd && !pwd.value) pwd.value = 'Kapibala#2026';
+  if(otp && !otp.value) otp.value = '246810';
+});
+document.addEventListener('keydown', function(event){
+  if(event.key === 'Escape') adminCloseMessageCenter();
+});
+
+  </script>
+</body>
+</html>
