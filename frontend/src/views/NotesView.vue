@@ -102,6 +102,7 @@ const sourceEditorRef = ref<HTMLTextAreaElement | null>(null);
 const previewRef = ref<HTMLDivElement | null>(null);
 const leftSidebar = ref<HTMLElement | null>(null);
 const rightPanel = ref<HTMLElement | null>(null);
+const isEditorComposing = ref(false);
 const aiMessagesWrap = ref<HTMLElement | null>(null);
 const aiFileInput = ref<HTMLInputElement | null>(null);
 const inlineTextareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -575,24 +576,38 @@ function blurBlock(index: number) {
   }
 }
 
-function onBlockInput(index: number) {
-  // Live sync during editing — update block in-place WITHOUT triggering full rebuild
+function syncBlockContent(index: number, shouldScheduleGhost = true) {
   const el = editorRef.value?.querySelector(
     `[data-block-index="${index}"] .block-source`,
   ) as HTMLElement | null;
   if (el) {
     const newRaw = el.innerText || "";
-    // Update the block ref directly (no computed re-trigger)
     if (editorBlocks.value[index]) {
       editorBlocks.value[index] = { ...editorBlocks.value[index], raw: newRaw };
     }
-    // Silently update content without triggering block rebuild (focusedBlockIndex is set)
     content.value = blocksToMarkdown(editorBlocks.value);
   }
-  scheduleGhost();
+  if (shouldScheduleGhost) scheduleGhost();
+}
+
+function onBlockInput(index: number) {
+  if (isEditorComposing.value) return;
+  syncBlockContent(index);
+}
+
+function onEditorCompositionStart() {
+  isEditorComposing.value = true;
+  dismissGhost();
+  if (ghostTimer) clearTimeout(ghostTimer);
+}
+
+function onBlockCompositionEnd(index: number) {
+  isEditorComposing.value = false;
+  syncBlockContent(index, false);
 }
 
 function onBlockKeydown(event: KeyboardEvent, index: number) {
+  if (event.isComposing || isEditorComposing.value) return;
   // Tab: accept ghost
   if (event.key === "Tab" && ghostVisible.value && ghostText.value) {
     event.preventDefault();
@@ -672,10 +687,18 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
    Source editor (dual mode)
    ═══════════════════════════════════════════════════════════ */
 function onSourceInput() {
+  if (isEditorComposing.value) return;
   if (sourceEditorRef.value) {
     content.value = sourceEditorRef.value.value;
   }
   scheduleGhost();
+}
+
+function onSourceCompositionEnd() {
+  isEditorComposing.value = false;
+  if (sourceEditorRef.value) {
+    content.value = sourceEditorRef.value.value;
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -799,6 +822,12 @@ async function createNote(
     notes.value.unshift(localNote);
     await openNote(localNote);
   }
+}
+
+async function quickCreateNote(type: NoteType, folderId: string | null = null) {
+  pendingTreeCreate.value = null;
+  treeCreateConfirming = false;
+  await createNote(undefined, folderId, type);
 }
 
 async function createFolder(
@@ -1012,9 +1041,9 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
   if (action === "new-child-folder" && f)
     return beginTreeCreate("folder", f.id);
   if (action === "new-child-note" && f)
-    return beginTreeCreate("note", f.id, "markdown");
+    return quickCreateNote("markdown", f.id);
   if (action === "new-child-latex" && f)
-    return beginTreeCreate("note", f.id, "latex");
+    return quickCreateNote("latex", f.id);
   if (action === "rename-folder" && f) return renameFolder(f);
   if (action === "rename-note" && n) return renameNote(n);
   if (action === "delete-folder" && f) return removeFolder(f);
@@ -1301,12 +1330,14 @@ function dismissGhost() {
 }
 
 function scheduleGhost() {
+  if (isEditorComposing.value) return;
   dismissGhost();
   if (ghostTimer) clearTimeout(ghostTimer);
   ghostTimer = setTimeout(runGhostStream, 1200);
 }
 
 function runGhostStream() {
+  if (isEditorComposing.value) return;
   if (!content.value.trim()) return;
   const prefix = content.value.slice(-400);
   ghostText.value = "";
@@ -1746,20 +1777,21 @@ onBeforeUnmount(() => {
           >
             📁
           </button>
-          <button
-            class="nfs-btn"
-            title="新建 Markdown"
-            @click.stop="beginTreeCreate('note', null, 'markdown')"
-          >
-            📄
-          </button>
-          <button
-            class="nfs-btn"
-            title="新建 LaTeX"
-            @click.stop="beginTreeCreate('note', null, 'latex')"
-          >
-            📐
-          </button>
+            <button
+              class="nfs-btn"
+              title="新建 Markdown"
+              @click.stop="quickCreateNote('markdown', null)"
+            >
+              📄
+            </button>
+            <button
+              class="nfs-btn"
+              title="新建 LaTeX"
+              @click.stop="quickCreateNote('latex', null)"
+            >
+              📐
+            </button>
+
           <button class="nfs-btn" title="折叠" @click="toggleLeftSidebar">
             ‹
           </button>
@@ -1932,6 +1964,8 @@ onBeforeUnmount(() => {
                       }"
                       @blur="blurBlock(bIdx)"
                       @input="onBlockInput(bIdx)"
+                      @compositionstart="onEditorCompositionStart"
+                      @compositionend="onBlockCompositionEnd(bIdx)"
                       @keydown="onBlockKeydown($event, bIdx)"
                       @paste="handleEditorPaste"
                     >
@@ -2034,6 +2068,8 @@ onBeforeUnmount(() => {
                     class="source-textarea"
                     :value="content"
                     @input="onSourceInput"
+                    @compositionstart="onEditorCompositionStart"
+                    @compositionend="onSourceCompositionEnd"
                     @paste="handleEditorPaste"
                     @keydown.tab.prevent="acceptGhost"
                     @keydown.escape="dismissGhost"
