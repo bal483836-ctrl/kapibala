@@ -136,6 +136,7 @@ const noteType = computed<NoteType>(() => {
 });
 
 /* Ghost Text state */
+const ghostEnabled = false;
 const ghostText = ref("");
 const ghostStreaming = ref(false);
 const ghostVisible = ref(false);
@@ -1337,14 +1338,14 @@ function dismissGhost() {
 }
 
 function scheduleGhost() {
-  if (isEditorComposing.value) return;
+  if (!ghostEnabled || isEditorComposing.value) return;
   dismissGhost();
   if (ghostTimer) clearTimeout(ghostTimer);
   ghostTimer = setTimeout(runGhostStream, 1200);
 }
 
 function runGhostStream() {
-  if (isEditorComposing.value) return;
+  if (!ghostEnabled || isEditorComposing.value) return;
   if (!content.value.trim()) return;
   const prefix = content.value.slice(-400);
   ghostText.value = "";
@@ -1368,7 +1369,7 @@ function runGhostStream() {
 }
 
 function acceptGhost() {
-  if (!ghostText.value) return;
+  if (!ghostEnabled || !ghostText.value) return;
   content.value = content.value + ghostText.value;
   ghostText.value = "";
   ghostVisible.value = false;
@@ -1462,11 +1463,11 @@ async function submitInlineAi() {
 }
 
 function applyInlineGhost(text: string) {
+  if (!ghostEnabled) return;
   // Show as ghost text (different color from auto-ghost)
   ghostText.value = text;
   ghostVisible.value = true;
   ghostStreaming.value = false;
-  // The ghost will be shown in the template with a green-tinted background
   // User can Tab to accept, Esc to dismiss
 }
 
@@ -1937,126 +1938,30 @@ onBeforeUnmount(() => {
         <!-- ═══ EDITOR CENTER ═══ -->
         <div class="ecent" ref="editorWrapRef">
           <div class="ework">
-            <!-- Single column: WYSIWYG (Typora-style block editing) -->
+            <!-- Single column: source-first editor (compiler-style) -->
             <div
               v-if="editorLayout === 'single'"
               class="escr"
-              @paste="handleEditorPaste"
               @drop.prevent="handleEditorDrop"
               @dragover.prevent
             >
               <div class="ein" ref="editorRef">
-                <!-- Blocks -->
-                <div
-                  v-for="(block, bIdx) in editorBlocks"
-                  :key="bIdx"
-                  class="editor-block"
-                  :data-block-index="bIdx"
-                  :class="{ focused: focusedBlockIndex === bIdx }"
-                >
-                  <!-- Focused: show source -->
-                  <template v-if="focusedBlockIndex === bIdx">
-                    <div
-                      class="block-source"
-                      contenteditable="true"
-                      :class="{
-                        'block-source--code': block.type === 'code',
-                        'block-source--heading': block.type === 'heading',
-                        'block-source--math': block.type === 'math',
-                      }"
-                      @blur="blurBlock(bIdx)"
-                      @input="onBlockInput(bIdx)"
-                      @compositionstart="onEditorCompositionStart"
-                      @compositionend="onBlockCompositionEnd(bIdx)"
-                      @keydown="onBlockKeydown($event, bIdx)"
-                      @keyup="onBlockKeyup($event, bIdx)"
-                      @paste="handleEditorPaste"
-                    ></div>
-                  </template>
-
-                  <!-- Not focused: show rendered -->
-                  <template v-else>
-                    <div
-                      v-if="block.type === 'empty'"
-                      class="block-empty"
-                      @click="focusBlock(bIdx)"
-                    >
-                      &nbsp;
-                    </div>
-                    <div
-                      v-else-if="block.type === 'heading'"
-                      class="block-rendered block-heading"
-                      :class="'block-h' + (block.level || 2)"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else-if="block.type === 'code'"
-                      class="ecb"
-                      @click="focusBlock(bIdx)"
-                    >
-                      <div v-if="block.lang" class="ecdl">{{ block.lang }}</div>
-                      <div v-html="block.rendered"></div>
-                    </div>
-                    <div
-                      v-else-if="block.type === 'math'"
-                      class="block-rendered block-math"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else-if="block.type === 'image'"
-                      class="block-rendered block-image"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else-if="block.type === 'table'"
-                      class="block-rendered block-table"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else-if="block.type === 'hr'"
-                      class="block-rendered"
-                      @click="focusBlock(bIdx)"
-                    >
-                      <hr />
-                    </div>
-                    <div
-                      v-else-if="block.type === 'list'"
-                      class="block-rendered block-list"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else-if="block.type === 'blockquote'"
-                      class="block-rendered block-blockquote"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                    <div
-                      v-else
-                      class="epara block-rendered"
-                      @click="focusBlock(bIdx)"
-                      v-html="block.rendered"
-                    ></div>
-                  </template>
-                </div>
-
-                <!-- Ghost text (appears after last block) -->
-                <div
-                  v-if="ghostVisible && ghostText"
-                  class="ghost-text-block"
-                  :class="{ 'ghost-inline': inlineIsSelectionMode }"
-                >
-                  <span class="ghost-content">{{ ghostText }}</span>
-                  <span v-if="ghostStreaming" class="ghost-cursor">▌</span>
-                  <div class="ghost-hint">
-                    <span class="kbd">Tab</span> 采纳 &nbsp;
-                    <span class="kbd">Esc</span> 拒绝
-                  </div>
-                </div>
+                <textarea
+                  ref="sourceEditorRef"
+                  class="source-textarea single-textarea"
+                  :value="content"
+                  @input="onSourceInput"
+                  @compositionstart="onEditorCompositionStart"
+                  @compositionend="onSourceCompositionEnd"
+                  @keyup="onSourceKeyup"
+                  @paste="handleEditorPaste"
+                  :placeholder="
+                    noteType === 'latex'
+                      ? '在此输入 LaTeX...'
+                      : '在此输入 Markdown...'
+                  "
+                  spellcheck="false"
+                ></textarea>
               </div>
             </div>
 
@@ -2087,16 +1992,7 @@ onBeforeUnmount(() => {
               <div class="dual-divider"></div>
               <div class="escr dual-preview" ref="previewRef">
                 <div class="ein">
-                  <div class="eh1">{{ title }}</div>
                   <div class="md-body" v-html="renderedPreview"></div>
-                  <!-- Ghost text in dual mode -->
-                  <div
-                    v-if="ghostVisible && ghostText"
-                    class="ghost-text-block"
-                  >
-                    <span class="ghost-content">{{ ghostText }}</span>
-                    <span v-if="ghostStreaming" class="ghost-cursor">▌</span>
-                  </div>
                 </div>
               </div>
             </template>
@@ -2636,6 +2532,10 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   resize: none;
   tab-size: 2;
+}
+.source-textarea.single-textarea {
+  min-height: 100%;
+  padding: 0;
 }
 .source-textarea::placeholder {
   color: var(--tx3);
