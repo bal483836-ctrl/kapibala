@@ -538,6 +538,7 @@ function focusBlock(index: number) {
       `[data-block-index="${index}"] .block-source`,
     ) as HTMLElement | null;
     if (el) {
+      el.innerText = editorBlocks.value[index]?.raw || "";
       el.focus();
       // Place cursor at end
       const range = document.createRange();
@@ -553,40 +554,34 @@ function focusBlock(index: number) {
 function blurBlock(index: number) {
   isEditorComposing.value = false;
   if (focusedBlockIndex.value === index) {
-    // Sync block content back and re-render
-    const el = editorRef.value?.querySelector(
-      `[data-block-index="${index}"] .block-source`,
-    ) as HTMLElement | null;
-    if (el) {
-      const newRaw = el.innerText || "";
-      if (
-        editorBlocks.value[index] &&
-        editorBlocks.value[index].raw !== newRaw
-      ) {
-        editorBlocks.value[index] = {
-          ...editorBlocks.value[index],
-          raw: newRaw,
-          rendered: renderMarkdown(newRaw),
-        };
-        content.value = blocksToMarkdown(editorBlocks.value);
-      }
-    }
+    syncBlockContent(index, false, true);
     // Clear focus THEN rebuild to pick up any type changes
     focusedBlockIndex.value = null;
     rebuildBlocks();
   }
 }
 
-function syncBlockContent(index: number, shouldScheduleGhost = true) {
+function syncBlockContent(
+  index: number,
+  shouldScheduleGhost = true,
+  commitToBlocks = false,
+) {
   const el = editorRef.value?.querySelector(
     `[data-block-index="${index}"] .block-source`,
   ) as HTMLElement | null;
   if (el) {
     const newRaw = el.innerText || "";
-    if (editorBlocks.value[index]) {
-      editorBlocks.value[index] = { ...editorBlocks.value[index], raw: newRaw };
+    const nextBlocks = editorBlocks.value.map((block, blockIndex) =>
+      blockIndex === index ? { ...block, raw: newRaw } : block,
+    );
+    if (commitToBlocks && editorBlocks.value[index]) {
+      editorBlocks.value[index] = {
+        ...editorBlocks.value[index],
+        raw: newRaw,
+        rendered: renderMarkdown(newRaw),
+      };
     }
-    content.value = blocksToMarkdown(editorBlocks.value);
+    content.value = blocksToMarkdown(nextBlocks);
   }
   if (shouldScheduleGhost) scheduleGhost();
 }
@@ -672,9 +667,10 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
         event.preventDefault();
         focusedBlockIndex.value = null;
         const prevRaw = editorBlocks.value[index - 1].raw;
+        const currentRaw = el.innerText || editorBlocks.value[index].raw;
         editorBlocks.value[index - 1] = {
           ...editorBlocks.value[index - 1],
-          raw: prevRaw + editorBlocks.value[index].raw,
+          raw: prevRaw + currentRaw,
         };
         editorBlocks.value.splice(index, 1);
         content.value = blocksToMarkdown(editorBlocks.value);
@@ -1975,9 +1971,7 @@ onBeforeUnmount(() => {
                       @keydown="onBlockKeydown($event, bIdx)"
                       @keyup="onBlockKeyup($event, bIdx)"
                       @paste="handleEditorPaste"
-                    >
-                      {{ block.raw }}
-                    </div>
+                    ></div>
                   </template>
 
                   <!-- Not focused: show rendered -->
