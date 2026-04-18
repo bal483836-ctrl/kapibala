@@ -286,6 +286,9 @@ const wordCount = computed(() =>
 const sourceLineNumbers = computed(() =>
   Array.from({ length: Math.max(content.value.split("\n").length, 1) }, (_, i) => i + 1),
 );
+const isRichSingleMode = computed(
+  () => editorLayout.value === "single" && noteType.value === "markdown",
+);
 
 /* ═══════════════════════════════════════════════════════════
    TOC (Table of Contents)
@@ -332,10 +335,57 @@ function scrollToHeading(item: TocItem) {
 /* ═══════════════════════════════════════════════════════════
    Markdown / LaTeX Rendering
    ═══════════════════════════════════════════════════════════ */
+function renderLatexPreview(input: string) {
+  const documentBody =
+    input.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/)?.[1] || input;
+
+  const normalized = documentBody
+    .replace(/\\title\{([^{}]+)\}/g, "\n# $1\n")
+    .replace(/\\author\{([^{}]+)\}/g, "\n$1\n")
+    .replace(/\\date\{([^{}]+)\}/g, "")
+    .replace(/\\maketitle/g, "")
+    .replace(/\\section\*?\{([^{}]+)\}/g, "\n# $1\n")
+    .replace(/\\subsection\*?\{([^{}]+)\}/g, "\n## $1\n")
+    .replace(/\\subsubsection\*?\{([^{}]+)\}/g, "\n### $1\n")
+    .replace(/\\paragraph\*?\{([^{}]+)\}/g, "\n**$1**\n")
+    .replace(/\\textbf\{([^{}]+)\}/g, "**$1**")
+    .replace(/\\emph\{([^{}]+)\}/g, "*$1*")
+    .replace(/\\begin\{(equation\*?|align\*?|gather\*?|displaymath)\}/g, "\n$$\n")
+    .replace(/\\end\{(equation\*?|align\*?|gather\*?|displaymath)\}/g, "\n$$\n")
+    .replace(/\\\[/g, "$$")
+    .replace(/\\\]/g, "$$")
+    .replace(/\\begin\{itemize\}|\\end\{itemize\}|\\begin\{enumerate\}|\\end\{enumerate\}/g, "")
+    .replace(/\\item\s+/g, "- ")
+    .replace(/\\\\/g, "  \n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return renderMarkdown(normalized || input);
+}
+
 const renderedPreview = computed(() => {
   if (!content.value) return "";
-  return renderMarkdown(content.value);
+  return noteType.value === "latex"
+    ? renderLatexPreview(content.value)
+    : renderMarkdown(content.value);
 });
+
+function getRenderedBlockClass(block: EditorBlock) {
+  return [
+    "block-rendered",
+    `block-${block.type}`,
+    ...(block.type === "heading" ? ["block-heading", `block-h${Math.min(block.level || 1, 3)}`] : []),
+  ];
+}
+
+function getSourceBlockClass(block: EditorBlock) {
+  return [
+    "block-source",
+    ...(block.type === "code" ? ["block-source--code"] : []),
+    ...(block.type === "heading" ? ["block-source--heading"] : []),
+    ...(block.type === "math" ? ["block-source--math"] : []),
+  ];
+}
 
 /* ═══════════════════════════════════════════════════════════
    Block-level WYSIWYG (Typora-style)
@@ -1951,9 +2001,51 @@ onBeforeUnmount(() => {
         <!-- ═══ EDITOR CENTER ═══ -->
         <div class="ecent" ref="editorWrapRef">
           <div class="ework">
-            <!-- Single column: source-first editor (compiler-style) -->
+            <!-- Single column: rich Markdown editor (Typora-like) -->
             <div
-              v-if="editorLayout === 'single'"
+              v-if="isRichSingleMode"
+              class="escr"
+              @drop.prevent="handleEditorDrop"
+              @dragover.prevent
+            >
+              <div class="ein block-editor-surface" ref="editorRef">
+                <div
+                  v-for="(block, index) in editorBlocks"
+                  :key="`${index}-${block.type}-${block.raw}`"
+                  class="editor-block"
+                  :class="{ focused: focusedBlockIndex === index }"
+                  :data-block-index="index"
+                >
+                  <div
+                    v-if="focusedBlockIndex === index"
+                    :class="getSourceBlockClass(block)"
+                    contenteditable="true"
+                    spellcheck="false"
+                    @input="onBlockInput(index)"
+                    @keydown="onBlockKeydown($event, index)"
+                    @keyup="onBlockKeyup($event, index)"
+                    @blur="blurBlock(index)"
+                    @compositionstart="onEditorCompositionStart"
+                    @compositionend="onBlockCompositionEnd(index)"
+                  ></div>
+                  <div
+                    v-else-if="block.type === 'empty'"
+                    class="block-empty"
+                    @click="focusBlock(index)"
+                  ></div>
+                  <div
+                    v-else
+                    :class="getRenderedBlockClass(block)"
+                    v-html="block.rendered || '&nbsp;'"
+                    @click="focusBlock(index)"
+                  ></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Single column: source editor for LaTeX -->
+            <div
+              v-else-if="editorLayout === 'single'"
               class="escr"
               @drop.prevent="handleEditorDrop"
               @dragover.prevent
@@ -2028,15 +2120,20 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Status bar -->
-          <div class="ebar">
-            <span>字数: {{ wordCount.toLocaleString() }}</span>
-            <span>{{ noteType === "latex" ? "LaTeX" : "MD" }}</span>
-            <div class="line-toggle" @click="showLineNumbers = !showLineNumbers">
-              <span class="layout-label" :class="{ active: showLineNumbers }">行号</span>
-              <div class="layout-switch" :class="{ dual: showLineNumbers }">
-                <div class="layout-switch-thumb"></div>
+            <div class="ebar">
+              <span>字数: {{ wordCount.toLocaleString() }}</span>
+              <span>{{ noteType === "latex" ? "LaTeX" : "MD" }}</span>
+              <div
+                v-if="!isRichSingleMode"
+                class="line-toggle"
+                @click="showLineNumbers = !showLineNumbers"
+              >
+                <span class="layout-label" :class="{ active: showLineNumbers }">行号</span>
+                <div class="layout-switch" :class="{ dual: showLineNumbers }">
+                  <div class="layout-switch-thumb"></div>
+                </div>
               </div>
-            </div>
+
             <div class="layout-toggle" @click="toggleLayout">
               <span
                 class="layout-label"
@@ -2373,6 +2470,14 @@ onBeforeUnmount(() => {
 }
 
 /* ═══ WYSIWYG Block Editor ═══ */
+.block-editor-surface {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 2px 4px 28px 2px;
+  box-sizing: border-box;
+}
 .editor-block {
   position: relative;
   cursor: text;
