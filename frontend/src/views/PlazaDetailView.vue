@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi } from '@/api/endpoints'
+import { useUiStore } from '@/stores/ui'
 import type { Dataset, McpServer, Model, Service, SkillCard } from '@/types'
 
 type PlazaDetailKind = 'models' | 'datasets' | 'skills' | 'mcp' | 'services'
@@ -31,6 +32,7 @@ type ServiceDetail = Service & {
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUiStore()
 
 const loading = ref(false)
 const detail = ref<DetailLike | null>(null)
@@ -41,6 +43,9 @@ const orderNote = ref('')
 const payMethod = ref<'wallet' | 'wechat' | 'alipay'>('wallet')
 const chatDraft = ref('')
 const chatMessages = ref<Array<{ role: 'seller' | 'buyer'; text: string; time: string }>>([])
+const liked = ref(false)
+const coined = ref(false)
+const followed = ref(false)
 
 const kind = computed(() => (route.params.kind as PlazaDetailKind) || 'models')
 const id = computed(() => String(route.params.id || ''))
@@ -293,6 +298,11 @@ const trendBars = computed(() => {
   return Array.from({ length: 7 }).map((_, index) => 35 + ((seed + index * 13) % 55))
 })
 
+const displayedLikes = computed(() => {
+  const base = Number(detail.value?.likes || 0)
+  return fmtCount(base + (liked.value ? 1 : 0))
+})
+
 const installCommand = computed(() => {
   const item = detail.value
   if (!item) return ''
@@ -478,14 +488,38 @@ const nonServiceComments = computed(() => {
   ]
 })
 
-function copyText(text: string) {
+async function copyText(text: string) {
   if (!text) return
-  navigator.clipboard?.writeText(text)
+  try {
+    await navigator.clipboard?.writeText(text)
+    ui.toast('已复制标题', 'success')
+  } catch {
+    ui.toast('复制失败，请手动复制', 'warning')
+  }
 }
 
 function openExternal(url?: string) {
-  if (!url) return
+  if (!url) {
+    ui.toast('当前资源暂未提供外部链接', 'warning')
+    return
+  }
   window.open(url, '_blank', 'noopener,noreferrer')
+  ui.toast('已在新标签页打开资源入口', 'success')
+}
+
+function toggleLike() {
+  liked.value = !liked.value
+  ui.toast(liked.value ? '已点赞该资源' : '已取消点赞', liked.value ? 'success' : 'info')
+}
+
+function tipCoin() {
+  coined.value = !coined.value
+  ui.toast(coined.value ? '已完成投币支持' : '已取消投币标记', coined.value ? 'success' : 'info')
+}
+
+function toggleFollow() {
+  followed.value = !followed.value
+  ui.toast(followed.value ? '已关注发布者' : '已取消关注', followed.value ? 'success' : 'info')
 }
 
 function backToPlaza() {
@@ -556,6 +590,9 @@ async function loadDetail() {
   detail.value = null
   activeTab.value = 'overview'
   try {
+    liked.value = false
+    coined.value = false
+    followed.value = false
     if (kind.value === 'models') detail.value = await ModelApi.detail(id.value) as Model
     else if (kind.value === 'datasets') detail.value = await DatasetApi.detail(id.value) as Dataset
     else if (kind.value === 'skills') detail.value = await SkillApi.detail(id.value) as SkillCard
@@ -609,9 +646,9 @@ onMounted(() => {
           </div>
           <div v-else class="dp-actions">
             <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
-            <button class="btn btn-g btn-sm">♡ {{ fmtCount((detail as any).likes || 0) }}</button>
-            <button class="btn btn-sm coin-btn">💰 投币</button>
-            <button class="btn btn-p btn-sm" @click="openExternal((detail as any).repoUrl || (detail as any).url)">打开链接</button>
+            <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
+            <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" @click="tipCoin()">💰 {{ coined ? '已投币' : '投币' }}</button>
+            <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" @click="toggleFollow()">{{ followed ? '已关注' : '+ Follow' }}</button>
           </div>
         </div>
       </div>
@@ -626,7 +663,7 @@ onMounted(() => {
                   <div class="svc-seller-name">{{ authorName(detail) }}</div>
                   <div class="svc-seller-meta">{{ serviceSellerMeta }}</div>
                 </div>
-                <button class="svc-follow-btn">+ 关注</button>
+                <button class="svc-follow-btn" :class="{ active: followed }" @click="toggleFollow()">{{ followed ? '已关注' : '+ 关注' }}</button>
               </div>
 
               <div class="svc-guarantee">
@@ -927,6 +964,7 @@ onMounted(() => {
 .dp-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .dp-counter{font-size:11px;color:var(--tx3)}
 .coin-btn{border-color:rgba(255,196,0,.25);color:#f8d36b}
+.coin-btn-active{background:rgba(212,132,74,.14);border:.5px solid rgba(212,132,74,.34);color:var(--amber)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:5px 13px;border-radius:6px;font-size:12px;cursor:pointer;border:none;font-family:var(--fn);transition:all .15s;white-space:nowrap}
 .btn:active{transform:scale(.95)}
 .btn-sm{padding:3px 10px;font-size:11px;border-radius:5px}
@@ -939,14 +977,14 @@ onMounted(() => {
 .dp-tab.on{color:var(--tx)}
 .dp-tab.on::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:999px;background:var(--amber)}
 .tab-count{margin-left:4px;color:var(--tx3);font-size:10px}
-.dp-body{flex:1;display:flex;flex-direction:column;padding:20px 28px;overflow-y:auto;min-height:0}
+.dp-body{flex:1;padding:20px 28px;overflow-y:auto;min-height:0}
 .dp-body.service-body{padding:0;gap:0;overflow:hidden}
-.dp-overview-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;width:100%;align-items:start}
-.dp-overview-layout>.dp-main{min-width:0;padding-right:24px;border-right:.5px solid var(--bd)}
+.dp-overview-layout{display:flex;gap:0;width:100%;align-items:flex-start;min-height:0}
+.dp-overview-layout>.dp-main{flex:1;min-width:0;padding-right:26px}
 .dp-main{min-width:0}
 .dp-main-full{width:100%}
-.dp-sidebar{width:280px;flex-shrink:0;position:sticky;top:0;align-self:start}
-.dp-card{background:var(--s2);border-radius:10px;padding:16px;margin-bottom:14px}
+.dp-sidebar{width:296px;flex-shrink:0;position:sticky;top:12px;align-self:flex-start;padding-left:24px;border-left:.5px solid var(--bd)}
+.dp-card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.028));border:.5px solid var(--bd);border-radius:16px;padding:15px 14px;margin-bottom:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
 .dp-sidebar .dp-card:last-child{margin-bottom:0}
 .dp-card-title,.tl-section-title{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:10px;display:flex;align-items:center;gap:6px}
 .icon{font-size:14px}
@@ -958,18 +996,18 @@ onMounted(() => {
 .dp-stat-card{background:var(--s2);border-radius:10px;padding:14px 16px}
 .dp-stat-num{font-size:22px;font-weight:700;color:var(--tx);line-height:1.1}
 .dp-stat-label{font-size:11px;color:var(--tx3);margin-top:6px}
-.dp-stat-row{display:flex;justify-content:space-between;font-size:11px;padding:5px 0;border-bottom:.5px solid var(--bd);gap:12px}
+.dp-stat-row{display:flex;justify-content:space-between;font-size:11px;padding:6px 0;border-bottom:.5px solid var(--bd);gap:12px}
 .dp-stat-row:last-child{border-bottom:none}
 .dp-stat-row .label{color:var(--tx3)}
 .dp-stat-row .value{color:var(--tx);text-align:right}
-.tag{display:inline-flex;align-items:center;font-size:10px;padding:2px 7px;border-radius:4px;background:var(--s3);color:var(--tx2);border:.5px solid var(--bd);white-space:nowrap}
+.tag{display:inline-flex;align-items:center;font-size:10px;padding:2px 7px;border-radius:5px;background:rgba(255,255,255,.04);color:var(--tx2);border:.5px solid var(--bd);white-space:nowrap}
 .tag-flow{display:flex;gap:6px;flex-wrap:wrap}
 .dp-big-num{font-size:24px;font-weight:700;color:var(--tx)}
-.dp-trend{height:36px;display:flex;align-items:flex-end;gap:2px;margin-top:8px}
-.dp-trend-bar{flex:1;background:var(--s4);border-radius:2px;transition:height .3s}
+.dp-trend{height:34px;display:flex;align-items:flex-end;gap:4px;margin-top:10px}
+.dp-trend-bar{flex:1;background:var(--s4);border-radius:3px;transition:height .3s}
 .dp-trend-bar:last-child{background:var(--amber)}
 .extra-lines{font-size:11px;color:var(--tx2);line-height:1.9}
-.wide-btn{width:100%;justify-content:center}
+.wide-btn{width:100%;justify-content:center;margin-top:2px}
 .dp-table-wrap{overflow:auto;border-radius:10px;background:var(--s2)}
 .dp-table{width:100%;border-collapse:collapse;min-width:520px}
 .dp-table th,.dp-table td{padding:10px 12px;font-size:12px;text-align:left;border-bottom:.5px solid var(--bd)}
@@ -1032,7 +1070,7 @@ onMounted(() => {
 .svc-top-btn-primary:hover{opacity:.92}
 .svc-top-price{font-weight:700}
 .svc-follow-btn{padding:8px 14px;border-radius:10px;background:rgba(255,255,255,.03);color:var(--tx);border:.5px solid var(--bd);font-size:12px;cursor:pointer;transition:all .2s}
-.svc-follow-btn:hover{border-color:var(--amber);color:var(--amber)}
+.svc-follow-btn:hover,.svc-follow-btn.active{border-color:var(--amber);color:var(--amber);background:rgba(212,132,74,.1)}
 .svc-layout{display:grid;grid-template-columns:minmax(0,1fr) 500px;gap:0;width:100%;height:100%;background:var(--bg)}
 .svc-left{min-width:0;overflow-y:auto;padding:24px 30px 32px}
 .svc-right{width:auto;min-width:500px;max-width:500px;flex-shrink:0;border-left:.5px solid var(--bd);display:flex;flex-direction:column;height:100%;overflow:hidden;background:rgba(255,255,255,.01)}
@@ -1132,9 +1170,9 @@ onMounted(() => {
   .dp-header{padding-left:20px;padding-right:20px}
   .dp-tabs{padding-left:20px;padding-right:20px}
   .dp-body{padding:16px 20px}
-  .dp-overview-layout{grid-template-columns:1fr}
-  .dp-overview-layout>.dp-main{padding-right:0;border-right:none}
-  .dp-sidebar{width:auto;position:static}
+  .dp-overview-layout{flex-direction:column}
+  .dp-overview-layout>.dp-main{padding-right:0}
+  .dp-sidebar{width:auto;position:static;padding-left:0;border-left:none;margin-top:18px}
   .rv-summary{flex-direction:column}
   .rv-avg{padding-right:0;border-right:none;padding-bottom:10px;border-bottom:.5px solid var(--bd)}
   .rv-bars{padding-top:10px}
