@@ -22,6 +22,87 @@ function paginated(raw: Record<string, unknown>) {
   }).parse(raw)
 }
 
+const serviceDetailPresets: Record<string, {
+  guarantees: string[]
+  deliverables: string[]
+  serviceMode: string
+  serviceCycle: string
+  experience: string
+  followerCount: number
+}> = {
+  'AI 模型生产部署全流程咨询': {
+    guarantees: ['不满意全额退款', '30天跟踪答疑', '平台担保交易', '专业资质认证'],
+    deliverables: ['部署方案诊断与资源评估', '推理框架与量化策略建议', '上线监控与告警清单', '风险项与优化优先级路线图'],
+    serviceMode: '一次性深度咨询',
+    serviceCycle: '咨询 + 30天跟踪答疑',
+    experience: '5年 MLOps 经验',
+    followerCount: 12400,
+  },
+  '企业级 RAG 系统架构设计': {
+    guarantees: ['需求澄清会议', '架构文档交付', '7天答疑支持', '平台担保交易'],
+    deliverables: ['知识库切分与召回方案', 'Embedding/重排序模型选型', '评测指标与验收建议', 'POC 到生产演进路线'],
+    serviceMode: '架构设计顾问',
+    serviceCycle: '1次方案评审 + 7天在线答疑',
+    experience: '8年检索与架构经验',
+    followerCount: 8900,
+  },
+  'AIGC 视觉资产定制与 LoRA 训练': {
+    guarantees: ['支持风格样张确认', '可追加1轮小改', '平台担保交易', '交付文件可复用'],
+    deliverables: ['LoRA 训练建议与素材规范', '出图工作流配置方案', '品牌视觉一致性建议', '交付提示词与参数模板'],
+    serviceMode: '定制方案咨询',
+    serviceCycle: '需求沟通 + 14天交付支持',
+    experience: '4年生成式视觉经验',
+    followerCount: 7300,
+  },
+  'AI 应用代码审查与性能优化': {
+    guarantees: ['问题清单可复现', '关键瓶颈逐项说明', '优化建议可落地', '7天追踪答疑'],
+    deliverables: ['前后端性能诊断报告', '关键链路优化建议', '工程化与监控改进项', '必要时提供 patch 方向'],
+    serviceMode: '代码审查顾问',
+    serviceCycle: '1次深度审查 + 7天追踪答疑',
+    experience: '6年前后端工程经验',
+    followerCount: 9600,
+  },
+}
+
+const categoryDetailFallback: Record<string, Omit<(typeof serviceDetailPresets)[string], 'followerCount'>> = {
+  deploy: {
+    guarantees: ['平台担保交易', '方案可落地', '支持复盘答疑', '不满意可协商退款'],
+    deliverables: ['现状评估', '部署建议', '监控清单', '风险说明'],
+    serviceMode: '部署咨询',
+    serviceCycle: '咨询 + 7天答疑',
+    experience: '资深部署顾问',
+  },
+  dev: {
+    guarantees: ['需求梳理', '方案文档交付', '实施建议清晰', '平台担保交易'],
+    deliverables: ['架构方案', '选型建议', '实施路线图', '验收建议'],
+    serviceMode: '方案咨询',
+    serviceCycle: '1次方案会议 + 7天答疑',
+    experience: '资深 AI 应用开发经验',
+  },
+  review: {
+    guarantees: ['问题定位清晰', '建议可执行', '支持复盘答疑', '平台担保交易'],
+    deliverables: ['问题清单', '优化建议', '性能分析', '后续路线'],
+    serviceMode: '代码审查',
+    serviceCycle: '一次审查 + 7天答疑',
+    experience: '资深工程优化经验',
+  },
+  other: {
+    guarantees: ['平台担保交易', '服务过程透明', '交付内容明确', '支持售后沟通'],
+    deliverables: ['需求分析', '方案建议', '交付说明', '后续答疑'],
+    serviceMode: '定制咨询',
+    serviceCycle: '需求沟通 + 7天答疑',
+    experience: '资深服务顾问',
+  },
+}
+
+function getServicePreset(service: { title: string, category: string, author?: { level?: number | null } | null }) {
+  const preset = serviceDetailPresets[service.title] || categoryDetailFallback[service.category] || categoryDetailFallback.other
+  return {
+    ...preset,
+    followerCount: serviceDetailPresets[service.title]?.followerCount ?? Math.max(1200, (service.author?.level ?? 1) * 2600),
+  }
+}
+
 export function registerServiceRoutes(app: FastifyInstance) {
 
   // ── 服务列表 ──────────────────────────────────────────────────────────────
@@ -91,10 +172,25 @@ export function registerServiceRoutes(app: FastifyInstance) {
       }
     })
     if (!service) throw app.httpErrors.notFound()
+
+    const [completedOrdersCount, completedReviewsCount] = await Promise.all([
+      app.prisma.serviceOrder.count({ where: { serviceId: service.id, status: 'COMPLETED' } }),
+      app.prisma.serviceOrder.count({ where: { serviceId: service.id, status: 'COMPLETED', rating: { not: null } } }),
+    ])
+    const preset = getServicePreset(service)
+
     return {
       ...service,
       price: Number(service.price),
       rating: Number(service.rating),
+      ordersCount: completedOrdersCount,
+      reviewsCount: completedReviewsCount,
+      guarantees: preset.guarantees,
+      deliverables: preset.deliverables,
+      serviceMode: preset.serviceMode,
+      serviceCycle: preset.serviceCycle,
+      experience: preset.experience,
+      followerCount: preset.followerCount,
     }
   })
 

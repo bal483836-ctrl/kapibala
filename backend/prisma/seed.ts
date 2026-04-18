@@ -799,9 +799,9 @@ async function main() {
       cover: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1200&q=80',
       tags: ['部署', 'LLM', 'vLLM', 'K8s'],
       status: 'ACTIVE' as const,
-      rating: 5.0 as any,
-      reviewsCount: 28,
-      ordersCount: 28,
+      rating: 0 as any,
+      reviewsCount: 0,
+      ordersCount: 0,
       responseTime: '1h内'
     },
     {
@@ -813,9 +813,9 @@ async function main() {
       cover: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80',
       tags: ['RAG', '架构', '检索增强', '评测'],
       status: 'ACTIVE' as const,
-      rating: 4.9 as any,
-      reviewsCount: 15,
-      ordersCount: 15,
+      rating: 0 as any,
+      reviewsCount: 0,
+      ordersCount: 0,
       responseTime: '24h内'
     },
     {
@@ -827,9 +827,9 @@ async function main() {
       cover: 'https://images.unsplash.com/photo-1516321497487-e288fb19713f?auto=format&fit=crop&w=1200&q=80',
       tags: ['AIGC', 'LoRA', 'Diffusion', '视觉'],
       status: 'ACTIVE' as const,
-      rating: 4.8 as any,
-      reviewsCount: 34,
-      ordersCount: 34,
+      rating: 0 as any,
+      reviewsCount: 0,
+      ordersCount: 0,
       responseTime: '12h内'
     },
     {
@@ -841,9 +841,9 @@ async function main() {
       cover: 'https://images.unsplash.com/photo-1515879218367-8466d910aaa4?auto=format&fit=crop&w=1200&q=80',
       tags: ['代码审查', '性能优化', 'Vue', 'Node'],
       status: 'ACTIVE' as const,
-      rating: 4.9 as any,
-      reviewsCount: 12,
-      ordersCount: 12,
+      rating: 0 as any,
+      reviewsCount: 0,
+      ordersCount: 0,
       responseTime: '6h内'
     },
   ]
@@ -859,8 +859,18 @@ async function main() {
   const serviceOrdersData = [
     { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: linshu.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 5, review: '非常专业，部署路径和监控方案都能直接落地。', requirement: '需要为 7B 模型搭建线上推理集群。' },
     { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: antonio.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 5, review: '沟通清晰，推理框架选型很到位。', requirement: '希望比较 vLLM 与 TGI 的上线成本。' },
+    { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: soma.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 4, review: '给出的容量预估和监控埋点很实用，节省了我们不少试错时间。', requirement: '想把内部客服模型迁移到 GPU 集群。' },
+    { serviceTitle: 'AI 模型生产部署全流程咨询', buyerId: wenqing.id, sellerId: deepai.id, amount: 299 as any, status: 'COMPLETED' as const, rating: 5, review: '不仅讲清楚了部署流程，还顺带梳理了灰度发布方案。', requirement: '需要支持海外节点的多地域推理服务。' },
     { serviceTitle: '企业级 RAG 系统架构设计', buyerId: wenqing.id, sellerId: mlops.id, amount: 1999 as any, status: 'COMPLETED' as const, rating: 5, review: '从索引设计到评测指标都给得很完整。', requirement: '需要支持公司内部知识库问答。' },
+    { serviceTitle: '企业级 RAG 系统架构设计', buyerId: diffuser.id, sellerId: mlops.id, amount: 1999 as any, status: 'COMPLETED' as const, rating: 5, review: '对召回分层和重排序链路的建议非常专业，适合真实生产环境。', requirement: '我们需要多租户知识库与权限隔离方案。' },
+    { serviceTitle: '企业级 RAG 系统架构设计', buyerId: linshu.id, sellerId: mlops.id, amount: 1999 as any, status: 'COMPLETED' as const, rating: 4, review: '交付文档很扎实，评测体系部分尤其有帮助。', requirement: '计划做面向客服团队的问答 Copilot。' },
+    { serviceTitle: '企业级 RAG 系统架构设计', buyerId: soma.id, sellerId: mlops.id, amount: 1999 as any, status: 'COMPLETED' as const, rating: 5, review: '把 POC 阶段最容易踩坑的地方都提前说明了。', requirement: '需要一个适合金融合规场景的 RAG 架构。' },
+    { serviceTitle: 'AIGC 视觉资产定制与 LoRA 训练', buyerId: linshu.id, sellerId: diffuser.id, amount: 899 as any, status: 'COMPLETED' as const, rating: 5, review: 'LoRA 训练素材规范写得很细，团队拿来就能执行。', requirement: '想为品牌活动页训练统一人物风格。' },
+    { serviceTitle: 'AIGC 视觉资产定制与 LoRA 训练', buyerId: antonio.id, sellerId: diffuser.id, amount: 899 as any, status: 'COMPLETED' as const, rating: 4, review: '工作流建议很完整，适合电商团队批量出图。', requirement: '需要搭建商品图批量生成与质检流程。' },
+    { serviceTitle: 'AIGC 视觉资产定制与 LoRA 训练', buyerId: wenqing.id, sellerId: diffuser.id, amount: 899 as any, status: 'COMPLETED' as const, rating: 5, review: '风格校准和参数模板都很到位，复用性高。', requirement: '希望搭建一套适合知识付费海报的出图体系。' },
     { serviceTitle: 'AI 应用代码审查与性能优化', buyerId: soma.id, sellerId: antonio.id, amount: 599 as any, status: 'COMPLETED' as const, rating: 4, review: '前端与服务端瓶颈都定位得很准，建议可操作性强。', requirement: '希望优化 Web 端首屏与接口耗时。' },
+    { serviceTitle: 'AI 应用代码审查与性能优化', buyerId: deepai.id, sellerId: antonio.id, amount: 599 as any, status: 'COMPLETED' as const, rating: 5, review: '对 Vue 打包体积与接口串行问题的分析非常直接。', requirement: '希望降低管理后台首屏体积并梳理接口 waterfall。' },
+    { serviceTitle: 'AI 应用代码审查与性能优化', buyerId: mlops.id, sellerId: antonio.id, amount: 599 as any, status: 'COMPLETED' as const, rating: 5, review: '不仅指出问题，还给了具体的性能优化优先级。', requirement: '需要优化 Node API 的慢查询和前端渲染卡顿。' },
   ]
   for (const order of serviceOrdersData) {
     const service = seededServices.find((item) => item.title === order.serviceTitle)
@@ -878,6 +888,26 @@ async function main() {
     } else {
       await prisma.serviceOrder.create({ data: { ...order, serviceId: service.id } })
     }
+  }
+
+  for (const service of seededServices) {
+    const completedOrders = await prisma.serviceOrder.findMany({
+      where: { serviceId: service.id, status: 'COMPLETED' },
+      select: { rating: true }
+    })
+    const ratedOrders = completedOrders.filter((item) => item.rating !== null)
+    const avgRating = ratedOrders.length
+      ? Math.round((ratedOrders.reduce((sum, item) => sum + Number(item.rating || 0), 0) / ratedOrders.length) * 10) / 10
+      : 0
+
+    await prisma.service.update({
+      where: { id: service.id },
+      data: {
+        rating: avgRating as any,
+        reviewsCount: ratedOrders.length,
+        ordersCount: completedOrders.length,
+      }
+    })
   }
 
   // ---- Learn tracks ---------------------------------------------------------
