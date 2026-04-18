@@ -288,7 +288,10 @@ const sourceLineNumbers = computed(() =>
   Array.from({ length: Math.max(content.value.split("\n").length, 1) }, (_, i) => i + 1),
 );
 const isRichSingleMode = computed(
-  () => editorLayout.value === "single" && noteType.value === "markdown",
+  () =>
+    editorLayout.value === "single" &&
+    noteType.value === "markdown" &&
+    !showLineNumbers.value,
 );
 
 /* ═══════════════════════════════════════════════════════════
@@ -436,10 +439,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
 
     // Empty line
     if (!line.trim()) {
-      // Merge consecutive empty lines
-      if (blocks.length === 0 || blocks[blocks.length - 1].type !== "empty") {
-        blocks.push({ type: "empty", raw: "" });
-      }
+      blocks.push({ type: "empty", raw: "" });
       i++;
       continue;
     }
@@ -2194,7 +2194,6 @@ onBeforeUnmount(() => {
               <span>字数: {{ wordCount.toLocaleString() }}</span>
               <span>{{ noteType === "latex" ? "LaTeX" : "MD" }}</span>
               <div
-                v-if="!isRichSingleMode"
                 class="line-toggle"
                 @click="showLineNumbers = !showLineNumbers"
               >
