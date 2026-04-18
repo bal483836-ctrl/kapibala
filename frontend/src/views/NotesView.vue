@@ -456,14 +456,13 @@ interface EditorBlock {
 }
 
 const editorBlocks = ref<EditorBlock[]>([]);
-const richBlockStartLines = computed(() => {
+const richBlockLineNumbers = computed(() => {
   let currentLine = 1;
-  return editorBlocks.value.map((block, index) => {
-    const startLine = currentLine;
+  return editorBlocks.value.map((block) => {
     const lineCount = Math.max(block.raw.split("\n").length, 1);
+    const numbers = Array.from({ length: lineCount }, (_, offset) => currentLine + offset);
     currentLine += lineCount;
-    if (index < editorBlocks.value.length - 1) currentLine += 1;
-    return startLine;
+    return numbers;
   });
 });
 
@@ -638,7 +637,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
 }
 
 function blocksToMarkdown(blocks: EditorBlock[]): string {
-  return blocks.map((b) => b.raw).join("\n\n");
+  return blocks.map((b) => b.raw).join("\n");
 }
 
 /* Focus a block → show source; blur → re-render */
@@ -2142,7 +2141,15 @@ onBeforeUnmount(() => {
                   }"
                   :data-block-index="index"
                 >
-                  <div v-if="showLineNumbers" class="editor-block-line">{{ richBlockStartLines[index] }}</div>
+                  <div v-if="showLineNumbers" class="editor-block-line-gutter">
+                    <div
+                      v-for="lineNumber in richBlockLineNumbers[index]"
+                      :key="`${index}-${lineNumber}`"
+                      class="editor-block-line"
+                    >
+                      {{ lineNumber }}
+                    </div>
+                  </div>
                   <div class="editor-block-main">
                     <div
                       v-if="focusedBlockIndex === index"
@@ -2620,14 +2627,20 @@ onBeforeUnmount(() => {
   column-gap: 12px;
   align-items: start;
 }
-.editor-block-line {
+.editor-block-line-gutter {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   padding-top: 2px;
+  user-select: none;
+}
+.editor-block-line {
+  height: calc(13px * 1.7);
   color: var(--tx3);
   font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
   font-size: 12px;
   line-height: 1.7;
   text-align: right;
-  user-select: none;
 }
 .editor-block-main {
   min-width: 0;
