@@ -10,7 +10,7 @@ marked.setOptions({
   gfm: true
 })
 
-function slugifyHeading(text: string): string {
+export function slugifyHeading(text: string): string {
   return (text || '')
     .toLowerCase()
     .trim()
@@ -22,14 +22,42 @@ function slugifyHeading(text: string): string {
     .replace(/^-|-$/g, '') || 'section'
 }
 
-// Heading ids + code-block highlighting
+function stripHtmlTags(text: string): string {
+  return (text || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function normalizeLooseHeadingTags(md: string): string {
+  return (md || '')
+    .replace(
+      /^\s*<h([1-3])(\b[^>]*)>(.*?)<h\1>\s*$/gim,
+      (_match, level, attrs = '', inner = '') => `<h${level}${attrs}>${inner}</h${level}>`
+    )
+    .replace(
+      /^\s*<h([1-3])(\b[^>]*)>([^<\n]+)\s*$/gim,
+      (_match, level, attrs = '', inner = '') => `<h${level}${attrs}>${inner.trim()}</h${level}>`
+    )
+}
+
+function injectHeadingIds(html: string): string {
+  return (html || '').replace(/<h([1-3])([^>]*)>([\s\S]*?)<\/h\1>/gi, (_match, level, attrs = '', inner = '') => {
+    const existingId = attrs.match(/\sid\s*=\s*["']([^"']+)["']/i)?.[1]
+    const text = stripHtmlTags(inner)
+    const id = existingId || `heading-${level}-${slugifyHeading(text)}`
+    const attrsWithoutHeadingId = attrs.replace(/\sdata-heading-id\s*=\s*["'][^"']*["']/gi, '')
+    const attrsWithId = existingId
+      ? attrsWithoutHeadingId
+      : `${attrsWithoutHeadingId} id="${id}"`
+    return `<h${level}${attrsWithId} data-heading-id="${id}">${inner}</h${level}>`
+  })
+}
+
+// Code-block highlighting
 marked.use({
   renderer: {
-    heading(text: string, level: number) {
-      const rawText = text || ''
-      const id = `heading-${level}-${slugifyHeading(rawText)}`
-      return `<h${level} id="${id}" data-heading-id="${id}">${rawText}</h${level}>`
-    },
     code(code: string, info: string | undefined) {
       const lang = (info || '').trim().split(/\s+/)[0]
       if (lang && hljs.getLanguage(lang)) {
@@ -55,7 +83,12 @@ function renderMathBlocks(input: string): string {
 }
 
 export function renderMarkdown(md: string): string {
-  const html = marked.parse(md || '') as string
-  const withMath = renderMathBlocks(html)
-  return DOMPurify.sanitize(withMath, { ADD_TAGS: ['svg', 'math', 'annotation', 'semantics'], ADD_ATTR: ['xmlns', 'target'] })
+  const normalized = normalizeLooseHeadingTags(md || '')
+  const html = marked.parse(normalized) as string
+  const withHeadingIds = injectHeadingIds(html)
+  const withMath = renderMathBlocks(withHeadingIds)
+  return DOMPurify.sanitize(withMath, {
+    ADD_TAGS: ['svg', 'math', 'annotation', 'semantics'],
+    ADD_ATTR: ['xmlns', 'target', 'id', 'data-heading-id']
+  })
 }

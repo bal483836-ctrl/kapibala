@@ -12,7 +12,7 @@ import { useRoute, useRouter } from "vue-router";
 import { NoteApi } from "@/api/endpoints";
 import type { Note, NoteFolder } from "@/types";
 import { useUiStore } from "@/stores/ui";
-import { renderMarkdown } from "@/utils/markdown";
+import { renderMarkdown, slugifyHeading } from "@/utils/markdown";
 import {
   aiGhostStream,
   aiChatStream,
@@ -288,10 +288,7 @@ const sourceLineNumbers = computed(() =>
   Array.from({ length: Math.max(content.value.split("\n").length, 1) }, (_, i) => i + 1),
 );
 const isRichSingleMode = computed(
-  () =>
-    editorLayout.value === "single" &&
-    noteType.value === "markdown" &&
-    !showLineNumbers.value,
+  () => editorLayout.value === "single" && noteType.value === "markdown",
 );
 
 /* ═══════════════════════════════════════════════════════════
@@ -303,21 +300,57 @@ interface TocItem {
   text: string;
   index: number;
 }
-const tocItems = computed<TocItem[]>(() => {
-  const html =
-    noteType.value === "latex"
-      ? renderLatexPreview(content.value)
-      : renderMarkdown(content.value);
-  if (!html) return [];
+function normalizeTocText(text: string) {
+  return (text || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, "text/html");
-  return Array.from(doc.querySelectorAll("h1, h2, h3")).map((heading, index) => ({
-    id: heading.getAttribute("id") || `toc-${index}`,
-    level: Number(heading.tagName.slice(1)),
-    text: heading.textContent?.trim() || `标题 ${index + 1}`,
-    index,
-  }));
+function buildHeadingId(level: number, text: string) {
+  return `heading-${level}-${slugifyHeading(normalizeTocText(text))}`;
+}
+
+function extractHeadingFromLine(line: string) {
+  const markdownHeading = line.match(/^\s*(#{1,3})\s+(.+?)\s*$/);
+  if (markdownHeading) {
+    return {
+      level: markdownHeading[1].length,
+      text: normalizeTocText(markdownHeading[2]),
+    };
+  }
+
+  const htmlHeading = line.match(
+    /^\s*<h([1-3])\b[^>]*>(.*?)\s*(?:<\/h\1\s*>|<h\1\s*>?)?\s*$/i,
+  );
+  if (htmlHeading) {
+    return {
+      level: Number(htmlHeading[1]),
+      text: normalizeTocText(htmlHeading[2]),
+    };
+  }
+
+  return null;
+}
+
+const tocItems = computed<TocItem[]>(() => {
+  const items: TocItem[] = [];
+  const lines = content.value.split("\n");
+
+  lines.forEach((line) => {
+    const heading = extractHeadingFromLine(line);
+    if (!heading?.text) return;
+    items.push({
+      id: buildHeadingId(heading.level, heading.text),
+      level: heading.level,
+      text: heading.text,
+      index: items.length,
+    });
+  });
+
+  return items;
 });
 
 function scrollToHeading(item: TocItem) {
@@ -423,6 +456,16 @@ interface EditorBlock {
 }
 
 const editorBlocks = ref<EditorBlock[]>([]);
+const richBlockStartLines = computed(() => {
+  let currentLine = 1;
+  return editorBlocks.value.map((block, index) => {
+    const startLine = currentLine;
+    const lineCount = Math.max(block.raw.split("\n").length, 1);
+    currentLine += lineCount;
+    if (index < editorBlocks.value.length - 1) currentLine += 1;
+    return startLine;
+  });
+});
 
 /* Sync blocks from content (only when NOT actively editing a block) */
 function rebuildBlocks() {
@@ -2093,32 +2136,38 @@ onBeforeUnmount(() => {
                   v-for="(block, index) in editorBlocks"
                   :key="`${index}-${block.type}-${block.raw}`"
                   class="editor-block"
-                  :class="{ focused: focusedBlockIndex === index }"
+                  :class="{
+                    focused: focusedBlockIndex === index,
+                    'editor-block--with-lines': showLineNumbers,
+                  }"
                   :data-block-index="index"
                 >
-                  <div
-                    v-if="focusedBlockIndex === index"
-                    :class="getSourceBlockClass(block)"
-                    contenteditable="true"
-                    spellcheck="false"
-                    @input="onBlockInput(index)"
-                    @keydown="onBlockKeydown($event, index)"
-                    @keyup="onBlockKeyup($event, index)"
-                    @blur="blurBlock(index)"
-                    @compositionstart="onEditorCompositionStart"
-                    @compositionend="onBlockCompositionEnd(index)"
-                  ></div>
-                  <div
-                    v-else-if="block.type === 'empty'"
-                    class="block-empty"
-                    @click="focusBlock(index)"
-                  ></div>
-                  <div
-                    v-else
-                    :class="getRenderedBlockClass(block)"
-                    v-html="block.rendered || '&nbsp;'"
-                    @click="focusBlock(index)"
-                  ></div>
+                  <div v-if="showLineNumbers" class="editor-block-line">{{ richBlockStartLines[index] }}</div>
+                  <div class="editor-block-main">
+                    <div
+                      v-if="focusedBlockIndex === index"
+                      :class="getSourceBlockClass(block)"
+                      contenteditable="true"
+                      spellcheck="false"
+                      @input="onBlockInput(index)"
+                      @keydown="onBlockKeydown($event, index)"
+                      @keyup="onBlockKeyup($event, index)"
+                      @blur="blurBlock(index)"
+                      @compositionstart="onEditorCompositionStart"
+                      @compositionend="onBlockCompositionEnd(index)"
+                    ></div>
+                    <div
+                      v-else-if="block.type === 'empty'"
+                      class="block-empty"
+                      @click="focusBlock(index)"
+                    ></div>
+                    <div
+                      v-else
+                      :class="getRenderedBlockClass(block)"
+                      v-html="block.rendered || '&nbsp;'"
+                      @click="focusBlock(index)"
+                    ></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2564,6 +2613,24 @@ onBeforeUnmount(() => {
 .editor-block {
   position: relative;
   cursor: text;
+}
+.editor-block--with-lines {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+}
+.editor-block-line {
+  padding-top: 2px;
+  color: var(--tx3);
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: right;
+  user-select: none;
+}
+.editor-block-main {
+  min-width: 0;
 }
 .editor-block.focused {
   outline: none;
