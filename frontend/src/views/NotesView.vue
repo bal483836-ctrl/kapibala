@@ -2555,9 +2555,15 @@ onBeforeUnmount(() => {
   width: 0;
 }
 .source-textarea {
+  display: block;
+  flex: 1 1 auto;
   width: 100%;
+  min-width: 0;
+  max-width: none;
   height: 100%;
   min-height: 400px;
+  padding: 0 4px 0 2px;
+  box-sizing: border-box;
   background: transparent;
   border: none;
   outline: none;
@@ -2571,16 +2577,19 @@ onBeforeUnmount(() => {
 .source-editor-shell {
   display: flex;
   align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   min-height: 100%;
   height: 100%;
 }
 .source-editor-shell.with-lines {
-  gap: 12px;
+  gap: 8px;
 }
 .line-number-gutter {
-  flex: 0 0 44px;
-  min-width: 44px;
-  padding: 0 8px 0 0;
+  flex: 0 0 38px;
+  min-width: 38px;
+  padding: 0 6px 0 0;
   border-right: 0.5px solid rgba(255, 255, 255, 0.06);
   color: var(--tx3);
   font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
@@ -2598,12 +2607,12 @@ onBeforeUnmount(() => {
 }
 .source-textarea.with-lines {
   padding-left: 0;
+  padding-right: 2px;
 }
 .source-textarea.single-textarea {
   min-height: 100%;
   height: 100%;
-  flex: 1;
-  padding: 0;
+  flex: 1 1 auto;
 }
 .source-textarea::placeholder {
   color: var(--tx3);
@@ -2853,13 +2862,19 @@ onBeforeUnmount(() => {
 .escr,
 .ein {
   min-height: 0;
+  min-width: 0;
   height: 100%;
 }
-.escr {
+.ecent,
+.ework {
+  flex: 1 1 auto;
   width: 100%;
 }
+.escr,
 .ein {
+  flex: 1 1 auto;
   width: 100%;
+  max-width: none;
 }
 .layout-label {
   font-size: 10px;
