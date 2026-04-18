@@ -304,22 +304,20 @@ interface TocItem {
   index: number;
 }
 const tocItems = computed<TocItem[]>(() => {
-  const items: TocItem[] = [];
-  const lines = content.value.split("\n");
-  let idx = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(#{1,3})\s+(.+)/);
-    if (m) {
-      items.push({
-        id: `toc-${idx}`,
-        level: m[1].length,
-        text: m[2],
-        index: idx,
-      });
-      idx++;
-    }
-  }
-  return items;
+  const html =
+    noteType.value === "latex"
+      ? renderLatexPreview(content.value)
+      : renderMarkdown(content.value);
+  if (!html) return [];
+
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, "text/html");
+  return Array.from(doc.querySelectorAll("h1, h2, h3")).map((heading, index) => ({
+    id: heading.getAttribute("id") || `toc-${index}`,
+    level: Number(heading.tagName.slice(1)),
+    text: heading.textContent?.trim() || `标题 ${index + 1}`,
+    index,
+  }));
 });
 
 function scrollToHeading(item: TocItem) {
@@ -327,6 +325,18 @@ function scrollToHeading(item: TocItem) {
   const container =
     editorLayout.value === "dual" ? previewRef.value : editorRef.value;
   if (!container) return;
+
+  const escapedId =
+    typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id;
+  const targetById = container.querySelector(`#${escapedId}`);
+  if (targetById) {
+    targetById.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    return;
+  }
+
   const headings = container.querySelectorAll("h1, h2, h3");
   if (item.index >= 0 && headings[item.index]) {
     headings[item.index].scrollIntoView({
@@ -2078,7 +2088,7 @@ onBeforeUnmount(() => {
               @drop.prevent="handleEditorDrop"
               @dragover.prevent
             >
-              <div class="ein block-editor-surface" ref="editorRef">
+              <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef">
                 <div
                   v-for="(block, index) in editorBlocks"
                   :key="`${index}-${block.type}-${block.raw}`"
@@ -2544,8 +2554,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: 100%;
   overflow: auto;
-  padding: 2px 4px 28px 2px;
+  padding: 2px 10px 28px 8px;
   box-sizing: border-box;
+}
+.block-editor-surface--single {
+  padding-left: 18px;
+  padding-right: 14px;
 }
 .editor-block {
   position: relative;
@@ -3047,6 +3061,56 @@ onBeforeUnmount(() => {
 .ework {
   flex: 1 1 auto;
   width: 100%;
+}
+.ntoc {
+  flex: 0 0 176px;
+  width: 176px;
+  min-width: 176px;
+  padding: 8px 0 8px 6px;
+  box-sizing: border-box;
+}
+.ntoc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 8px;
+}
+.ntoc-item {
+  position: relative;
+  padding: 6px 10px 6px 12px;
+  border-radius: 8px;
+  color: var(--tx3);
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s;
+}
+.ntoc-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--tx2);
+}
+.ntoc-item.on {
+  background: rgba(212, 132, 74, 0.1);
+  color: var(--amber);
+}
+.ntoc-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+}
+.ntoc-item.on::before {
+  background: var(--amber);
+}
+.ntoc-item.h2 {
+  padding-left: 24px;
+}
+.ntoc-item.h3 {
+  padding-left: 36px;
 }
 .escr,
 .ein {

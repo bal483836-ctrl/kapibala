@@ -10,9 +10,26 @@ marked.setOptions({
   gfm: true
 })
 
-// Code-block highlighting
+function slugifyHeading(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .trim()
+    .replace(/<[^>]+>/g, '')
+    .replace(/&[^;]+;/g, '-')
+    .replace(/[^\w\u4e00-\u9fa5-\s]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '') || 'section'
+}
+
+// Heading ids + code-block highlighting
 marked.use({
   renderer: {
+    heading(text: string, level: number) {
+      const rawText = text || ''
+      const id = `heading-${level}-${slugifyHeading(rawText)}`
+      return `<h${level} id="${id}" data-heading-id="${id}">${rawText}</h${level}>`
+    },
     code(code: string, info: string | undefined) {
       const lang = (info || '').trim().split(/\s+/)[0]
       if (lang && hljs.getLanguage(lang)) {
