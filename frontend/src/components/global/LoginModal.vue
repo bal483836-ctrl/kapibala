@@ -98,8 +98,10 @@ function backToForm() {
 function startCountdown(countdownRef: ReturnType<typeof ref<number>>) {
   countdownRef.value = 60
   const iv = setInterval(() => {
-    countdownRef.value--
-    if (countdownRef.value <= 0) { clearInterval(iv); countdownRef.value = 0 }
+    const current = countdownRef.value ?? 0
+    const next = current - 1
+    countdownRef.value = next > 0 ? next : 0
+    if (next <= 0) clearInterval(iv)
   }, 1000)
 }
 

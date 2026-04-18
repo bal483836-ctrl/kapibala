@@ -81,6 +81,10 @@ function tabCount(key: ContentTab) {
   return allResults.value.filter(r => r.type === key).length
 }
 
+function isSearchMode(target: SearchMode) {
+  return mode.value === target
+}
+
 // ─── 将后端 SearchResponse 转换为统一的 SearchResult[] ──────
 const srcColors = ['#5a9fd4','#d4844a','#4a9d6f','#9d4a8a','#4a6d9d','#9d8a4a']
 
@@ -425,11 +429,11 @@ watch(() => route.query.q, (newQ) => {
         <input v-model="inputVal" class="sr-inp" placeholder="搜索帖子、模型、工具、数据集..." @keydown="onKeydown" />
         <button class="sr-btn" @click="onSearch">搜索</button>
         <div class="sr-divider"></div>
-        <button class="sr-mode-btn" :class="{ on: mode === 'kw' }" @click="switchMode('kw')">
+        <button class="sr-mode-btn" :class="{ on: isSearchMode('kw') }" @click="switchMode('kw')">
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.3"/><line x1="7.8" y1="7.8" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
           关键词
         </button>
-        <button class="sr-mode-btn ai" :class="{ on: mode === 'ai' }" @click="switchMode('ai')">
+        <button class="sr-mode-btn ai" :class="{ on: isSearchMode('ai') }" @click="switchMode('ai')">
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5L7.2 4.8L10.5 6L7.2 7.2L6 10.5L4.8 7.2L1.5 6L4.8 4.8Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
           AI 语义
         </button>

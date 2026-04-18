@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { VideoApi } from '@/api/endpoints'
+import { UserApi, VideoApi } from '@/api/endpoints'
+import { useRewardAction } from '@/composables/useRewardAction'
 import { useUiStore } from '@/stores/ui'
 import type { Video } from '@/types'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
+const auth = useAuthStore()
 
 const video = ref<Video | null>(null)
 const loading = ref(true)
@@ -15,6 +18,9 @@ const recVideos = ref<Video[]>([])
 const commentText = ref('')
 const liked = ref(false)
 const favorited = ref(false)
+const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
+const followSubmitting = ref(false)
+const authorFollowed = ref(false)
 
 /* ── 工具函数 ── */
 function fmtDuration(sec: number) {
@@ -48,6 +54,8 @@ async function loadVideo(id: string) {
     video.value = await VideoApi.detail(id) as any
     liked.value = false
     favorited.value = false
+    resetRewardState()
+    authorFollowed.value = false
     window.scrollTo(0, 0)
     loadRecs()
   } catch (e) {
@@ -73,9 +81,49 @@ function goVideoDetail(id: string) {
 }
 
 async function doLike() {
+  if (!video.value) return
   liked.value = !liked.value
+  video.value.likes = Math.max(0, Number(video.value.likes || 0) + (liked.value ? 1 : -1))
   ui.toast(liked.value ? '已点赞' : '取消点赞', 'success')
+  try {
+    await VideoApi.like(video.value.id)
+  } catch {
+    liked.value = !liked.value
+    video.value.likes = Math.max(0, Number(video.value.likes || 0) + (liked.value ? 1 : -1))
+  }
 }
+
+async function rewardVideo() {
+  if (!video.value) return
+  await submitReward({
+    targetType: 'video',
+    targetId: video.value.id,
+    actionLabel: '投币 / 打赏',
+    successLabel: '投币 / 打赏成功',
+    onApplied: () => {
+      if (!video.value) return
+      video.value.rewardPoints = Number(video.value.rewardPoints || 0) + 1
+      video.value.rewardsCount = Number(video.value.rewardsCount || 0) + 1
+    }
+  })
+}
+
+async function toggleFollowAuthor() {
+  const authorId = (video.value as any)?.author?.id
+  if (!authorId || followSubmitting.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  try {
+    followSubmitting.value = true
+    const result = await UserApi.follow(authorId)
+    authorFollowed.value = result.following
+    ui.toast(result.following ? `已关注 ${authorName(video.value!)}` : `已取消关注 ${authorName(video.value!)}`, result.following ? 'success' : 'info')
+  } catch (error: any) {
+    ui.toast(error?.message || '关注状态更新失败', 'warning')
+  } finally {
+    followSubmitting.value = false
+  }
+}
+
 function doFavorite() {
   favorited.value = !favorited.value
   ui.toast(favorited.value ? '已收藏' : '取消收藏', 'success')
@@ -141,6 +189,9 @@ onMounted(() => {
                 <button class="vd-action" :class="{ primary: liked }" @click="doLike()">
                   👍 点赞 {{ fmtCount(video.likes || (video as any).likesCount || 0) }}
                 </button>
+                <button class="vd-action" :class="{ primary: rewarded }" @click="rewardVideo()">
+                  💰 {{ rewarding ? '处理中...' : rewarded ? `已投币 / 打赏 ${video.rewardPoints || 0}` : `投币 / 打赏 ${video.rewardPoints || 0}` }}
+                </button>
                 <button class="vd-action" :class="{ primary: favorited }" @click="doFavorite()">
                   {{ favorited ? '⭐' : '☆' }} 收藏
                 </button>
@@ -163,7 +214,7 @@ onMounted(() => {
               </div>
               <div style="display:flex; gap:10px; align-items:center">
                 <button class="btn btn-g btn-sm" @click="ui.toast('已私信', 'success')">私信</button>
-                <button class="btn btn-p btn-sm" @click="ui.toast('已关注', 'success')">+ 关注</button>
+                <button class="btn btn-p btn-sm" :class="{ 'btn-g': authorFollowed }" :disabled="followSubmitting" @click="toggleFollowAuthor()">{{ followSubmitting ? '处理中...' : authorFollowed ? '已关注' : '+ 关注' }}</button>
               </div>
             </div>
             <div v-if="video.description" class="vd-desc">{{ video.description }}</div>

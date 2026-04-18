@@ -51,7 +51,13 @@ export interface LoginResponse {
   user: UserProfile
 }
 
-export interface Post {
+export interface RewardStats {
+  rewardsCount?: number
+  rewardPoints?: number
+  rewardAmount?: number
+}
+
+export interface Post extends RewardStats {
   id: Id
   title: string
   excerpt: string
@@ -156,7 +162,7 @@ export interface Note {
   createdAt: ISODate
 }
 
-export interface Model {
+export interface Model extends RewardStats {
   id: Id
   name: string
   displayName: string
@@ -182,7 +188,7 @@ export interface Model {
   paper?: string
 }
 
-export interface Dataset {
+export interface Dataset extends RewardStats {
   id: Id
   name: string
   author: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
@@ -225,7 +231,7 @@ export interface NoteSearchResult {
   } | null
 }
 
-export interface Tool {
+export interface Tool extends RewardStats {
   id: Id
   name: string
   slug: string
@@ -242,7 +248,7 @@ export interface Tool {
   author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
 }
 
-export interface Video {
+export interface Video extends RewardStats {
   id: Id
   title: string
   cover: string
@@ -278,7 +284,7 @@ export interface LearnNode {
   resources?: Array<{ title: string; url: string; type: string }>
 }
 
-export interface SkillCard {
+export interface SkillCard extends RewardStats {
   id: Id
   name: string
   description: string
@@ -295,7 +301,7 @@ export interface SkillCard {
   updatedAt?: ISODate
 }
 
-export interface McpServer {
+export interface McpServer extends RewardStats {
   id: Id
   name: string
   slug: string
@@ -356,14 +362,34 @@ export interface WalletBalance {
   cash: number
   frozen: number
   currency: 'CNY' | 'USD'
-  level?: string
+  level?: string | number
+  userPoints?: number
 }
+
+export type RewardTargetType = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service'
+
 export interface Transaction {
   id: Id
-  kind: 'topup' | 'withdraw' | 'buy' | 'sell' | 'reward' | 'refund'
+  kind: 'topup' | 'withdraw' | 'buy' | 'sell' | 'reward' | 'refund' | 'sub'
   amount: number
+  pointsDelta?: number
+  channel?: string
   status: 'pending' | 'success' | 'failed' | 'cancelled'
   description?: string
+  metadata?: Record<string, unknown> | null
+  createdAt: ISODate
+}
+
+export interface RewardRecord {
+  id: Id
+  targetType: RewardTargetType
+  targetId: Id
+  amount: number
+  points: number
+  message?: string
+  refUrl?: string
+  sender?: Pick<UserProfile, 'id' | 'nickname' | 'avatar'>
+  receiver?: Pick<UserProfile, 'id' | 'nickname' | 'avatar'>
   createdAt: ISODate
 }
 
@@ -378,7 +404,7 @@ export interface PublishPayload {
 
 export interface NotificationItem {
   id: Id
-  type: 'system' | 'like' | 'comment' | 'follow' | 'mention' | 'order'
+  type: 'system' | 'like' | 'comment' | 'follow' | 'mention' | 'order' | 'dm' | 'reward' | 'publish' | 'review' | 'sale'
   title: string
   body?: string
   read: boolean
@@ -424,7 +450,7 @@ export interface InboxBootstrap {
   dmThreads: DmThread[]
 }
 
-export interface Service {
+export interface Service extends RewardStats {
   id: Id
   title: string
   description: string

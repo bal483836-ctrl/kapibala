@@ -4,7 +4,8 @@ import type {
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, SearchResponse,
-  WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage
+  WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
+  RewardRecord, RewardTargetType
 } from '@/types'
 
 // -------- Auth --------
@@ -23,6 +24,11 @@ export const AuthApi = {
 export const UserApi = {
   profile: (id: string) => apiGet<UserProfile>(`/users/${id}`),
   follow: (id: string) => apiPost<{ following: boolean }>(`/users/${id}/follow`),
+  follows: (tab: 'following' | 'followers' = 'following', take = 50) =>
+    apiGet<Array<UserProfile & { followedAt?: string }>>('/users/me/follows', { tab, take }),
+  bookmarks: (take = 20) => apiGet<Array<{ id: string; postId: string; title: string; author: string; createdAt: string; refUrl: string }>>('/users/me/bookmarks', { take }),
+  history: (take = 20) => apiGet<Array<{ id: string; type: string; title: string; subtitle?: string; createdAt: string; refUrl: string }>>('/users/me/history', { take }),
+  stats: () => apiGet<{ posts: number; notes: number; likes: number; views: number }>('/users/me/stats'),
   update: (body: Partial<UserProfile>) => apiPut<UserProfile>('/users/me', body),
   uploadAvatar: (file: File) => {
     const fd = new FormData()
@@ -90,28 +96,40 @@ export const NoteApi = {
 export const ModelApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Model>>('/models', q),
   detail: (id: string) => apiGet<Model>(`/models/${id}`),
-  download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`)
+  create: (body: { name: string; displayName: string; description: string; framework?: string; license?: string; size?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/models', body),
+  download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/models/${id}/like`)
 }
 export const DatasetApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Dataset>>('/datasets', q),
-  detail: (id: string) => apiGet<Dataset>(`/datasets/${id}`)
+  detail: (id: string) => apiGet<Dataset>(`/datasets/${id}`),
+  create: (body: { name: string; description: string; size?: string; license?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/datasets/${id}/like`)
 }
 export const ToolApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Tool>>('/tools', q),
   detail: (id: string) => apiGet<Tool>(`/tools/${id}`),
-  categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/tools/categories')
+  create: (body: { name: string; slug: string; tagline?: string; description: string; category?: string; pricing?: string; url?: string; tags?: string[]; cover?: string; icon?: string }) => apiPost<{ id: string }>('/tools', body),
+  categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/tools/categories'),
+  star: (id: string) => apiPost<{ starred: boolean }>(`/tools/${id}/star`)
 }
 export const SkillApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<SkillCard>>('/skills', q),
-  detail: (id: string) => apiGet<SkillCard>(`/skills/${id}`)
+  detail: (id: string) => apiGet<SkillCard>(`/skills/${id}`),
+  create: (body: { name: string; description: string; category?: string; prompt: string; examples?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/skills', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/skills/${id}/like`),
+  use: (id: string) => apiPost<{ prompt?: string; examples?: string[] }>(`/skills/${id}/use`)
 }
 export const McpApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<McpServer>>('/mcp', q),
-  detail: (id: string) => apiGet<McpServer>(`/mcp/${id}`)
+  detail: (id: string) => apiGet<McpServer>(`/mcp/${id}`),
+  create: (body: { name: string; slug: string; description: string; url: string; capabilities?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/mcp', body)
 }
 export const VideoApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
-  detail: (id: string) => apiGet<Video>(`/videos/${id}`)
+  detail: (id: string) => apiGet<Video>(`/videos/${id}`),
+  create: (body: { title: string; description?: string; cover?: string; videoUrl: string; durationSec?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
 }
 
 // -------- Learning / Knowledge Tree --------
@@ -119,13 +137,18 @@ export const LearnApi = {
   tracks: () => apiGet<LearnTrack[]>('/learn/tracks'),
   track: (id: string) => apiGet<LearnTrack>(`/learn/tracks/${id}`),
   node: (id: string) => apiGet<LearnNode>(`/learn/nodes/${id}`),
+  generateTrack: (prompt: string) => apiPost<{ track: LearnTrack; route: string }>('/learn/tracks/generate', { prompt }),
+  generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`)
 }
 
 // -------- Wallet / Payment / Subscriptions --------
 export const WalletApi = {
   balance: () => apiGet<WalletBalance>('/wallet/balance'),
-  history: () => apiGet<Transaction[]>('/wallet/transactions'),
+  history: (q: { page?: number; pageSize?: number; kind?: string } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: Transaction[] }>('/wallet/transactions', q),
+  rewards: (q: { role?: 'sent' | 'received'; page?: number; pageSize?: number } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: RewardRecord[] }>('/wallet/rewards', q),
+  reward: (body: { targetType: RewardTargetType; targetId: string; points?: number; amount?: number; message?: string }) =>
+    apiPost<{ ok: boolean; rewardId: string; wallet: { points: number; cash: number; frozen: number }; refUrl?: string }>('/wallet/reward', body),
   topup: (amount: number, channel: 'alipay' | 'wechat' | 'stripe') => apiPost<{ payUrl: string; orderId: string }>('/wallet/topup', { amount, channel }),
   withdraw: (amount: number) => apiPost<{ orderId: string }>('/wallet/withdraw', { amount })
 }
@@ -139,7 +162,8 @@ export const SearchApi = {
 // -------- Services --------
 export const ServiceApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
-  detail: (id: string) => apiGet<Service>(`/services/${id}`)
+  detail: (id: string) => apiGet<Service>(`/services/${id}`),
+  create: (body: { title: string; description: string; category?: string; price: number; cover?: string; tags?: string[]; responseTime?: string }) => apiPost<{ id: string; status: string }>('/services', body)
 }
 
 // -------- Notifications / Inbox --------

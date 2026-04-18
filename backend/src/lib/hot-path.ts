@@ -1,7 +1,7 @@
 export type PublicPostsQuery = {
   page: number
   pageSize: number
-  tab: 'recommend' | 'following' | 'latest' | 'featured'
+  tab: 'recommend' | 'following' | 'latest' | 'featured' | 'video' | 'hot'
   tag?: string
   author?: string
   sort?: 'latest' | 'hot' | 'featured'

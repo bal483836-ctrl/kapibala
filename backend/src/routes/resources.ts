@@ -83,6 +83,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         tags: model.tags,
         downloads: model.downloadsCount,
         likes: model.likesCount,
+        rewardsCount: model.rewardsCount,
+        rewardPoints: model.rewardPoints,
+        rewardAmount: Number(model.rewardAmount),
         createdAt: model.createdAt,
         updatedAt: model.updatedAt,
         author: normalizeAuthor(model.author)
@@ -108,6 +111,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       tags: model.tags,
       downloads: model.downloadsCount,
       likes: model.likesCount,
+      rewardsCount: model.rewardsCount,
+      rewardPoints: model.rewardPoints,
+      rewardAmount: Number(model.rewardAmount),
       files: model.files,
       benchmarks: model.benchmarks,
       providers: ['DeepSeek API', 'vLLM', 'TGI', 'Ollama'],
@@ -165,6 +171,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         tags: dataset.tags,
         downloads: dataset.downloadsCount,
         likes: 0,
+        rewardsCount: dataset.rewardsCount,
+        rewardPoints: dataset.rewardPoints,
+        rewardAmount: Number(dataset.rewardAmount),
         createdAt: dataset.createdAt,
         updatedAt: dataset.updatedAt,
         author: normalizeAuthor(dataset.author)
@@ -189,6 +198,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       tags: dataset.tags,
       downloads: dataset.downloadsCount,
       likes: 0,
+      rewardsCount: dataset.rewardsCount,
+      rewardPoints: dataset.rewardPoints,
+      rewardAmount: Number(dataset.rewardAmount),
       fields,
       previewRows: [
         Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值' : `${field}-sample`])),
@@ -253,6 +265,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         url: tool.url,
         stars: tool.stars,
         reviews: tool.reviewsCount,
+        rewardsCount: tool.rewardsCount,
+        rewardPoints: tool.rewardPoints,
+        rewardAmount: Number(tool.rewardAmount),
         tags: tool.tags,
         cover: tool.cover,
         icon: tool.icon
@@ -303,6 +318,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         examples: toStringArray(skill.examples),
         downloads: skill.downloadsCount,
         likes: skill.likesCount,
+        rewardsCount: skill.rewardsCount,
+        rewardPoints: skill.rewardPoints,
+        rewardAmount: Number(skill.rewardAmount),
         createdAt: skill.createdAt,
         updatedAt: skill.updatedAt,
         author: normalizeAuthor(skill.author)
@@ -324,6 +342,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       examples: toStringArray(skill.examples),
       downloads: skill.downloadsCount,
       likes: skill.likesCount,
+      rewardsCount: skill.rewardsCount,
+      rewardPoints: skill.rewardPoints,
+      rewardAmount: Number(skill.rewardAmount),
       relatedImports: inferSkillImports(skill.category, skill.tags),
       files: [
         { name: 'SKILL.md', size: '8 KB' },
@@ -370,6 +391,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         capabilities: server.capabilities,
         tags: server.tags,
         status: server.status,
+        rewardsCount: server.rewardsCount,
+        rewardPoints: server.rewardPoints,
+        rewardAmount: Number(server.rewardAmount),
         createdAt: server.createdAt,
         updatedAt: server.updatedAt
       }))
@@ -389,6 +413,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       capabilities: server.capabilities,
       tags: server.tags,
       status: server.status,
+      rewardsCount: server.rewardsCount,
+      rewardPoints: server.rewardPoints,
+      rewardAmount: Number(server.rewardAmount),
       installCommand: server.url || `npx ${server.slug}`,
       related: inferMcpRelated(server.capabilities),
       author: normalizeAuthor(server.author),
@@ -433,6 +460,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         tags: video.tags,
         views: video.viewsCount,
         likes: video.likesCount,
+        rewardsCount: video.rewardsCount,
+        rewardPoints: video.rewardPoints,
+        rewardAmount: Number(video.rewardAmount),
         publishedAt: video.publishedAt || video.createdAt,
         author: video.author
           ? { name: video.author.nickname, nickname: video.author.nickname, avatar: video.author.avatar }

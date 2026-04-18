@@ -12,6 +12,86 @@ function generateApiKey(): { raw: string; prefix: string } {
   return { raw, prefix: raw.slice(0, 10) + '...' }
 }
 
+const RewardBodySchema = z.object({
+  targetType: z.enum(['post', 'video', 'model', 'dataset', 'skill', 'mcp', 'service']),
+  targetId: z.string().min(1),
+  points: z.number().int().min(0).max(100000).default(0),
+  amount: z.number().min(0).max(100000).default(0),
+  message: z.string().max(120).optional(),
+}).refine((value) => value.points > 0 || value.amount > 0, {
+  message: '至少需要投币或打赏一种数值'
+})
+
+function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string) {
+  switch (targetType) {
+    case 'post':
+      return `/post/${targetId}`
+    case 'video':
+      return `/video/${targetId}`
+    case 'service':
+      return `/plaza/service/${targetId}`
+    default:
+      return `/plaza/${targetType}/${targetId}`
+  }
+}
+
+async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string) {
+  switch (targetType) {
+    case 'post': {
+      const target = await prisma.post.findUnique({ where: { id: targetId }, select: { id: true, title: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.title, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'video': {
+      const target = await prisma.video.findUnique({ where: { id: targetId }, select: { id: true, title: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.title, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'model': {
+      const target = await prisma.model.findUnique({ where: { id: targetId }, select: { id: true, displayName: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.displayName, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'dataset': {
+      const target = await prisma.dataset.findUnique({ where: { id: targetId }, select: { id: true, name: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.name, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'skill': {
+      const target = await prisma.skill.findUnique({ where: { id: targetId }, select: { id: true, name: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.name, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'mcp': {
+      const target = await prisma.mcpServer.findUnique({ where: { id: targetId }, select: { id: true, name: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.name, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+    case 'service': {
+      const target = await prisma.service.findUnique({ where: { id: targetId }, select: { id: true, title: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.title, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
+  }
+}
+
+async function incrementRewardStats(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string, points: number, amount: number) {
+  const data = {
+    rewardsCount: { increment: 1 },
+    rewardPoints: { increment: points },
+    rewardAmount: { increment: amount },
+  }
+  switch (targetType) {
+    case 'post':
+      return prisma.post.update({ where: { id: targetId }, data })
+    case 'video':
+      return prisma.video.update({ where: { id: targetId }, data })
+    case 'model':
+      return prisma.model.update({ where: { id: targetId }, data })
+    case 'dataset':
+      return prisma.dataset.update({ where: { id: targetId }, data })
+    case 'skill':
+      return prisma.skill.update({ where: { id: targetId }, data })
+    case 'mcp':
+      return prisma.mcpServer.update({ where: { id: targetId }, data })
+    case 'service':
+      return prisma.service.update({ where: { id: targetId }, data })
+  }
+}
+
 export function registerWalletRoutes(app: FastifyInstance) {
 
   // ── 钱包余额 ──────────────────────────────────────────────────────────────
@@ -65,6 +145,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
         status: tx.status.toLowerCase(),
         channel: tx.channel,
         description: tx.description,
+        metadata: tx.metadata,
         createdAt: tx.createdAt,
       }))
     }
@@ -140,6 +221,153 @@ export function registerWalletRoutes(app: FastifyInstance) {
       })
     }
     return { ok: true }
+  })
+
+  // ── 统一投币 / 打赏 ────────────────────────────────────────────────────────
+  app.post('/wallet/reward', { preHandler: app.authenticate }, async (req) => {
+    const body = RewardBodySchema.parse(req.body)
+    const senderId = req.user!.sub
+    const target = await resolveRewardTarget(app.prisma, body.targetType, body.targetId)
+    if (!target) throw app.httpErrors.notFound('目标内容不存在')
+    if (target.authorId === senderId) throw app.httpErrors.badRequest('不能给自己投币或打赏')
+
+    const rewardSummary = await app.prisma.$transaction(async (prismaTx) => {
+      const senderWallet = await prismaTx.wallet.upsert({
+        where: { userId: senderId },
+        create: { userId: senderId },
+        update: {},
+      })
+      const availableCash = Number(senderWallet.cashCny) - Number(senderWallet.frozenCny)
+      if (senderWallet.points < body.points) throw app.httpErrors.badRequest('投币余额不足')
+      if (availableCash < body.amount) throw app.httpErrors.badRequest('可用现金余额不足')
+
+      if (body.points > 0) {
+        await prismaTx.wallet.update({ where: { userId: senderId }, data: { points: { decrement: body.points } } })
+        await prismaTx.user.update({ where: { id: senderId }, data: { points: { decrement: body.points } } })
+      }
+      if (body.amount > 0) {
+        await prismaTx.wallet.update({ where: { userId: senderId }, data: { cashCny: { decrement: body.amount } } })
+      }
+
+      await prismaTx.wallet.upsert({
+        where: { userId: target.authorId },
+        create: { userId: target.authorId, points: body.points, cashCny: body.amount },
+        update: { points: { increment: body.points }, cashCny: { increment: body.amount } },
+      })
+      if (body.points > 0) {
+        await prismaTx.user.update({ where: { id: target.authorId }, data: { points: { increment: body.points } } })
+      }
+
+      const senderTx = await prismaTx.transaction.create({
+        data: {
+          userId: senderId,
+          kind: 'REWARD',
+          amount: -body.amount,
+          pointsDelta: -body.points,
+          status: 'SUCCESS',
+          description: `向《${target.title}》投币/打赏`,
+          metadata: { targetType: body.targetType, targetId: body.targetId, receiverId: target.authorId, message: body.message ?? null },
+        }
+      })
+
+      await prismaTx.transaction.create({
+        data: {
+          userId: target.authorId,
+          kind: 'SELL',
+          amount: body.amount,
+          pointsDelta: body.points,
+          status: 'SUCCESS',
+          description: `《${target.title}》收到投币/打赏`,
+          metadata: { targetType: body.targetType, targetId: body.targetId, senderId, message: body.message ?? null },
+        }
+      })
+
+      const reward = await prismaTx.rewardRecord.create({
+        data: {
+          transactionId: senderTx.id,
+          senderId,
+          receiverId: target.authorId,
+          targetType: body.targetType.toUpperCase() as any,
+          targetId: body.targetId,
+          amount: body.amount,
+          points: body.points,
+          message: body.message,
+        }
+      })
+
+      await incrementRewardStats(prismaTx, body.targetType, body.targetId, body.points, body.amount)
+
+      await prismaTx.notification.create({
+        data: {
+          userId: target.authorId,
+          type: 'REWARD',
+          title: '收到新的投币/打赏',
+          body: `《${target.title}》获得 ${body.points > 0 ? `${body.points} 枚币` : ''}${body.points > 0 && body.amount > 0 ? ' 与 ' : ''}${body.amount > 0 ? `¥${body.amount.toFixed(2)} 打赏` : ''}`,
+          refUrl: target.refUrl,
+        }
+      })
+
+      const senderBalance = await prismaTx.wallet.findUnique({ where: { userId: senderId } })
+      return {
+        reward,
+        senderBalance,
+        refUrl: target.refUrl,
+      }
+    })
+
+    return {
+      ok: true,
+      rewardId: rewardSummary.reward.id,
+      wallet: {
+        points: rewardSummary.senderBalance?.points ?? 0,
+        cash: Number(rewardSummary.senderBalance?.cashCny ?? 0),
+        frozen: Number(rewardSummary.senderBalance?.frozenCny ?? 0),
+      },
+      refUrl: rewardSummary.refUrl,
+    }
+  })
+
+  app.get('/wallet/rewards', { preHandler: app.authenticate }, async (req) => {
+    const q = z.object({
+      role: z.enum(['sent', 'received']).default('sent'),
+      page: z.coerce.number().default(1),
+      pageSize: z.coerce.number().max(100).default(20),
+    }).parse(req.query)
+    const where = q.role === 'sent'
+      ? { senderId: req.user!.sub }
+      : { receiverId: req.user!.sub }
+
+    const [total, items] = await Promise.all([
+      app.prisma.rewardRecord.count({ where }),
+      app.prisma.rewardRecord.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: {
+          sender: { select: { id: true, nickname: true, avatar: true } },
+          receiver: { select: { id: true, nickname: true, avatar: true } },
+        }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      items: items.map((item) => ({
+        id: item.id,
+        targetType: item.targetType.toLowerCase(),
+        targetId: item.targetId,
+        amount: Number(item.amount),
+        points: item.points,
+        message: item.message,
+        sender: item.sender,
+        receiver: item.receiver,
+        createdAt: item.createdAt,
+        refUrl: rewardRefUrl(item.targetType.toLowerCase() as any, item.targetId),
+      }))
+    }
   })
 
   // ── 提现申请 ──────────────────────────────────────────────────────────────

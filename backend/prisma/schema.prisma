@@ -73,6 +73,8 @@ model User {
   uploads      Upload[]
   wallet       Wallet?
   transactions Transaction[]
+  sentRewards  RewardRecord[]   @relation("RewardSender")
+  receivedRewards RewardRecord[] @relation("RewardReceiver")
   notifications Notification[]  @relation("NotifRecipient")
   sentMessages DirectMessage[]  @relation("DMAuthor")
   inboxMessages DirectMessage[] @relation("DMRecipient")
@@ -174,6 +176,9 @@ model Post {
   likesCount      Int       @default(0)
   collectsCount   Int       @default(0)
   viewsCount      Int       @default(0)
+  rewardsCount    Int       @default(0)
+  rewardPoints    Int       @default(0)
+  rewardAmount    Decimal   @default(0) @db.Decimal(14,2)
   score           Float     @default(0)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -357,6 +362,9 @@ model Model {
   tags        String[]
   downloadsCount Int   @default(0)
   likesCount  Int      @default(0)
+  rewardsCount Int     @default(0)
+  rewardPoints Int     @default(0)
+  rewardAmount Decimal @default(0) @db.Decimal(14,2)
   files       Json?
   benchmarks  Json?
   createdAt   DateTime @default(now())
@@ -379,6 +387,9 @@ model Dataset {
   url         String?
   tags        String[]
   downloadsCount Int @default(0)
+  rewardsCount Int @default(0)
+  rewardPoints Int @default(0)
+  rewardAmount Decimal @default(0) @db.Decimal(14,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -387,22 +398,25 @@ model Dataset {
 }
 
 model Tool {
-  id          String   @id @default(cuid())
-  authorId    String?
-  name        String
-  slug        String   @unique
-  tagline     String?
-  description String
-  category    String
-  pricing     String   @default("free")
-  url         String
-  stars       Int      @default(0)
-  reviewsCount Int     @default(0)
-  cover       String?
-  icon        String?
-  tags        String[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String   @id @default(cuid())
+  authorId     String?
+  name         String
+  slug         String   @unique
+  tagline      String?
+  description  String
+  category     String
+  pricing      String   @default("free")
+  url          String
+  stars        Int      @default(0)
+  reviewsCount Int      @default(0)
+  rewardsCount Int      @default(0)
+  rewardPoints Int      @default(0)
+  rewardAmount Decimal  @default(0) @db.Decimal(14,2)
+  cover        String?
+  icon         String?
+  tags         String[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   author User? @relation(fields: [authorId], references: [id])
   reviews ToolReview[]
@@ -434,6 +448,9 @@ model Video {
   tags       String[]
   viewsCount Int      @default(0)
   likesCount Int      @default(0)
+  rewardsCount Int    @default(0)
+  rewardPoints Int    @default(0)
+  rewardAmount Decimal @default(0) @db.Decimal(14,2)
   createdAt  DateTime @default(now())
   publishedAt DateTime?
   updatedAt  DateTime @updatedAt
@@ -453,6 +470,9 @@ model Skill {
   examples    Json?
   downloadsCount Int   @default(0)
   likesCount  Int      @default(0)
+  rewardsCount Int     @default(0)
+  rewardPoints Int     @default(0)
+  rewardAmount Decimal @default(0) @db.Decimal(14,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -470,6 +490,9 @@ model McpServer {
   capabilities String[]
   tags         String[]
   status       String   @default("offline")
+  rewardsCount Int      @default(0)
+  rewardPoints Int      @default(0)
+  rewardAmount Decimal  @default(0) @db.Decimal(14,2)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -544,6 +567,16 @@ enum TxStatus {
   CANCELLED
 }
 
+enum RewardTargetType {
+  POST
+  VIDEO
+  MODEL
+  DATASET
+  SKILL
+  MCP
+  SERVICE
+}
+
 model Wallet {
   id       String   @id @default(cuid())
   userId   String   @unique
@@ -567,6 +600,7 @@ model Transaction {
   reference   String?
   description String?
   metadata    Json?
+  rewardLinks RewardRecord[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -574,6 +608,27 @@ model Transaction {
 
   @@index([userId, createdAt])
   @@index([status])
+}
+
+model RewardRecord {
+  id            String           @id @default(cuid())
+  transactionId String?
+  senderId      String
+  receiverId    String
+  targetType    RewardTargetType
+  targetId      String
+  amount        Decimal          @default(0) @db.Decimal(14,2)
+  points        Int              @default(0)
+  message       String?
+  createdAt     DateTime         @default(now())
+
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  sender      User         @relation("RewardSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver    User         @relation("RewardReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, createdAt])
+  @@index([receiverId, createdAt])
+  @@index([targetType, targetId, createdAt])
 }
 
 model ApiKey {
@@ -621,6 +676,10 @@ enum NotificationType {
   MENTION
   ORDER
   DM
+  REWARD
+  PUBLISH
+  REVIEW
+  SALE
 }
 
 model Notification {
@@ -740,6 +799,9 @@ model Service {
   rating       Decimal       @default(0) @db.Decimal(3,1)
   reviewsCount Int           @default(0)
   ordersCount  Int           @default(0)
+  rewardsCount Int           @default(0)
+  rewardPoints Int           @default(0)
+  rewardAmount Decimal       @default(0) @db.Decimal(14,2)
   responseTime String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt

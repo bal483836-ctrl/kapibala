@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PostApi } from '@/api/endpoints'
+import { PostApi, UserApi } from '@/api/endpoints'
+import { useRewardAction } from '@/composables/useRewardAction'
 import type { Post, Comment } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -20,6 +21,9 @@ const draft = ref('')
 const replyTo = ref<Comment | null>(null)
 const replyDraft = ref('')
 const submitting = ref(false)
+const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
+const followSubmitting = ref(false)
+const authorFollowed = ref(false)
 
 // 阅读进度
 const readProgress = ref(35)
@@ -190,6 +194,9 @@ const fallbackComments: Comment[] = [
 
 async function load() {
   loading.value = true
+    resetRewardState()
+
+  authorFollowed.value = false
   try {
     const [postData, commentsData] = await Promise.all([
       PostApi.detail(route.params.id as string),
@@ -307,6 +314,36 @@ async function toggleBookmark() {
     await PostApi.bookmark(post.value.id)
   } catch {
     post.value.isBookmarked = !post.value.isBookmarked
+  }
+}
+
+async function rewardPost() {
+  if (!post.value) return
+  await submitReward({
+    targetType: 'post',
+    targetId: post.value.id,
+    actionLabel: '投币 / 打赏',
+    successLabel: '投币 / 打赏成功',
+    onApplied: () => {
+      if (!post.value) return
+      post.value.rewardPoints = Number(post.value.rewardPoints || 0) + 1
+      post.value.rewardsCount = Number(post.value.rewardsCount || 0) + 1
+    }
+  })
+}
+
+async function toggleAuthorFollow() {
+  if (!post.value?.author?.id || followSubmitting.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  try {
+    followSubmitting.value = true
+    const result = await UserApi.follow(post.value.author.id)
+    authorFollowed.value = result.following
+    ui.toast(result.following ? `已关注 ${post.value.author.nickname}` : `已取消关注 ${post.value.author.nickname}`, result.following ? 'success' : 'info')
+  } catch (error: any) {
+    ui.toast(error?.message || '关注状态更新失败', 'warning')
+  } finally {
+    followSubmitting.value = false
   }
 }
 
@@ -652,7 +689,7 @@ function authorColor(name: string): string {
               <div style="font-size:9.5px;color:var(--tx3)">粉丝</div>
             </div>
           </div>
-          <button class="btn btn-p btn-sm" style="width:100%;justify-content:center;margin-bottom:0" @click="ui.toast('已关注 ' + post.author.nickname)">关注</button>
+          <button class="btn btn-p btn-sm" :class="{ 'btn-g': authorFollowed }" style="width:100%;justify-content:center;margin-bottom:0" :disabled="followSubmitting" @click="toggleAuthorFollow()">{{ followSubmitting ? '处理中...' : authorFollowed ? '已关注' : '关注' }}</button>
 
           <!-- TA 的其他文章 -->
           <div class="acmore">
@@ -692,9 +729,9 @@ function authorColor(name: string): string {
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
         <div class="pdact-lbl">分享</div>
       </div>
-      <div class="pdact" @click="ui.toast('打赏功能即将上线')">
+      <div class="pdact" :class="{ on: rewarded }" @click="rewardPost">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
-        <div class="pdact-lbl">打赏</div>
+        <div class="pdact-lbl">{{ rewarding ? '处理中...' : rewarded ? `已投币 / 打赏 ${post.rewardPoints || 0}` : `投币 / 打赏 ${post.rewardPoints || 0}` }}</div>
       </div>
       <div class="pdact" @click="ui.toast('举报已提交，感谢反馈')">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg></div>

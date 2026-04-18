@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
-import { PostApi } from '@/api/endpoints'
+import { DatasetApi, McpApi, ModelApi, PostApi, ServiceApi, SkillApi, ToolApi, VideoApi } from '@/api/endpoints'
 
 const ui = useUiStore()
 const router = useRouter()
@@ -62,21 +62,144 @@ watch(() => ui.publishOpen, (v) => {
   }
 })
 
+function normalizeTags() {
+  return tags.value.split(/[,，\s]+/).filter(Boolean)
+}
+
+function slugify(input: string) {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || `item-${Date.now().toString(36)}`
+}
+
+function resolvePostVisibility() {
+  if (articleVisibility.value === 'public') return 'public'
+  if (articleVisibility.value === 'followers') return 'unlisted'
+  return 'private'
+}
+
 async function submit() {
   if (!title.value.trim()) { ui.toast('请填写标题', 'error'); return }
   loading.value = true
   try {
-    await PostApi.create({
-      type: kind.value, title: title.value, contentMarkdown: content.value,
-      cover: cover.value, tags: tags.value.split(/[,，\s]+/).filter(Boolean),
-      payload: { videoUrl: videoUrl.value, resType: resType.value, resTagline: resTagline.value,
-        pricing: resPricing.value, price: resPrice.value || articlePrice.value || columnPrice.value || svcPrice.value,
-        license: resLicense.value, svcType: svcType.value }
-    } as any)
-    ui.toast('🎉 发布成功！', 'success')
-    ui.closePublish()
-  } catch { ui.toast('发布失败，请检查字段', 'error') }
-  finally { loading.value = false }
+    const titleText = title.value.trim()
+    const description = content.value.trim() || resTagline.value.trim() || attachDesc.value.trim() || '作者暂未补充更多说明。'
+    const tagList = normalizeTags()
+
+    if (kind.value === 'article' || kind.value === 'column') {
+      const created = await PostApi.create({
+        type: 'article',
+        title: titleText,
+        contentMarkdown: description,
+        cover: cover.value || undefined,
+        tags: tagList,
+        category: kind.value === 'column' ? 'column' : undefined,
+        visibility: resolvePostVisibility()
+      } as any)
+      ui.toast(kind.value === 'column' ? '专栏介绍页已创建，可继续在帖子中补充专栏内容' : '帖子已发布成功', 'success')
+      ui.closePublish()
+      router.push(`/post/${created.id}`)
+      return
+    }
+
+    if (kind.value === 'video') {
+      if (!videoUrl.value.trim()) {
+        ui.toast('请先填写可访问的视频链接', 'error')
+        return
+      }
+      const created = await VideoApi.create({
+        title: titleText,
+        description,
+        cover: cover.value || undefined,
+        videoUrl: videoUrl.value.trim(),
+        tags: tagList
+      })
+      ui.toast('视频已发布，已同步进入社区内容流', 'success')
+      ui.closePublish()
+      router.push(`/video/${created.id}`)
+      return
+    }
+
+    if (kind.value === 'resource') {
+      let createdId = ''
+      if (resType.value === 'model') {
+        createdId = (await ModelApi.create({
+          name: slugify(titleText),
+          displayName: titleText,
+          description,
+          license: resLicense.value,
+          size: 'unknown',
+          tags: tagList
+        })).id
+      } else if (resType.value === 'dataset') {
+        createdId = (await DatasetApi.create({
+          name: titleText,
+          description,
+          size: 'unknown',
+          license: resLicense.value,
+          tags: tagList
+        })).id
+      } else if (resType.value === 'skill') {
+        createdId = (await SkillApi.create({
+          name: titleText,
+          description,
+          category: 'general',
+          prompt: description,
+          examples: [resTagline.value || `使用 ${titleText} 解决真实业务问题`],
+          tags: tagList
+        })).id
+      } else if (resType.value === 'mcp') {
+        createdId = (await McpApi.create({
+          name: titleText,
+          slug: slugify(titleText),
+          description,
+          url: cover.value || `https://example.com/${slugify(titleText)}`,
+          capabilities: tagList.slice(0, 6),
+          tags: tagList
+        })).id
+      } else {
+        createdId = (await ToolApi.create({
+          name: titleText,
+          slug: slugify(titleText),
+          tagline: resTagline.value || description.slice(0, 60),
+          description,
+          category: 'general',
+          pricing: resPricing.value === 'paid' ? `¥${resPrice.value || '0'}` : 'free',
+          url: cover.value || `https://example.com/${slugify(titleText)}`,
+          tags: tagList,
+          cover: cover.value || undefined,
+          icon: 'https://placehold.co/128x128/png'
+        })).id
+      }
+      ui.toast('资源已上架，已同步进入对应广场分类', 'success')
+      ui.closePublish()
+      router.push(`/plaza/${resType.value === 'other' ? 'tool' : resType.value}/${createdId}`)
+      return
+    }
+
+    if (kind.value === 'service') {
+      const created = await ServiceApi.create({
+        title: titleText,
+        description,
+        category: svcType.value,
+        price: Number(svcPrice.value || 0),
+        cover: cover.value || undefined,
+        tags: tagList,
+        responseTime: '24小时内'
+      } as any)
+      ui.toast('服务已提交审核，审核通过后才会在服务市场展示', 'success')
+      ui.closePublish()
+      router.push('/profile?panel=create')
+      return
+    }
+
+    ui.toast('附件空间真实上传链路下一步接入文件上传接口', 'warning')
+  } catch (error: any) {
+    ui.toast(error?.message || '发布失败，请检查字段', 'error')
+  } finally { loading.value = false }
 }
 
 function saveDraft() { ui.toast('✅ 已保存为草稿', 'success'); ui.closePublish() }

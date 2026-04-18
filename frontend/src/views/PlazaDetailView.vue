@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi } from '@/api/endpoints'
+import { DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi, UserApi } from '@/api/endpoints'
+import { useRewardAction } from '@/composables/useRewardAction'
 import { useUiStore } from '@/stores/ui'
-import type { Dataset, McpServer, Model, Service, SkillCard } from '@/types'
+import type { Dataset, McpServer, Model, RewardTargetType, Service, SkillCard } from '@/types'
 
 type PlazaDetailKind = 'models' | 'datasets' | 'skills' | 'mcp' | 'services'
 type DetailLike = Record<string, any>
@@ -44,8 +45,9 @@ const payMethod = ref<'wallet' | 'wechat' | 'alipay'>('wallet')
 const chatDraft = ref('')
 const chatMessages = ref<Array<{ role: 'seller' | 'buyer'; text: string; time: string }>>([])
 const liked = ref(false)
-const coined = ref(false)
 const followed = ref(false)
+const { rewarding, rewarded: coined, resetRewardState, submitReward } = useRewardAction()
+const following = ref(false)
 
 const kind = computed(() => (route.params.kind as PlazaDetailKind) || 'models')
 const id = computed(() => String(route.params.id || ''))
@@ -303,6 +305,14 @@ const displayedLikes = computed(() => {
   return fmtCount(base + (liked.value ? 1 : 0))
 })
 
+const rewardTargetType = computed<RewardTargetType>(() => {
+  if (kind.value === 'models') return 'model'
+  if (kind.value === 'datasets') return 'dataset'
+  if (kind.value === 'skills') return 'skill'
+  if (kind.value === 'mcp') return 'mcp'
+  return 'service'
+})
+
 const installCommand = computed(() => {
   const item = detail.value
   if (!item) return ''
@@ -512,14 +522,38 @@ function toggleLike() {
   ui.toast(liked.value ? '已点赞该资源' : '已取消点赞', liked.value ? 'success' : 'info')
 }
 
-function tipCoin() {
-  coined.value = !coined.value
-  ui.toast(coined.value ? '已完成投币支持' : '已取消投币标记', coined.value ? 'success' : 'info')
+async function tipCoin() {
+  if (!detail.value) return
+  await submitReward({
+    targetType: rewardTargetType.value,
+    targetId: id.value,
+    actionLabel: '投币 / 打赏',
+    successLabel: '投币 / 打赏成功',
+    onApplied: () => {
+      if (!detail.value) return
+      ;(detail.value as any).rewardPoints = Number((detail.value as any).rewardPoints || 0) + 1
+      ;(detail.value as any).rewardsCount = Number((detail.value as any).rewardsCount || 0) + 1
+    }
+  })
 }
 
-function toggleFollow() {
-  followed.value = !followed.value
-  ui.toast(followed.value ? '已关注发布者' : '已取消关注', followed.value ? 'success' : 'info')
+async function toggleFollow() {
+  const authorId = (detail.value as any)?.author?.id
+  if (!authorId || following.value) {
+    followed.value = !followed.value
+    ui.toast(followed.value ? '已关注发布者' : '已取消关注', followed.value ? 'success' : 'info')
+    return
+  }
+  try {
+    following.value = true
+    const result = await UserApi.follow(authorId)
+    followed.value = result.following
+    ui.toast(result.following ? '已关注发布者' : '已取消关注', result.following ? 'success' : 'info')
+  } catch (error: any) {
+    ui.toast(error?.message || '关注状态更新失败', 'warning')
+  } finally {
+    following.value = false
+  }
 }
 
 function backToPlaza() {
@@ -591,7 +625,7 @@ async function loadDetail() {
   activeTab.value = 'overview'
   try {
     liked.value = false
-    coined.value = false
+    resetRewardState()
     followed.value = false
     if (kind.value === 'models') detail.value = await ModelApi.detail(id.value) as Model
     else if (kind.value === 'datasets') detail.value = await DatasetApi.detail(id.value) as Dataset
@@ -647,8 +681,8 @@ onMounted(() => {
           <div v-else class="dp-actions">
             <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
             <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
-            <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" @click="tipCoin()">💰 {{ coined ? '已投币' : '投币' }}</button>
-            <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" @click="toggleFollow()">{{ followed ? '已关注' : '+ Follow' }}</button>
+            <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="tipCoin()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 / 打赏 ${(detail as any).rewardPoints || 0}` : `投币 / 打赏 ${(detail as any).rewardPoints || 0}` }}</button>
+            <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ Follow' }}</button>
           </div>
         </div>
       </div>
@@ -663,7 +697,7 @@ onMounted(() => {
                   <div class="svc-seller-name">{{ authorName(detail) }}</div>
                   <div class="svc-seller-meta">{{ serviceSellerMeta }}</div>
                 </div>
-                <button class="svc-follow-btn" :class="{ active: followed }" @click="toggleFollow()">{{ followed ? '已关注' : '+ 关注' }}</button>
+                <button class="svc-follow-btn" :class="{ active: followed }" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ 关注' }}</button>
               </div>
 
               <div class="svc-guarantee">

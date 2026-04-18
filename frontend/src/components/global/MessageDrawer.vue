@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useInboxStore } from '@/stores/inbox'
 
+const router = useRouter()
 const ui = useUiStore()
 const inbox = useInboxStore()
 const dmDraft = ref('')
@@ -44,9 +46,28 @@ async function markAll() {
   ui.toast(`已将${ui.msgDrawerTab === 'dm' ? '私信' : '通知'}标记为已读`, 'success')
 }
 
+function formatInboxTime(value?: string) {
+  if (!value) return '刚刚'
+  const date = new Date(value)
+  const diff = Date.now() - date.getTime()
+  const minute = 60 * 1000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < hour) return `${Math.max(1, Math.floor(diff / minute))} 分钟前`
+  if (diff < day) return `${Math.max(1, Math.floor(diff / hour))} 小时前`
+  if (diff < 7 * day) return `${Math.max(1, Math.floor(diff / day))} 天前`
+  return date.toLocaleDateString()
+}
+
 function openReference() {
-  if (!activeNotification.value?.refUrl) return
-  window.open(activeNotification.value.refUrl, '_blank', 'noopener,noreferrer')
+  const refUrl = activeNotification.value?.refUrl
+  if (!refUrl) return
+  ui.closeMsgDrawer()
+  if (refUrl.startsWith('/')) {
+    router.push(refUrl)
+    return
+  }
+  window.open(refUrl, '_blank', 'noopener,noreferrer')
 }
 
 async function sendDM() {
@@ -108,7 +129,7 @@ async function sendDM() {
                 <div class="msg-thread-copy" style="flex:1; min-width:0">
                   <div class="msg-thread-name" style="font-size:12.5px;color:var(--tx);font-weight:500">{{ it.title }}</div>
                   <div class="msg-thread-preview" style="font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4">{{ it.body }}</div>
-                  <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px">{{ new Date(it.createdAt).toLocaleString() }}</div>
+                  <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px">{{ formatInboxTime(it.createdAt) }}</div>
                 </div>
               </div>
             </button>
@@ -127,7 +148,7 @@ async function sendDM() {
                   <div class="msg-thread-name" style="font-size:12.5px;color:var(--tx);font-weight:500">{{ it.title }}</div>
                   <div class="msg-thread-preview" style="font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4">{{ it.lastMessage }}</div>
                   <div class="msg-thread-meta" style="font-size:10px;color:var(--tx3);margin-top:4px; display:flex; justify-content:space-between; gap:8px">
-                    <span>{{ new Date(it.lastMessageAt).toLocaleString() }}</span>
+                    <span>{{ formatInboxTime(it.lastMessageAt) }}</span>
                     <span v-if="it.unreadCount">未读 {{ it.unreadCount }}</span>
                   </div>
                 </div>
@@ -150,7 +171,7 @@ async function sendDM() {
               <div class="msg-drawer-ava">{{ (activeNotification.avatar || activeNotification.title)[0].toUpperCase() }}</div>
               <div>
                 <div class="msg-drawer-name">{{ activeNotification.title }}</div>
-                <div class="msg-drawer-meta">{{ new Date(activeNotification.createdAt).toLocaleString() }}</div>
+                <div class="msg-drawer-meta">{{ formatInboxTime(activeNotification.createdAt) }}</div>
               </div>
             </div>
             <span class="msg-drawer-tag">{{ activeNotification.type }}</span>
@@ -192,7 +213,7 @@ async function sendDM() {
                   }"
                 >
                   <div style="white-space:pre-wrap; line-height:1.5">{{ message.content }}</div>
-                  <div style="font-size:10px; color:var(--tx3); margin-top:6px">{{ new Date(message.createdAt).toLocaleString() }}</div>
+                  <div style="font-size:10px; color:var(--tx3); margin-top:6px">{{ formatInboxTime(message.createdAt) }}</div>
                 </div>
               </div>
               <div v-else class="msg-drawer-card-copy">暂无消息记录</div>

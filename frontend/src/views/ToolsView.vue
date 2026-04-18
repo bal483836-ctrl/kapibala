@@ -1,76 +1,80 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { ToolApi } from '@/api/endpoints'
+import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
+import type { Tool as ApiTool } from '@/types'
 
 const ui = useUiStore()
+const auth = useAuthStore()
 
-type Tool = {
-  id: string; name: string; icon: string; iconBg: string; category: string
-  desc: string; pricing: string; pricingColor: string; saves: string; rating: string
-  tagline: string; features: { icon: string; label: string }[]
-  plans: { name: string; price: string; desc: string; highlight?: boolean }[]
-  codeExample: string; faqItems: { q: string; a: string }[]
-  similar: { id: string; icon: string; name: string; rating: string; saves: string }[]
+type ToolFeature = { icon: string; label: string }
+type ToolPlan = { name: string; price: string; desc: string; highlight?: boolean }
+type ToolFaq = { q: string; a: string }
+type ToolSimilar = { id: string; icon: string; name: string; rating: string; saves: string }
+type ToolCard = {
+  id: string
+  icon: string
+  iconBg: string
+  name: string
+  category: string
+  desc: string
+  pricing: string
+  pricingBg: string
+  pricingColor: string
+  saves: string
+  rating: string
+}
+type ToolView = ToolCard & {
+  tagline: string
+  features: ToolFeature[]
+  plans: ToolPlan[]
+  codeExample: string
+  faqItems: ToolFaq[]
+  similar: ToolSimilar[]
+  url?: string
 }
 
-const toolDb: Record<string, Tool> = {
+const toolDb: Record<string, ToolView> = {
   chatgpt: {
-    id: 'chatgpt', name: 'ChatGPT', icon: '🤖', iconBg: 'rgba(16,163,127,.15)', category: '文本生成',
-    desc: 'OpenAI旗舰对话，多模态全能', pricing: 'Freemium', pricingColor: 'var(--blue)', saves: '12.4k', rating: '4.8',
+    id: 'chatgpt', icon: '🤖', iconBg: 'rgba(16,163,127,.15)', name: 'ChatGPT', category: '文本生成',
+    desc: 'OpenAI旗舰对话，多模态全能', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '12.4k', rating: '4.8',
     tagline: 'OpenAI 旗舰对话模型，支持多模态输入，GPT-4o 性能强大',
     features: [{ icon: '💬', label: '智能对话' }, { icon: '👁', label: '图像理解' }, { icon: '💻', label: '代码生成' }, { icon: '📝', label: '文案写作' }, { icon: '🔍', label: '知识问答' }, { icon: '🌐', label: '多语言' }],
     plans: [{ name: '免费版', price: '¥0', desc: '每日 50 次对话\nGPT-3.5 访问\n社区支持' }, { name: 'Plus', price: '$20/月', desc: '无限制对话\nGPT-4o 访问\n优先响应', highlight: true }, { name: 'Team', price: '$25/人/月', desc: '团队协作\n高级分析\n专属支持' }],
-    codeExample: `from openai import OpenAI
-client = OpenAI(api_key="sk-...")
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello!"}]
-)`,
+    codeExample: `from openai import OpenAI\nclient = OpenAI(api_key="sk-...")\nresponse = client.chat.completions.create(\n    model="gpt-4o",\n    messages=[{"role": "user", "content": "Hello!"}]\n)`,
     faqItems: [{ q: 'ChatGPT 免费版和 Plus 版有什么区别？', a: '免费版使用 GPT-3.5，Plus 版可访问 GPT-4o，响应速度更快，支持图像理解和更长上下文。' }, { q: '支持中文吗？', a: '完全支持中文，中文理解和生成质量非常高，是目前最好的中文 AI 助手之一。' }],
     similar: [{ id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' }, { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' }, { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.6', saves: '5.1k' }],
+    url: 'https://chatgpt.com'
   },
   deepseek: {
-    id: 'deepseek', name: 'DeepSeek', icon: '🧠', iconBg: 'var(--bld)', category: '文本生成',
-    desc: '顶级开源，推理强，API成本低', pricing: 'Freemium', pricingColor: 'var(--blue)', saves: '9.2k', rating: '4.9',
+    id: 'deepseek', icon: '🧠', iconBg: 'var(--bld)', name: 'DeepSeek', category: '文本生成',
+    desc: '顶级开源，推理强，API成本低', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '9.2k', rating: '4.9',
     tagline: '深度求索推出的顶级开源大语言模型，MoE 架构，性价比极高',
     features: [{ icon: '💬', label: '智能对话' }, { icon: '💻', label: '代码生成' }, { icon: '📝', label: '文案写作' }, { icon: '🔍', label: '知识问答' }, { icon: '🧮', label: '数学推理' }, { icon: '🌐', label: '多语言' }],
     plans: [{ name: '免费版', price: '¥0', desc: '每日 50 次对话\n基础模型访问\n社区支持' }, { name: 'Pro', price: '$0.27/1M tokens', desc: '无限制 API 调用\nDeepSeek-V3 完整访问\n128K 上下文', highlight: true }, { name: 'Enterprise', price: '定制', desc: '私有化部署\nSLA 保障\n专属技术支持' }],
-    codeExample: `from openai import OpenAI
-client = OpenAI(api_key="sk-...", base_url="https://api.deepseek.com")
-response = client.chat.completions.create(
-    model="deepseek-chat",
-    messages=[{"role": "user", "content": "Hello!"}]
-)`,
-    faqItems: [{ q: 'DeepSeek 是免费的吗？', a: 'DeepSeek 提供免费的网页端使用和有限的 API 调用额度。API 按量计费价格极低（输入 $0.27/1M tokens），是目前最具性价比的大模型之一。' }, { q: 'DeepSeek 和 ChatGPT 相比如何？', a: 'DeepSeek-V3 在多项基准测试中接近 GPT-4-Turbo 水平，在代码生成和中文理解方面甚至更优。最大优势是 API 成本仅为 GPT-4 的 1/10，且模型完全开源。' }, { q: '可以本地部署吗？', a: '可以。DeepSeek 模型完全开源（MIT 许可），支持通过 vLLM、Ollama、llama.cpp 等工具本地部署。' }],
+    codeExample: `from openai import OpenAI\nclient = OpenAI(api_key="sk-...", base_url="https://api.deepseek.com")\nresponse = client.chat.completions.create(\n    model="deepseek-chat",\n    messages=[{"role": "user", "content": "Hello!"}]\n)`,
+    faqItems: [{ q: 'DeepSeek 是免费的吗？', a: 'DeepSeek 提供免费的网页端使用和有限的 API 调用额度。API 按量计费价格极低，是目前最具性价比的大模型之一。' }, { q: 'DeepSeek 和 ChatGPT 相比如何？', a: 'DeepSeek-V3 在多项基准测试中接近 GPT-4-Turbo 水平，在代码生成和中文理解方面甚至更优。' }, { q: '可以本地部署吗？', a: '可以。DeepSeek 模型完全开源（MIT 许可），支持通过 vLLM、Ollama、llama.cpp 等工具本地部署。' }],
     similar: [{ id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' }, { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' }, { id: 'qwen', icon: '🌐', name: 'Qwen', rating: '4.7', saves: '3.2k' }],
+    url: 'https://platform.deepseek.com'
   },
   midjourney: {
-    id: 'midjourney', name: 'Midjourney', icon: '✦', iconBg: 'var(--ad)', category: '文生图',
-    desc: '顶级AI绘图，v6效果惊艳', pricing: '付费', pricingColor: 'var(--amber)', saves: '8.9k', rating: '4.9',
+    id: 'midjourney', icon: '✦', iconBg: 'var(--ad)', name: 'Midjourney', category: '文生图',
+    desc: '顶级AI绘图，v6效果惊艳', pricing: '付费', pricingBg: 'var(--ad)', pricingColor: 'var(--al)', saves: '8.9k', rating: '4.9',
     tagline: '全球顶级 AI 图像生成工具，v6 版本效果惊艳，风格多样',
     features: [{ icon: '🎨', label: '图像生成' }, { icon: '🖼', label: '风格迁移' }, { icon: '✏️', label: '图像编辑' }, { icon: '🔄', label: '变体生成' }, { icon: '📐', label: '精准控制' }, { icon: '🌈', label: '多种风格' }],
     plans: [{ name: 'Basic', price: '$10/月', desc: '200 图/月\n基础功能\n社区访问' }, { name: 'Standard', price: '$30/月', desc: '无限慢速生成\n15h 快速生成\n私信访问', highlight: true }, { name: 'Pro', price: '$60/月', desc: '无限慢速生成\n30h 快速生成\n隐私模式' }],
-    codeExample: `/imagine prompt: a futuristic city at night, 
-cyberpunk style, neon lights, 
-ultra detailed, 8k --ar 16:9 --v 6`,
+    codeExample: `/imagine prompt: a futuristic city at night,\ncyberpunk style, neon lights,\nultra detailed, 8k --ar 16:9 --v 6`,
     faqItems: [{ q: 'Midjourney 如何使用？', a: '通过 Discord 服务器使用 /imagine 命令生成图像，或访问 midjourney.com 使用网页版。' }, { q: '生成的图像版权归谁？', a: '付费用户对生成的图像拥有商业使用权，免费用户仅限个人非商业使用。' }],
-    similar: [{ id: 'dalle', icon: '🎭', name: 'DALL·E 3', rating: '4.7', saves: '6.2k' }, { id: 'sd3', icon: '🌀', name: 'Stable Diffusion', rating: '4.6', saves: '5.8k' }, { id: 'flux', icon: '⚡', name: 'FLUX.1', rating: '4.8', saves: '4.1k' }],
-  },
+    similar: [{ id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' }, { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' }, { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.6', saves: '5.1k' }],
+    url: 'https://www.midjourney.com'
+  }
 }
 
-const allTools = [
-  { id: 'chatgpt', icon: '🤖', iconBg: 'rgba(16,163,127,.15)', name: 'ChatGPT', category: '文本生成', desc: 'OpenAI旗舰对话，多模态全能', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '12.4k', rating: '4.8' },
-  { id: 'deepseek', icon: '🧠', iconBg: 'var(--bld)', name: 'DeepSeek', category: '文本生成', desc: '顶级开源，推理强，API成本低', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '9.2k', rating: '4.9' },
-  { id: 'midjourney', icon: '✦', iconBg: 'var(--ad)', name: 'Midjourney', category: '文生图', desc: '顶级AI绘图，v6效果惊艳', pricing: '付费', pricingBg: 'var(--ad)', pricingColor: 'var(--al)', saves: '8.9k', rating: '4.9' },
-  { id: 'cursor', icon: '⌨️', iconBg: 'rgba(90,159,212,.15)', name: 'Cursor', category: '代码生成', desc: 'AI 原生代码编辑器，Copilot 升级版', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '7.6k', rating: '4.8' },
-  { id: 'perplexity', icon: '🔍', iconBg: 'rgba(16,185,129,.15)', name: 'Perplexity AI', category: 'AI 搜索', desc: 'AI搜索新标杆，实时联网，引用清晰', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '6.8k', rating: '4.7' },
-  { id: 'claude', icon: '🟠', iconBg: 'rgba(255,140,50,.15)', name: 'Claude', category: '文本生成', desc: 'Anthropic 旗舰，长文本理解强', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '7.8k', rating: '4.9' },
-  { id: 'runway', icon: '🎬', iconBg: 'rgba(180,50,200,.15)', name: 'Runway Gen-3', category: '视频生成', desc: '顶级 AI 视频生成，Gen-3 Alpha', pricing: '付费', pricingBg: 'var(--ad)', pricingColor: 'var(--al)', saves: '5.4k', rating: '4.7' },
-  { id: 'elevenlabs', icon: '🔊', iconBg: 'rgba(50,180,120,.15)', name: 'ElevenLabs', category: '语音合成', desc: '最真实的 AI 语音克隆与合成', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '4.9k', rating: '4.8' },
-  { id: 'gemini', icon: '💎', iconBg: 'rgba(66,133,244,.15)', name: 'Gemini', category: '文本生成', desc: 'Google 旗舰多模态 AI 模型', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '5.1k', rating: '4.6' },
-]
-
-const categories = ['全部', '文本生成', '文生图', '代码生成', 'AI 搜索', '视频生成', '语音合成', '翻译']
+const fallbackCards: ToolCard[] = Object.values(toolDb).map(({ tagline, features, plans, codeExample, faqItems, similar, url, ...card }) => card)
+const categoryMeta = ref<Array<{ key: string; name: string; count: number }>>([])
+const toolItems = ref<ApiTool[]>([])
+const toolDetailCache = ref<Record<string, ApiTool>>({})
 const activeCategory = ref('全部')
 const keyword = ref('')
 const currentToolId = ref<string | null>(null)
@@ -80,38 +84,226 @@ const reviewText = ref('')
 const starRating = ref(5)
 const favorited = ref(false)
 
-const currentTool = computed(() => currentToolId.value ? toolDb[currentToolId.value] : null)
+const featureIcons = ['💬', '💻', '📝', '🔍', '🧠', '⚙️', '🌐', '📊', '🎨', '🧪']
 
-const filteredTools = computed(() => {
-  return allTools.filter(t => {
+function formatCompact(value?: number | string | null) {
+  const num = Number(value || 0)
+  if (!num) return '0'
+  if (num >= 10000) return `${(num / 10000).toFixed(1)}w`
+  if (num >= 1000) return `${(num / 1000).toFixed(1)}k`
+  return String(num)
+}
+
+function pricingMeta(pricing?: string) {
+  const v = String(pricing || 'free').toLowerCase()
+  if (v === 'paid') return { label: '付费', bg: 'var(--ad)', color: 'var(--al)' }
+  if (v === 'freemium') return { label: 'Freemium', bg: 'var(--bld)', color: 'var(--blue)' }
+  return { label: '免费', bg: 'rgba(91,171,110,.14)', color: 'var(--green)' }
+}
+
+function iconForTool(tool: Partial<ApiTool> & { slug?: string; name?: string; category?: string }) {
+  const seed = `${tool.slug || ''}:${tool.name || ''}:${tool.category || ''}`.toLowerCase()
+  if (seed.includes('search') || seed.includes('搜索')) return '🔍'
+  if (seed.includes('video') || seed.includes('视频')) return '🎬'
+  if (seed.includes('image') || seed.includes('图')) return '✦'
+  if (seed.includes('voice') || seed.includes('audio') || seed.includes('语音')) return '🔊'
+  if (seed.includes('code') || seed.includes('开发')) return '⌨️'
+  if (seed.includes('chat') || seed.includes('gpt')) return '🤖'
+  return '🧠'
+}
+
+function iconBg(icon: string) {
+  return ({ '🤖': 'rgba(16,163,127,.15)', '🧠': 'var(--bld)', '✦': 'var(--ad)', '⌨️': 'rgba(90,159,212,.15)', '🔍': 'rgba(16,185,129,.15)', '🔊': 'rgba(50,180,120,.15)', '🎬': 'rgba(180,50,200,.15)' } as Record<string, string>)[icon] || 'var(--s2)'
+}
+
+function buildFeatures(tool: ApiTool): ToolFeature[] {
+  const source = tool.tags?.length ? tool.tags.slice(0, 6) : ['智能对话', '多语言', '文档处理', '工作流']
+  return source.map((label, index) => ({ icon: featureIcons[index % featureIcons.length], label }))
+}
+
+function buildFaq(tool: ApiTool): ToolFaq[] {
+  return [
+    { q: `${tool.name} 适合哪些使用场景？`, a: `${tool.name} 当前主要面向 ${tool.category} 相关场景，可用于团队生产、原型验证与个人效率提升。` },
+    { q: `${tool.name} 是否支持商业使用？`, a: `具体商业授权以官方条款为准。当前页面展示的是平台聚合信息，建议在使用前确认官网价格、协议与 SLA。` },
+    { q: `如何快速上手 ${tool.name}？`, a: `建议先访问官网了解功能边界，再结合平台里的教程、视频与评论区经验进行试用。` }
+  ]
+}
+
+function buildPlans(tool: ApiTool): ToolPlan[] {
+  const meta = pricingMeta(tool.pricing)
+  return [
+    { name: '试用版', price: meta.label === '付费' ? '限时体验' : '¥0', desc: '适合快速体验\n基础能力可用\n适合个人试用' },
+    { name: '专业版', price: meta.label === '付费' ? '联系销售' : meta.label === 'Freemium' ? '按量升级' : '团队订阅', desc: '更高调用额度\n完整功能开放\n优先支持', highlight: true },
+    { name: '企业版', price: '定制', desc: '权限隔离\n团队协作\n商业 SLA' }
+  ]
+}
+
+function buildSimilar(tool: ApiTool): ToolSimilar[] {
+  const pool = (toolItems.value.length ? toolItems.value : []).filter(item => item.id !== tool.id).slice(0, 4)
+  return pool.map(item => ({
+    id: item.id,
+    icon: iconForTool(item),
+    name: item.name,
+    rating: (Number(item.rewardAmount || 0) > 0 ? Math.min(5, 4.5 + Number(item.rewardsCount || 0) / 1000) : 4.7).toFixed(1),
+    saves: formatCompact(item.stars || item.rewardsCount || 0)
+  }))
+}
+
+function buildCodeExample(tool: ApiTool) {
+  return `# ${tool.name}\n# ${tool.tagline || tool.description}\nimport requests\n\nresponse = requests.get("${tool.url}")\nprint(response.status_code)`
+}
+
+function cardFromApi(tool: ApiTool): ToolCard {
+  const pricing = pricingMeta(tool.pricing)
+  const icon = toolDb[tool.slug]?.icon || iconForTool(tool)
+  const category = tool.category || 'AI 工具'
+  return {
+    id: tool.id,
+    icon,
+    iconBg: toolDb[tool.slug]?.iconBg || iconBg(icon),
+    name: tool.name,
+    category,
+    desc: tool.tagline || tool.description,
+    pricing: pricing.label,
+    pricingBg: pricing.bg,
+    pricingColor: pricing.color,
+    saves: formatCompact(tool.stars || tool.rewardsCount || 0),
+    rating: (Number(tool.rewardAmount || 0) > 0 ? Math.min(5, 4.5 + Number(tool.rewardsCount || 0) / 1000) : 4.7).toFixed(1)
+  }
+}
+
+function viewFromApi(tool: ApiTool): ToolView {
+  const preset = toolDb[tool.slug]
+  const card = cardFromApi(tool)
+  return {
+    ...card,
+    tagline: tool.tagline || preset?.tagline || tool.description,
+    features: preset?.features || buildFeatures(tool),
+    plans: preset?.plans || buildPlans(tool),
+    codeExample: preset?.codeExample || buildCodeExample(tool),
+    faqItems: preset?.faqItems || buildFaq(tool),
+    similar: preset?.similar || buildSimilar(tool),
+    url: tool.url || preset?.url
+  }
+}
+
+const categories = computed(() => {
+  const dynamic = categoryMeta.value.map(item => item.name).filter(Boolean)
+  const source = dynamic.length ? dynamic : Array.from(new Set(toolItems.value.map(item => item.category).filter(Boolean)))
+  return ['全部', ...source]
+})
+
+const visibleCards = computed<ToolCard[]>(() => {
+  const source = toolItems.value.length ? toolItems.value.map(cardFromApi) : fallbackCards
+  return source.filter(t => {
     if (activeCategory.value !== '全部' && t.category !== activeCategory.value) return false
-    if (keyword.value && !t.name.toLowerCase().includes(keyword.value.toLowerCase()) && !t.desc.includes(keyword.value)) return false
+    if (keyword.value && !`${t.name} ${t.desc}`.toLowerCase().includes(keyword.value.toLowerCase())) return false
     return true
   })
 })
+
+const currentTool = computed<ToolView | null>(() => {
+  if (!currentToolId.value) return null
+  const tool = toolDetailCache.value[currentToolId.value] || toolItems.value.find(item => item.id === currentToolId.value || item.slug === currentToolId.value)
+  if (tool) return viewFromApi(tool)
+  return toolDb[currentToolId.value] || null
+})
+
+const filteredTools = computed(() => visibleCards.value)
+
+async function loadCatalog() {
+  try {
+    const [cats, list] = await Promise.all([
+      ToolApi.categories().catch(() => []),
+      ToolApi.list({ page: 1, pageSize: 60 }).catch(() => null)
+    ])
+    categoryMeta.value = cats
+    if (list?.items?.length) toolItems.value = list.items
+  } catch {
+    ui.toast('AI 工具目录加载失败，已切换到本地展示', 'warning')
+  }
+}
+
+async function loadToolDetail(id: string) {
+  if (toolDetailCache.value[id]) return
+  try {
+    const detail = await ToolApi.detail(id)
+    toolDetailCache.value = { ...toolDetailCache.value, [id]: detail }
+  } catch {
+    const bySlug = toolItems.value.find(item => item.slug === id || item.id === id)
+    if (bySlug) toolDetailCache.value = { ...toolDetailCache.value, [id]: bySlug }
+  }
+}
 
 function openToolDetail(id: string) {
   currentToolId.value = id
   showDetail.value = true
   openFaq.value = null
   favorited.value = false
+  void loadToolDetail(id)
 }
+
 function backToList() {
   showDetail.value = false
   currentToolId.value = null
 }
+
 function toggleFaq(i: number) {
   openFaq.value = openFaq.value === i ? null : i
 }
+
+function ensureAuth() {
+  if (auth.isLoggedIn) return true
+  ui.openLogin()
+  return false
+}
+
+async function toggleFavorite() {
+  if (!currentToolId.value || !ensureAuth()) return
+  try {
+    const result = await ToolApi.star(currentToolId.value)
+    favorited.value = result.starred
+    ui.toast(result.starred ? '⭐ 已收藏' : '取消收藏', result.starred ? 'success' : 'info')
+  } catch (error: any) {
+    ui.toast(error?.message || '收藏状态更新失败', 'warning')
+  }
+}
+
 function submitReview() {
   if (!reviewText.value.trim()) return
   ui.toast('✅ 评价已发布', 'success')
   reviewText.value = ''
 }
+
 function copyCode(code: string) {
   navigator.clipboard?.writeText(code).catch(() => {})
   ui.toast('✅ 已复制代码', 'success')
 }
+
+function copyToolName(name: string) {
+  navigator.clipboard?.writeText(name).catch(() => {})
+  ui.toast('已复制工具名', 'success')
+}
+
+function openOfficial() {
+  const url = currentTool.value?.url
+  if (!url) {
+    ui.toast('当前工具暂未提供官网地址', 'warning')
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+  ui.toast('已在新标签页打开官网', 'success')
+}
+
+function shareTool() {
+  const text = `${currentTool.value?.name || 'AI 工具'} · ${window.location.href}`
+  navigator.clipboard?.writeText(text).catch(() => {})
+  ui.toast('已复制分享内容', 'success')
+}
+
+onMounted(() => {
+  void loadCatalog()
+})
 </script>
 
 <template>
@@ -164,7 +356,7 @@ function copyCode(code: string) {
           <div style="font-size:10px; color:var(--tx2)">AI搜索新标杆</div>
         </div>
         <div class="sec-lbl" style="margin-top:12px">热门工具</div>
-        <div v-for="t in allTools.slice(0,5)" :key="t.id"
+        <div v-for="t in visibleCards.slice(0,5)" :key="t.id"
              class="card" style="cursor:pointer; margin-bottom:6px; padding:8px 10px"
              @click="openToolDetail(t.id)">
           <div style="display:flex; align-items:center; gap:8px">
@@ -194,16 +386,16 @@ function copyCode(code: string) {
                 </div>
                 <div class="dp-name" style="margin-bottom:2px">
                   {{ currentTool.name }}
-                  <button class="copy-btn" @click="ui.toast('已复制工具名', 'success')" title="复制工具名">⎘</button>
+                  <button class="copy-btn" @click="copyToolName(currentTool.name)" title="复制工具名">⎘</button>
                 </div>
                 <div style="font-size:11px; color:var(--tx2); margin-bottom:6px">{{ currentTool.tagline }}</div>
                 <div style="display:flex; gap:8px">
-                  <button class="btn btn-p btn-sm" @click="ui.toast('跳转到官网', 'info')">访问官网 ›</button>
+                  <button class="btn btn-p btn-sm" @click="openOfficial()">访问官网 ›</button>
                   <button class="btn btn-g btn-sm" :class="{ active: favorited }"
-                          @click="favorited = !favorited; ui.toast(favorited ? '⭐ 已收藏' : '取消收藏', 'success')">
+                          @click="toggleFavorite()">
                     {{ favorited ? '⭐' : '☆' }} 收藏
                   </button>
-                  <button class="btn btn-g btn-sm" @click="ui.toast('已分享', 'success')">↗ 分享</button>
+                  <button class="btn btn-g btn-sm" @click="shareTool()">↗ 分享</button>
                 </div>
               </div>
               <div class="tl-feature-grid">

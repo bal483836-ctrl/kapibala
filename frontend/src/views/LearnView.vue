@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useUiStore } from '@/stores/ui'
+import { useAuthStore } from '@/stores/auth'
+import { AiApi, LearnApi } from '@/api/endpoints'
 
 const ui = useUiStore()
+const auth = useAuthStore()
 
 // ── 视图状态 ──────────────────────────────────────────
 type LearnViewMode = 'chat' | 'tree' | 'study'
@@ -95,6 +98,92 @@ const paths = ref([
   { id: 'rag', name: 'RAG 系统工程师', meta: 'AI生成 · 8周 · 6阶段', progress: 45, active: false },
   { id: 'rl', name: '强化学习入门', meta: 'AI生成 · 10周 · 7阶段', progress: 20, active: false },
 ])
+const currentTrackId = ref<string | null>(null)
+const learnLoading = ref(false)
+
+function applyTrack(track: any) {
+  const mainNodes = (track.nodes || []).filter((node: any) => !node.parentId)
+  const branchGroups = new Map<string, number>()
+  const activeIndex = Math.max(0, mainNodes.findIndex((node: any) => !node.done))
+  const mappedNodes: LearnNode[] = [
+    {
+      id: 'root',
+      label: track.title,
+      type: 'root',
+      status: 'done',
+      summary: track.description || '这条路线把关键知识与实践节点串成一条可执行主线。',
+      content: track.description || '这条路线把关键知识与实践节点串成一条可执行主线。',
+      author: 'Kapibala 学习引擎',
+      authorRole: 'AI 路径规划'
+    }
+  ]
+
+  ;(track.nodes || []).forEach((node: any) => {
+    const isBranch = Boolean(node.parentId)
+    const parentId = node.parentId || null
+    const siblingIndex = parentId ? (branchGroups.get(parentId) || 0) : 0
+    if (parentId) branchGroups.set(parentId, siblingIndex + 1)
+    const mainIndex = parentId ? mainNodes.findIndex((item: any) => item.id === parentId) : mainNodes.findIndex((item: any) => item.id === node.id)
+    let status: LearnNode['status'] = 'locked'
+    if (isBranch) {
+      status = node.done ? 'done' : 'branch'
+    } else if (node.done) {
+      status = 'done'
+    } else if (mainIndex === activeIndex) {
+      status = 'active'
+    } else if (mainIndex === activeIndex + 1) {
+      status = 'later'
+    } else {
+      status = 'locked'
+    }
+
+    mappedNodes.push({
+      id: node.id,
+      label: node.title,
+      type: isBranch ? 'branch' : 'main',
+      status,
+      parent: parentId,
+      side: siblingIndex % 2 === 0 ? 'right' : 'left',
+      summary: node.description || '继续学习这一节点，补齐关键概念与最小实践。',
+      content: node.description || '继续学习这一节点，补齐关键概念与最小实践。',
+      author: 'Kapibala 学习引擎',
+      authorRole: isBranch ? '扩展支线' : '主线路径'
+    })
+  })
+
+  LEARN_STATE.value = {
+    ...LEARN_STATE.value,
+    planTitle: track.title,
+    focusNodeId: mainNodes[activeIndex]?.id || mainNodes[0]?.id || 'root',
+    learningNodeId: mainNodes[activeIndex]?.id || mainNodes[0]?.id || 'root',
+    mainLine: mainNodes.map((node: any) => node.id),
+    nodes: mappedNodes
+  }
+  currentTrackId.value = track.id
+  layoutNodes()
+}
+
+async function loadTracks(preferredId?: string) {
+  learnLoading.value = true
+  try {
+    const tracks = await LearnApi.tracks()
+    if (!tracks.length) return
+    paths.value = tracks.map((track: any, index: number) => ({
+      id: track.id,
+      name: track.title,
+      meta: `AI生成 · ${track.nodes.length}节点 · 真实进度`,
+      progress: Math.round((track.progress || 0) * 100),
+      active: false
+    }))
+    const target = tracks.find((track: any) => track.id === (preferredId || currentTrackId.value)) || tracks[0]
+    paths.value.forEach((item) => { item.active = item.id === target.id })
+    applyTrack(target)
+  } catch (error: any) {
+    ui.toast(error?.message || '学习路径加载失败', 'error')
+  } finally {
+    learnLoading.value = false
+  }
+}
 
 // ── 节点工具函数 ──────────────────────────────────────
 function getNode(id: string): LearnNode | undefined {
@@ -315,6 +404,23 @@ function startLearnNode(nodeId: string) {
   ui.toast(`开始学习：${node.label}`)
 }
 
+async function completeNode(nodeId: string) {
+  const node = getNode(nodeId)
+  if (!node) return
+  if (!auth.isLoggedIn) {
+    ui.toast('请先登录后再记录学习进度', 'warning')
+    return
+  }
+  try {
+    await LearnApi.completeNode(nodeId)
+    ui.toast(`已完成：${node.label}，积分 +10`, 'success')
+    await loadTracks(currentTrackId.value || undefined)
+    contextMenuVisible.value = false
+  } catch (error: any) {
+    ui.toast(error?.message || '学习进度保存失败', 'error')
+  }
+}
+
 // ── 右键菜单 ──────────────────────────────────────────
 const contextMenuNode = ref<LearnNode | null>(null)
 const contextMenuPos = ref({ x: 0, y: 0 })
@@ -332,10 +438,28 @@ function onNodeRightClick(nodeId: string, e: MouseEvent) {
 
 function closeContextMenu() { contextMenuVisible.value = false }
 
-function generateBranch() {
-  if (!contextMenuNode.value) return
-  ui.toast(`✨ 正在为「${contextMenuNode.value.label}」生成新支线...`)
-  contextMenuVisible.value = false
+const branchGenerating = ref(false)
+
+async function generateBranch() {
+  const node = contextMenuNode.value
+  if (!node || branchGenerating.value) return
+  if (!auth.isLoggedIn) {
+    ui.toast('请先登录后再生成支线', 'warning')
+    contextMenuVisible.value = false
+    return
+  }
+  branchGenerating.value = true
+  try {
+    const result = await LearnApi.generateBranches(node.id, `请围绕「${node.label}」补充更细的学习支线，强调可执行练习与复盘输出。`)
+    ui.toast(`已为「${node.label}」生成 ${result.items.length} 个支线节点`, 'success')
+    await loadTracks(currentTrackId.value || undefined)
+    openPreview(node.id)
+  } catch (error: any) {
+    ui.toast(error?.message || '支线生成失败', 'error')
+  } finally {
+    branchGenerating.value = false
+    contextMenuVisible.value = false
+  }
 }
 
 // ── 聊天视图 ──────────────────────────────────────────
@@ -345,19 +469,34 @@ const chatMsgs = ref<ChatMsg[]>([
   { role: 'bot', text: '例如：「我想从零学 Transformer 工程化」或「我想掌握 RAG 系统设计」' },
 ])
 const chatInput = ref('')
-const isTyping = ref(false)
+const chatTyping = ref(false)
 
-function sendChat() {
-  if (!chatInput.value.trim()) return
+async function sendChat() {
+  if (!chatInput.value.trim() || chatTyping.value) return
+  if (!auth.isLoggedIn) {
+    ui.toast('请先登录后再生成个人学习路径', 'warning')
+    return
+  }
   const msg = chatInput.value.trim()
   chatMsgs.value.push({ role: 'user', text: msg })
   chatInput.value = ''
-  isTyping.value = true
-  setTimeout(() => {
-    chatMsgs.value.push({ role: 'bot', text: `好的！我已为你生成「${msg}」的学习路径。路径包含 8 个阶段，预计 10 周完成。点击下方按钮查看知识树 🌳` })
-    isTyping.value = false
-    setTimeout(() => { viewMode.value = 'tree' }, 1200)
-  }, 1500)
+  chatTyping.value = true
+  try {
+    const result = await LearnApi.generateTrack(msg)
+    const generatedTrack = result.track
+    chatMsgs.value.push({
+      role: 'bot',
+      text: `好的，已为你生成「${generatedTrack.title}」学习路径，共 ${generatedTrack.nodes.length} 个节点。你现在可以切到知识树继续学习。`
+    })
+    await loadTracks(generatedTrack.id)
+    viewMode.value = 'tree'
+    ui.toast('学习路径已生成并保存', 'success')
+  } catch (error: any) {
+    chatMsgs.value.push({ role: 'bot', text: '抱歉，这次路径生成失败了。你可以稍后重试，或把目标描述得更具体一些。' })
+    ui.toast(error?.message || '学习路径生成失败', 'error')
+  } finally {
+    chatTyping.value = false
+  }
 }
 
 // ── AI 助手面板 ──────────────────────────────────────
@@ -365,18 +504,39 @@ const aiMsgs = ref<ChatMsg[]>([
   { role: 'bot', text: '已同步学习上下文。你可以让我根据当前节点生成支线、测试题或一页式总结。' },
 ])
 const aiInput = ref('')
+const aiTyping = ref(false)
 
-function sendAi() {
-  if (!aiInput.value.trim()) return
+async function sendAi() {
+  if (!aiInput.value.trim() || aiTyping.value) return
   const msg = aiInput.value.trim()
   aiMsgs.value.push({ role: 'user', text: msg })
   aiInput.value = ''
-  isTyping.value = true
+  aiTyping.value = true
   const focusNode = getNode(LEARN_STATE.value.focusNodeId)
-  setTimeout(() => {
-    aiMsgs.value.push({ role: 'bot', text: `关于「${focusNode?.label || '当前节点'}」：${msg}。这是一个很好的问题，让我为你详细解释...` })
-    isTyping.value = false
-  }, 1200)
+  try {
+    const result = await AiApi.chat([
+      {
+        role: 'system',
+        content: `你是 Kapibala AI 学习助教。请结合当前学习路径与节点，用中文给出准确、可执行、不过度铺陈的回答。当前学习路线：${LEARN_STATE.value.planTitle}。当前焦点节点：${focusNode?.label || '未选择节点'}。当前节点摘要：${focusNode?.summary || focusNode?.content || '暂无摘要'}。`
+      },
+      {
+        role: 'user',
+        content: msg
+      }
+    ])
+    aiMsgs.value.push({ role: 'bot', text: result.text })
+  } catch (error: any) {
+    aiMsgs.value.push({ role: 'bot', text: '抱歉，这次回答失败了。请稍后再试，或者换一种问法。' })
+    ui.toast(error?.message || 'AI 助学暂时不可用', 'error')
+  } finally {
+    aiTyping.value = false
+  }
+}
+
+function askAiQuick(prompt: string) {
+  if (aiTyping.value) return
+  aiInput.value = prompt
+  void sendAi()
 }
 
 // ── 学习内容视图 ──────────────────────────────────────
@@ -405,16 +565,17 @@ function heatColor(v: number) {
 const miniTransform = ref({ scale: 1, offsetX: 0, offsetY: 0 })
 
 // ── 路径切换 ──────────────────────────────────────────
-function switchPath(p: typeof paths.value[0]) {
+async function switchPath(p: typeof paths.value[0]) {
   paths.value.forEach(x => x.active = false)
   p.active = true
-  LEARN_STATE.value.planTitle = p.name
-  ui.toast(`已切换到 ${p.name} 路线`)
+  await loadTracks(p.id)
+  ui.toast(`已切换到 ${p.name} 路线`, 'success')
 }
 
 // ── 生命周期 ──────────────────────────────────────────
 onMounted(() => {
   layoutNodes()
+  loadTracks()
   document.addEventListener('click', closeContextMenu)
 })
 
@@ -618,6 +779,7 @@ onUnmounted(() => {
             </div>
             <div class="learn-preview-actions">
               <button class="btn btn-p btn-sm" @click="startLearnNode(previewNode.id)">开始学习</button>
+            <button class="btn btn-g btn-sm" @click="completeNode(previewNode.id)">标记完成</button>
             </div>
           </div>
         </div>
@@ -631,7 +793,7 @@ onUnmounted(() => {
         >
           <div class="ctx-item" @click="startLearnNode(contextMenuNode!.id)">▶ 开始学习</div>
           <div class="ctx-item" @click="generateBranch">✨ 生成支线</div>
-          <div class="ctx-item" @click="ui.toast('已标记完成'); closeContextMenu()">✓ 标记完成</div>
+          <div class="ctx-item" @click="completeNode(contextMenuNode!.id)">✓ 标记完成</div>
           <div class="ctx-item" @click="ui.toast('已添加到稍后学习'); closeContextMenu()">⏰ 稍后学习</div>
           <div class="ctx-sep"></div>
           <div class="ctx-item" @click="closeContextMenu">取消</div>
@@ -708,7 +870,7 @@ onUnmounted(() => {
             <div class="learn-msg-avatar">{{ msg.role === 'bot' ? '🤖' : '👤' }}</div>
             <div class="learn-msg-bubble">{{ msg.text }}</div>
           </div>
-          <div v-if="isTyping" class="learn-msg bot">
+          <div v-if="chatTyping" class="learn-msg bot">
             <div class="learn-msg-avatar">🤖</div>
             <div class="learn-msg-bubble learn-typing">
               <span></span><span></span><span></span>
@@ -722,7 +884,7 @@ onUnmounted(() => {
             placeholder="告诉我你想学什么..."
             @keydown.enter="sendChat"
           />
-          <button class="btn btn-p btn-sm" @click="sendChat">发送</button>
+          <button class="btn btn-p btn-sm" :disabled="chatTyping" @click="sendChat">{{ chatTyping ? '生成中...' : '发送' }}</button>
         </div>
       </div>
 
@@ -746,7 +908,7 @@ onUnmounted(() => {
           </div>
           <div class="learn-study-footer">
             <button class="btn btn-g btn-sm" @click="exitStudy">← 返回</button>
-            <button class="btn btn-p btn-sm" @click="ui.toast('已标记完成 ✓')">标记完成 ✓</button>
+            <button class="btn btn-p btn-sm" @click="completeNode(currentStudyNode.id)">标记完成 ✓</button>
           </div>
         </div>
       </div>
@@ -766,19 +928,19 @@ onUnmounted(() => {
             <div class="learn-msg-avatar">{{ msg.role === 'bot' ? '✦' : '👤' }}</div>
             <div class="learn-msg-bubble">{{ msg.text }}</div>
           </div>
-          <div v-if="isTyping" class="learn-msg bot">
+          <div v-if="aiTyping" class="learn-msg bot">
             <div class="learn-msg-avatar">✦</div>
             <div class="learn-msg-bubble learn-typing"><span></span><span></span><span></span></div>
           </div>
         </div>
         <div class="learn-ai-actions">
-          <button class="btn btn-g btn-xs" @click="aiMsgs.push({ role: 'bot', text: '已为当前节点生成测试题，请查看...' })">📝 生成测试题</button>
-          <button class="btn btn-g btn-xs" @click="aiMsgs.push({ role: 'bot', text: '已生成一页式总结...' })">📄 一页总结</button>
-          <button class="btn btn-g btn-xs" @click="aiMsgs.push({ role: 'bot', text: '已生成支线建议...' })">✨ 生成支线</button>
+          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请基于当前节点生成 3 道测试题，并附上参考答案。')">📝 生成测试题</button>
+          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请把当前节点整理成一页式总结，包含核心概念、关键步骤和常见误区。')">📄 一页总结</button>
+          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请结合当前节点给出 3 个可执行的支线学习建议，并说明分别适合什么目标。')">✨ 生成支线</button>
         </div>
         <div class="learn-ai-input-row">
           <input class="fi" v-model="aiInput" placeholder="问 AI 任何问题..." @keydown.enter="sendAi" />
-          <button class="btn btn-p btn-xs" @click="sendAi">↑</button>
+          <button class="btn btn-p btn-xs" :disabled="aiTyping" @click="sendAi">{{ aiTyping ? '...' : '↑' }}</button>
         </div>
       </div>
     </div>
