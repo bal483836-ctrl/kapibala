@@ -208,9 +208,18 @@ interface EditorBlock {
   rendered?: string    // pre-rendered HTML
 }
 
-const editorBlocks = computed<EditorBlock[]>(() => {
-  return parseContentToBlocks(content.value)
-})
+const editorBlocks = ref<EditorBlock[]>([])
+
+/* Sync blocks from content (only when NOT actively editing a block) */
+function rebuildBlocks() {
+  editorBlocks.value = parseContentToBlocks(content.value)
+}
+watch(content, () => {
+  // Only rebuild blocks if no block is currently focused (user not editing)
+  if (focusedBlockIndex.value === null) {
+    rebuildBlocks()
+  }
+}, { immediate: true })
 
 function parseContentToBlocks(md: string): EditorBlock[] {
   const blocks: EditorBlock[] = []
@@ -362,30 +371,32 @@ function focusBlock(index: number) {
 
 function blurBlock(index: number) {
   if (focusedBlockIndex.value === index) {
-    // Sync block content back
+    // Sync block content back and re-render
     const el = editorRef.value?.querySelector(`[data-block-index="${index}"] .block-source`) as HTMLElement | null
     if (el) {
       const newRaw = el.innerText || ''
-      const blocks = [...editorBlocks.value]
-      if (blocks[index] && blocks[index].raw !== newRaw) {
-        blocks[index] = { ...blocks[index], raw: newRaw, rendered: renderMarkdown(newRaw) }
-        content.value = blocksToMarkdown(blocks)
+      if (editorBlocks.value[index] && editorBlocks.value[index].raw !== newRaw) {
+        editorBlocks.value[index] = { ...editorBlocks.value[index], raw: newRaw, rendered: renderMarkdown(newRaw) }
+        content.value = blocksToMarkdown(editorBlocks.value)
       }
     }
+    // Clear focus THEN rebuild to pick up any type changes
     focusedBlockIndex.value = null
+    rebuildBlocks()
   }
 }
 
 function onBlockInput(index: number) {
-  // Live sync during editing
+  // Live sync during editing — update block in-place WITHOUT triggering full rebuild
   const el = editorRef.value?.querySelector(`[data-block-index="${index}"] .block-source`) as HTMLElement | null
   if (el) {
     const newRaw = el.innerText || ''
-    const blocks = [...editorBlocks.value]
-    if (blocks[index]) {
-      blocks[index] = { ...blocks[index], raw: newRaw }
-      content.value = blocksToMarkdown(blocks)
+    // Update the block ref directly (no computed re-trigger)
+    if (editorBlocks.value[index]) {
+      editorBlocks.value[index] = { ...editorBlocks.value[index], raw: newRaw }
     }
+    // Silently update content without triggering block rebuild (focusedBlockIndex is set)
+    content.value = blocksToMarkdown(editorBlocks.value)
   }
   scheduleGhost()
 }
@@ -424,10 +435,11 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       preRange.setEnd(range.startContainer, range.startOffset)
       const before = preRange.toString()
       const after = (el.innerText || '').slice(before.length)
-      const blocks = [...editorBlocks.value]
-      blocks[index] = { ...blocks[index], raw: before }
-      blocks.splice(index + 1, 0, { type: 'paragraph', raw: after, rendered: renderMarkdown(after) })
-      content.value = blocksToMarkdown(blocks)
+      // Temporarily clear focus to allow rebuild
+      focusedBlockIndex.value = null
+      editorBlocks.value[index] = { ...editorBlocks.value[index], raw: before }
+      editorBlocks.value.splice(index + 1, 0, { type: 'paragraph', raw: after, rendered: renderMarkdown(after) })
+      content.value = blocksToMarkdown(editorBlocks.value)
       nextTick(() => focusBlock(index + 1))
     }
   }
@@ -439,11 +451,11 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       const range = sel.getRangeAt(0)
       if (range.startOffset === 0 && range.collapsed && index > 0) {
         event.preventDefault()
-        const blocks = [...editorBlocks.value]
-        const prevRaw = blocks[index - 1].raw
-        blocks[index - 1] = { ...blocks[index - 1], raw: prevRaw + blocks[index].raw }
-        blocks.splice(index, 1)
-        content.value = blocksToMarkdown(blocks)
+        focusedBlockIndex.value = null
+        const prevRaw = editorBlocks.value[index - 1].raw
+        editorBlocks.value[index - 1] = { ...editorBlocks.value[index - 1], raw: prevRaw + editorBlocks.value[index].raw }
+        editorBlocks.value.splice(index, 1)
+        content.value = blocksToMarkdown(editorBlocks.value)
         nextTick(() => focusBlock(index - 1))
       }
     }
@@ -486,18 +498,28 @@ async function loadFolders() {
   try { folders.value = await NoteApi.listFolders() } catch { folders.value = [] }
 }
 
+let initialLoadDone = false
+
 async function loadNotes() {
-  try { notes.value = await NoteApi.list() } catch {
-    notes.value = [{
-      id: 'demo', title: 'GQA 深度解析', owner: 'me', tags: ['attention', 'inference'],
-      isPublic: false, pinned: true,
-      contentMarkdown: '# 从零实现 LLaMA3 架构：Group Query Attention 深度解析\n\n## 1. 背景与动机\n\n标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。\n\n## 2. 核心实现\n\n```python\nclass GroupQueryAttention(nn.Module):\n    def __init__(self, d_model, n_heads, n_kv_heads):\n        self.n_rep = n_heads // n_kv_heads\n        self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)\n```\n\n## 3. 实验结果\n\n在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 **2.3×**，MMLU 基准下降不超过 0.5%。\n\n## 4. 总结\n\nGQA 是一种高效的注意力机制优化方案。',
-      updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
-    }]
+  try {
+    const fetched = await NoteApi.list()
+    notes.value = fetched
+  } catch(e) {
+    // Only use demo data on first load when notes list is empty
+    if (!initialLoadDone && notes.value.length === 0) {
+      notes.value = [{
+        id: 'demo', title: 'GQA 深度解析', owner: 'me', tags: ['attention', 'inference'],
+        isPublic: false, pinned: true,
+        contentMarkdown: '# 从零实现 LLaMA3 架构：Group Query Attention 深度解析\n\n## 1. 背景与动机\n\n标准的 Multi-Head Attention (MHA) 在推理时需要缓存所有 Key 和 Value 矩阵，随着序列长度增大，KV Cache 的显存占用成为主要瓶颈。GQA 通过多查询头共享少量 KV 头，在不显著损失质量的前提下大幅降低显存。\n\n## 2. 核心实现\n\n```python\nclass GroupQueryAttention(nn.Module):\n    def __init__(self, d_model, n_heads, n_kv_heads):\n        self.n_rep = n_heads // n_kv_heads\n        self.q_proj = nn.Linear(d_model, n_heads * d_model // n_heads)\n```\n\n## 3. 实验结果\n\n在 LLaMA-7B 规模上，GQA (g=8) 相比 MHA 在 A100 上推理吞吐提升约 **2.3×**，MMLU 基准下降不超过 0.5%。\n\n## 4. 总结\n\nGQA 是一种高效的注意力机制优化方案。',
+        updatedAt: new Date().toISOString(), createdAt: new Date().toISOString()
+      }]
+    }
+    // If notes already exist (local creates), don't overwrite
   }
+  initialLoadDone = true
   const wanted = (route.query.noteId as string | undefined) || (route.params.id as string | undefined)
   const target = (wanted && notes.value.find(n => n.id === wanted)) || notes.value[0] || null
-  if (target) await openNote(target)
+  if (target && active.value?.id !== target.id) await openNote(target)
 }
 
 async function openNote(note: Note) {
@@ -511,7 +533,8 @@ async function openNote(note: Note) {
   aiMessages.value = []
   aiInput.value = ''
   uploadedFiles.value = []
-  router.replace({ name: 'notes', params: { id: note.id }, query: { noteId: note.id } })
+  // Do NOT use router.replace here — it causes component remount and state loss
+  // URL is only updated on initial load via loadNotes
   nextTick(() => {
     if (titleEditorRef.value && titleEditorRef.value.textContent !== note.title) {
       titleEditorRef.value.textContent = note.title
@@ -614,15 +637,15 @@ function handleRootCreateBlur() {
   setTimeout(() => { if (!treeCreateConfirming) cancelTreeCreate() }, 120)
 }
 async function confirmTreeCreate(payload: { kind: 'folder' | 'note'; parentId: string | null }) {
-  if (treeCreateConfirming) return
-  treeCreateConfirming = true
-  const draft = pendingTreeCreate.value
-  if (!draft) { treeCreateConfirming = false; return }
-  pendingTreeCreate.value = null
-  const value = draft.value.trim() || (payload.kind === 'note' ? (draft.noteType === 'latex' ? '新 LaTeX 文档' : '新笔记') : '新文件夹')
-  if (payload.kind === 'note') { await createNote(value, payload.parentId, draft.noteType || 'markdown') }
-  else { await createFolder(payload.parentId, value) }
-  treeCreateConfirming = false
+   if (treeCreateConfirming) return
+   treeCreateConfirming = true
+   const draft = pendingTreeCreate.value
+   if (!draft) { treeCreateConfirming = false; return }
+   pendingTreeCreate.value = null
+   const value = draft.value.trim() || (payload.kind === 'note' ? (draft.noteType === 'latex' ? '新 LaTeX 文档' : '新笔记') : '新文件夹')
+    if (payload.kind === 'note') { await createNote(value, payload.parentId, draft.noteType || 'markdown') }
+   else { await createFolder(payload.parentId, value) }
+    treeCreateConfirming = false
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -660,7 +683,7 @@ async function deleteNote(note: Note) {
   if (active.value?.id === note.id) {
     const next = notes.value[0] || null
     if (next) await openNote(next)
-    else { active.value = null; title.value = ''; content.value = ''; router.replace({ name: 'notes' }) }
+    else { active.value = null; title.value = ''; content.value = '' }
   }
 }
 
@@ -1119,7 +1142,7 @@ onBeforeUnmount(() => {
         <span class="nfs-title">文件</span>
         <div class="nfs-acts">
           <button class="nfs-btn" title="新建文件夹" @click="beginTreeCreate('folder', null)">📁</button>
-          <button class="nfs-btn" title="新建文件" @click="showNoteTypeSelector(null, $event)">📄</button>
+          <button class="nfs-btn" title="新建文件" @click.stop="showNoteTypeSelector(null, $event)">📄</button>
           <button class="nfs-btn" title="折叠" @click="toggleLeftSidebar">‹</button>
         </div>
       </div>
@@ -1298,7 +1321,13 @@ onBeforeUnmount(() => {
           <div class="ebar">
             <span>字数: {{ wordCount.toLocaleString() }}</span>
             <span>{{ noteType === 'latex' ? 'LaTeX' : 'MD' }}</span>
-            <span style="cursor:pointer;" @click="toggleLayout">{{ editorLayout === 'single' ? '单栏' : '双栏' }}</span>
+            <div class="layout-toggle" @click="toggleLayout">
+              <span class="layout-label" :class="{ active: editorLayout === 'single' }">单栏</span>
+              <div class="layout-switch" :class="{ dual: editorLayout === 'dual' }">
+                <div class="layout-switch-thumb"></div>
+              </div>
+              <span class="layout-label" :class="{ active: editorLayout === 'dual' }">双栏</span>
+            </div>
             <span>⚡ {{ activeModelLabel }}</span>
             <span><span class="kbd" style="font-size:9px;">Alt+I</span> 唤出 AI</span>
             <span v-if="saving" style="color:var(--amber);">保存中...</span>
@@ -1782,6 +1811,50 @@ onBeforeUnmount(() => {
   box-shadow: 0 8px 30px rgba(0,0,0,.5);
   padding: 4px 0;
   min-width: 160px;
+}
+
+/* ═══ Layout toggle slider ═══ */
+.layout-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.layout-label {
+  font-size: 10px;
+  color: var(--tx3);
+  transition: color .2s;
+}
+.layout-label.active {
+  color: var(--amber);
+  font-weight: 600;
+}
+.layout-switch {
+  position: relative;
+  width: 28px;
+  height: 14px;
+  background: var(--s2);
+  border: .5px solid var(--bd2);
+  border-radius: 7px;
+  transition: background .2s;
+}
+.layout-switch.dual {
+  background: rgba(212,132,74,.25);
+}
+.layout-switch-thumb {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tx2);
+  transition: transform .2s, background .2s;
+}
+.layout-switch.dual .layout-switch-thumb {
+  transform: translateX(14px);
+  background: var(--amber);
 }
 
 /* ═══ AI auto-resize ═══ */
