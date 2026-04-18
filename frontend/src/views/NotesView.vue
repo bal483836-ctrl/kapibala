@@ -99,6 +99,7 @@ const saving = ref(false);
 const editorWrapRef = ref<HTMLElement | null>(null);
 const editorRef = ref<HTMLDivElement | null>(null);
 const sourceEditorRef = ref<HTMLTextAreaElement | null>(null);
+const lineNumberGutterRef = ref<HTMLDivElement | null>(null);
 const previewRef = ref<HTMLDivElement | null>(null);
 const leftSidebar = ref<HTMLElement | null>(null);
 const rightPanel = ref<HTMLElement | null>(null);
@@ -126,6 +127,8 @@ const rightWidth = ref(280);
 const showToc = ref(true);
 const tocActiveId = ref("");
 const editorLayout = ref<EditorLayout>("single");
+const showLineNumbers = ref(false);
+const sourceScrollTop = ref(0);
 
 /* Note type */
 const noteType = computed<NoteType>(() => {
@@ -279,6 +282,9 @@ const folderMap = computed(
 );
 const wordCount = computed(() =>
   content.value.trim() ? content.value.trim().replace(/\s+/g, "").length : 0,
+);
+const sourceLineNumbers = computed(() =>
+  Array.from({ length: Math.max(content.value.split("\n").length, 1) }, (_, i) => i + 1),
 );
 
 /* ═══════════════════════════════════════════════════════════
@@ -696,6 +702,7 @@ function onSourceInput() {
   if (sourceEditorRef.value) {
     content.value = sourceEditorRef.value.value;
   }
+  syncSourceScroll();
   scheduleGhost();
 }
 
@@ -714,6 +721,12 @@ function onSourceCompositionEnd() {
   if (sourceEditorRef.value) {
     content.value = sourceEditorRef.value.value;
   }
+  syncSourceScroll();
+}
+
+function syncSourceScroll() {
+  if (!sourceEditorRef.value) return;
+  sourceScrollTop.value = sourceEditorRef.value.scrollTop;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1946,40 +1959,23 @@ onBeforeUnmount(() => {
               @dragover.prevent
             >
               <div class="ein" ref="editorRef">
-                <textarea
-                  ref="sourceEditorRef"
-                  class="source-textarea single-textarea"
-                  :value="content"
-                  @input="onSourceInput"
-                  @compositionstart="onEditorCompositionStart"
-                  @compositionend="onSourceCompositionEnd"
-                  @keyup="onSourceKeyup"
-                  @paste="handleEditorPaste"
-                  :placeholder="
-                    noteType === 'latex'
-                      ? '在此输入 LaTeX...'
-                      : '在此输入 Markdown...'
-                  "
-                  spellcheck="false"
-                ></textarea>
-              </div>
-            </div>
-
-            <!-- Dual column: left=source, right=preview -->
-            <template v-if="editorLayout === 'dual'">
-              <div class="escr dual-source">
-                <div class="ein">
+                <div class="source-editor-shell" :class="{ 'with-lines': showLineNumbers }">
+                  <div v-if="showLineNumbers" class="line-number-gutter" ref="lineNumberGutterRef">
+                    <div class="line-number-track" :style="{ transform: `translateY(-${sourceScrollTop}px)` }">
+                      <div v-for="line in sourceLineNumbers" :key="`single-${line}`" class="line-number-item">{{ line }}</div>
+                    </div>
+                  </div>
                   <textarea
                     ref="sourceEditorRef"
-                    class="source-textarea"
+                    class="source-textarea single-textarea"
+                    :class="{ 'with-lines': showLineNumbers }"
                     :value="content"
                     @input="onSourceInput"
+                    @scroll="syncSourceScroll"
                     @compositionstart="onEditorCompositionStart"
                     @compositionend="onSourceCompositionEnd"
                     @keyup="onSourceKeyup"
                     @paste="handleEditorPaste"
-                    @keydown.tab.prevent="acceptGhost"
-                    @keydown.escape="dismissGhost"
                     :placeholder="
                       noteType === 'latex'
                         ? '在此输入 LaTeX...'
@@ -1987,6 +1983,39 @@ onBeforeUnmount(() => {
                     "
                     spellcheck="false"
                   ></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- Dual column: left=source, right=preview -->
+            <template v-if="editorLayout === 'dual'">
+              <div class="escr dual-source">
+                <div class="ein">
+                  <div class="source-editor-shell" :class="{ 'with-lines': showLineNumbers }">
+                    <div v-if="showLineNumbers" class="line-number-gutter" ref="lineNumberGutterRef">
+                      <div class="line-number-track" :style="{ transform: `translateY(-${sourceScrollTop}px)` }">
+                        <div v-for="line in sourceLineNumbers" :key="`dual-${line}`" class="line-number-item">{{ line }}</div>
+                      </div>
+                    </div>
+                    <textarea
+                      ref="sourceEditorRef"
+                      class="source-textarea"
+                      :class="{ 'with-lines': showLineNumbers }"
+                      :value="content"
+                      @input="onSourceInput"
+                      @scroll="syncSourceScroll"
+                      @compositionstart="onEditorCompositionStart"
+                      @compositionend="onSourceCompositionEnd"
+                      @keyup="onSourceKeyup"
+                      @paste="handleEditorPaste"
+                      :placeholder="
+                        noteType === 'latex'
+                          ? '在此输入 LaTeX...'
+                          : '在此输入 Markdown...'
+                      "
+                      spellcheck="false"
+                    ></textarea>
+                  </div>
                 </div>
               </div>
               <div class="dual-divider"></div>
@@ -2002,6 +2031,12 @@ onBeforeUnmount(() => {
           <div class="ebar">
             <span>字数: {{ wordCount.toLocaleString() }}</span>
             <span>{{ noteType === "latex" ? "LaTeX" : "MD" }}</span>
+            <div class="line-toggle" @click="showLineNumbers = !showLineNumbers">
+              <span class="layout-label" :class="{ active: showLineNumbers }">行号</span>
+              <div class="layout-switch" :class="{ dual: showLineNumbers }">
+                <div class="layout-switch-thumb"></div>
+              </div>
+            </div>
             <div class="layout-toggle" @click="toggleLayout">
               <span
                 class="layout-label"
@@ -2533,8 +2568,41 @@ onBeforeUnmount(() => {
   resize: none;
   tab-size: 2;
 }
+.source-editor-shell {
+  display: flex;
+  align-items: stretch;
+  min-height: 100%;
+  height: 100%;
+}
+.source-editor-shell.with-lines {
+  gap: 12px;
+}
+.line-number-gutter {
+  flex: 0 0 44px;
+  min-width: 44px;
+  padding: 0 8px 0 0;
+  border-right: 0.5px solid rgba(255, 255, 255, 0.06);
+  color: var(--tx3);
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+}
+.line-number-track {
+  will-change: transform;
+}
+.line-number-item {
+  height: calc(13px * 1.7);
+}
+.source-textarea.with-lines {
+  padding-left: 0;
+}
 .source-textarea.single-textarea {
   min-height: 100%;
+  height: 100%;
+  flex: 1;
   padding: 0;
 }
 .source-textarea::placeholder {
@@ -2772,12 +2840,26 @@ onBeforeUnmount(() => {
 }
 
 /* ═══ Layout toggle slider ═══ */
+.line-toggle,
 .layout-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
   user-select: none;
+}
+.ecent,
+.ework,
+.escr,
+.ein {
+  min-height: 0;
+  height: 100%;
+}
+.escr {
+  width: 100%;
+}
+.ein {
+  width: 100%;
 }
 .layout-label {
   font-size: 10px;
