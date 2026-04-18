@@ -620,69 +620,69 @@ onMounted(() => {
         <div class="dp-body service-body">
           <div class="svc-layout">
             <div class="svc-left">
-            <div class="svc-seller-card">
-              <div class="ava a44" :style="{ background: gradientFor(authorName(detail)) }">{{ authorAvatar(detail) }}</div>
-              <div class="svc-seller-info">
-                <div class="svc-seller-name">{{ authorName(detail) }}</div>
-                <div class="svc-seller-meta">{{ serviceSellerMeta }}</div>
-              </div>
-              <button class="svc-follow-btn">+ 关注</button>
-            </div>
-
-            <div class="svc-guarantee">
-              <span v-for="item in serviceGuarantees" :key="item" class="g-tag">✓ {{ item }}</span>
-            </div>
-
-            <div class="dp-stats-grid svc-stats-grid">
-              <div v-for="stat in primaryStatCards" :key="stat.label" class="dp-stat-card">
-                <div class="dp-stat-num" :style="{ color: stat.accent }">{{ stat.value }}</div>
-                <div class="dp-stat-label">{{ stat.label }}</div>
-              </div>
-            </div>
-
-            <div class="tl-section">
-              <div class="tl-section-title">📋 服务内容</div>
-              <div class="dp-copy">{{ subtitleOf(detail) }}</div>
-              <ul class="svc-content-list">
-                <li v-for="item in serviceDeliverables" :key="item">{{ item }}</li>
-              </ul>
-            </div>
-
-            <div class="tl-section">
-              <div class="tl-section-title">💬 快捷咨询</div>
-              <div class="svc-quick-phrases">
-                <span v-for="phrase in quickPhrases" :key="phrase" class="phrase" @click="openServiceChat(phrase)">{{ phrase }}</span>
-              </div>
-            </div>
-
-            <div class="rv-section">
-              <div class="rv-header">
-                <div class="rv-title">用户评价<span class="rv-count">({{ serviceRatingSummary.total || Number((detail as any).reviewsCount || 0) }})</span></div>
-              </div>
-              <div class="rv-summary">
-                <div class="rv-avg">
-                  <div class="rv-avg-num">{{ serviceRatingSummary.average ? serviceRatingSummary.average.toFixed(1) : Number((detail as any).rating || 0).toFixed(1) }}</div>
-                  <div class="rv-avg-stars">⭐⭐⭐⭐⭐</div>
-                  <div class="rv-avg-total">{{ serviceRatingSummary.total || Number((detail as any).reviewsCount || 0) }} 条评价</div>
+              <div class="svc-seller-card">
+                <div class="ava a44" :style="{ background: gradientFor(authorName(detail)) }">{{ authorAvatar(detail) }}</div>
+                <div class="svc-seller-info">
+                  <div class="svc-seller-name">{{ authorName(detail) }}</div>
+                  <div class="svc-seller-meta">{{ serviceSellerMeta }}</div>
                 </div>
-                <div class="rv-bars">
-                  <div v-for="item in serviceRatingSummary.counts" :key="item.star" class="rv-bar-row">
-                    <span>{{ item.star }}⭐</span>
-                    <div class="bar"><div class="fill" :style="{ width: `${serviceRatingSummary.total ? Math.round((item.count / serviceRatingSummary.total) * 100) : (item.star === 5 ? 100 : 0)}%` }"></div></div>
-                    <span>{{ item.count }}</span>
+                <button class="svc-follow-btn">+ 关注</button>
+              </div>
+
+              <div class="svc-guarantee">
+                <span v-for="item in serviceGuarantees" :key="item" class="g-tag">✓ {{ item }}</span>
+              </div>
+
+              <div class="dp-stats-grid svc-stats-grid">
+                <div v-for="stat in primaryStatCards" :key="stat.label" class="dp-stat-card">
+                  <div class="dp-stat-num" :style="{ color: stat.accent }">{{ stat.value }}</div>
+                  <div class="dp-stat-label">{{ stat.label }}</div>
+                </div>
+              </div>
+
+              <div class="tl-section">
+                <div class="tl-section-title">📋 服务内容</div>
+                <div class="dp-copy">{{ subtitleOf(detail) }}</div>
+                <ul class="svc-content-list">
+                  <li v-for="item in serviceDeliverables" :key="item">{{ item }}</li>
+                </ul>
+              </div>
+
+              <div class="tl-section">
+                <div class="tl-section-title">💬 快捷咨询</div>
+                <div class="svc-quick-phrases">
+                  <span v-for="phrase in quickPhrases" :key="phrase" class="phrase" @click="openServiceChat(phrase)">{{ phrase }}</span>
+                </div>
+              </div>
+
+              <div class="rv-section">
+                <div class="rv-header">
+                  <div class="rv-title">用户评价<span class="rv-count">({{ serviceRatingSummary.total || Number((detail as any).reviewsCount || 0) }})</span></div>
+                </div>
+                <div class="rv-summary">
+                  <div class="rv-avg">
+                    <div class="rv-avg-num">{{ serviceRatingSummary.average ? serviceRatingSummary.average.toFixed(1) : Number((detail as any).rating || 0).toFixed(1) }}</div>
+                    <div class="rv-avg-stars">⭐⭐⭐⭐⭐</div>
+                    <div class="rv-avg-total">{{ serviceRatingSummary.total || Number((detail as any).reviewsCount || 0) }} 条评价</div>
+                  </div>
+                  <div class="rv-bars">
+                    <div v-for="item in serviceRatingSummary.counts" :key="item.star" class="rv-bar-row">
+                      <span>{{ item.star }}⭐</span>
+                      <div class="bar"><div class="fill" :style="{ width: `${serviceRatingSummary.total ? Math.round((item.count / serviceRatingSummary.total) * 100) : (item.star === 5 ? 100 : 0)}%` }"></div></div>
+                      <span>{{ item.count }}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-for="review in serviceReviewRows" :key="review.name + review.time" class="rv-item">
+                  <div class="rv-ava"><div class="ava a28" :style="{ background: gradientFor(review.name) }">{{ review.avatar }}</div></div>
+                  <div class="rv-item-body">
+                    <div class="rv-item-header"><span class="rv-item-name">{{ review.name }}</span><span class="rv-item-stars">{{ '⭐'.repeat(review.rating) }}</span><span class="rv-item-time">{{ review.time }}</span></div>
+                    <div class="rv-item-text">{{ review.text }}</div>
+                    <div class="rv-item-actions"><span>👍 {{ review.likes }}</span><span>💬 回复</span></div>
                   </div>
                 </div>
               </div>
-
-              <div v-for="review in serviceReviewRows" :key="review.name + review.time" class="rv-item">
-                <div class="rv-ava"><div class="ava a28" :style="{ background: gradientFor(review.name) }">{{ review.avatar }}</div></div>
-                <div class="rv-item-body">
-                  <div class="rv-item-header"><span class="rv-item-name">{{ review.name }}</span><span class="rv-item-stars">{{ '⭐'.repeat(review.rating) }}</span><span class="rv-item-time">{{ review.time }}</span></div>
-                  <div class="rv-item-text">{{ review.text }}</div>
-                  <div class="rv-item-actions"><span>👍 {{ review.likes }}</span><span>💬 回复</span></div>
-                </div>
-              </div>
-            </div>
 
               <div class="svc-bottom-bar">
                 <button class="btn btn-g" style="flex:1;justify-content:center" @click="openServiceChat()">💬 咨询卖家</button>
@@ -697,86 +697,86 @@ onMounted(() => {
               </div>
 
               <div class="svc-order-panel" :class="{ active: servicePanel === 'order' }">
-              <div class="svc-order-header">
-                <span>创建订单</span>
-                <button class="close-btn" @click="closeServicePanel()">×</button>
-              </div>
-              <div class="svc-order-body">
+                <div class="svc-order-header">
+                  <span>创建订单</span>
+                  <button class="close-btn" @click="closeServicePanel()">×</button>
+                </div>
+                <div class="svc-order-body">
                   <div class="svc-order-steps">
                     <div class="svc-step" :class="{ active: orderStep === 1, done: orderStep > 1 }"><div class="step-num">1</div><div>确认订单</div><div class="svc-step-line"></div></div>
                     <div class="svc-step" :class="{ active: orderStep === 2, done: orderStep > 2 }"><div class="step-num">2</div><div>支付</div><div class="svc-step-line"></div></div>
                     <div class="svc-step" :class="{ active: orderStep === 3 }"><div class="step-num">3</div><div>服务中</div></div>
                   </div>
 
-
-                <div v-if="orderStep === 1">
-                  <div class="svc-section-title">订单详情</div>
-                  <div class="svc-order-item"><span class="label">服务名称</span><span class="value">{{ titleOf(detail) }}</span></div>
-                  <div class="svc-order-item"><span class="label">服务商</span><span class="value">{{ authorName(detail) }}</span></div>
-                  <div class="svc-order-item"><span class="label">服务类型</span><span class="value">{{ (detail as any).serviceMode || '一次性深度咨询' }}</span></div>
-                  <div class="svc-order-item"><span class="label">服务周期</span><span class="value">{{ (detail as any).serviceCycle || '咨询 + 30天跟踪答疑' }}</span></div>
-                  <div class="svc-order-item"><span class="label">服务保障</span><span class="value green">{{ serviceGuarantees[0] }}</span></div>
-                  <div class="svc-section-title">备注信息</div>
-                  <textarea v-model="orderNote" class="svc-order-note" placeholder="请描述您的需求，如：需要部署的模型名称、当前硬件环境、预期并发量等..."></textarea>
-                  <div class="svc-order-total"><span>应付金额</span><span class="price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></div>
-                </div>
-
-                <div v-else-if="orderStep === 2">
-                  <div class="svc-section-title">选择支付方式</div>
-                  <div class="svc-pay-methods">
-                    <button class="svc-pay-method" :class="{ selected: payMethod === 'wallet' }" @click="payMethod = 'wallet'"><div class="pay-icon">💳</div><div>平台余额</div><div class="pay-tip">余额: ¥1,280</div></button>
-                    <button class="svc-pay-method" :class="{ selected: payMethod === 'wechat' }" @click="payMethod = 'wechat'"><div class="pay-icon">📱</div><div>微信支付</div></button>
-                    <button class="svc-pay-method" :class="{ selected: payMethod === 'alipay' }" @click="payMethod = 'alipay'"><div class="pay-icon">🔵</div><div>支付宝</div></button>
+                  <div v-if="orderStep === 1">
+                    <div class="svc-section-title">订单详情</div>
+                    <div class="svc-order-item"><span class="label">服务名称</span><span class="value">{{ titleOf(detail) }}</span></div>
+                    <div class="svc-order-item"><span class="label">服务商</span><span class="value">{{ authorName(detail) }}</span></div>
+                    <div class="svc-order-item"><span class="label">服务类型</span><span class="value">{{ (detail as any).serviceMode || '一次性深度咨询' }}</span></div>
+                    <div class="svc-order-item"><span class="label">服务周期</span><span class="value">{{ (detail as any).serviceCycle || '咨询 + 30天跟踪答疑' }}</span></div>
+                    <div class="svc-order-item"><span class="label">服务保障</span><span class="value green">{{ serviceGuarantees[0] }}</span></div>
+                    <div class="svc-section-title">备注信息</div>
+                    <textarea v-model="orderNote" class="svc-order-note" placeholder="请描述您的需求，如：需要部署的模型名称、当前硬件环境、预期并发量等..."></textarea>
+                    <div class="svc-order-total"><span>应付金额</span><span class="price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></div>
                   </div>
-                  <div class="svc-order-total"><span>支付金额</span><span class="price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></div>
-                  <div class="svc-pay-tips">
-                    <div>· 支付后资金将由平台托管，服务完成后转给服务商</div>
-                    <div>· 如对服务不满意，可在 7 天内申请全额退款</div>
-                    <div>· 订单编号将在支付成功后生成</div>
-                  </div>
-                </div>
 
-                <div v-else class="svc-order-success">
-                  <div class="success-icon">✅</div>
-                  <div class="success-title">支付成功</div>
-                  <div class="success-sub">订单编号: KPB-2026041012345</div>
-                  <div class="success-sub">服务商将在 {{ (detail as any).responseTime || '1 小时' }} 内与您联系</div>
-                  <div class="success-actions">
-                    <button class="btn btn-g btn-sm" @click="closeServicePanel()">返回服务页</button>
-                    <button class="btn btn-p btn-sm" @click="servicePanel = 'chat'">联系卖家</button>
+                  <div v-else-if="orderStep === 2">
+                    <div class="svc-section-title">选择支付方式</div>
+                    <div class="svc-pay-methods">
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wallet' }" @click="payMethod = 'wallet'"><div class="pay-icon">💳</div><div>平台余额</div><div class="pay-tip">余额: ¥1,280</div></button>
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wechat' }" @click="payMethod = 'wechat'"><div class="pay-icon">📱</div><div>微信支付</div></button>
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'alipay' }" @click="payMethod = 'alipay'"><div class="pay-icon">🔵</div><div>支付宝</div></button>
+                    </div>
+                    <div class="svc-order-total"><span>支付金额</span><span class="price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></div>
+                    <div class="svc-pay-tips">
+                      <div>· 支付后资金将由平台托管，服务完成后转给服务商</div>
+                      <div>· 如对服务不满意，可在 7 天内申请全额退款</div>
+                      <div>· 订单编号将在支付成功后生成</div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <div v-if="orderStep < 3" class="svc-order-footer">
-                <button class="btn btn-p" style="width:100%;justify-content:center" @click="nextOrderStep()">{{ orderStep === 1 ? '确认订单并支付' : '确认支付' }}</button>
-              </div>
-            </div>
 
-            <div class="svc-chat-panel" :class="{ active: servicePanel === 'chat' }">
-              <div class="svc-chat-header">
-                <div class="seller-ava" :style="{ background: gradientFor(authorName(detail)) }">{{ authorAvatar(detail) }}</div>
-                <div class="seller-info">
-                  <div class="seller-name">{{ authorName(detail) }}</div>
-                  <div class="seller-status">● 在线 · 通常 {{ (detail as any).responseTime || '1h内' }} 回复</div>
-                </div>
-                <button class="close-btn" @click="closeServicePanel()">×</button>
-              </div>
-              <div class="svc-chat-messages">
-                <div v-for="(message, index) in chatMessages" :key="index" class="svc-msg" :class="message.role">
-                  <div class="msg-ava">{{ message.role === 'seller' ? authorAvatar(detail) : '我' }}</div>
-                  <div>
-                    <div class="msg-bubble">{{ message.text }}</div>
-                    <div class="msg-time">{{ message.time }}</div>
+                  <div v-else class="svc-order-success">
+                    <div class="success-icon">✅</div>
+                    <div class="success-title">支付成功</div>
+                    <div class="success-sub">订单编号: KPB-2026041012345</div>
+                    <div class="success-sub">服务商将在 {{ (detail as any).responseTime || '1 小时' }} 内与您联系</div>
+                    <div class="success-actions">
+                      <button class="btn btn-g btn-sm" @click="closeServicePanel()">返回服务页</button>
+                      <button class="btn btn-p btn-sm" @click="servicePanel = 'chat'">联系卖家</button>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div class="svc-chat-input-area">
-                <div class="svc-chat-quick">
-                  <span v-for="phrase in quickPhrases.slice(0, 3)" :key="phrase" class="phrase" @click="chatDraft = phrase">{{ phrase }}</span>
+                <div v-if="orderStep < 3" class="svc-order-footer">
+                  <button class="btn btn-p" style="width:100%;justify-content:center" @click="nextOrderStep()">{{ orderStep === 1 ? '确认订单并支付' : '确认支付' }}</button>
                 </div>
-                <div class="svc-chat-input-row">
-                  <textarea v-model="chatDraft" class="svc-chat-input" placeholder="输入消息..." @keydown.enter.exact.prevent="sendChat()"></textarea>
-                  <button class="svc-chat-send" :disabled="!chatDraft.trim()" @click="sendChat()">发送</button>
+              </div>
+
+              <div class="svc-chat-panel" :class="{ active: servicePanel === 'chat' }">
+                <div class="svc-chat-header">
+                  <div class="seller-ava" :style="{ background: gradientFor(authorName(detail)) }">{{ authorAvatar(detail) }}</div>
+                  <div class="seller-info">
+                    <div class="seller-name">{{ authorName(detail) }}</div>
+                    <div class="seller-status">● 在线 · 通常 {{ (detail as any).responseTime || '1h内' }} 回复</div>
+                  </div>
+                  <button class="close-btn" @click="closeServicePanel()">×</button>
+                </div>
+                <div class="svc-chat-messages">
+                  <div v-for="(message, index) in chatMessages" :key="index" class="svc-msg" :class="message.role">
+                    <div class="msg-ava">{{ message.role === 'seller' ? authorAvatar(detail) : '我' }}</div>
+                    <div>
+                      <div class="msg-bubble">{{ message.text }}</div>
+                      <div class="msg-time">{{ message.time }}</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="svc-chat-input-area">
+                  <div class="svc-chat-quick">
+                    <span v-for="phrase in quickPhrases.slice(0, 3)" :key="phrase" class="phrase" @click="chatDraft = phrase">{{ phrase }}</span>
+                  </div>
+                  <div class="svc-chat-input-row">
+                    <textarea v-model="chatDraft" class="svc-chat-input" placeholder="输入消息..." @keydown.enter.exact.prevent="sendChat()"></textarea>
+                    <button class="svc-chat-send" :disabled="!chatDraft.trim()" @click="sendChat()">发送</button>
+                  </div>
                 </div>
               </div>
             </div>
