@@ -170,9 +170,16 @@ export interface Model {
   likes: number
   modality?: string
   createdAt: ISODate
-  files?: Array<{ name: string; size: number; url?: string }>
+  updatedAt?: ISODate
+  files?: Array<{ name: string; size: number | string; url?: string }>
   repoUrl?: string
-  benchmarks?: Array<{ name: string; score: number }>
+  benchmarks?: Array<{ name: string; score: number | string; note?: string }>
+  providers?: string[]
+  tree?: string[]
+  architecture?: string
+  tensorType?: string
+  trainCutoff?: ISODate | string
+  paper?: string
 }
 
 export interface Dataset {
@@ -187,6 +194,10 @@ export interface Dataset {
   license: string
   downloads: number
   likes?: number
+  url?: string
+  fields?: string[]
+  previewRows?: Array<Record<string, string>>
+  files?: Array<{ name: string; size: number | string; url?: string }>
   createdAt?: ISODate
   updatedAt: ISODate
 }
@@ -278,7 +289,10 @@ export interface SkillCard {
   likes: number
   prompt?: string
   examples?: string[]
+  relatedImports?: string[]
+  files?: Array<{ name: string; size: number | string; url?: string }>
   createdAt?: ISODate
+  updatedAt?: ISODate
 }
 
 export interface McpServer {
@@ -291,7 +305,10 @@ export interface McpServer {
   author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
   tags: string[]
   status: 'online' | 'offline' | 'beta'
+  installCommand?: string
+  related?: string[]
   createdAt?: ISODate
+  updatedAt?: ISODate
 }
 
 export type AiRole = 'user' | 'assistant' | 'system'

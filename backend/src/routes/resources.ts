@@ -1,6 +1,38 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 
+function normalizeAuthor(user?: { id: string; nickname: string; avatar: string | null }) {
+  if (!user) return undefined
+  return { id: user.id, name: user.nickname, nickname: user.nickname, avatar: user.avatar }
+}
+
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)) : []
+}
+
+function inferDatasetFields(tags: string[]) {
+  const normalized = tags.map((tag) => tag.toLowerCase())
+  if (normalized.some((tag) => tag.includes('rag') || tag.includes('retrieval'))) return ['query', 'context', 'answer', 'metadata']
+  if (normalized.some((tag) => tag.includes('sft') || tag.includes('instruction'))) return ['instruction', 'input', 'output', 'metadata']
+  if (normalized.some((tag) => tag.includes('vision') || tag.includes('ocr'))) return ['image', 'question', 'answer', 'source']
+  return ['instruction', 'input', 'output', 'metadata']
+}
+
+function inferSkillImports(category: string, tags: string[]) {
+  const values = [category, ...tags].join(' ').toLowerCase()
+  if (values.includes('agent')) return ['skill-creator', 'agent-template', 'workflow-examples']
+  if (values.includes('prompt')) return ['prompt-template', 'few-shot-examples', 'evaluation-cases']
+  return ['SKILL.md', 'examples.json', 'prompt-template']
+}
+
+function inferMcpRelated(capabilities: string[]) {
+  const normalized = capabilities.map((item) => item.toLowerCase())
+  if (normalized.some((item) => item.includes('browser'))) return ['browser-automation', 'web-search', 'page-capture']
+  if (normalized.some((item) => item.includes('file'))) return ['filesystem', 'document-loader', 'workspace-sync']
+  if (normalized.some((item) => item.includes('db'))) return ['postgres-toolkit', 'redis-admin', 'mysql-query']
+  return ['filesystem', 'browser', 'search']
+}
+
 function paginated(q: Record<string, unknown>) {
   return {
     page: Math.max(1, Number(q.page || 1)),
@@ -52,9 +84,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
         downloads: model.downloadsCount,
         likes: model.likesCount,
         createdAt: model.createdAt,
-        author: model.author
-          ? { id: model.author.id, name: model.author.nickname, nickname: model.author.nickname, avatar: model.author.avatar }
-          : undefined
+        updatedAt: model.updatedAt,
+        author: normalizeAuthor(model.author)
       }))
     }
   })
@@ -79,8 +110,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
       likes: model.likesCount,
       files: model.files,
       benchmarks: model.benchmarks,
-      author: model.author ? { id: model.author.id, nickname: model.author.nickname, avatar: model.author.avatar } : undefined,
-      createdAt: model.createdAt
+      providers: ['DeepSeek API', 'vLLM', 'TGI', 'Ollama'],
+      tree: ['📦 Base Model', '├ 🔧 Instruct Variant', '└ 🔧 Quantized Variant'],
+      architecture: model.modality?.toLowerCase().includes('vision') ? 'Vision Transformer' : 'Transformer Decoder',
+      tensorType: 'BF16',
+      trainCutoff: model.updatedAt,
+      paper: model.repoUrl,
+      author: normalizeAuthor(model.author),
+      createdAt: model.createdAt,
+      updatedAt: model.updatedAt
     }
   })
 
@@ -126,8 +164,10 @@ export function registerResourceRoutes(app: FastifyInstance) {
         license: dataset.license,
         tags: dataset.tags,
         downloads: dataset.downloadsCount,
+        likes: 0,
+        createdAt: dataset.createdAt,
         updatedAt: dataset.updatedAt,
-        author: dataset.author ? { name: dataset.author.nickname, avatar: dataset.author.avatar } : undefined
+        author: normalizeAuthor(dataset.author)
       }))
     }
   })
@@ -136,7 +176,33 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const dataset = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
     if (!dataset) throw app.httpErrors.notFound()
-    return dataset
+    const fields = inferDatasetFields(dataset.tags)
+    return {
+      id: dataset.id,
+      name: dataset.name,
+      description: dataset.description,
+      size: dataset.size,
+      rows: dataset.rows,
+      format: dataset.format,
+      license: dataset.license,
+      url: dataset.url,
+      tags: dataset.tags,
+      downloads: dataset.downloadsCount,
+      likes: 0,
+      fields,
+      previewRows: [
+        Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值' : `${field}-sample`])),
+        Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值 2' : `${field}-sample-2`]))
+      ],
+      files: [
+        { name: 'README.md', size: '12 KB' },
+        { name: 'schema.json', size: '1.4 KB' },
+        { name: `${dataset.name}.parquet`, size: dataset.size || '—' }
+      ],
+      author: normalizeAuthor(dataset.author),
+      createdAt: dataset.createdAt,
+      updatedAt: dataset.updatedAt
+    }
   })
 
   app.get('/tools/categories', async () => {
@@ -234,10 +300,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
         category: skill.category,
         tags: skill.tags,
         prompt: skill.prompt,
-        examples: skill.examples,
+        examples: toStringArray(skill.examples),
         downloads: skill.downloadsCount,
         likes: skill.likesCount,
-        author: skill.author ? { name: skill.author.nickname } : undefined
+        createdAt: skill.createdAt,
+        updatedAt: skill.updatedAt,
+        author: normalizeAuthor(skill.author)
       }))
     }
   })
@@ -246,7 +314,26 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
     if (!skill) throw app.httpErrors.notFound()
-    return skill
+    return {
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      category: skill.category,
+      tags: skill.tags,
+      prompt: skill.prompt,
+      examples: toStringArray(skill.examples),
+      downloads: skill.downloadsCount,
+      likes: skill.likesCount,
+      relatedImports: inferSkillImports(skill.category, skill.tags),
+      files: [
+        { name: 'SKILL.md', size: '8 KB' },
+        { name: 'examples.json', size: '4 KB' },
+        { name: 'prompt.txt', size: '2 KB' }
+      ],
+      author: normalizeAuthor(skill.author),
+      createdAt: skill.createdAt,
+      updatedAt: skill.updatedAt
+    }
   })
 
   app.get('/mcp', async (req) => {
@@ -274,15 +361,40 @@ export function registerResourceRoutes(app: FastifyInstance) {
       page: q.page,
       pageSize: q.pageSize,
       hasMore: q.page * q.pageSize < total,
-      items
+      items: items.map((server: (typeof items)[number]) => ({
+        id: server.id,
+        name: server.name,
+        slug: server.slug,
+        description: server.description,
+        url: server.url,
+        capabilities: server.capabilities,
+        tags: server.tags,
+        status: server.status,
+        createdAt: server.createdAt,
+        updatedAt: server.updatedAt
+      }))
     }
   })
 
   app.get('/mcp/:id', async (req) => {
     const id = (req.params as { id: string }).id
-    const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+    const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: true } })
     if (!server) throw app.httpErrors.notFound()
-    return server
+    return {
+      id: server.id,
+      name: server.name,
+      slug: server.slug,
+      description: server.description,
+      url: server.url,
+      capabilities: server.capabilities,
+      tags: server.tags,
+      status: server.status,
+      installCommand: server.url || `npx ${server.slug}`,
+      related: inferMcpRelated(server.capabilities),
+      author: normalizeAuthor(server.author),
+      createdAt: server.createdAt,
+      updatedAt: server.updatedAt
+    }
   })
 
   app.get('/videos', async (req) => {
