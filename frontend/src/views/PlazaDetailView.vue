@@ -944,9 +944,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.plaza-detail-page{height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.plaza-detail-page{flex:1;min-width:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 .pd-loading{padding:48px 20px;color:var(--tx3);text-align:center}
-.dp-wrap{display:flex;flex-direction:column;height:100%;width:100%;overflow-y:auto;background:var(--bg)}
+.dp-wrap{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;width:100%;overflow-y:auto;background:var(--bg)}
 .dp-wrap.service-detail{overflow:hidden}
 .dp-header{padding:20px 28px 0;flex-shrink:0}
 .dp-back{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--tx3);cursor:pointer;margin-bottom:12px;padding:4px 8px;border-radius:6px;border:none;background:none;transition:all .2s;font-family:var(--fn)}
