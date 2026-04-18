@@ -793,53 +793,55 @@ onMounted(() => {
 
         <div class="dp-body">
           <template v-if="activeTab === 'overview'">
-            <div class="dp-main">
-              <div class="dp-markdown">
-                <section v-for="section in nonServiceSections" :key="section.title" class="tl-section">
-                  <div class="tl-section-title">{{ section.title }}</div>
-                  <div class="dp-copy">{{ section.body }}</div>
-                  <ul v-if="section.list?.length" class="detail-list">
-                    <li v-for="item in section.list" :key="item">{{ item }}</li>
-                  </ul>
-                  <div v-if="section.table?.length" class="dp-table-wrap">
-                    <table class="dp-table">
-                      <thead>
-                        <tr>
-                          <th v-for="key in Object.keys(section.table[0])" :key="key">{{ key }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(row, rowIndex) in section.table" :key="rowIndex">
-                          <td v-for="key in Object.keys(section.table[0])" :key="key">{{ row[key] }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <pre v-if="section.code" class="dp-code"><code>{{ section.code }}</code></pre>
-                </section>
+            <div class="dp-overview-layout">
+              <div class="dp-main">
+                <div class="dp-markdown">
+                  <section v-for="section in nonServiceSections" :key="section.title" class="tl-section">
+                    <div class="tl-section-title">{{ section.title }}</div>
+                    <div class="dp-copy">{{ section.body }}</div>
+                    <ul v-if="section.list?.length" class="detail-list">
+                      <li v-for="item in section.list" :key="item">{{ item }}</li>
+                    </ul>
+                    <div v-if="section.table?.length" class="dp-table-wrap">
+                      <table class="dp-table">
+                        <thead>
+                          <tr>
+                            <th v-for="key in Object.keys(section.table[0])" :key="key">{{ key }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="(row, rowIndex) in section.table" :key="rowIndex">
+                            <td v-for="key in Object.keys(section.table[0])" :key="key">{{ row[key] }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <pre v-if="section.code" class="dp-code"><code>{{ section.code }}</code></pre>
+                  </section>
+                </div>
               </div>
-            </div>
 
-            <aside class="dp-sidebar">
-              <div class="dp-card">
-                <div class="dp-card-title"><span class="icon">📊</span>{{ kind === 'models' ? 'Downloads last month' : kind === 'datasets' ? '数据趋势' : kind === 'skills' ? '安装趋势' : '能力概览' }}</div>
-                <div class="dp-big-num">{{ trendValue }}</div>
-                <div class="dp-trend"><div v-for="(height, index) in trendBars" :key="index" class="dp-trend-bar" :style="{ height: `${height}%` }"></div></div>
-              </div>
-              <div class="dp-card">
-                <div class="dp-card-title"><span class="icon">ℹ️</span>{{ kind === 'models' ? 'Model Info' : kind === 'datasets' ? 'Dataset Info' : kind === 'skills' ? 'Package Info' : 'Server Info' }}</div>
-                <div v-for="row in sidebarInfoRows" :key="row.label" class="dp-stat-row"><span class="label">{{ row.label }}</span><span class="value">{{ row.value }}</span></div>
-              </div>
-              <div class="dp-card">
-                <div class="dp-card-title"><span class="icon">🚀</span>{{ extraCardTitle }}</div>
-                <div class="tag-flow" style="margin-bottom:10px"><span v-for="tag in extraCardTags" :key="tag" class="tag">{{ tag }}</span></div>
-                <button class="btn btn-p btn-sm wide-btn" @click="openExternal((detail as any).repoUrl || (detail as any).url)">{{ kind === 'models' ? 'Use this model' : kind === 'mcp' ? '连接服务' : '查看入口' }}</button>
-              </div>
-              <div class="dp-card">
-                <div class="dp-card-title"><span class="icon">🌳</span>{{ kind === 'models' ? 'Model Tree' : kind === 'datasets' ? '字段说明' : kind === 'skills' ? '文件结构' : '能力树' }}</div>
-                <div class="extra-lines"><div v-for="line in extraCardLines" :key="line">{{ line }}</div></div>
-              </div>
-            </aside>
+              <aside class="dp-sidebar">
+                <div class="dp-card">
+                  <div class="dp-card-title"><span class="icon">📊</span>{{ kind === 'models' ? 'Downloads last month' : kind === 'datasets' ? '数据趋势' : kind === 'skills' ? '安装趋势' : '能力概览' }}</div>
+                  <div class="dp-big-num">{{ trendValue }}</div>
+                  <div class="dp-trend"><div v-for="(height, index) in trendBars" :key="index" class="dp-trend-bar" :style="{ height: `${height}%` }"></div></div>
+                </div>
+                <div class="dp-card">
+                  <div class="dp-card-title"><span class="icon">ℹ️</span>{{ kind === 'models' ? 'Model Info' : kind === 'datasets' ? 'Dataset Info' : kind === 'skills' ? 'Package Info' : 'Server Info' }}</div>
+                  <div v-for="row in sidebarInfoRows" :key="row.label" class="dp-stat-row"><span class="label">{{ row.label }}</span><span class="value">{{ row.value }}</span></div>
+                </div>
+                <div class="dp-card">
+                  <div class="dp-card-title"><span class="icon">🚀</span>{{ extraCardTitle }}</div>
+                  <div class="tag-flow" style="margin-bottom:10px"><span v-for="tag in extraCardTags" :key="tag" class="tag">{{ tag }}</span></div>
+                  <button class="btn btn-p btn-sm wide-btn" @click="openExternal((detail as any).repoUrl || (detail as any).url)">{{ kind === 'models' ? 'Use this model' : kind === 'mcp' ? '连接服务' : '查看入口' }}</button>
+                </div>
+                <div class="dp-card">
+                  <div class="dp-card-title"><span class="icon">🌳</span>{{ kind === 'models' ? 'Model Tree' : kind === 'datasets' ? '字段说明' : kind === 'skills' ? '文件结构' : '能力树' }}</div>
+                  <div class="extra-lines"><div v-for="line in extraCardLines" :key="line">{{ line }}</div></div>
+                </div>
+              </aside>
+            </div>
           </template>
 
           <template v-else-if="activeTab === 'preview'">
@@ -937,11 +939,13 @@ onMounted(() => {
 .dp-tab.on{color:var(--tx)}
 .dp-tab.on::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:999px;background:var(--amber)}
 .tab-count{margin-left:4px;color:var(--tx3);font-size:10px}
-.dp-body{flex:1;display:flex;padding:20px 28px;gap:24px;overflow-y:auto;min-height:0}
+.dp-body{flex:1;display:flex;flex-direction:column;padding:20px 28px;overflow-y:auto;min-height:0}
 .dp-body.service-body{padding:0;gap:0;overflow:hidden}
-.dp-main{flex:1;min-width:0;overflow-y:auto}
+.dp-overview-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;width:100%;align-items:start}
+.dp-overview-layout>.dp-main{min-width:0;padding-right:24px;border-right:.5px solid var(--bd)}
+.dp-main{min-width:0}
 .dp-main-full{width:100%}
-.dp-sidebar{width:280px;flex-shrink:0;overflow-y:auto}
+.dp-sidebar{width:280px;flex-shrink:0;position:sticky;top:0;align-self:start}
 .dp-card{background:var(--s2);border-radius:10px;padding:16px;margin-bottom:14px}
 .dp-sidebar .dp-card:last-child{margin-bottom:0}
 .dp-card-title,.tl-section-title{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:10px;display:flex;align-items:center;gap:6px}
@@ -1127,8 +1131,10 @@ onMounted(() => {
 @media (max-width: 768px){
   .dp-header{padding-left:20px;padding-right:20px}
   .dp-tabs{padding-left:20px;padding-right:20px}
-  .dp-body{padding:16px 20px;flex-direction:column}
-  .dp-sidebar{width:auto}
+  .dp-body{padding:16px 20px}
+  .dp-overview-layout{grid-template-columns:1fr}
+  .dp-overview-layout>.dp-main{padding-right:0;border-right:none}
+  .dp-sidebar{width:auto;position:static}
   .rv-summary{flex-direction:column}
   .rv-avg{padding-right:0;border-right:none;padding-bottom:10px;border-bottom:.5px solid var(--bd)}
   .rv-bars{padding-top:10px}
