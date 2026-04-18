@@ -106,7 +106,7 @@ function handleCreateBlur() {
   if (!props.pendingCreate) return
   blurConfirmTimer = setTimeout(() => {
     if (props.pendingCreate?.parentId === props.folder.id) {
-      emit('create-confirm', { kind: props.pendingCreate.kind, parentId: props.folder.id })
+      emit('create-cancel')
     }
     blurConfirmTimer = null
   }, 120)
@@ -176,7 +176,7 @@ function handleNoteDrop(event: DragEvent, note: Note, index: number) {
       <span style="font-size:12px;">{{ pendingCreate.kind === 'folder' ? '📁' : (pendingCreate.noteType === 'latex' ? '📐' : '📄') }}</span>
       <input ref="createInputRef" class="nf-new-input"
              :value="pendingCreate.value"
-             :placeholder="pendingCreate.kind === 'note' ? '文件名称...' : '文件夹名称...'"
+             :placeholder="pendingCreate.kind === 'note' ? '文件名...' : '文件夹名称...'"
              @input="emit('create-input', ($event.target as HTMLInputElement).value)"
              @keydown.enter.prevent="handleCreateEnter"
              @keydown.esc.prevent="emit('create-cancel')"

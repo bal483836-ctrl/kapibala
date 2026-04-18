@@ -255,13 +255,13 @@ function escapeLatexTitle(value: string) {
   return value
     .replace(/\\/g, "\\textbackslash{}")
     .replace(/([#$%&_{}])/g, "\\$1")
-    .replace(/~/g, "\\textasciitilde{}")
-    .replace(/\^/g, "\\textasciicircum{}");
+  .replace(/~/g, "\\textasciitilde{}")
+  .replace(/\^/g, "\\textasciicircum{}");
 }
 
-function buildLatexStarter(titleText: string) {
-  const safeTitle = escapeLatexTitle(titleText || "新文档");
-  return `\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[UTF8]{ctex}\n\\begin{document}\n\n\\title{${safeTitle}}\n\\maketitle\n\n\\section{引言}\n\n\n\\end{document}`;
+function buildLatexStarter() {
+
+  return `\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage[UTF8]{ctex}\n\n\\begin{document}\n\n\n\\end{document}`;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -551,6 +551,7 @@ function focusBlock(index: number) {
 }
 
 function blurBlock(index: number) {
+  isEditorComposing.value = false;
   if (focusedBlockIndex.value === index) {
     // Sync block content back and re-render
     const el = editorRef.value?.querySelector(
@@ -686,12 +687,29 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
 /* ═══════════════════════════════════════════════════════════
    Source editor (dual mode)
    ═══════════════════════════════════════════════════════════ */
+function onBlockKeyup(event: KeyboardEvent, index: number) {
+  if (isEditorComposing.value) return;
+  if (event.key === "Backspace" || event.key === "Delete") {
+    syncBlockContent(index, false);
+  }
+}
+
 function onSourceInput() {
   if (isEditorComposing.value) return;
   if (sourceEditorRef.value) {
     content.value = sourceEditorRef.value.value;
   }
   scheduleGhost();
+}
+
+function onSourceKeyup(event: KeyboardEvent) {
+  if (isEditorComposing.value) return;
+  if (
+    sourceEditorRef.value &&
+    (event.key === "Backspace" || event.key === "Delete")
+  ) {
+    content.value = sourceEditorRef.value.value;
+  }
 }
 
 function onSourceCompositionEnd() {
@@ -791,8 +809,7 @@ async function createNote(
 ) {
   const resolvedTitle = preferredTitle?.trim() || getDefaultNoteTitle(type);
   const tags: string[] = type === "latex" ? ["__type:latex"] : [];
-  const defaultContent =
-    type === "latex" ? buildLatexStarter(resolvedTitle) : "";
+  const defaultContent = type === "latex" ? buildLatexStarter() : "";
   const payload: Partial<Note> = {
     title: resolvedTitle,
     contentMarkdown: defaultContent,
@@ -822,12 +839,6 @@ async function createNote(
     notes.value.unshift(localNote);
     await openNote(localNote);
   }
-}
-
-async function quickCreateNote(type: NoteType, folderId: string | null = null) {
-  pendingTreeCreate.value = null;
-  treeCreateConfirming = false;
-  await createNote(undefined, folderId, type);
 }
 
 async function createFolder(
@@ -896,7 +907,7 @@ function handleRootCreateBlur() {
   if (!draft || draft.parentId) return;
   setTimeout(() => {
     if (!treeCreateConfirming && pendingTreeCreate.value?.parentId === null) {
-      void confirmTreeCreate({ kind: draft.kind, parentId: null });
+      cancelTreeCreate();
     }
   }, 120);
 }
@@ -1041,9 +1052,9 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
   if (action === "new-child-folder" && f)
     return beginTreeCreate("folder", f.id);
   if (action === "new-child-note" && f)
-    return quickCreateNote("markdown", f.id);
+    return beginTreeCreate("note", f.id, "markdown");
   if (action === "new-child-latex" && f)
-    return quickCreateNote("latex", f.id);
+    return beginTreeCreate("note", f.id, "latex");
   if (action === "rename-folder" && f) return renameFolder(f);
   if (action === "rename-note" && n) return renameNote(n);
   if (action === "delete-folder" && f) return removeFolder(f);
@@ -1777,20 +1788,20 @@ onBeforeUnmount(() => {
           >
             📁
           </button>
-            <button
-              class="nfs-btn"
-              title="新建 Markdown"
-              @click.stop="quickCreateNote('markdown', null)"
-            >
-              📄
-            </button>
-            <button
-              class="nfs-btn"
-              title="新建 LaTeX"
-              @click.stop="quickCreateNote('latex', null)"
-            >
-              📐
-            </button>
+          <button
+            class="nfs-btn nfs-btn--primary"
+            title="新建 Markdown"
+            @click.stop="beginTreeCreate('note', null, 'markdown')"
+          >
+            +
+          </button>
+          <button
+            class="nfs-btn"
+            title="新建 LaTeX"
+            @click.stop="beginTreeCreate('note', null, 'latex')"
+          >
+            ∑
+          </button>
 
           <button class="nfs-btn" title="折叠" @click="toggleLeftSidebar">
             ‹
@@ -1882,7 +1893,7 @@ onBeforeUnmount(() => {
             class="nf-new-input"
             :value="pendingTreeCreate.value"
             :placeholder="
-              pendingTreeCreate.kind === 'folder' ? '文件夹名称' : '笔记标题'
+              pendingTreeCreate.kind === 'folder' ? '文件夹名称' : '文件名'
             "
             @input="
               updateTreeCreateValue(($event.target as HTMLInputElement).value)
@@ -1939,11 +1950,6 @@ onBeforeUnmount(() => {
               @dragover.prevent
             >
               <div class="ein" ref="editorRef">
-                <!-- File title -->
-                <div class="eh1 note-file-title" :title="title || '未命名笔记'">
-                  {{ title || "未命名笔记" }}
-                </div>
-
                 <!-- Blocks -->
                 <div
                   v-for="(block, bIdx) in editorBlocks"
@@ -1967,6 +1973,7 @@ onBeforeUnmount(() => {
                       @compositionstart="onEditorCompositionStart"
                       @compositionend="onBlockCompositionEnd(bIdx)"
                       @keydown="onBlockKeydown($event, bIdx)"
+                      @keyup="onBlockKeyup($event, bIdx)"
                       @paste="handleEditorPaste"
                     >
                       {{ block.raw }}
@@ -2070,6 +2077,7 @@ onBeforeUnmount(() => {
                     @input="onSourceInput"
                     @compositionstart="onEditorCompositionStart"
                     @compositionend="onSourceCompositionEnd"
+                    @keyup="onSourceKeyup"
                     @paste="handleEditorPaste"
                     @keydown.tab.prevent="acceptGhost"
                     @keydown.escape="dismissGhost"
@@ -2639,11 +2647,11 @@ onBeforeUnmount(() => {
   color: var(--tx3);
 }
 
-/* ═══ Title placeholder ═══ */
-.eh1[data-placeholder]:empty::before {
-  content: attr(data-placeholder);
-  color: var(--tx3);
-  pointer-events: none;
+.nfs-btn--primary {
+  min-width: 28px;
+  padding: 0 10px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* ═══ Markdown rendered body ═══ */
