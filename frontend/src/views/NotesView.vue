@@ -48,6 +48,7 @@ type TreeMenuAction =
   | "new-child-note"
   | "new-child-latex"
   | "rename-folder"
+  | "rename-note"
   | "delete-folder"
   | "move-folder-root"
   | "open-note"
@@ -99,7 +100,6 @@ const editorWrapRef = ref<HTMLElement | null>(null);
 const editorRef = ref<HTMLDivElement | null>(null);
 const sourceEditorRef = ref<HTMLTextAreaElement | null>(null);
 const previewRef = ref<HTMLDivElement | null>(null);
-const titleEditorRef = ref<HTMLDivElement | null>(null);
 const leftSidebar = ref<HTMLElement | null>(null);
 const rightPanel = ref<HTMLElement | null>(null);
 const aiMessagesWrap = ref<HTMLElement | null>(null);
@@ -679,14 +679,6 @@ function onSourceInput() {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Title editor
-   ═══════════════════════════════════════════════════════════ */
-function syncTitleFromEditor() {
-  if (titleEditorRef.value)
-    title.value = titleEditorRef.value.textContent || "";
-}
-
-/* ═══════════════════════════════════════════════════════════
    Layout toggle
    ═══════════════════════════════════════════════════════════ */
 function toggleLayout() {
@@ -760,12 +752,6 @@ async function openNote(note: Note) {
   // Do NOT use router.replace here — it causes component remount and state loss
   // URL is only updated on initial load via loadNotes
   nextTick(() => {
-    if (
-      titleEditorRef.value &&
-      titleEditorRef.value.textContent !== note.title
-    ) {
-      titleEditorRef.value.textContent = note.title;
-    }
     if (editorLayout.value === "dual" && sourceEditorRef.value) {
       sourceEditorRef.value.value = note.contentMarkdown;
     }
@@ -950,6 +936,31 @@ async function removeFolder(folder: NoteFolder) {
   }
 }
 
+async function renameNote(note: Note) {
+  const nextTitle = window.prompt("请输入新的文件名", note.title || "未命名笔记")?.trim();
+  if (!nextTitle || nextTitle === note.title) return;
+  try {
+    const updated = await NoteApi.update(note.id, { title: nextTitle });
+    notes.value = notes.value.map((item) =>
+      item.id === note.id ? { ...item, ...updated } : item,
+    );
+    if (active.value?.id === note.id) {
+      active.value = { ...active.value, ...updated };
+      title.value = updated.title;
+    }
+    ui.toast("文件已重命名", "success", 1600);
+  } catch {
+    notes.value = notes.value.map((item) =>
+      item.id === note.id ? { ...item, title: nextTitle } : item,
+    );
+    if (active.value?.id === note.id) {
+      active.value = { ...active.value, title: nextTitle };
+      title.value = nextTitle;
+    }
+    ui.toast("文件已重命名（本地）", "success", 1600);
+  }
+}
+
 async function deleteNote(note: Note) {
   try {
     await NoteApi.remove(note.id);
@@ -1005,6 +1016,7 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
   if (action === "new-child-latex" && f)
     return beginTreeCreate("note", f.id, "latex");
   if (action === "rename-folder" && f) return renameFolder(f);
+  if (action === "rename-note" && n) return renameNote(n);
   if (action === "delete-folder" && f) return removeFolder(f);
   if (action === "move-folder-root" && f)
     return moveFolder(
@@ -1895,18 +1907,9 @@ onBeforeUnmount(() => {
               @dragover.prevent
             >
               <div class="ein" ref="editorRef">
-                <!-- Title -->
-                <div
-                  class="eh1"
-                  ref="titleEditorRef"
-                  contenteditable="true"
-                  @input="syncTitleFromEditor"
-                  @keydown.enter.prevent
-                  :data-placeholder="
-                    noteType === 'latex' ? 'LaTeX 文档标题...' : '笔记标题...'
-                  "
-                >
-                  {{ title }}
+                <!-- File title -->
+                <div class="eh1 note-file-title" :title="title || '未命名笔记'">
+                  {{ title || "未命名笔记" }}
                 </div>
 
                 <!-- Blocks -->
@@ -2378,6 +2381,9 @@ onBeforeUnmount(() => {
       <template v-else-if="treeMenu.note">
         <div class="tcm-item" @click="executeTreeMenuAction('open-note')">
           📝 打开
+        </div>
+        <div class="tcm-item" @click="executeTreeMenuAction('rename-note')">
+          ✏️ 重命名
         </div>
         <div class="tcm-sep"></div>
         <div
