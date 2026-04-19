@@ -17,6 +17,11 @@ export interface UserProfile {
   phone?: string
   avatar?: string
   bio?: string
+  headline?: string
+  website?: string
+  github?: string
+  location?: string
+  avatarColor?: string
   tags?: string[]
   level?: number
   points?: number
@@ -28,6 +33,69 @@ export interface UserProfile {
   isFollowing?: boolean
   createdAt?: ISODate
   role?: 'user' | 'creator' | 'moderator' | 'admin'
+}
+
+export interface ProfileFolderItem {
+  id: Id
+  name: string
+  icon?: string
+  itemCount?: number
+  updatedAt?: ISODate
+  description?: string
+}
+
+export interface ProfileBookmarkItem {
+  id: Id
+  postId?: Id
+  title: string
+  author?: string
+  createdAt: ISODate
+  refUrl: string
+  cover?: string
+  folderId?: Id | null
+  folderName?: string
+  type?: string
+}
+
+export interface ProfileHistoryItem {
+  id: Id
+  type: string
+  title: string
+  subtitle?: string
+  createdAt: ISODate
+  refUrl: string
+  cover?: string
+  metaLabel?: string
+}
+
+export interface ProfileSubscriptionItem {
+  id: Id
+  title: string
+  authorName?: string
+  amount?: number
+  priceLabel?: string
+  createdAt?: ISODate
+  refUrl?: string
+}
+
+export interface ProfileCenterStats {
+  posts: number
+  notes: number
+  likes: number
+  views: number
+  followers?: number
+  following?: number
+  favorites?: number
+  subscribers?: number
+}
+
+export interface ProfileCenterOverview {
+  profile: UserProfile
+  stats: ProfileCenterStats
+  folders: ProfileFolderItem[]
+  bookmarks: ProfileBookmarkItem[]
+  history: ProfileHistoryItem[]
+  subscriptions: ProfileSubscriptionItem[]
 }
 
 export interface AuthLoginPayload {
@@ -391,6 +459,132 @@ export interface RewardRecord {
   sender?: Pick<UserProfile, 'id' | 'nickname' | 'avatar'>
   receiver?: Pick<UserProfile, 'id' | 'nickname' | 'avatar'>
   createdAt: ISODate
+}
+
+export interface WalletApiKey {
+  id: Id
+  name: string
+  prefix: string
+  provider: string
+  quotaTokens: number
+  usedTokens: number
+  remainingTokens?: number | null
+  enabled: boolean
+  expiresAt?: ISODate | null
+  createdAt: ISODate
+  groupName?: string | null
+  unlimitedQuota?: boolean
+  rateLimitPerMin?: number | null
+  balanceUsd?: number | null
+  status?: 'active' | 'throttled' | 'disabled' | 'expired'
+  lastErrorMessage?: string | null
+  lastUsedAt?: ISODate | null
+  revealHint?: string | null
+}
+
+export interface AiUsageSeriesPoint {
+  date: string
+  tokens: number
+  requests: number
+  costCny: number
+}
+
+export interface AiUsageOverview {
+  totalTokens: number
+  totalRequests: number
+  totalCostCny: number
+  avgLatencyMs: number
+  daily: AiUsageSeriesPoint[]
+  providerStats: Array<{ provider: string; tokens: number; requests: number; costCny: number }>
+  sceneStats: Array<{ scene: string; count: number }>
+  statusStats: Array<{ status: string; count: number }>
+  apiKeys: WalletApiKey[]
+}
+
+export interface ApiQuotaConfig {
+  enabled: boolean
+  dailyLimitTokens: number
+  monthlyLimitTokens: number
+  dailyUsedTokens: number
+  monthlyUsedTokens: number
+  alertThresholds: number[]
+  notifyInApp: boolean
+  notifyEmail: boolean
+  notifyWebhook: boolean
+  webhookUrl?: string | null
+  updatedAt?: ISODate
+}
+
+export interface ApiRouteConfig {
+  id: Id
+  sceneKey: string
+  title: string
+  description: string
+  icon: string
+  primaryModel: string
+  backupModel: string
+  priority: '高' | '均衡' | '低成本'
+  retryCount: number
+  enabled: boolean
+  requestsToday: number
+  successRate: number
+  avgLatencyMs: number
+  costPerRequestCny?: number
+}
+
+export interface ApiProviderFilterGroup {
+  label: string
+  items: Array<{
+    id: string
+    label: string
+    count: number
+    active?: boolean
+  }>
+}
+
+export interface ApiMarketModel {
+  id: Id
+  provider: string
+  vendor?: string
+  name: string
+  description: string
+  inputPriceText: string
+  outputPriceText: string
+  rating: number
+  ratingCount: number
+  contextWindow: string
+  latencyText: string
+  successRateText: string
+  maxOutputText: string
+  capabilityTags: string[]
+  useCases?: string[]
+  modalities?: string[]
+  publishedAt?: string | null
+  trainingCutoff?: string | null
+  rpmLimitText?: string | null
+  tpmLimitText?: string | null
+  concurrencyText?: string | null
+  featureSupportText?: string | null
+  status?: 'connected' | 'available' | 'preview'
+  communityReview?: {
+    author: string
+    content: string
+    ageLabel: string
+  } | null
+}
+
+export interface ApiCenterOverview {
+  usage: AiUsageOverview
+  quota: ApiQuotaConfig
+  routes: ApiRouteConfig[]
+  market: {
+    total: number
+    providerGroups: ApiProviderFilterGroup[]
+    capabilityGroups: ApiProviderFilterGroup[]
+    billingGroups: ApiProviderFilterGroup[]
+    endpoint: string
+    items: ApiMarketModel[]
+  }
 }
 
 export interface PublishPayload {

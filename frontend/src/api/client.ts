@@ -63,6 +63,10 @@ export async function apiPut<T>(url: string, body?: unknown): Promise<T> {
   const { data } = await http.put<T>(url, body)
   return data
 }
+export async function apiPatch<T>(url: string, body?: unknown): Promise<T> {
+  const { data } = await http.patch<T>(url, body)
+  return data
+}
 export async function apiDelete<T>(url: string): Promise<T> {
   const { data } = await http.delete<T>(url)
   return data

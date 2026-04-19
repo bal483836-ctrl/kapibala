@@ -11,6 +11,11 @@ type PublicUserInput = {
   phone: string | null
   avatar: string | null
   bio: string | null
+  headline?: string | null
+  website?: string | null
+  github?: string | null
+  location?: string | null
+  avatarColor?: string | null
   tags: string[]
   level: number
   points: number
@@ -61,6 +66,11 @@ export function publicUser(u: PublicUserInput) {
     phone: u.phone,
     avatar: u.avatar,
     bio: u.bio,
+    headline: u.headline || undefined,
+    website: u.website || undefined,
+    github: u.github || undefined,
+    location: u.location || undefined,
+    avatarColor: u.avatarColor || undefined,
     tags: u.tags,
     level: u.level,
     points: u.points,

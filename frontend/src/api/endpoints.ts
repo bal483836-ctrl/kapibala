@@ -1,11 +1,13 @@
-import { apiDelete, apiGet, apiPost, apiPut } from './client'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
 import type {
   AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, SearchResponse,
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
-  RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary
+  RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
+  ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
+  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig
 } from '@/types'
 
 // -------- Auth --------
@@ -23,12 +25,14 @@ export const AuthApi = {
 // -------- Users --------
 export const UserApi = {
   profile: (id: string) => apiGet<UserProfile>(`/users/${id}`),
+  overview: () => apiGet<ProfileCenterOverview>('/users/me/overview'),
   follow: (id: string) => apiPost<{ following: boolean }>(`/users/${id}/follow`),
   follows: (tab: 'following' | 'followers' = 'following', take = 50) =>
     apiGet<Array<UserProfile & { followedAt?: string }>>('/users/me/follows', { tab, take }),
-  bookmarks: (take = 20) => apiGet<Array<{ id: string; postId: string; title: string; author: string; createdAt: string; refUrl: string }>>('/users/me/bookmarks', { take }),
-  history: (take = 20) => apiGet<Array<{ id: string; type: string; title: string; subtitle?: string; createdAt: string; refUrl: string }>>('/users/me/history', { take }),
-  stats: () => apiGet<{ posts: number; notes: number; likes: number; views: number }>('/users/me/stats'),
+  subscriptions: (take = 50) => apiGet<ProfileSubscriptionItem[]>('/users/me/subscriptions', { take }),
+  bookmarks: (take = 20) => apiGet<ProfileBookmarkItem[]>('/users/me/bookmarks', { take }),
+  history: (take = 20, tab?: string) => apiGet<ProfileHistoryItem[]>('/users/me/history', { take, tab }),
+  stats: () => apiGet<ProfileCenterStats>('/users/me/stats'),
   update: (body: Partial<UserProfile>) => apiPut<UserProfile>('/users/me', body),
   uploadAvatar: (file: File) => {
     const fd = new FormData()
@@ -150,7 +154,19 @@ export const WalletApi = {
   reward: (body: { targetType: RewardTargetType; targetId: string; points?: number; amount?: number; message?: string }) =>
     apiPost<{ ok: boolean; rewardId: string; wallet: { points: number; cash: number; frozen: number }; refUrl?: string }>('/wallet/reward', body),
   topup: (amount: number, channel: 'alipay' | 'wechat' | 'stripe') => apiPost<{ payUrl: string; orderId: string }>('/wallet/topup', { amount, channel }),
-  withdraw: (amount: number) => apiPost<{ orderId: string }>('/wallet/withdraw', { amount })
+  withdraw: (amount: number, withdrawAccount?: string) => apiPost<{ orderId: string }>('/wallet/withdraw', { amount, alipayAccount: withdrawAccount }),
+  apiKeys: () => apiGet<WalletApiKey[]>('/wallet/apikeys'),
+  apiCenter: (days = 7) => apiGet<ApiCenterOverview>('/wallet/api-center', { days }),
+  quotaConfig: () => apiGet<ApiQuotaConfig>('/wallet/api-config/quota'),
+  saveQuotaConfig: (body: Partial<ApiQuotaConfig>) => apiPut<ApiQuotaConfig>('/wallet/api-config/quota', body),
+  routeConfigs: () => apiGet<ApiRouteConfig[]>('/wallet/api-config/routes'),
+  saveRouteConfigs: (body: { items: ApiRouteConfig[] }) => apiPut<{ items: ApiRouteConfig[] }>('/wallet/api-config/routes', body),
+  createApiKey: (body: { name: string; provider?: string; quotaTokens?: number; groupName?: string; rateLimitPerMin?: number; expiresAt?: string | null; unlimitedQuota?: boolean; batchCount?: number }) =>
+    apiPost<{ id: string; name: string; prefix: string; key: string; createdAt: string; items?: WalletApiKey[] }>('/wallet/apikeys', body),
+  updateApiKey: (id: string, body: { name?: string; enabled?: boolean; rateLimitPerMin?: number; balanceUsd?: number; groupName?: string; quotaTokens?: number; unlimitedQuota?: boolean }) =>
+    apiPatch<{ id: string; name: string; enabled: boolean }>(`/wallet/apikeys/${id}`, body),
+  deleteApiKey: (id: string) => apiDelete<{ ok: boolean }>(`/wallet/apikeys/${id}`),
+  aiUsage: (days = 30) => apiGet<AiUsageOverview>('/wallet/ai-usage', { days })
 }
 
 // -------- Search --------

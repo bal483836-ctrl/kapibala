@@ -402,55 +402,469 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { orderId: transaction.id, message: '提现申请已提交，预计 1-3 个工作日到账' }
   })
 
-  // ── API Key 管理 ──────────────────────────────────────────────────────────
-  app.get('/wallet/apikeys', { preHandler: app.authenticate }, async (req) => {
-    const keys = await app.prisma.apiKey.findMany({
-      where: { userId: req.user!.sub },
-      orderBy: { createdAt: 'desc' },
-    })
-    return keys.map((k) => ({
+  const RouteConfigItemSchema = z.object({
+    id: z.string(),
+    sceneKey: z.string(),
+    title: z.string(),
+    description: z.string(),
+    icon: z.string(),
+    primaryModel: z.string(),
+    backupModel: z.string(),
+    priority: z.enum(['高', '均衡', '低成本']),
+    retryCount: z.number().int().min(0).max(5),
+    enabled: z.boolean(),
+    requestsToday: z.number().int().min(0).default(0),
+    successRate: z.number().min(0).max(100).default(99),
+    avgLatencyMs: z.number().min(0).default(0),
+    costPerRequestCny: z.number().min(0).optional(),
+  })
+
+  function defaultRouteConfigs() {
+    return [
+      {
+        id: 'scene-note-helper',
+        sceneKey: 'note-helper',
+        title: '笔记编辑器·续写',
+        description: '实时补全、段落续写',
+        icon: '🖍️',
+        primaryModel: 'DeepSeek-V3 (推荐)',
+        backupModel: 'GPT-4o-mini',
+        priority: '高',
+        retryCount: 2,
+        enabled: true,
+        requestsToday: 342,
+        successRate: 99.7,
+        avgLatencyMs: 800,
+        costPerRequestCny: 0.002,
+      },
+      {
+        id: 'scene-square-qa',
+        sceneKey: 'square-qa',
+        title: '广场问答助手',
+        description: '深度问答、技术解答',
+        icon: '💬',
+        primaryModel: 'GPT-4o',
+        backupModel: 'DeepSeek-V3',
+        priority: '均衡',
+        retryCount: 1,
+        enabled: true,
+        requestsToday: 188,
+        successRate: 98.6,
+        avgLatencyMs: 1400,
+        costPerRequestCny: 0.014,
+      },
+      {
+        id: 'scene-code-review',
+        sceneKey: 'code-review',
+        title: '代码生成/审查',
+        description: '代码补全、Bug 分析',
+        icon: '💻',
+        primaryModel: 'Claude 3.5',
+        backupModel: 'DeepSeek-V3',
+        priority: '高',
+        retryCount: 2,
+        enabled: true,
+        requestsToday: 96,
+        successRate: 98.9,
+        avgLatencyMs: 1100,
+        costPerRequestCny: 0.009,
+      },
+      {
+        id: 'scene-summary-translate',
+        sceneKey: 'summary-translate',
+        title: 'AI 摘要/翻译',
+        description: '文档提炼、多语言翻译',
+        icon: '✦',
+        primaryModel: 'Qwen2.5-7B',
+        backupModel: 'DeepSeek-V3',
+        priority: '低成本',
+        retryCount: 1,
+        enabled: true,
+        requestsToday: 64,
+        successRate: 99.1,
+        avgLatencyMs: 920,
+        costPerRequestCny: 0.001,
+      },
+      {
+        id: 'scene-latex',
+        sceneKey: 'latex',
+        title: '文章 LaTeX 公式',
+        description: '数学公式生成与渲染',
+        icon: '📄',
+        primaryModel: 'GPT-4o',
+        backupModel: 'Claude 3.5',
+        priority: '均衡',
+        retryCount: 1,
+        enabled: true,
+        requestsToday: 28,
+        successRate: 99.4,
+        avgLatencyMs: 780,
+        costPerRequestCny: 0.008,
+      }
+    ]
+  }
+
+  function serializeApiKey(k: any) {
+    const quotaTokens = Number(k.quotaTokens || 0)
+    const usedTokens = Number(k.usedTokens || 0)
+    const unlimitedQuota = Boolean(k.unlimitedQuota)
+    const remainingTokens = unlimitedQuota ? null : (quotaTokens > 0 ? Math.max(quotaTokens - usedTokens, 0) : null)
+    const expired = Boolean(k.expiresAt && new Date(k.expiresAt).getTime() < Date.now())
+    const status = !k.enabled ? 'disabled' : expired ? 'expired' : remainingTokens !== null && remainingTokens <= 0 ? 'throttled' : 'active'
+    return {
       id: k.id,
       name: k.name,
       prefix: k.prefix,
       provider: k.provider,
-      quotaTokens: Number(k.quotaTokens),
-      usedTokens: Number(k.usedTokens),
+      groupName: k.groupName,
+      quotaTokens,
+      usedTokens,
+      remainingTokens,
+      unlimitedQuota,
+      rateLimitPerMin: k.rateLimitPerMin,
+      balanceUsd: Number(k.balanceUsd || 0),
       enabled: k.enabled,
+      status,
       expiresAt: k.expiresAt,
+      lastUsedAt: k.lastUsedAt,
+      lastErrorMessage: k.lastErrorMessage,
       createdAt: k.createdAt,
-    }))
+      revealHint: '仅支持显示前缀，请妥善保管明文 Key',
+    }
+  }
+
+  async function getOrCreateApiConfig(userId: string) {
+    return app.prisma.apiConfig.upsert({
+      where: { userId },
+      create: {
+        userId,
+        quotaEnabled: true,
+        dailyLimitTokens: 50000,
+        monthlyLimitTokens: 500000,
+        alertThresholds: [80, 90],
+        notifyInApp: true,
+        notifyEmail: false,
+        notifyWebhook: false,
+        routeConfigs: defaultRouteConfigs() as any,
+      },
+      update: {},
+    })
+  }
+
+  async function getQuotaUsage(userId: string) {
+    const now = new Date()
+    const dayStart = new Date(now)
+    dayStart.setHours(0, 0, 0, 0)
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+    const [dailyRows, monthlyRows] = await Promise.all([
+      app.prisma.aiUsage.findMany({ where: { userId, createdAt: { gte: dayStart } }, select: { totalTokens: true, inputTokens: true, outputTokens: true } }),
+      app.prisma.aiUsage.findMany({ where: { userId, createdAt: { gte: monthStart } }, select: { totalTokens: true, inputTokens: true, outputTokens: true } }),
+    ])
+    const sumTokens = (rows: Array<{ totalTokens: number; inputTokens: number; outputTokens: number }>) =>
+      rows.reduce((sum, item) => sum + Number(item.totalTokens || item.inputTokens + item.outputTokens || 0), 0)
+    return {
+      dailyUsedTokens: sumTokens(dailyRows),
+      monthlyUsedTokens: sumTokens(monthlyRows),
+    }
+  }
+
+  async function buildAiUsageOverview(userId: string, days: number) {
+    const since = new Date(Date.now() - days * 86400_000)
+    const usage = await app.prisma.aiUsage.findMany({
+      where: { userId, createdAt: { gte: since } },
+      orderBy: { createdAt: 'asc' },
+    })
+
+    const byDay: Record<string, { tokens: number; requests: number; costCny: number }> = {}
+    const providerStats: Record<string, { tokens: number; requests: number; costCny: number }> = {}
+    const sceneStats: Record<string, number> = {}
+    const statusStats: Record<string, number> = {}
+    let totalTokens = 0
+    let totalRequests = 0
+    let totalCostCny = 0
+    let totalLatency = 0
+    let latencyCount = 0
+
+    for (const item of usage) {
+      const day = item.createdAt.toISOString().slice(0, 10)
+      const providerKey = item.provider || 'unknown'
+      const sceneKey = item.scene || 'default'
+      const statusKey = item.status || 'success'
+      const itemTokens = item.totalTokens || item.inputTokens + item.outputTokens || 0
+      const itemCost = Number(item.costCny || 0)
+
+      if (!byDay[day]) byDay[day] = { tokens: 0, requests: 0, costCny: 0 }
+      if (!providerStats[providerKey]) providerStats[providerKey] = { tokens: 0, requests: 0, costCny: 0 }
+      byDay[day].tokens += itemTokens
+      byDay[day].requests += 1
+      byDay[day].costCny += itemCost
+      providerStats[providerKey].tokens += itemTokens
+      providerStats[providerKey].requests += 1
+      providerStats[providerKey].costCny += itemCost
+      sceneStats[sceneKey] = (sceneStats[sceneKey] || 0) + 1
+      statusStats[statusKey] = (statusStats[statusKey] || 0) + 1
+      totalTokens += itemTokens
+      totalRequests += 1
+      totalCostCny += itemCost
+      if (typeof item.latencyMs === 'number' && item.latencyMs > 0) {
+        totalLatency += item.latencyMs
+        latencyCount += 1
+      }
+    }
+
+    const apiKeys = await app.prisma.apiKey.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } })
+    return {
+      totalTokens,
+      totalRequests,
+      totalCostCny: Math.round(totalCostCny * 10000) / 10000,
+      avgLatencyMs: latencyCount ? Math.round(totalLatency / latencyCount) : 0,
+      daily: Object.entries(byDay).map(([date, stat]) => ({
+        date,
+        tokens: stat.tokens,
+        requests: stat.requests,
+        costCny: Math.round(stat.costCny * 10000) / 10000,
+      })),
+      providerStats: Object.entries(providerStats).map(([provider, stat]) => ({
+        provider,
+        tokens: stat.tokens,
+        requests: stat.requests,
+        costCny: Math.round(stat.costCny * 10000) / 10000,
+      })),
+      sceneStats: Object.entries(sceneStats).map(([scene, count]) => ({ scene, count })),
+      statusStats: Object.entries(statusStats).map(([status, count]) => ({ status, count })),
+      apiKeys: apiKeys.map(serializeApiKey),
+    }
+  }
+
+  function buildApiMarket() {
+    const items = [
+      {
+        id: 'gpt-4o', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o', description: '旗舰多模态模型，支持图像理解与复杂生成。',
+        inputPriceText: '$2.50/1M', outputPriceText: '$10.00/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.5%', maxOutputText: '4096', capabilityTags: ['视觉', '函数调用'], modalities: ['图像/文本'], trainingCutoff: '2024年4月', rpmLimitText: '500 req/min', tpmLimitText: '800K tokens', concurrencyText: '50', featureSupportText: '✓ 支持', status: 'connected', communityReview: { author: 'deeplearner_zh', content: '多模态能力很强，处理图文混合任务效果出色，就是价格偏高。', ageLabel: '2天前' }
+      },
+      {
+        id: 'gpt-4o-mini', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o-mini', description: '轻量高效，适合高频低成本场景。', inputPriceText: '$0.15/1M', outputPriceText: '$0.60/1M', rating: 4.5, ratingCount: 128000, contextWindow: '128K', latencyText: '190ms', successRateText: '98.9%', maxOutputText: '4096', capabilityTags: ['轻量'], status: 'available'
+      },
+      {
+        id: 'o1', provider: 'OpenAI', vendor: 'OpenAI', name: 'o1', description: '思考增强型模型，数学/科学/代码复杂问题首选。', inputPriceText: '$15.00/1M', outputPriceText: '$60.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '680ms', successRateText: '99.1%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available'
+      },
+      {
+        id: 'claude-3-5-sonnet', provider: 'Anthropic', vendor: 'Anthropic', name: 'claude-3-5-sonnet', description: '代码能力顶尖，长文档理解与安全性俱佳。', inputPriceText: '$3.00/1M', outputPriceText: '$15.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '430ms', successRateText: '99.3%', maxOutputText: '8192', capabilityTags: ['代码', '长文'], status: 'available'
+      },
+      {
+        id: 'deepseek-v3', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-V3', description: '国产旗舰，中文理解极强，性价比出色。', inputPriceText: '$0.27/1M', outputPriceText: '$1.10/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '4096', capabilityTags: ['中文优化', '超低价'], status: 'connected'
+      },
+      {
+        id: 'deepseek-r1', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-R1', description: '开源推理模型，数学竞赛级别能力突出。', inputPriceText: '$0.55/1M', outputPriceText: '$2.19/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available'
+      },
+      {
+        id: 'gemini-2-0-flash', provider: 'Google', vendor: 'Google', name: 'gemini-2.0-flash', description: '超快多模态模型，适合轻量交互场景。', inputPriceText: '$0.10/1M', outputPriceText: '$0.40/1M', rating: 4.7, ratingCount: 86000, contextWindow: '1M', latencyText: '180ms', successRateText: '98.7%', maxOutputText: '4096', capabilityTags: ['视觉', '多模态'], status: 'available'
+      }
+    ]
+    return {
+      total: items.length,
+      providerGroups: [
+        { label: '供应商', items: [{ id: 'all', label: '全部供应商', count: items.length }, { id: 'openai', label: 'OpenAI', count: 3 }, { id: 'anthropic', label: 'Anthropic', count: 1 }, { id: 'google', label: 'Google', count: 1 }, { id: 'deepseek', label: 'DeepSeek', count: 2 }] },
+      ],
+      capabilityGroups: [
+        { label: '能力', items: [{ id: 'all', label: '全部', count: items.length }, { id: '对话', label: '对话', count: 15 }, { id: '代码', label: '代码', count: 8 }, { id: '视觉', label: '视觉', count: 6 }, { id: '推理', label: '推理', count: 4 }] },
+      ],
+      billingGroups: [
+        { label: '计费类型', items: [{ id: 'metered', label: '按量计费', count: 18 }, { id: 'subscription', label: '包月订阅', count: 2 }] },
+      ],
+      endpoint: 'https://api.kapibala.ai/v1',
+      items,
+    }
+  }
+
+  // ── API Key 管理 ──────────────────────────────────────────────────────────
+  app.get('/wallet/apikeys', { preHandler: app.authenticate }, async (req) => {
+    const keys = await app.prisma.apiKey.findMany({ where: { userId: req.user!.sub }, orderBy: { createdAt: 'desc' } })
+    return keys.map(serializeApiKey)
+  })
+
+  app.get('/wallet/api-config/quota', { preHandler: app.authenticate }, async (req) => {
+    const [config, usage] = await Promise.all([getOrCreateApiConfig(req.user!.sub), getQuotaUsage(req.user!.sub)])
+    return {
+      enabled: config.quotaEnabled,
+      dailyLimitTokens: Number(config.dailyLimitTokens),
+      monthlyLimitTokens: Number(config.monthlyLimitTokens),
+      dailyUsedTokens: usage.dailyUsedTokens,
+      monthlyUsedTokens: usage.monthlyUsedTokens,
+      alertThresholds: config.alertThresholds,
+      notifyInApp: config.notifyInApp,
+      notifyEmail: config.notifyEmail,
+      notifyWebhook: config.notifyWebhook,
+      webhookUrl: config.webhookUrl,
+      updatedAt: config.updatedAt,
+    }
+  })
+
+  app.put('/wallet/api-config/quota', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      dailyLimitTokens: z.number().int().min(0).optional(),
+      monthlyLimitTokens: z.number().int().min(0).optional(),
+      alertThresholds: z.array(z.number().int().min(1).max(100)).max(5).optional(),
+      notifyInApp: z.boolean().optional(),
+      notifyEmail: z.boolean().optional(),
+      notifyWebhook: z.boolean().optional(),
+      webhookUrl: z.string().max(300).nullable().optional(),
+    }).parse(req.body)
+    const updated = await app.prisma.apiConfig.upsert({
+      where: { userId: req.user!.sub },
+      create: {
+        userId: req.user!.sub,
+        quotaEnabled: body.enabled ?? true,
+        dailyLimitTokens: BigInt(body.dailyLimitTokens ?? 50000),
+        monthlyLimitTokens: BigInt(body.monthlyLimitTokens ?? 500000),
+        alertThresholds: body.alertThresholds ?? [80, 90],
+        notifyInApp: body.notifyInApp ?? true,
+        notifyEmail: body.notifyEmail ?? false,
+        notifyWebhook: body.notifyWebhook ?? false,
+        webhookUrl: body.webhookUrl ?? null,
+        routeConfigs: defaultRouteConfigs() as any,
+      },
+      update: {
+        quotaEnabled: body.enabled,
+        dailyLimitTokens: body.dailyLimitTokens == null ? undefined : BigInt(body.dailyLimitTokens),
+        monthlyLimitTokens: body.monthlyLimitTokens == null ? undefined : BigInt(body.monthlyLimitTokens),
+        alertThresholds: body.alertThresholds,
+        notifyInApp: body.notifyInApp,
+        notifyEmail: body.notifyEmail,
+        notifyWebhook: body.notifyWebhook,
+        webhookUrl: body.webhookUrl === undefined ? undefined : body.webhookUrl,
+      },
+    })
+    const usage = await getQuotaUsage(req.user!.sub)
+    return {
+      enabled: updated.quotaEnabled,
+      dailyLimitTokens: Number(updated.dailyLimitTokens),
+      monthlyLimitTokens: Number(updated.monthlyLimitTokens),
+      dailyUsedTokens: usage.dailyUsedTokens,
+      monthlyUsedTokens: usage.monthlyUsedTokens,
+      alertThresholds: updated.alertThresholds,
+      notifyInApp: updated.notifyInApp,
+      notifyEmail: updated.notifyEmail,
+      notifyWebhook: updated.notifyWebhook,
+      webhookUrl: updated.webhookUrl,
+      updatedAt: updated.updatedAt,
+    }
+  })
+
+  app.get('/wallet/api-config/routes', { preHandler: app.authenticate }, async (req) => {
+    const config = await getOrCreateApiConfig(req.user!.sub)
+    return Array.isArray(config.routeConfigs) && config.routeConfigs.length ? config.routeConfigs : defaultRouteConfigs()
+  })
+
+  app.put('/wallet/api-config/routes', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({ items: z.array(RouteConfigItemSchema).min(1).max(20) }).parse(req.body)
+    const updated = await app.prisma.apiConfig.upsert({
+      where: { userId: req.user!.sub },
+      create: {
+        userId: req.user!.sub,
+        quotaEnabled: true,
+        dailyLimitTokens: 50000,
+        monthlyLimitTokens: 500000,
+        alertThresholds: [80, 90],
+        notifyInApp: true,
+        notifyEmail: false,
+        notifyWebhook: false,
+        routeConfigs: body.items as any,
+      },
+      update: { routeConfigs: body.items as any },
+    })
+    return { items: (updated.routeConfigs as any[]) || body.items }
+  })
+
+  app.get('/wallet/api-center', { preHandler: app.authenticate }, async (req) => {
+    const q = z.object({ days: z.coerce.number().default(7) }).parse(req.query)
+    const [usage, config, quotaUsage] = await Promise.all([
+      buildAiUsageOverview(req.user!.sub, q.days),
+      getOrCreateApiConfig(req.user!.sub),
+      getQuotaUsage(req.user!.sub),
+    ])
+    const routes = Array.isArray(config.routeConfigs) && config.routeConfigs.length ? config.routeConfigs : defaultRouteConfigs()
+    return {
+      usage,
+      quota: {
+        enabled: config.quotaEnabled,
+        dailyLimitTokens: Number(config.dailyLimitTokens),
+        monthlyLimitTokens: Number(config.monthlyLimitTokens),
+        dailyUsedTokens: quotaUsage.dailyUsedTokens,
+        monthlyUsedTokens: quotaUsage.monthlyUsedTokens,
+        alertThresholds: config.alertThresholds,
+        notifyInApp: config.notifyInApp,
+        notifyEmail: config.notifyEmail,
+        notifyWebhook: config.notifyWebhook,
+        webhookUrl: config.webhookUrl,
+        updatedAt: config.updatedAt,
+      },
+      routes,
+      market: buildApiMarket(),
+    }
   })
 
   app.post('/wallet/apikeys', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       name: z.string().min(1).max(50),
       provider: z.string().default('kapibala'),
-      quotaTokens: z.number().default(1_000_000),
+      groupName: z.string().max(50).optional(),
+      quotaTokens: z.number().int().min(0).default(1_000_000),
+      rateLimitPerMin: z.number().int().min(0).max(100000).optional(),
+      expiresAt: z.string().datetime().nullable().optional(),
+      unlimitedQuota: z.boolean().optional(),
+      batchCount: z.number().int().min(1).max(20).default(1),
     }).parse(req.body)
 
     const existing = await app.prisma.apiKey.count({ where: { userId: req.user!.sub } })
-    if (existing >= 10) throw app.httpErrors.badRequest('最多创建 10 个 API Key')
+    if (existing + body.batchCount > 20) throw app.httpErrors.badRequest('最多保留 20 个 API Key')
 
-    const { raw, prefix } = generateApiKey()
-    const key = await app.prisma.apiKey.create({
-      data: {
-        userId: req.user!.sub,
-        name: body.name,
-        prefix,
-        keyHash: hashKey(raw),
-        provider: body.provider,
-        quotaTokens: body.quotaTokens,
+    const raws: string[] = []
+    const created = await app.prisma.$transaction(async (tx) => {
+      const result = [] as any[]
+      for (let index = 0; index < body.batchCount; index += 1) {
+        const { raw, prefix } = generateApiKey()
+        raws.push(raw)
+        const key = await tx.apiKey.create({
+          data: {
+            userId: req.user!.sub,
+            name: body.batchCount > 1 ? `${body.name}-${index + 1}` : body.name,
+            prefix,
+            keyHash: hashKey(raw),
+            provider: body.provider,
+            groupName: body.groupName,
+            quotaTokens: BigInt(body.quotaTokens),
+            unlimitedQuota: body.unlimitedQuota ?? false,
+            rateLimitPerMin: body.rateLimitPerMin,
+            balanceUsd: body.provider === 'openai' ? 45.2 : body.provider === 'anthropic' ? 8.4 : 0,
+            expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
+          }
+        })
+        result.push(key)
       }
+      return result
     })
-    // 只在创建时返回明文 key，之后不再显示
-    return { id: key.id, name: key.name, prefix, key: raw, createdAt: key.createdAt }
+    return {
+      id: created[0].id,
+      name: created[0].name,
+      prefix: created[0].prefix,
+      key: raws[0],
+      createdAt: created[0].createdAt,
+      items: created.map(serializeApiKey),
+    }
   })
 
   app.patch('/wallet/apikeys/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const body = z.object({
-      name: z.string().optional(),
+      name: z.string().max(50).optional(),
       enabled: z.boolean().optional(),
+      rateLimitPerMin: z.number().int().min(0).max(100000).optional(),
+      balanceUsd: z.number().min(0).max(100000).optional(),
+      groupName: z.string().max(50).nullable().optional(),
+      quotaTokens: z.number().int().min(0).optional(),
+      unlimitedQuota: z.boolean().optional(),
     }).parse(req.body)
 
     const key = await app.prisma.apiKey.findFirst({ where: { id, userId: req.user!.sub } })
@@ -458,7 +872,16 @@ export function registerWalletRoutes(app: FastifyInstance) {
 
     const updated = await app.prisma.apiKey.update({
       where: { id },
-      data: { name: body.name, enabled: body.enabled }
+      data: {
+        name: body.name,
+        enabled: body.enabled,
+        rateLimitPerMin: body.rateLimitPerMin,
+        balanceUsd: body.balanceUsd,
+        groupName: body.groupName === undefined ? undefined : body.groupName,
+        quotaTokens: body.quotaTokens == null ? undefined : BigInt(body.quotaTokens),
+        unlimitedQuota: body.unlimitedQuota,
+        lastErrorMessage: body.enabled === false ? null : key.lastErrorMessage,
+      }
     })
     return { id: updated.id, name: updated.name, enabled: updated.enabled }
   })
@@ -473,101 +896,8 @@ export function registerWalletRoutes(app: FastifyInstance) {
 
   // ── AI 用量统计 ──────────────────────────────────────────────────────────
   app.get('/wallet/ai-usage', { preHandler: app.authenticate }, async (req) => {
-    const q = z.object({
-      days: z.coerce.number().default(30),
-    }).parse(req.query)
-
-    const since = new Date(Date.now() - q.days * 86400_000)
-    const usage = await app.prisma.aiUsage.findMany({
-      where: { userId: req.user!.sub, createdAt: { gte: since } },
-      orderBy: { createdAt: 'asc' },
-    })
-
-    // 按天聚合
-    const byDay: Record<string, { inputTokens: number; outputTokens: number; cost: number }> = {}
-    for (const u of usage) {
-      const day = u.createdAt.toISOString().slice(0, 10)
-      if (!byDay[day]) byDay[day] = { inputTokens: 0, outputTokens: 0, cost: 0 }
-      byDay[day].inputTokens += u.inputTokens
-      byDay[day].outputTokens += u.outputTokens
-      byDay[day].cost += Number(u.costCny)
-    }
-
-    const totalInputTokens = usage.reduce((s, u) => s + u.inputTokens, 0)
-    const totalOutputTokens = usage.reduce((s, u) => s + u.outputTokens, 0)
-    const totalTokens = usage.reduce((s, u) => s + (u.totalTokens || 0), 0)
-    const totalCost = usage.reduce((s, u) => s + Number(u.costCny), 0)
-
-    const providerStats: Record<string, { totalTokens: number; totalCost: number }> = {}
-    const sceneStats: Record<string, { totalTokens: number; totalCost: number }> = {}
-    const statusStats: Record<string, number> = {}
-    const modelStats: Record<string, { totalTokens: number; totalCost: number }> = {}
-
-    for (const item of usage) {
-      const providerKey = item.provider || 'unknown'
-      const sceneKey = item.scene || 'default'
-      const statusKey = item.status || 'success'
-      const modelKey = item.model || 'unknown'
-      const itemTotalTokens = item.totalTokens || 0
-      const itemCost = Number(item.costCny)
-
-      if (!providerStats[providerKey]) providerStats[providerKey] = { totalTokens: 0, totalCost: 0 }
-      if (!sceneStats[sceneKey]) sceneStats[sceneKey] = { totalTokens: 0, totalCost: 0 }
-      if (!modelStats[modelKey]) modelStats[modelKey] = { totalTokens: 0, totalCost: 0 }
-
-      providerStats[providerKey].totalTokens += itemTotalTokens
-      providerStats[providerKey].totalCost += itemCost
-      sceneStats[sceneKey].totalTokens += itemTotalTokens
-      sceneStats[sceneKey].totalCost += itemCost
-      modelStats[modelKey].totalTokens += itemTotalTokens
-      modelStats[modelKey].totalCost += itemCost
-      statusStats[statusKey] = (statusStats[statusKey] || 0) + 1
-    }
-
-    const apiKeys = await app.prisma.apiKey.findMany({
-      where: { userId: req.user!.sub },
-      orderBy: { createdAt: 'desc' }
-    })
-
-    return {
-      totalInputTokens,
-      totalOutputTokens,
-      totalTokens,
-      totalCost: Math.round(totalCost * 10000) / 10000,
-      dailyStats: Object.entries(byDay).map(([date, stat]) => ({ date, ...stat })),
-      providerStats: Object.entries(providerStats).map(([provider, stat]) => ({
-        provider,
-        totalTokens: stat.totalTokens,
-        totalCost: Math.round(stat.totalCost * 10000) / 10000
-      })),
-      sceneStats: Object.entries(sceneStats).map(([scene, stat]) => ({
-        scene,
-        totalTokens: stat.totalTokens,
-        totalCost: Math.round(stat.totalCost * 10000) / 10000
-      })),
-      modelStats: Object.entries(modelStats).map(([model, stat]) => ({
-        model,
-        totalTokens: stat.totalTokens,
-        totalCost: Math.round(stat.totalCost * 10000) / 10000
-      })),
-      statusStats: Object.entries(statusStats).map(([status, count]) => ({ status, count })),
-      apiKeys: apiKeys.map((key) => {
-        const quotaTokens = Number(key.quotaTokens)
-        const usedTokens = Number(key.usedTokens)
-        const remainingTokens = quotaTokens > 0 ? Math.max(quotaTokens - usedTokens, 0) : null
-        return {
-          id: key.id,
-          name: key.name,
-          provider: key.provider,
-          enabled: key.enabled,
-          quotaTokens,
-          usedTokens,
-          remainingTokens,
-          expiresAt: key.expiresAt,
-          createdAt: key.createdAt
-        }
-      })
-    }
+    const q = z.object({ days: z.coerce.number().default(30) }).parse(req.query)
+    return buildAiUsageOverview(req.user!.sub, q.days)
   })
 
   // ── 服务订单查询 ──────────────────────────────────────────────────────────
