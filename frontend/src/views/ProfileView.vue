@@ -120,7 +120,7 @@ const apiRouteExpandedId = ref('scene-note-helper')
 const apiMarketQuery = ref('')
 const apiMarketProvider = ref('all')
 const apiMarketCapability = ref('all')
-const apiMarketBilling = ref('all')
+const apiMarketBilling = ref<'metered' | 'subscription'>('metered')
 const apiSelectedModelId = ref('gpt-4o')
 const showApiAccessModal = ref(false)
 const createKeyExpanded = ref(true)
@@ -735,17 +735,24 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
 ])
 
 const apiMarketItems = computed(() => apiCenter.value?.market?.items?.length ? apiCenter.value.market.items : apiMarketFallbackItems.value)
+const apiMarketTitle = computed(() => ({
+  all: '全部供应商',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  google: 'Google',
+  deepseek: 'DeepSeek',
+  qwen: '通义千问'
+}[apiMarketProvider.value] || '全部供应商'))
 const filteredApiMarketItems = computed(() => apiMarketItems.value.filter((item) => {
   const keyword = apiMarketQuery.value.trim().toLowerCase()
   const providerMatch = apiMarketProvider.value === 'all' || String(item.provider || '').toLowerCase() === apiMarketProvider.value
   const capabilityMatch = apiMarketCapability.value === 'all' || [item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(apiMarketCapability.value)
-  const billingMatch = apiMarketBilling.value === 'all' || (apiMarketBilling.value === 'metered'
-    ? !String(item.inputPriceText || '').includes('订阅')
-    : String(item.inputPriceText || '').includes('订阅'))
+  const billingMatch = apiMarketBilling.value === 'subscription'
+    ? String(item.inputPriceText || '').includes('订阅')
+    : !String(item.inputPriceText || '').includes('订阅')
   const keywordMatch = !keyword || [item.name, item.provider, item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(keyword)
   return providerMatch && capabilityMatch && billingMatch && keywordMatch
 }))
-const selectedApiMarketItem = computed(() => filteredApiMarketItems.value.find((item) => item.id === apiSelectedModelId.value) || filteredApiMarketItems.value[0] || null)
 
 const messages = computed(() => inbox.notifications.map((item: any) => ({
   id: item.id,
@@ -1082,6 +1089,10 @@ function toggleKeyVisibility(id: string) {
     : [...visibleKeyIds.value, id]
 }
 
+function toggleApiMarketModel(id: string) {
+  apiSelectedModelId.value = apiSelectedModelId.value === id ? '' : id
+}
+
 function toggleQuotaThreshold(value: number) {
   const exists = apiQuotaDraft.value.alertThresholds.includes(value)
   apiQuotaDraft.value.alertThresholds = exists
@@ -1228,6 +1239,16 @@ watch(activePanel, (panel) => {
 watch(apiWindowDays, () => {
   if (activePanel.value === 'api') {
     loadApiData().catch(() => undefined)
+  }
+})
+
+watch(filteredApiMarketItems, (items) => {
+  if (!items.length) {
+    apiSelectedModelId.value = ''
+    return
+  }
+  if (!items.some((item) => item.id === apiSelectedModelId.value)) {
+    apiSelectedModelId.value = items[0].id as string
   }
 })
 
@@ -2014,84 +2035,77 @@ onMounted(() => {
             <div class="api-market-main soft-card">
               <div class="api-market-main__head">
                 <div>
-                  <div class="section-title section-tight">全部供应商 <span class="api-market-total">共 {{ filteredApiMarketItems.length }} 个模型</span></div>
+                  <div class="section-title section-tight">{{ apiMarketTitle }} <span class="api-market-total">共 {{ filteredApiMarketItems.length }} 个模型</span></div>
                 </div>
-                <button class="btn btn-g btn-xs" @click="apiMarketProvider = 'all'; apiMarketCapability = 'all'; apiMarketBilling = 'all'">全部重置</button>
+                <button class="btn btn-g btn-xs" @click="apiMarketProvider = 'all'; apiMarketCapability = 'all'; apiMarketBilling = 'metered'; apiMarketQuery = ''">全部重置</button>
               </div>
 
-              <template v-if="selectedApiMarketItem">
-                <article class="api-market-featured">
-                  <button class="api-market-model-row api-market-model-row--featured" @click="apiSelectedModelId = selectedApiMarketItem.id as string">
+              <div v-if="filteredApiMarketItems.length" class="api-market-list-stack">
+                <article v-for="model in filteredApiMarketItems" :key="model.id" class="api-market-card" :class="{ open: apiSelectedModelId === model.id }">
+                  <button class="api-market-model-row" @click="toggleApiMarketModel(model.id as string)">
                     <div class="api-market-model-row__left">
                       <span class="api-market-model-icon"></span>
                       <div>
-                        <div class="api-market-model-name">{{ selectedApiMarketItem.name }} <span class="api-market-model-vendor">{{ selectedApiMarketItem.vendor || selectedApiMarketItem.provider }}</span></div>
-                        <div class="api-market-model-tags">
-                          <span v-for="tag in selectedApiMarketItem.capabilityTags" :key="tag" class="api-market-tag">{{ tag }}</span>
+                        <div class="api-market-model-name-row">
+                          <div class="api-market-model-name">{{ model.name }} <span class="api-market-model-vendor">{{ model.vendor || model.provider }}</span></div>
+                          <button class="api-market-copy-btn" @click.stop="copyText(model.name, '已复制模型名称')">⎘</button>
                         </div>
-                        <div class="api-market-model-desc">{{ selectedApiMarketItem.description }}</div>
-                      </div>
-                    </div>
-                    <div class="api-market-model-price">
-                      <div>输入 {{ selectedApiMarketItem.inputPriceText }}</div>
-                      <div>输出 {{ selectedApiMarketItem.outputPriceText }}</div>
-                      <div>★ {{ selectedApiMarketItem.rating.toFixed(1) }}</div>
-                    </div>
-                  </button>
-
-                  <div class="api-market-metric-strip">
-                    <div><strong>{{ selectedApiMarketItem.rating.toFixed(1) }}</strong><span>评分</span></div>
-                    <div><strong>{{ selectedApiMarketItem.successRateText }}</strong><span>可用率</span></div>
-                    <div><strong>{{ selectedApiMarketItem.contextWindow }}</strong><span>上下文</span></div>
-                    <div><strong>{{ selectedApiMarketItem.latencyText }}</strong><span>平均延迟</span></div>
-                    <div><strong>{{ selectedApiMarketItem.successRateText }}</strong><span>可用率</span></div>
-                    <div><strong>{{ selectedApiMarketItem.maxOutputText }}</strong><span>最⼤输出</span></div>
-                  </div>
-
-                  <div class="api-market-feature-grid">
-                    <div>
-                      <div class="api-market-feature-title">模型参数</div>
-                      <div class="api-market-kv"><span>参数量</span><strong>未公开</strong></div>
-                      <div class="api-market-kv"><span>训练截止</span><strong>{{ selectedApiMarketItem.trainingCutoff || '2024年4月' }}</strong></div>
-                      <div class="api-market-kv"><span>支持语言</span><strong>100+ 种</strong></div>
-                      <div class="api-market-kv"><span>多模态</span><strong>{{ (selectedApiMarketItem.modalities || ['图像/文本']).join(' / ') }}</strong></div>
-                    </div>
-                    <div>
-                      <div class="api-market-feature-title">调用限制</div>
-                      <div class="api-market-kv"><span>RPM 上限</span><strong>{{ selectedApiMarketItem.rpmLimitText || '500 req/min' }}</strong></div>
-                      <div class="api-market-kv"><span>TPM 上限</span><strong>{{ selectedApiMarketItem.tpmLimitText || '800K tokens' }}</strong></div>
-                      <div class="api-market-kv"><span>并发请求</span><strong>{{ selectedApiMarketItem.concurrencyText || '50' }}</strong></div>
-                      <div class="api-market-kv"><span>函数调用</span><strong>{{ selectedApiMarketItem.featureSupportText || '✓ 支持' }}</strong></div>
-                    </div>
-                  </div>
-
-                  <div class="api-market-review-box">
-                    <div class="api-market-feature-title">社区评价</div>
-                    <div class="api-market-review" v-if="selectedApiMarketItem.communityReview">
-                      <strong>{{ selectedApiMarketItem.communityReview.author }}</strong>
-                      <span>{{ selectedApiMarketItem.communityReview.ageLabel }}</span>
-                      <p>{{ selectedApiMarketItem.communityReview.content }}</p>
-                    </div>
-                  </div>
-                </article>
-
-                <div class="api-market-list-stack">
-                  <button v-for="model in filteredApiMarketItems.filter(item => item.id !== selectedApiMarketItem.id)" :key="model.id" class="api-market-model-row" @click="apiSelectedModelId = model.id as string">
-                    <div class="api-market-model-row__left">
-                      <span class="api-market-model-icon"></span>
-                      <div>
-                        <div class="api-market-model-name">{{ model.name }} <span class="api-market-model-vendor">{{ model.vendor || model.provider }}</span></div>
+                        <div class="api-market-model-tags">
+                          <span v-for="tag in model.capabilityTags" :key="tag" class="api-market-tag">{{ tag }}</span>
+                        </div>
                         <div class="api-market-model-desc">{{ model.description }}</div>
                       </div>
                     </div>
                     <div class="api-market-model-price">
-                      <div>输入 {{ model.inputPriceText }}</div>
-                      <div>输出 {{ model.outputPriceText }}</div>
-                      <div>★ {{ model.rating.toFixed(1) }}</div>
+                      <div>输入 <span>{{ model.inputPriceText }}</span></div>
+                      <div>输出 <span>{{ model.outputPriceText }}</span></div>
                     </div>
+                    <div class="api-market-model-rating">
+                      <div>★ {{ model.rating.toFixed(1) }}</div>
+                      <div>{{ model.contextWindow }}</div>
+                    </div>
+                    <span class="api-market-chevron">{{ apiSelectedModelId === model.id ? '▴' : '▾' }}</span>
                   </button>
-                </div>
-              </template>
+
+                  <div v-if="apiSelectedModelId === model.id" class="api-market-card__detail">
+                    <div class="api-market-metric-strip">
+                      <div><strong>{{ model.rating.toFixed(1) }}</strong><span>MMLU</span></div>
+                      <div><strong>{{ model.successRateText }}</strong><span>HumanEval</span></div>
+                      <div><strong>{{ model.contextWindow }}</strong><span>上下文</span></div>
+                      <div><strong>{{ model.latencyText }}</strong><span>平均延迟</span></div>
+                      <div><strong>{{ model.successRateText }}</strong><span>可用率</span></div>
+                      <div><strong>{{ model.maxOutputText }}</strong><span>最⼤输出</span></div>
+                    </div>
+
+                    <div class="api-market-feature-grid">
+                      <div>
+                        <div class="api-market-feature-title">模型参数</div>
+                        <div class="api-market-kv"><span>参数量</span><strong>未公开</strong></div>
+                        <div class="api-market-kv"><span>训练截止</span><strong>{{ model.trainingCutoff || '2024年4月' }}</strong></div>
+                        <div class="api-market-kv"><span>支持语言</span><strong>100+ 种</strong></div>
+                        <div class="api-market-kv"><span>多模态</span><strong>{{ (model.modalities || ['图像/文本']).join(' / ') }}</strong></div>
+                      </div>
+                      <div>
+                        <div class="api-market-feature-title">调用限制</div>
+                        <div class="api-market-kv"><span>RPM 上限</span><strong>{{ model.rpmLimitText || '500 req/min' }}</strong></div>
+                        <div class="api-market-kv"><span>TPM 上限</span><strong>{{ model.tpmLimitText || '800K tokens' }}</strong></div>
+                        <div class="api-market-kv"><span>并发请求</span><strong>{{ model.concurrencyText || '50' }}</strong></div>
+                        <div class="api-market-kv"><span>函数调用</span><strong>{{ model.featureSupportText || '✓ 支持' }}</strong></div>
+                      </div>
+                    </div>
+
+                    <div class="api-market-review-box" v-if="model.communityReview">
+                      <div class="api-market-feature-title">社区评价</div>
+                      <div class="api-market-review">
+                        <strong>{{ model.communityReview.author }}</strong>
+                        <span>{{ model.communityReview.ageLabel }}</span>
+                        <p>{{ model.communityReview.content }}</p>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+              <div v-else class="profile-empty api-market-empty">暂无符合条件的模型</div>
             </div>
           </div>
         </template>
@@ -3600,13 +3614,13 @@ onMounted(() => {
 .api-route-card{border:1px solid rgba(241,167,95,.24);border-radius:14px;background:linear-gradient(180deg,rgba(43,36,33,.95),rgba(33,29,27,.98))}.api-route-card__summary{width:100%;display:flex;justify-content:space-between;align-items:center;gap:14px;padding:16px 14px;border:none;background:transparent;color:inherit;cursor:pointer}.api-route-card__left{display:flex;gap:12px;align-items:flex-start}.api-route-card__icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:rgba(241,167,95,.14)}
 .api-route-card__title{font-size:15px;font-weight:700;color:#ece4dc}.api-route-card__sub{font-size:12px;color:#8f857d}.api-route-card__right{text-align:right}.api-route-card__model{font-size:14px;font-weight:700;color:#63c98c}.api-route-card__price{font-size:12px;color:#d89661}.api-route-card__body{padding:0 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
 .api-route-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.api-route-metrics>div{padding:14px;border-radius:10px;background:rgba(255,255,255,.03);text-align:center}.api-route-metrics span{display:block;font-size:12px;color:#8f857d}.api-route-metrics strong{display:block;margin-top:6px;font-size:15px;color:#ece4dc}.api-route-toggle{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px;color:#d0c5ba}
-.api-market-layout{display:grid;grid-template-columns:174px minmax(0,1fr);gap:14px}.api-market-sidebar{padding:12px}.api-market-search{width:100%;height:32px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03);color:#ece4dc;font-size:12px}.api-market-filter-group{margin-top:12px}.api-market-filter-title{margin-bottom:8px;font-size:12px;color:#8f857d;font-weight:700}
-.api-filter-item{width:100%;display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 10px;border:none;border-radius:8px;background:transparent;color:#c4b8ad;font-size:13px;cursor:pointer}.api-filter-item.on{background:rgba(201,132,38,.22);color:#f4b05c}.api-filter-item span{color:#8f857d}.api-market-endpoint-card{margin-top:14px;padding:10px;border-radius:10px;background:rgba(255,255,255,.03)}.api-market-endpoint-title{font-size:12px;color:#d9cbb8}.api-market-endpoint-value{margin-top:6px;font-size:12px;color:#f0ab62;word-break:break-all}.api-market-endpoint-sub{margin-top:3px;font-size:11px;color:#79716b}
-.api-market-main{padding:12px 0}.api-market-main__head{display:flex;justify-content:space-between;align-items:center;padding:0 14px 10px}.api-market-total{margin-left:8px;color:#f0ab62;font-size:12px}
-.api-market-featured{border-top:1px solid rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.04)}.api-market-list-stack{max-height:410px;overflow:auto}
-.api-market-model-row{width:100%;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:14px;border:none;border-top:1px solid rgba(255,255,255,.04);background:transparent;color:inherit;text-align:left;cursor:pointer}.api-market-model-row--featured{padding-bottom:16px}.api-market-model-row__left{display:flex;gap:12px}.api-market-model-icon{width:22px;height:22px;border-radius:6px;background:linear-gradient(180deg,#5b5b6c,#303041);flex:none}.api-market-model-name{font-size:18px;font-weight:800;color:#f5eee6}.api-market-model-vendor{margin-left:8px;font-size:12px;color:#8f857d;font-weight:600}.api-market-model-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.api-market-tag{height:20px;padding:0 8px;border-radius:999px;background:rgba(255,255,255,.05);font-size:11px;line-height:20px;color:#d1c5ba}.api-market-model-desc{margin-top:6px;font-size:12px;line-height:18px;color:#8f857d}.api-market-model-price{text-align:right;font-size:13px;line-height:20px;color:#e2d8cf}.api-market-model-price div:last-child{color:#f1ab60;font-weight:700}
-.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:0 14px 12px}.api-market-metric-strip>div{padding:12px 10px;border-radius:10px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:18px;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:4px;font-size:11px;color:#857b74}
-.api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0 14px 14px}.api-market-feature-title{margin-bottom:10px;font-size:13px;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:13px;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{padding:0 14px 14px}.api-market-review{padding:12px;border-radius:10px;background:rgba(255,255,255,.03)}.api-market-review strong{color:#f2ad64}.api-market-review span{margin-left:8px;font-size:12px;color:#8f857d}.api-market-review p{margin:8px 0 0;font-size:13px;line-height:20px;color:#cbbfb2}
+.api-market-layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:0;border:1px solid rgba(255,168,89,.1);border-radius:14px;overflow:hidden;background:rgba(10,10,10,.96)}.api-market-sidebar{padding:14px 12px;border-right:1px solid rgba(255,255,255,.05);border-radius:0;background:#080808}.api-market-search{width:100%;height:33px;padding:0 10px 0 28px;border-radius:7px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03);color:#ece4dc;font-size:11px;background-image:radial-gradient(circle at 10px 50%,rgba(255,255,255,.45) 0 1px,transparent 1.5px),linear-gradient(transparent,transparent);background-repeat:no-repeat}.api-market-filter-group{margin-top:14px}.api-market-filter-title{margin-bottom:8px;font-size:10px;line-height:15px;color:#8f857d;font-weight:700;letter-spacing:.5px;text-transform:uppercase}
+.api-filter-item{width:100%;display:flex;justify-content:space-between;align-items:center;min-height:30px;padding:6px 10px;border:none;border-radius:7px;background:transparent;color:#c4b8ad;font-size:12px;line-height:18px;cursor:pointer}.api-filter-item.on{background:rgba(201,132,38,.18);color:#f4b05c;font-weight:600}.api-filter-item span{color:#8f857d;font-size:11px}.api-filter-item.on span{background:#e6a14d;color:#16120f;border-radius:999px;padding:1px 6px;font-weight:700}.api-market-endpoint-card{margin-top:14px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03)}.api-market-endpoint-title{font-size:10px;font-weight:700;color:#d9cbb8}.api-market-endpoint-value{margin-top:6px;font-size:10px;line-height:15px;color:#f0ab62;word-break:break-all}.api-market-endpoint-sub{margin-top:4px;font-size:9.5px;line-height:14px;color:#79716b}
+.api-market-main{padding:0;border-radius:0;background:transparent;border:none;box-shadow:none}.api-market-main__head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.05);background:#080808}.api-market-total{display:inline-flex;align-items:center;height:22px;margin-left:8px;padding:0 8px;border-radius:999px;background:rgba(201,132,38,.18);color:#f0ab62;font-size:11px}
+.api-market-list-stack{display:flex;flex-direction:column;flex:1}.api-market-card{border-bottom:1px solid rgba(255,255,255,.05);transition:border-color .2s,background .2s}.api-market-card.open{background:rgba(255,255,255,.015);border-color:rgba(241,167,95,.28)}.api-market-card:last-child{border-bottom:none}
+.api-market-model-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 122px 54px 16px;align-items:center;gap:12px;padding:14px 16px;border:none;background:transparent;color:inherit;text-align:left;cursor:pointer}.api-market-model-row__left{display:flex;gap:12px;align-items:flex-start;min-width:0}.api-market-model-icon{width:38px;height:38px;border-radius:9px;background:linear-gradient(180deg,#4b5772,#253047);flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.04) inset}.api-market-model-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.api-market-model-name{font-size:13px;line-height:18px;font-weight:700;color:#f5eee6}.api-market-model-vendor{margin-left:6px;font-size:10px;line-height:15px;color:#8f857d;font-weight:600}.api-market-copy-btn{border:none;background:none;padding:0;color:#7f7670;font-size:11px;cursor:pointer}.api-market-model-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.api-market-tag{height:18px;padding:0 7px;border-radius:999px;background:rgba(255,255,255,.05);font-size:9px;line-height:18px;color:#d1c5ba}.api-market-model-desc{margin-top:4px;font-size:11px;line-height:16px;color:#8f857d}.api-market-model-price{text-align:right;font-size:11px;line-height:16px;color:#e2d8cf}.api-market-model-price span{color:#f0ab62}.api-market-model-rating{text-align:right;font-size:11px;line-height:16px;color:#f2ad64}.api-market-model-rating div:last-child{color:#8f857d;font-size:9px}.api-market-chevron{color:#80756e;font-size:10px;line-height:1}
+.api-market-card__detail{padding:0 16px 14px;border-top:1px solid rgba(255,255,255,.05)}.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding-top:12px}.api-market-metric-strip>div{padding:10px 6px;border-radius:8px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:12px;line-height:18px;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:2px;font-size:9px;line-height:13px;color:#857b74}
+.api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.api-market-feature-title{margin-bottom:8px;font-size:11px;line-height:16px;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px;line-height:16px;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{margin-top:12px}.api-market-review{padding:12px;border-radius:10px;background:rgba(255,255,255,.03)}.api-market-review strong{color:#f2ad64;font-size:11px}.api-market-review span{margin-left:8px;font-size:10px;color:#8f857d}.api-market-review p{margin:8px 0 0;font-size:11px;line-height:17px;color:#cbbfb2}.api-market-empty{padding:32px 18px}
 .api-access-modal-box{width:min(860px,calc(100vw - 40px));background:#171311;border:1px solid rgba(255,168,89,.18)}.api-endpoint-box--modal{margin:0 0 14px}.api-code-tabs{margin-bottom:12px}.api-code-box{margin-top:0}
 @media (max-width: 1180px){.api-metric-grid,.api-market-metric-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.api-table__head,.api-table__row{grid-template-columns:2fr 1fr 1.4fr 1.2fr 1.3fr}.api-form-grid--four{grid-template-columns:repeat(2,minmax(0,1fr))}.api-market-layout{grid-template-columns:1fr}.api-market-sidebar{order:2}.api-market-main{order:1}}
 @media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-metrics-grid,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-market-model-row,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-price{text-align:left}}
