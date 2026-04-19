@@ -236,7 +236,7 @@ async function confirmOrder() {
 
 <template>
   <div class="overlay" :class="{ open: ui.msgDrawerOpen }" @click="closeDrawer"></div>
-  <aside class="side-panel msg-drawer message-center-drawer" :class="{ open: ui.msgDrawerOpen, expanded: ui.msgDrawerExpanded }">
+  <aside class="side-panel msg-drawer message-center-drawer" :class="{ open: ui.msgDrawerOpen, expanded: ui.msgDrawerExpanded }" :data-msg-tab="ui.msgDrawerTab">
     <div class="msg-panel-head">
       <div class="msg-panel-title">消息</div>
       <div class="msg-panel-head-actions">
@@ -488,6 +488,11 @@ async function confirmOrder() {
   display:flex;
   flex-direction:column;
   min-height:0;
+  transition:width .22s ease,min-width .22s ease;
+}
+.message-center-drawer[data-msg-tab="dm"] .msg-sidebar{
+  width:320px;
+  min-width:320px;
 }
 .msg-drawer-caption{
   display:flex;
@@ -551,6 +556,29 @@ async function confirmOrder() {
 .msg-thread-meta{font-size:12px;color:#8f8478;margin-top:4px}
 .msg-thread-title{font-size:18px;font-weight:700;line-height:1.45;margin-bottom:8px;color:#f6f1ea;padding-right:18px}
 .msg-thread-preview{font-size:14px;line-height:1.75;color:#b6ab9f}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread{
+  padding:12px 10px 12px 8px;
+  border-radius:16px;
+  margin-bottom:8px;
+}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-top{margin-bottom:0;gap:10px}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-ava{
+  width:40px;
+  height:40px;
+  border-radius:14px;
+  font-size:15px;
+}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-copy{display:flex;align-items:center;min-width:0}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-name{
+  font-size:14px;
+  padding-right:10px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-meta,
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-title,
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-preview{display:none}
 .msg-main{flex:1;min-width:0;display:flex;background:#1b1815;min-height:0}
 .msg-chat{display:flex;flex-direction:column;flex:1;min-height:0}
 .msg-chat-head{
@@ -575,6 +603,7 @@ async function confirmOrder() {
   white-space:nowrap;
 }
 .msg-chat-body{flex:1;overflow-y:auto;padding:28px;display:flex;flex-direction:column;gap:18px;background:#1b1815}
+.message-center-drawer[data-msg-tab="dm"] .msg-chat-body.is-chat{padding:22px 24px 18px}
 .msg-detail-card{
   border:1px solid rgba(255,255,255,.06);
   border-radius:24px;
@@ -656,6 +685,7 @@ async function confirmOrder() {
 }
 .msg-bubble.mine{align-self:flex-end;background:rgba(217,139,72,.16);border-color:rgba(217,139,72,.2)}
 .msg-bubble.their{align-self:flex-start}
+.message-center-drawer[data-msg-tab="dm"] .msg-bubble{max-width:min(88%,760px)}
 .msg-bubble-text{font-size:16px;line-height:1.75;color:#f5efe7;white-space:pre-wrap}
 .msg-bubble-time{font-size:13px;color:#908478;margin-top:12px}
 .msg-chat-compose{padding:0 28px 24px}
@@ -686,7 +716,7 @@ async function confirmOrder() {
 @media (max-width: 1100px){
   .message-center-drawer{width:100vw;right:-100vw}
   .msg-center{flex-direction:column;height:calc(100vh - 122px)}
-  .msg-sidebar{width:100%;min-width:0;max-height:44vh}
+  .msg-sidebar,.message-center-drawer[data-msg-tab="dm"] .msg-sidebar{width:100%;min-width:0;max-height:44vh}
   .msg-detail-grid{grid-template-columns:1fr}
 }
 @media (max-width: 720px){
