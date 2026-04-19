@@ -78,13 +78,35 @@ const demoDmCandidates = [
     username: 'product_xiaolin',
     nickname: '产品经理小林',
     bio: 'Kapibala 消息中心演示账号',
-    message: '我看了你刚整理的学习目标，如果你愿意，我可以帮你把这段需求再拆成更容易执行的下一步。'
+    messages: [
+      {
+        direction: 'in',
+        content: '我看了你刚整理的学习目标，如果你愿意，我可以帮你把这段需求再拆成更容易执行的下一步。'
+      },
+      {
+        direction: 'out',
+        content: '可以，你先帮我把消息面板这一块拆成视觉对齐和真实交互两部分。'
+      },
+      {
+        direction: 'in',
+        content: '没问题。我建议先把通知、私信、订单、回复我的信息结构统一，再逐个压样式细节。'
+      }
+    ]
   },
   {
     username: 'deeplearner_zh',
     nickname: 'deeplearner_zh',
     bio: 'Kapibala 消息中心演示账号',
-    message: '我补了一条私信示例，方便你继续验证消息面板的列表、详情和发送交互。'
+    messages: [
+      {
+        direction: 'in',
+        content: '我补了一条私信示例，方便你继续验证消息面板的列表、详情和发送交互。'
+      },
+      {
+        direction: 'in',
+        content: '如果你愿意，我还可以继续补一个第二账号，把双会话切换状态也一起验证掉。'
+      }
+    ]
   }
 ] as const
 
@@ -95,43 +117,48 @@ async function ensureDemoDmSeed(app: FastifyInstance, userId: string) {
   })
   if (!viewer) return
 
-  const demoCandidate = demoDmCandidates.find((item) => item.username !== viewer.username)
-  if (!demoCandidate) return
+  const demoCandidates = demoDmCandidates.filter((item) => item.username !== viewer.username)
+  if (demoCandidates.length === 0) return
 
-  const peer = await app.prisma.user.upsert({
-    where: { username: demoCandidate.username },
-    update: {
-      nickname: demoCandidate.nickname,
-      bio: demoCandidate.bio
-    },
-    create: {
-      username: demoCandidate.username,
-      nickname: demoCandidate.nickname,
-      bio: demoCandidate.bio,
-      tags: ['demo', 'message-center']
-    },
-    select: { id: true }
-  })
+  for (const demoCandidate of demoCandidates) {
+    const peer = await app.prisma.user.upsert({
+      where: { username: demoCandidate.username },
+      update: {
+        nickname: demoCandidate.nickname,
+        bio: demoCandidate.bio
+      },
+      create: {
+        username: demoCandidate.username,
+        nickname: demoCandidate.nickname,
+        bio: demoCandidate.bio,
+        tags: ['demo', 'message-center']
+      },
+      select: { id: true }
+    })
 
-  const existingMessage = await app.prisma.directMessage.findFirst({
-    where: {
-      OR: [
-        { authorId: peer.id, recipientId: userId },
-        { authorId: userId, recipientId: peer.id }
-      ]
-    },
-    select: { id: true }
-  })
+    const existingMessage = await app.prisma.directMessage.findFirst({
+      where: {
+        OR: [
+          { authorId: peer.id, recipientId: userId },
+          { authorId: userId, recipientId: peer.id }
+        ]
+      },
+      select: { id: true }
+    })
 
-  if (existingMessage) return
+    if (existingMessage) continue
 
-  await app.prisma.directMessage.create({
-    data: {
-      authorId: peer.id,
-      recipientId: userId,
-      content: demoCandidate.message
+    for (const message of demoCandidate.messages) {
+      await app.prisma.directMessage.create({
+        data: {
+          authorId: message.direction === 'in' ? peer.id : userId,
+          recipientId: message.direction === 'in' ? userId : peer.id,
+          content: message.content,
+          read: message.direction === 'out'
+        }
+      })
     }
-  })
+  }
 }
 
 async function getMessageCenterSummary(app: FastifyInstance, userId: string) {
