@@ -187,9 +187,59 @@ function formatRelativeTime(value?: string) {
 
 function formatCompactStat(value?: number) {
   const num = Number(value || 0)
-  if (num >= 10000) return `${(num / 10000).toFixed(num >= 100000 ? 0 : 1)}w`
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}k`
-  return `${num}`
+  const formatUnit = (base: number, suffix: 'K' | 'M') => `${base.toFixed(base >= 100 ? 0 : 1).replace(/\.0$/, '')}${suffix}`
+  if (num >= 1_000_000) return formatUnit(num / 1_000_000, 'M')
+  if (num >= 1_000) return formatUnit(num / 1_000, 'K')
+  return `${Math.round(num)}`
+}
+
+function formatTokenHint(value?: number) {
+  const num = Math.max(0, Math.round(Number(value || 0)))
+  return `${num.toLocaleString('en-US')} tokens = ${formatCompactStat(num)}`
+}
+
+function apiProviderLabel(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return 'DeepSeek'
+  if (val.includes('anthropic')) return 'Anthropic'
+  if (val.includes('openai')) return 'OpenAI'
+  if (val.includes('google') || val.includes('gemini')) return 'Google'
+  if (val.includes('qwen') || val.includes('通义')) return '通义千问'
+  if (val.includes('kapibala')) return 'Kapibala'
+  return provider || '自定义'
+}
+
+function apiProviderEmoji(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return '🐋'
+  if (val.includes('anthropic')) return '✳️'
+  if (val.includes('openai')) return '⬛'
+  if (val.includes('google') || val.includes('gemini')) return '🔵'
+  if (val.includes('qwen') || val.includes('通义')) return '🟠'
+  return '🔑'
+}
+
+function apiMarketIcon(model: ApiMarketModel) {
+  return apiProviderEmoji(model.provider || model.vendor || model.name)
+}
+
+function apiMarketIconClass(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return 'is-deepseek'
+  if (val.includes('anthropic')) return 'is-anthropic'
+  if (val.includes('openai')) return 'is-openai'
+  if (val.includes('google') || val.includes('gemini')) return 'is-google'
+  if (val.includes('qwen') || val.includes('通义')) return 'is-qwen'
+  return 'is-default'
+}
+
+function formatRatingStars(rating?: number) {
+  const full = Math.max(0, Math.min(5, Math.round(Number(rating || 0) - 0.1)))
+  return `${'★'.repeat(full)}${'☆'.repeat(5 - full)}`
+}
+
+function percentageBarWidth(value: number, fallback = 6) {
+  return value > 0 ? Math.max(fallback, Math.min(100, value)) : 0
 }
 
 function avatarGradient(seed: string) {
@@ -490,20 +540,27 @@ const normalizedApiKeys = computed(() => apiKeys.value.map((key, index) => {
       ? Math.max(quota - used, 0)
       : Number(key.remainingTokens)
   const status = key.status || (key.enabled ? (remaining !== null && remaining <= 0 ? 'throttled' : 'active') : 'disabled')
+  const usedPct = unlimitedQuota ? 34 : quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0
   return {
     ...key,
     quota,
     used,
     remaining,
     unlimitedQuota,
-    usedPct: quota > 0 && !unlimitedQuota ? Math.min(100, Math.round((used / quota) * 100)) : 0,
+    usedPct,
     balanceUsd: Number(key.balanceUsd ?? (index === 0 ? 45.2 : 8.4)),
-    rateLimitPerMin: Number(key.rateLimitPerMin ?? (index === 0 ? 60 : 60)),
+    rateLimitPerMin: Number(key.rateLimitPerMin ?? 60),
     groupName: key.groupName || (index === 0 ? '主力模型' : '代码审查'),
+    providerLabel: apiProviderLabel(key.provider),
+    providerEmoji: apiProviderEmoji(key.provider),
     statusLabel: status === 'active' ? '活跃' : status === 'throttled' ? '限流中' : status === 'expired' ? '已过期' : '停用',
     statusTone: status === 'active' ? 'success' : status === 'throttled' ? 'warning' : 'danger',
+    progressTone: status === 'throttled' ? 'warning' : status === 'expired' || status === 'disabled' ? 'danger' : 'success',
     lastErrorMessage: key.lastErrorMessage || (status === 'throttled' ? '该 Key 已触发速率限制，建议升级套餐或切换备用 Key' : ''),
-    maskedValue: `${key.prefix}${'•'.repeat(28)}`
+    quotaLabel: unlimitedQuota ? '无限额度' : `${formatCompactStat(quota)} 配额`,
+    remainingLabel: unlimitedQuota ? '不限额度' : `${formatCompactStat(remaining || 0)} 剩余`,
+    usageLabel: unlimitedQuota ? `${formatCompactStat(used)} 已用` : `${formatCompactStat(used)} / ${formatCompactStat(quota || used || 0)}`,
+    maskedValue: `${key.prefix}${'•'.repeat(22)}`
   }
 }))
 
@@ -731,6 +788,28 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     maxOutputText: '4096',
     capabilityTags: ['视觉', '多模态'],
     status: 'available'
+  },
+  {
+    id: 'qwen2-5-72b',
+    provider: 'Qwen',
+    vendor: '通义千问',
+    name: 'qwen2.5-72b',
+    description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。',
+    inputPriceText: '$0.60/1M',
+    outputPriceText: '$2.40/1M',
+    rating: 4.8,
+    ratingCount: 92000,
+    contextWindow: '128K',
+    latencyText: '260ms',
+    successRateText: '99.0%',
+    maxOutputText: '8192',
+    capabilityTags: ['中文', '代码'],
+    status: 'available',
+    communityReview: {
+      author: 'enterprise_dev',
+      content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。',
+      ageLabel: '1周前'
+    }
   }
 ])
 
@@ -1788,7 +1867,7 @@ onMounted(() => {
               <input v-model.number="apiQuotaDraft.dailyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
               <span class="quota-unit-label">tokens / 天</span>
             </div>
-            <div class="api-form-hint">范围：10K ~ 200K tokens</div>
+            <div class="api-form-hint">范围：10K ~ 200K tokens · {{ formatTokenHint(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-used-meta">今日已用: {{ formatCompactStat(apiQuotaDraft.dailyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill quota-progress-fill--green" :style="{ width: `${apiDailyQuotaPct}%` }"></div>
@@ -1804,7 +1883,7 @@ onMounted(() => {
               <input v-model.number="apiQuotaDraft.monthlyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
               <span class="quota-unit-label">tokens / 月</span>
             </div>
-            <div class="api-form-hint">范围：100K ~ 2M tokens</div>
+            <div class="api-form-hint">范围：100K ~ 2M tokens · {{ formatTokenHint(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-used-meta">本月已用: {{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
@@ -1840,38 +1919,62 @@ onMounted(() => {
 
           <div v-for="key in normalizedApiKeys" :key="key.id" class="api-key-card">
             <div class="api-key-card__head">
-              <div class="api-key-card__title-wrap">
-                <span class="api-key-status-dot" :class="`is-${key.statusTone}`"></span>
-                <div>
-                  <div class="api-key-card__title">{{ key.provider === 'deepseek' ? 'DeepSeek' : key.provider === 'anthropic' ? 'Anthropic Claude' : key.provider === 'openai' ? 'OpenAI' : key.provider }} — {{ key.groupName }}</div>
+              <div class="api-key-card__identity">
+                <div class="api-key-provider-badge">{{ key.providerEmoji }}</div>
+                <div class="api-key-card__title-wrap">
+                  <div class="api-key-card__title">{{ key.providerLabel }} — {{ key.groupName }}</div>
                   <div class="api-key-card__sub">{{ key.name }}</div>
                 </div>
               </div>
-              <div class="api-key-card__actions">
-                <span class="api-state-pill" :class="key.statusTone === 'success' ? 'on' : key.statusTone === 'warning' ? 'warn' : 'danger'">{{ key.statusLabel }}</span>
-                <button class="btn btn-g btn-xs" @click="copyText(key.prefix, '已复制 Key 前缀')">复制</button>
-                <button class="btn btn-g btn-xs" @click="toggleApiKey(key)">{{ key.enabled ? '停用' : '启用' }}</button>
-                <button class="btn btn-g btn-xs danger-text" @click="deleteApiKey(key)">删除</button>
-              </div>
+              <span class="api-state-pill" :class="key.statusTone === 'success' ? 'on' : key.statusTone === 'warning' ? 'warn' : 'danger'">{{ key.statusLabel }}</span>
             </div>
+            <div class="api-key-secret-label">API Key</div>
             <div class="api-key-secret-box">
               <div class="api-key-secret-value">{{ visibleKeyIds.includes(key.id) ? key.prefix : key.maskedValue }}</div>
               <button class="api-eye-btn" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '🙈' : '👁️' }}</button>
             </div>
-            <div v-if="key.lastErrorMessage" class="api-key-alert">⚠ 该 Key 已触发速率限制，建议升级套餐或切换备用 Key</div>
-            <div class="api-key-metrics-grid">
-              <div class="api-key-metric"><span>本月消耗</span><strong>{{ formatCompactStat(key.used) }} tokens</strong></div>
-              <div class="api-key-metric"><span>账户余额</span><strong>${{ Number(key.balanceUsd || 0).toFixed(2) }}</strong></div>
-              <div class="api-key-metric"><span>速率限制</span><strong>{{ key.statusTone === 'warning' ? '达到上限' : `${key.rateLimitPerMin} req/min` }}</strong></div>
+            <div class="api-key-secret-meta">{{ key.revealHint || '仅支持显示前缀，请妥善保管明文 Key' }}</div>
+            <div class="api-key-balance-row">
+              <div class="api-key-balance-item">
+                <span>账户余额</span>
+                <strong>${{ Number(key.balanceUsd || 0).toFixed(2) }}</strong>
+              </div>
+              <div class="api-key-balance-item">
+                <span>额度设置</span>
+                <strong>{{ key.quotaLabel }}</strong>
+              </div>
+            </div>
+            <div class="api-key-usage-row">
+              <div class="api-key-usage-head">
+                <span>本月消耗 {{ formatCompactStat(key.used) }}</span>
+                <span>{{ key.remainingLabel }}</span>
+              </div>
+              <div class="api-key-usage-track">
+                <div class="api-key-usage-fill" :class="`is-${key.progressTone}`" :style="{ width: `${percentageBarWidth(key.usedPct, key.unlimitedQuota ? 34 : 6)}%` }"></div>
+              </div>
+              <div class="api-key-usage-foot">
+                <span>{{ key.usageLabel }}</span>
+                <strong>{{ key.statusTone === 'warning' ? '达到上限' : `${key.rateLimitPerMin} req/min` }}</strong>
+              </div>
+            </div>
+            <div v-if="key.lastErrorMessage" class="api-key-alert">⚠ {{ key.lastErrorMessage }}</div>
+            <div class="api-key-card__actions">
+              <button class="btn btn-g btn-xs" @click="copyText(key.prefix, '已复制 Key 前缀')">复制</button>
+              <button class="btn btn-g btn-xs" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '隐藏' : '显示' }}</button>
+              <button class="btn btn-g btn-xs" @click="toggleApiKey(key)">{{ key.enabled ? '停用' : '启用' }}</button>
+              <button class="btn btn-g btn-xs danger-text" @click="deleteApiKey(key)">删除</button>
             </div>
           </div>
 
           <div class="api-create-panel soft-card" :class="{ open: createKeyExpanded }">
             <button class="api-create-panel__toggle" @click="createKeyExpanded = !createKeyExpanded">
-              <span>🔑 创建 API Key</span>
-              <span>{{ createKeyExpanded ? '▾' : '▸' }}</span>
+              <span class="api-create-panel__icon">🔑</span>
+              <span class="api-create-panel__text">
+                <strong>创建 API Key</strong>
+                <small>支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</small>
+              </span>
+              <span class="api-create-panel__arrow">{{ createKeyExpanded ? '▾' : '▸' }}</span>
             </button>
-            <div class="api-create-panel__sub">支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</div>
             <div v-if="createKeyExpanded" class="api-create-panel__body">
               <div class="api-form-grid api-form-grid--three">
                 <div>
@@ -1920,6 +2023,7 @@ onMounted(() => {
                 <div>
                   <div class="fl">额度设置</div>
                   <input v-model="createKeyForm.quotaTokens" class="api-config-input" type="number" min="0" placeholder="500000" />
+                  <div class="api-form-hint api-form-hint--tight">{{ formatTokenHint(Number(createKeyForm.quotaTokens || 0)) }}</div>
                 </div>
                 <label class="api-check-line"><input v-model="createKeyForm.unlimitedQuota" type="checkbox" />无限额度</label>
               </div>
@@ -2011,6 +2115,7 @@ onMounted(() => {
                 <button class="api-filter-item" :class="{ on: apiMarketProvider === 'anthropic' }" @click="apiMarketProvider = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => item.provider === 'Anthropic').length }}</span></button>
                 <button class="api-filter-item" :class="{ on: apiMarketProvider === 'google' }" @click="apiMarketProvider = 'google'">Google <span>{{ apiMarketItems.filter(item => item.provider === 'Google').length }}</span></button>
                 <button class="api-filter-item" :class="{ on: apiMarketProvider === 'deepseek' }" @click="apiMarketProvider = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => item.provider === 'DeepSeek').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'qwen' }" @click="apiMarketProvider = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => item.provider === 'Qwen' || item.provider === '通义千问').length }}</span></button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">能力</div>
@@ -2027,7 +2132,7 @@ onMounted(() => {
               </div>
               <div class="api-market-endpoint-card">
                 <div class="api-market-endpoint-title">统一 API 端点</div>
-                <div class="api-market-endpoint-value">https://api.kapibala.ai/v1</div>
+                <div class="api-market-endpoint-value" @click="copyText('https://api.kapibala.ai/v1', '已复制 API 端点')">https://api.kapibala.ai/v1</div>
                 <div class="api-market-endpoint-sub">兼容 OpenAI 格式</div>
               </div>
             </aside>
@@ -2044,8 +2149,8 @@ onMounted(() => {
                 <article v-for="model in filteredApiMarketItems" :key="model.id" class="api-market-card" :class="{ open: apiSelectedModelId === model.id }">
                   <button class="api-market-model-row" @click="toggleApiMarketModel(model.id as string)">
                     <div class="api-market-model-row__left">
-                      <span class="api-market-model-icon"></span>
-                      <div>
+                      <span class="api-market-model-icon" :class="apiMarketIconClass(model.provider)">{{ apiMarketIcon(model) }}</span>
+                      <div class="api-market-model-copy">
                         <div class="api-market-model-name-row">
                           <div class="api-market-model-name">{{ model.name }} <span class="api-market-model-vendor">{{ model.vendor || model.provider }}</span></div>
                           <button class="api-market-copy-btn" @click.stop="copyText(model.name, '已复制模型名称')">⎘</button>
@@ -2057,12 +2162,13 @@ onMounted(() => {
                       </div>
                     </div>
                     <div class="api-market-model-price">
-                      <div>输入 <span>{{ model.inputPriceText }}</span></div>
-                      <div>输出 <span>{{ model.outputPriceText }}</span></div>
+                      <div><span>输入</span><strong>{{ model.inputPriceText }}</strong></div>
+                      <div><span>输出</span><strong>{{ model.outputPriceText }}</strong></div>
                     </div>
                     <div class="api-market-model-rating">
-                      <div>★ {{ model.rating.toFixed(1) }}</div>
-                      <div>{{ model.contextWindow }}</div>
+                      <div class="api-market-rating-stars">{{ formatRatingStars(model.rating) }}</div>
+                      <div class="api-market-rating-score">{{ model.rating.toFixed(1) }} · {{ formatCompactStat(model.ratingCount) }}</div>
+                      <div class="api-market-rating-context">{{ model.contextWindow }}</div>
                     </div>
                     <span class="api-market-chevron">{{ apiSelectedModelId === model.id ? '▴' : '▾' }}</span>
                   </button>
@@ -2094,12 +2200,18 @@ onMounted(() => {
                       </div>
                     </div>
 
-                    <div class="api-market-review-box" v-if="model.communityReview">
+                    <div class="api-market-review-box">
                       <div class="api-market-feature-title">社区评价</div>
-                      <div class="api-market-review">
-                        <strong>{{ model.communityReview.author }}</strong>
-                        <span>{{ model.communityReview.ageLabel }}</span>
+                      <div class="api-market-review" v-if="model.communityReview">
+                        <div class="api-market-review-head">
+                          <span class="api-market-rating-stars">{{ formatRatingStars(model.rating) }}</span>
+                          <span>{{ model.communityReview.author }} · {{ model.communityReview.ageLabel }}</span>
+                        </div>
                         <p>{{ model.communityReview.content }}</p>
+                      </div>
+                      <div v-else class="api-market-review api-market-review--empty">暂无社区评价，欢迎成为第一个留下反馈的开发者。</div>
+                      <div class="api-market-review-actions">
+                        <button class="btn btn-g btn-sm" @click.stop="ui.toast('💬 评价功能开发中', 'info')">💬 写评价</button>
                       </div>
                     </div>
                   </div>
@@ -3541,6 +3653,7 @@ onMounted(() => {
   }
 }
 
+
 .api-panel{
   display:flex;
   flex-direction:column;
@@ -3550,78 +3663,78 @@ onMounted(() => {
 }
 .api-topbar{align-items:center;gap:16px;margin-bottom:0}
 .api-tabs{gap:8px;flex-wrap:wrap}
-.api-tabs .btn{min-width:64px;height:32px;padding:0 14px;border-radius:9px;font-size:13px}
-.api-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.api-overview-card,.api-chart-panel,.api-config-card,.api-key-card,.api-market-main,.api-market-sidebar,.quota-progress-card,.api-distribution-card{background:linear-gradient(180deg,rgba(45,37,33,.96),rgba(35,29,27,.96));border:1px solid rgba(255,168,89,.12);border-radius:14px;box-shadow:0 0 0 1px rgba(255,255,255,.02) inset}
-.api-overview-card{position:relative;min-height:108px;padding:16px 16px 14px;overflow:hidden}
-.api-overview-card__icon{position:absolute;right:14px;top:12px;opacity:.9;font-size:14px}
-.api-overview-card__label{font-size:12px;line-height:18px;color:#c2ae9f}
-.api-overview-card__value{margin-top:8px;font-size:18px;line-height:26px;font-weight:800;color:#f6efe8}
-.api-overview-card__sub{margin-top:2px;font-size:12px;line-height:18px;color:#8f857d}
-.api-overview-card__meta{margin-top:8px;font-size:12px;line-height:18px;color:#68c36f}
+.api-tabs .btn{min-width:60px;height:30px;padding:0 12px;border-radius:8px;font-size:12px}
+.api-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.api-overview-card,.api-chart-panel,.api-config-card,.api-key-card,.api-market-main,.api-market-sidebar,.quota-progress-card,.api-distribution-card{background:linear-gradient(180deg,rgba(45,37,33,.96),rgba(35,29,27,.96));border:.5px solid rgba(255,168,89,.12);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,.02) inset}
+.api-overview-card{position:relative;min-height:92px;padding:13px 14px;overflow:hidden}
+.api-overview-card__icon{position:absolute;right:14px;top:12px;opacity:.9;font-size:16px}
+.api-overview-card__label{font-size:10px;line-height:1.2;color:#9e9287}
+.api-overview-card__value{margin-top:8px;font-size:22px;line-height:1;font-weight:700;color:#f6efe8}
+.api-overview-card__sub{margin-top:4px;font-size:10px;line-height:1.35;color:#8f857d}
+.api-overview-card__meta{margin-top:7px;font-size:10px;line-height:1.35;color:#68c36f}
 .api-overview-card.is-cost .api-overview-card__value,.api-overview-card.is-cost .api-overview-card__meta{color:#f2ab63}
 .api-overview-card.is-success .api-overview-card__value,.api-overview-card.is-success .api-overview-card__meta{color:#63d17e}
-.api-chart-panel{padding:14px 14px 12px}
-.api-chart-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
-.api-chart-controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.api-mini-tabs{gap:6px}
-.api-mini-tabs .btn{height:28px;padding:0 12px;border-radius:8px;font-size:12px}
-.usage-chart-wide{height:164px;align-items:end;gap:22px;padding:18px 8px 6px}
-.usage-column-wide{gap:8px;min-width:24px}
-.usage-bar-track-wide{width:22px;height:118px;border-radius:7px;background:rgba(255,255,255,.03)}
-.usage-bar-fill{background:linear-gradient(180deg,#c47a12,#f0a63a 70%,#e8b05c);border-radius:7px 7px 4px 4px}
-.usage-chart-legend{display:flex;align-items:center;gap:8px;padding:8px 4px 0;font-size:12px;color:#8d837b}
-.legend-dot{width:10px;height:10px;border-radius:2px;background:#d7922f}
-.quota-progress-card{padding:14px 16px}
-.quota-progress-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
-.quota-progress-summary{font-size:14px;color:#d2c8bd}
+.api-chart-panel{padding:13px}
+.api-chart-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.api-chart-toolbar .section-title{font-size:12px;font-weight:600}
+.api-chart-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.api-mini-tabs{gap:4px}
+.api-mini-tabs .btn{height:24px;padding:0 8px;border-radius:7px;font-size:9.5px}
+.usage-chart-wide{height:144px;align-items:end;gap:14px;padding:8px 2px 0}
+.usage-column-wide{gap:6px;min-width:20px}
+.usage-bar-track-wide{width:18px;height:106px;border-radius:6px;background:rgba(255,255,255,.03)}
+.usage-bar-fill{background:linear-gradient(180deg,#c47a12,#f0a63a 70%,#e8b05c);border-radius:6px 6px 3px 3px}
+.usage-chart-legend{display:flex;align-items:center;gap:6px;padding:6px 0 0;font-size:10px;color:#8d837b}
+.legend-dot{width:12px;height:10px;border-radius:2px;background:#d7922f}
+.quota-progress-card{padding:13px}
+.quota-progress-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.quota-progress-summary{font-size:11px;color:#d2c8bd}
 .quota-progress-summary span{margin-left:8px;color:#f0a65c;font-weight:700}
-.quota-progress-track{position:relative;height:10px;border-radius:999px;background:rgba(255,255,255,.04);overflow:hidden}
+.quota-progress-track{position:relative;height:8px;border-radius:999px;background:rgba(255,255,255,.04);overflow:hidden}
 .quota-progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e 0%,#f1a75f 75%,#ff7f62 100%)}
 .quota-progress-track--thin{height:6px;margin-top:8px}
 .quota-progress-fill--green{background:linear-gradient(90deg,#63d17e 0%,#7ad98b 100%)}
-.quota-progress-foot{margin-top:10px;text-align:center;font-size:12px;color:#d26464}
-.api-distribution-card{padding:14px 0 6px}
-.api-distribution-card .section-title{padding:0 16px 10px}
+.quota-progress-foot{margin-top:8px;text-align:center;font-size:10px;color:#d26464}
+.api-distribution-card{padding:13px 0 6px}
+.api-distribution-card .section-title{padding:0 13px 9px}
 .api-table{display:flex;flex-direction:column}
-.api-table__head,.api-table__row{display:grid;grid-template-columns:2.3fr 1.4fr 1.6fr 1.4fr 1.6fr;align-items:center;column-gap:14px;padding:13px 16px}
-.api-table__head{font-size:12px;color:#8f857d;border-top:1px solid rgba(255,255,255,.04);border-bottom:1px solid rgba(255,255,255,.04)}
-.api-table__row{font-size:14px;color:#e7ddd3;border-bottom:1px solid rgba(255,255,255,.04)}
-.api-table__title{font-size:15px;line-height:22px;font-weight:700;color:#f6efe8}.api-table__sub{font-size:12px;line-height:18px;color:#8f857d}
-.api-model-cell{display:flex;align-items:center;gap:10px}.api-model-dot{width:8px;height:8px;border-radius:2px;display:inline-block}
-.api-table__ratio{display:flex;align-items:center;gap:10px}.ratio-bar{display:inline-flex;width:112px;height:4px;background:rgba(255,255,255,.06);border-radius:999px;overflow:hidden}.ratio-bar i{display:block;height:100%;border-radius:999px}
-.api-table__cost{color:#eda765}.api-table__remain strong{display:block;color:#67cb86}.api-table__remain span{display:block;font-size:12px;color:#8f857d}
-.api-config-card{padding:16px 14px}.api-switch-card{display:flex;justify-content:space-between;align-items:center}
-.api-form-hint{margin-top:4px;font-size:12px;line-height:18px;color:#857b74}.quota-card-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 10px;border-radius:8px;font-size:12px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f}
+.api-table__head,.api-table__row{display:grid;grid-template-columns:1.9fr .9fr 1.2fr .9fr 1.1fr;gap:10px;padding:0 13px;align-items:center}
+.api-table__head{height:30px;font-size:10px;color:#8f857d;border-bottom:1px solid rgba(255,255,255,.05)}
+.api-table__row{min-height:56px;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px;color:#e7ddd3}.api-table__row:last-child{border-bottom:none}.api-model-cell{display:flex;align-items:center;gap:9px}.api-model-dot{width:8px;height:8px;border-radius:999px;box-shadow:0 0 0 2px rgba(255,255,255,.03)}.api-table__title{font-size:12px;font-weight:700;color:#f5eee6}.api-table__sub{font-size:10px;color:#8f857d}.api-table__ratio{display:flex;align-items:center;gap:7px}.ratio-bar{flex:1;height:5px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden}.ratio-bar i{display:block;height:100%;border-radius:999px}.api-table__cost{color:#eda765}.api-table__remain strong{display:block;font-size:11px;color:#67cb86}.api-table__remain span{display:block;font-size:10px;color:#8f857d}
+.api-config-card{padding:13px 14px}.api-switch-card{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.api-form-hint{margin-top:4px;font-size:10px;line-height:1.5;color:#857b74}.api-form-hint--tight{margin-top:6px}.quota-card-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:19px;padding:0 8px;border-radius:7px;font-size:10px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f;white-space:nowrap}
 .api-state-pill.on{background:rgba(86,173,88,.16);color:#63d17e}.api-state-pill.warn{background:rgba(241,167,95,.15);color:#f0ab62}.api-state-pill.danger{background:rgba(209,99,99,.14);color:#ef8c8c}
-.quota-card-input-row{display:flex;align-items:center;gap:14px}.api-config-input{width:100%;height:38px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:13px}.api-config-input--large{height:48px;font-size:28px;font-weight:700;color:#f1b071;background:transparent;border-color:rgba(255,255,255,.08);padding:0 14px}
-.quota-unit-label{font-size:14px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:10px;font-size:13px;color:#a59a90}
-.api-choice-row{display:flex;gap:10px;margin-top:12px}.api-choice-row--wrap{flex-wrap:wrap}
-.api-choice-pill,.api-check-pill{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);font-size:13px;color:#bdb2a8;cursor:pointer}
-.api-choice-pill.on,.api-check-pill.on{border-color:rgba(241,167,95,.45);background:rgba(241,167,95,.16);color:#f0ab62}.api-check-pill input{margin-right:8px}.api-choice-label{margin-top:14px}
-.quota-note-bar{margin-top:14px;padding:10px 12px;border-radius:10px;background:#070707;color:#8f857d;font-size:12px}
-.api-save-btn{width:100%;height:34px;border:none;border-radius:6px;background:#df9252;color:#24160d;font-size:13px;font-weight:800;cursor:pointer}
-.api-key-card{padding:14px 14px 12px}.api-key-card__head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}.api-key-card__title-wrap{display:flex;gap:10px;align-items:flex-start}.api-key-status-dot{width:8px;height:8px;border-radius:999px;margin-top:8px;background:#666}.api-key-status-dot.is-success{background:#63d17e}.api-key-status-dot.is-warning{background:#f0ab62}.api-key-status-dot.is-danger{background:#ef7676}
-.api-key-card__title{font-size:15px;line-height:22px;font-weight:700;color:#efe7de}.api-key-card__sub{font-size:12px;color:#8f857d}.api-key-card__actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.api-key-secret-box{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
-.api-key-secret-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:#d9d1c8;word-break:break-all}.api-eye-btn{border:none;background:none;color:#7f7670;cursor:pointer}
-.api-key-alert{margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(222,91,91,.45);background:rgba(148,44,44,.18);font-size:12px;color:#d96f6f}
-.api-key-metrics-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.api-key-metric{padding:12px;border-radius:8px;background:rgba(255,255,255,.03)}.api-key-metric span{display:block;font-size:12px;color:#8f857d}.api-key-metric strong{display:block;margin-top:6px;font-size:15px;color:#f3ece4}
-.api-create-panel{padding:0;overflow:hidden}.api-create-panel__toggle{width:100%;display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border:none;background:transparent;color:#e7ddd3;font-size:22px;font-weight:700;cursor:pointer}.api-create-panel__sub{padding:0 16px 12px;font-size:12px;color:#8f857d}.api-create-panel__body{padding:0 16px 16px}
-.api-form-grid{display:grid;gap:12px}.api-form-grid--two{grid-template-columns:repeat(2,minmax(0,1fr))}.api-form-grid--three{grid-template-columns:repeat(3,minmax(0,1fr))}.api-form-grid--four{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}.api-check-line{display:flex;align-items:center;gap:8px;font-size:13px;color:#d0c5ba}.api-create-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
+.quota-card-input-row{display:flex;align-items:center;gap:10px}.api-config-input{width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:12px}.api-config-input--large{height:34px;font-size:13px;font-weight:500;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 11px}
+.quota-unit-label{font-size:11px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:8px;font-size:10px;color:#a59a90}
+.api-choice-row{display:flex;gap:8px;margin-top:10px}.api-choice-row--wrap{flex-wrap:wrap}
+.api-choice-pill,.api-check-pill{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);font-size:12px;color:#bdb2a8;cursor:pointer}
+.api-choice-pill.on,.api-check-pill.on{border-color:rgba(241,167,95,.45);background:rgba(241,167,95,.16);color:#f0ab62}.api-check-pill input{margin-right:6px}.api-choice-label{margin-top:12px}
+.quota-note-bar{margin-top:12px;padding:9px 11px;border-radius:8px;background:#070707;color:#8f857d;font-size:10px}
+.api-save-btn{width:100%;height:32px;border:none;border-radius:6px;background:#df9252;color:#24160d;font-size:12px;font-weight:800;cursor:pointer}
+.api-key-card{padding:13px}.api-key-card__head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.api-key-card__identity{display:flex;gap:10px;align-items:flex-start}.api-key-provider-badge{width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}
+.api-key-card__title{font-size:13px;line-height:1.35;font-weight:700;color:#efe7de}.api-key-card__sub{margin-top:2px;font-size:10px;color:#8f857d}.api-key-secret-label{margin-top:10px;font-size:10px;color:#8f857d}.api-key-secret-box{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
+.api-key-secret-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#d9d1c8;word-break:break-all}.api-eye-btn{border:none;background:none;color:#7f7670;cursor:pointer;padding:0;font-size:14px}.api-key-secret-meta{margin-top:5px;font-size:10px;line-height:1.45;color:#857b74}
+.api-key-balance-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}.api-key-balance-item{padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.03)}.api-key-balance-item span{display:block;font-size:9.5px;color:#8f857d}.api-key-balance-item strong{display:block;margin-top:4px;font-size:12px;color:#f3ece4}
+.api-key-usage-row{margin-top:10px}.api-key-usage-head,.api-key-usage-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10px;color:#bfb3a7}.api-key-usage-track{height:6px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden;margin:7px 0}.api-key-usage-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e,#83e39f)}.api-key-usage-fill.is-warning{background:linear-gradient(90deg,#f0ab62,#ffc36d)}.api-key-usage-fill.is-danger{background:linear-gradient(90deg,#ef8c8c,#ff6a6a)}.api-key-usage-foot strong{color:#f0ab62;font-weight:600}
+.api-key-alert{margin-top:9px;padding:7px 9px;border-radius:8px;border:1px solid rgba(222,91,91,.35);background:rgba(148,44,44,.18);font-size:10px;color:#d96f6f}
+.api-key-card__actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.api-create-panel{padding:0;overflow:hidden}.api-create-panel__toggle{width:100%;display:flex;align-items:center;gap:10px;padding:13px 14px;border:none;background:transparent;color:#e7ddd3;cursor:pointer;text-align:left}.api-create-panel__icon{width:32px;height:32px;border-radius:8px;background:rgba(239,143,107,.18);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}.api-create-panel__text{display:flex;flex-direction:column;gap:2px;flex:1}.api-create-panel__text strong{font-size:13px;line-height:1.2;color:#efe5db}.api-create-panel__text small{font-size:10px;line-height:1.35;color:#8f857d}.api-create-panel__arrow{font-size:12px;color:#8f857d}.api-create-panel__body{padding:13px 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
+.api-form-grid{display:grid;gap:12px}.api-form-grid--two{grid-template-columns:repeat(2,minmax(0,1fr))}.api-form-grid--three{grid-template-columns:repeat(3,minmax(0,1fr))}.api-form-grid--four{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}.api-check-line{display:flex;align-items:center;gap:8px;font-size:12px;color:#d0c5ba}.api-create-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 .api-route-banner{padding:10px 14px;border:1px solid rgba(241,167,95,.18);border-radius:10px;background:rgba(123,72,31,.33);font-size:13px;line-height:20px;color:#bca48d}.api-route-stack{display:flex;flex-direction:column;gap:12px}
 .api-route-card{border:1px solid rgba(241,167,95,.24);border-radius:14px;background:linear-gradient(180deg,rgba(43,36,33,.95),rgba(33,29,27,.98))}.api-route-card__summary{width:100%;display:flex;justify-content:space-between;align-items:center;gap:14px;padding:16px 14px;border:none;background:transparent;color:inherit;cursor:pointer}.api-route-card__left{display:flex;gap:12px;align-items:flex-start}.api-route-card__icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:rgba(241,167,95,.14)}
 .api-route-card__title{font-size:15px;font-weight:700;color:#ece4dc}.api-route-card__sub{font-size:12px;color:#8f857d}.api-route-card__right{text-align:right}.api-route-card__model{font-size:14px;font-weight:700;color:#63c98c}.api-route-card__price{font-size:12px;color:#d89661}.api-route-card__body{padding:0 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
 .api-route-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.api-route-metrics>div{padding:14px;border-radius:10px;background:rgba(255,255,255,.03);text-align:center}.api-route-metrics span{display:block;font-size:12px;color:#8f857d}.api-route-metrics strong{display:block;margin-top:6px;font-size:15px;color:#ece4dc}.api-route-toggle{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px;color:#d0c5ba}
-.api-market-layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:0;border:1px solid rgba(255,168,89,.1);border-radius:14px;overflow:hidden;background:rgba(10,10,10,.96)}.api-market-sidebar{padding:14px 12px;border-right:1px solid rgba(255,255,255,.05);border-radius:0;background:#080808}.api-market-search{width:100%;height:33px;padding:0 10px 0 28px;border-radius:7px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03);color:#ece4dc;font-size:11px;background-image:radial-gradient(circle at 10px 50%,rgba(255,255,255,.45) 0 1px,transparent 1.5px),linear-gradient(transparent,transparent);background-repeat:no-repeat}.api-market-filter-group{margin-top:14px}.api-market-filter-title{margin-bottom:8px;font-size:10px;line-height:15px;color:#8f857d;font-weight:700;letter-spacing:.5px;text-transform:uppercase}
-.api-filter-item{width:100%;display:flex;justify-content:space-between;align-items:center;min-height:30px;padding:6px 10px;border:none;border-radius:7px;background:transparent;color:#c4b8ad;font-size:12px;line-height:18px;cursor:pointer}.api-filter-item.on{background:rgba(201,132,38,.18);color:#f4b05c;font-weight:600}.api-filter-item span{color:#8f857d;font-size:11px}.api-filter-item.on span{background:#e6a14d;color:#16120f;border-radius:999px;padding:1px 6px;font-weight:700}.api-market-endpoint-card{margin-top:14px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03)}.api-market-endpoint-title{font-size:10px;font-weight:700;color:#d9cbb8}.api-market-endpoint-value{margin-top:6px;font-size:10px;line-height:15px;color:#f0ab62;word-break:break-all}.api-market-endpoint-sub{margin-top:4px;font-size:9.5px;line-height:14px;color:#79716b}
-.api-market-main{padding:0;border-radius:0;background:transparent;border:none;box-shadow:none}.api-market-main__head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.05);background:#080808}.api-market-total{display:inline-flex;align-items:center;height:22px;margin-left:8px;padding:0 8px;border-radius:999px;background:rgba(201,132,38,.18);color:#f0ab62;font-size:11px}
+.api-market-layout{display:grid;grid-template-columns:140px minmax(0,1fr);gap:0;border:1px solid rgba(255,168,89,.1);border-radius:10px;overflow:hidden;background:rgba(10,10,10,.96)}.api-market-sidebar{padding:12px 10px;border-right:1px solid rgba(255,255,255,.05);border-radius:0;background:#080808}.api-market-search{width:100%;height:31px;padding:0 10px 0 28px;border-radius:7px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03);color:#ece4dc;font-size:11px;background-image:radial-gradient(circle at 10px 50%,rgba(255,255,255,.45) 0 1px,transparent 1.5px),linear-gradient(transparent,transparent);background-repeat:no-repeat}.api-market-filter-group{margin-top:12px}.api-market-filter-title{margin-bottom:7px;font-size:10px;line-height:1.4;color:#8f857d;font-weight:700;letter-spacing:.5px;text-transform:uppercase}
+.api-filter-item{width:100%;display:flex;justify-content:space-between;align-items:center;min-height:28px;padding:5px 9px;border:none;border-radius:7px;background:transparent;color:#c4b8ad;font-size:11px;line-height:1.35;cursor:pointer}.api-filter-item.on{background:rgba(201,132,38,.18);color:#f4b05c;font-weight:600}.api-filter-item span{color:#8f857d;font-size:10px}.api-filter-item.on span{background:#e6a14d;color:#16120f;border-radius:999px;padding:1px 6px;font-weight:700}.api-market-endpoint-card{margin-top:12px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03)}.api-market-endpoint-title{font-size:10px;font-weight:700;color:#d9cbb8}.api-market-endpoint-value{margin-top:6px;font-size:10px;line-height:1.45;color:#f0ab62;word-break:break-all;cursor:pointer}.api-market-endpoint-sub{margin-top:4px;font-size:9.5px;line-height:1.4;color:#79716b}
+.api-market-main{padding:0;border-radius:0;background:transparent;border:none;box-shadow:none}.api-market-main__head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.05);background:#080808}.api-market-total{display:inline-flex;align-items:center;height:20px;margin-left:8px;padding:0 8px;border-radius:999px;background:rgba(201,132,38,.18);color:#f0ab62;font-size:10px}
 .api-market-list-stack{display:flex;flex-direction:column;flex:1}.api-market-card{border-bottom:1px solid rgba(255,255,255,.05);transition:border-color .2s,background .2s}.api-market-card.open{background:rgba(255,255,255,.015);border-color:rgba(241,167,95,.28)}.api-market-card:last-child{border-bottom:none}
-.api-market-model-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 122px 54px 16px;align-items:center;gap:12px;padding:14px 16px;border:none;background:transparent;color:inherit;text-align:left;cursor:pointer}.api-market-model-row__left{display:flex;gap:12px;align-items:flex-start;min-width:0}.api-market-model-icon{width:38px;height:38px;border-radius:9px;background:linear-gradient(180deg,#4b5772,#253047);flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.04) inset}.api-market-model-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.api-market-model-name{font-size:13px;line-height:18px;font-weight:700;color:#f5eee6}.api-market-model-vendor{margin-left:6px;font-size:10px;line-height:15px;color:#8f857d;font-weight:600}.api-market-copy-btn{border:none;background:none;padding:0;color:#7f7670;font-size:11px;cursor:pointer}.api-market-model-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.api-market-tag{height:18px;padding:0 7px;border-radius:999px;background:rgba(255,255,255,.05);font-size:9px;line-height:18px;color:#d1c5ba}.api-market-model-desc{margin-top:4px;font-size:11px;line-height:16px;color:#8f857d}.api-market-model-price{text-align:right;font-size:11px;line-height:16px;color:#e2d8cf}.api-market-model-price span{color:#f0ab62}.api-market-model-rating{text-align:right;font-size:11px;line-height:16px;color:#f2ad64}.api-market-model-rating div:last-child{color:#8f857d;font-size:9px}.api-market-chevron{color:#80756e;font-size:10px;line-height:1}
-.api-market-card__detail{padding:0 16px 14px;border-top:1px solid rgba(255,255,255,.05)}.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding-top:12px}.api-market-metric-strip>div{padding:10px 6px;border-radius:8px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:12px;line-height:18px;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:2px;font-size:9px;line-height:13px;color:#857b74}
-.api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.api-market-feature-title{margin-bottom:8px;font-size:11px;line-height:16px;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px;line-height:16px;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{margin-top:12px}.api-market-review{padding:12px;border-radius:10px;background:rgba(255,255,255,.03)}.api-market-review strong{color:#f2ad64;font-size:11px}.api-market-review span{margin-left:8px;font-size:10px;color:#8f857d}.api-market-review p{margin:8px 0 0;font-size:11px;line-height:17px;color:#cbbfb2}.api-market-empty{padding:32px 18px}
+.api-market-model-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 118px 84px 12px;align-items:center;gap:10px;padding:12px 14px;border:none;background:transparent;color:inherit;text-align:left;cursor:pointer}.api-market-model-row__left{display:flex;gap:10px;align-items:center;min-width:0}.api-market-model-copy{min-width:0}.api-market-model-icon{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.04) inset;background:rgba(255,255,255,.06)}.api-market-model-icon.is-openai{background:rgba(0,0,0,.35)}.api-market-model-icon.is-anthropic{background:rgba(255,165,0,.12)}.api-market-model-icon.is-deepseek{background:rgba(59,130,246,.12)}.api-market-model-icon.is-google{background:rgba(59,130,246,.1)}.api-market-model-icon.is-qwen{background:rgba(249,115,22,.1)}
+.api-market-model-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.api-market-model-name{font-size:13px;line-height:1.35;font-weight:700;color:#f5eee6}.api-market-model-vendor{margin-left:4px;font-size:10px;line-height:1.3;color:#8f857d;font-weight:600}.api-market-copy-btn{border:none;background:none;padding:0;color:#7f7670;font-size:11px;cursor:pointer}.api-market-model-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}.api-market-tag{height:16px;padding:0 6px;border-radius:999px;background:rgba(255,255,255,.05);font-size:9px;line-height:16px;color:#d1c5ba}.api-market-model-desc{margin-top:3px;font-size:10px;line-height:1.45;color:#8f857d}.api-market-model-price{text-align:right;font-size:10px;line-height:1.45;color:#e2d8cf}.api-market-model-price div+div{margin-top:2px}.api-market-model-price span{display:inline-block;min-width:24px;color:#8f857d}.api-market-model-price strong{color:#f0ab62;font-weight:600}.api-market-model-rating{text-align:right}.api-market-rating-stars{font-size:10px;line-height:1;color:#f2ad64}.api-market-rating-score{margin-top:4px;font-size:10px;line-height:1.3;color:#d4c7bb}.api-market-rating-context{margin-top:2px;font-size:9px;line-height:1.3;color:#8f857d}.api-market-chevron{color:#80756e;font-size:10px;line-height:1}
+.api-market-card__detail{padding:0 14px 13px;border-top:1px solid rgba(255,255,255,.05)}.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding-top:12px}.api-market-metric-strip>div{padding:9px 6px;border-radius:8px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:12px;line-height:1.3;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:2px;font-size:9px;line-height:1.3;color:#857b74}
+.api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.api-market-feature-title{margin-bottom:8px;font-size:11px;line-height:1.4;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:10px;line-height:1.45;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{margin-top:12px}.api-market-review{padding:10px 11px;border-radius:8px;background:rgba(255,255,255,.03);font-size:10px;color:#cbbfb2}.api-market-review-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}.api-market-review-head span:last-child{font-size:10px;color:#8f857d}.api-market-review p{margin:0;font-size:11px;line-height:1.55;color:#cbbfb2}.api-market-review--empty{color:#8f857d}.api-market-review-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.api-market-empty{padding:32px 18px}
 .api-access-modal-box{width:min(860px,calc(100vw - 40px));background:#171311;border:1px solid rgba(255,168,89,.18)}.api-endpoint-box--modal{margin:0 0 14px}.api-code-tabs{margin-bottom:12px}.api-code-box{margin-top:0}
 @media (max-width: 1180px){.api-metric-grid,.api-market-metric-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.api-table__head,.api-table__row{grid-template-columns:2fr 1fr 1.4fr 1.2fr 1.3fr}.api-form-grid--four{grid-template-columns:repeat(2,minmax(0,1fr))}.api-market-layout{grid-template-columns:1fr}.api-market-sidebar{order:2}.api-market-main{order:1}}
-@media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-metrics-grid,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-market-model-row,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-price{text-align:left}}
+@media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-balance-row,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-row{grid-template-columns:1fr;align-items:flex-start}.api-market-model-price,.api-market-model-rating{text-align:left}}
+
 </style>

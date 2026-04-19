@@ -659,12 +659,15 @@ export function registerWalletRoutes(app: FastifyInstance) {
       },
       {
         id: 'gemini-2-0-flash', provider: 'Google', vendor: 'Google', name: 'gemini-2.0-flash', description: '超快多模态模型，适合轻量交互场景。', inputPriceText: '$0.10/1M', outputPriceText: '$0.40/1M', rating: 4.7, ratingCount: 86000, contextWindow: '1M', latencyText: '180ms', successRateText: '98.7%', maxOutputText: '4096', capabilityTags: ['视觉', '多模态'], status: 'available'
+      },
+      {
+        id: 'qwen2-5-72b', provider: 'Qwen', vendor: '通义千问', name: 'qwen2.5-72b', description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。', inputPriceText: '$0.60/1M', outputPriceText: '$2.40/1M', rating: 4.8, ratingCount: 92000, contextWindow: '128K', latencyText: '260ms', successRateText: '99.0%', maxOutputText: '8192', capabilityTags: ['中文', '代码'], status: 'available', communityReview: { author: 'enterprise_dev', content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。', ageLabel: '1周前' }
       }
     ]
     return {
       total: items.length,
       providerGroups: [
-        { label: '供应商', items: [{ id: 'all', label: '全部供应商', count: items.length }, { id: 'openai', label: 'OpenAI', count: 3 }, { id: 'anthropic', label: 'Anthropic', count: 1 }, { id: 'google', label: 'Google', count: 1 }, { id: 'deepseek', label: 'DeepSeek', count: 2 }] },
+        { label: '供应商', items: [{ id: 'all', label: '全部供应商', count: items.length }, { id: 'openai', label: 'OpenAI', count: 3 }, { id: 'anthropic', label: 'Anthropic', count: 1 }, { id: 'google', label: 'Google', count: 1 }, { id: 'deepseek', label: 'DeepSeek', count: 2 }, { id: 'qwen', label: '通义千问', count: 1 }] },
       ],
       capabilityGroups: [
         { label: '能力', items: [{ id: 'all', label: '全部', count: items.length }, { id: '对话', label: '对话', count: 15 }, { id: '代码', label: '代码', count: 8 }, { id: '视觉', label: '视觉', count: 6 }, { id: '推理', label: '推理', count: 4 }] },
