@@ -73,6 +73,93 @@ function getBadgeLabel(tab: 'notification' | 'reply' | 'order' | 'dm') {
   return '私信'
 }
 
+const demoDmCandidates = [
+  {
+    username: 'product_xiaolin',
+    nickname: '产品经理小林',
+    bio: 'Kapibala 消息中心演示账号',
+    message: '我看了你刚整理的学习目标，如果你愿意，我可以帮你把这段需求再拆成更容易执行的下一步。'
+  },
+  {
+    username: 'deeplearner_zh',
+    nickname: 'deeplearner_zh',
+    bio: 'Kapibala 消息中心演示账号',
+    message: '我补了一条私信示例，方便你继续验证消息面板的列表、详情和发送交互。'
+  }
+] as const
+
+async function ensureDemoDmSeed(app: FastifyInstance, userId: string) {
+  const viewer = await app.prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, username: true }
+  })
+  if (!viewer) return
+
+  const demoCandidate = demoDmCandidates.find((item) => item.username !== viewer.username)
+  if (!demoCandidate) return
+
+  const peer = await app.prisma.user.upsert({
+    where: { username: demoCandidate.username },
+    update: {
+      nickname: demoCandidate.nickname,
+      bio: demoCandidate.bio
+    },
+    create: {
+      username: demoCandidate.username,
+      nickname: demoCandidate.nickname,
+      bio: demoCandidate.bio,
+      tags: ['demo', 'message-center']
+    },
+    select: { id: true }
+  })
+
+  const existingMessage = await app.prisma.directMessage.findFirst({
+    where: {
+      OR: [
+        { authorId: peer.id, recipientId: userId },
+        { authorId: userId, recipientId: peer.id }
+      ]
+    },
+    select: { id: true }
+  })
+
+  if (existingMessage) return
+
+  await app.prisma.directMessage.create({
+    data: {
+      authorId: peer.id,
+      recipientId: userId,
+      content: demoCandidate.message
+    }
+  })
+}
+
+async function getMessageCenterSummary(app: FastifyInstance, userId: string) {
+  const [notificationUnread, replyUnread, dmUnread, unreadOrderNotifications] = await Promise.all([
+    app.prisma.notification.count({ where: { userId, read: false, type: { in: notificationTypes } } }),
+    app.prisma.notification.count({ where: { userId, read: false, type: { in: replyTypes } } }),
+    app.prisma.directMessage.count({ where: { recipientId: userId, read: false } }),
+    app.prisma.notification.findMany({
+      where: { userId, read: false, type: { in: orderTypes } },
+      select: { refUrl: true }
+    })
+  ])
+
+  const orderUnread = new Set(
+    unreadOrderNotifications
+      .map((item) => item.refUrl)
+      .filter((item): item is string => !!item)
+  ).size
+
+  return {
+    notificationUnread,
+    replyUnread,
+    dmUnread,
+    orderUnread,
+    totalUnread: notificationUnread + replyUnread + dmUnread + orderUnread
+  }
+}
+
 function mapNotificationCard(notification: NotificationRecord, tab: 'notification' | 'reply') {
   const meta = toMeta(notification.metadata)
   const actorName = pickText(meta.actorName, notification.title)
@@ -124,32 +211,6 @@ function getOrderStatusLabel(status: OrderStatus) {
       return '已退款'
     default:
       return status
-  }
-}
-
-async function getMessageCenterSummary(app: FastifyInstance, userId: string) {
-  const [notificationUnread, replyUnread, dmUnread, unreadOrderNotifications] = await Promise.all([
-    app.prisma.notification.count({ where: { userId, read: false, type: { in: notificationTypes } } }),
-    app.prisma.notification.count({ where: { userId, read: false, type: { in: replyTypes } } }),
-    app.prisma.directMessage.count({ where: { recipientId: userId, read: false } }),
-    app.prisma.notification.findMany({
-      where: { userId, read: false, type: { in: orderTypes } },
-      select: { refUrl: true }
-    })
-  ])
-
-  const orderUnread = new Set(
-    unreadOrderNotifications
-      .map((item) => item.refUrl)
-      .filter((item): item is string => !!item)
-  ).size
-
-  return {
-    notificationUnread,
-    replyUnread,
-    dmUnread,
-    orderUnread,
-    totalUnread: notificationUnread + replyUnread + dmUnread + orderUnread
   }
 }
 
@@ -379,6 +440,8 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
   app.get('/message-center/bootstrap', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { take } = bootstrapQuerySchema.parse(req.query ?? {})
+
+    await ensureDemoDmSeed(app, userId)
 
     const [summary, notifications, replies, orders, dmThreads] = await Promise.all([
       getMessageCenterSummary(app, userId),
