@@ -79,12 +79,17 @@ const previewNodeId = ref<string>('')
 const contextMenuVisible = ref(false)
 const contextMenuPos = ref({ x: 0, y: 0 })
 const contextNodeId = ref<string>('')
+const pathCardContextMenuVisible = ref(false)
+const pathCardContextMenuPos = ref({ x: 0, y: 0 })
+const contextPathCardId = ref<string>('')
 const inlineAiVisible = ref(false)
 const inlineAiNodeId = ref<string>('')
 const currentTrackId = ref<string>('')
 const learningNodeId = ref<string>('')
 const tracks = ref<ApiLearnTrack[]>([])
 const pathCards = ref<PathCard[]>([])
+const restartedTrackIds = ref<string[]>([])
+const deletedTrackIds = ref<string[]>([])
 
 const treeScale = ref(1)
 const treeOffset = ref({ x: 0, y: 0 })
@@ -92,6 +97,7 @@ const isDraggingCanvas = ref(false)
 const dragStart = ref({ x: 0, y: 0 })
 const treeOffsetStart = ref({ x: 0, y: 0 })
 const svgWrap = ref<HTMLElement | null>(null)
+const sidebarOverviewRef = ref<HTMLElement | null>(null)
 
 const aiMessages = ref<AiBubble[]>([
   { role: 'assistant', content: '同步学习上下文后，你可以让我梳理当前节点重点、生成测验题，或继续扩展支线。' },
@@ -386,11 +392,11 @@ function buildDisplayNodes(track: ApiLearnTrack): DisplayNode[] {
   return nodes
 }
 
-const activeTrack = computed(() => tracks.value.find((item) => item.id === currentTrackId.value) || null)
+const activeTrack = computed(() => tracks.value.find((item) => item.id === currentTrackId.value) || tracks.value[0] || null)
 const displayNodes = computed(() => activeTrack.value ? buildDisplayNodes(activeTrack.value) : buildDisplayNodes(fallbackTrack))
 const mainNodes = computed(() => displayNodes.value.filter((node) => node.type === 'main'))
-const currentTrackTitle = computed(() => activeTrack.value?.title || fallbackTrack.title)
-const currentTrackDescription = computed(() => activeTrack.value?.description || fallbackTrack.description || '')
+const currentTrackTitle = computed(() => activeTrack.value?.title || (tracks.value.length ? tracks.value[0].title : '开始创建新的学习目标'))
+const currentTrackDescription = computed(() => activeTrack.value?.description || (tracks.value.length ? tracks.value[0].description || '' : '告诉我你想学什么，我会先为你生成一条可执行的学习主线。'))
 
 const focusNode = computed(() => displayNodes.value.find((node) => node.id === (previewNodeId.value || learningNodeId.value)) || null)
 const currentStudyNode = computed(() => displayNodes.value.find((node) => node.id === learningNodeId.value) || focusNode.value || mainNodes.value[0] || null)
@@ -484,9 +490,21 @@ function heatClass(value: number) {
   return 'off'
 }
 
+function applyTrackLocalState(source: ApiLearnTrack[]) {
+  return source
+    .filter((track) => !deletedTrackIds.value.includes(track.id))
+    .map((track) => {
+      if (!restartedTrackIds.value.includes(track.id)) return track
+      return {
+        ...track,
+        progress: 0,
+        nodes: track.nodes.map((node) => ({ ...node, done: false }))
+      }
+    })
+}
+
 function setInitialPathCards() {
-  const source = tracks.value.length ? tracks.value : [fallbackTrack]
-  pathCards.value = source.slice(0, 3).map((track, index) => ({
+  pathCards.value = tracks.value.map((track, index) => ({
     id: track.id,
     title: track.title,
     subtitle: track.description || `AI 生成 · ${track.nodes.filter((item) => !item.parentId).length} 阶段`,
@@ -514,15 +532,16 @@ async function loadTracks(preferredId?: string) {
   loading.value = true
   try {
     const list = await LearnApi.tracks()
-    tracks.value = list.length ? list : [fallbackTrack]
+    const source = list.length ? list : [fallbackTrack]
+    tracks.value = applyTrackLocalState(source)
   } catch (error: any) {
-    tracks.value = [fallbackTrack]
+    tracks.value = applyTrackLocalState([fallbackTrack])
     ui.toast(error?.message || '学习路径加载失败，已使用默认示例', 'error')
   } finally {
     loading.value = false
   }
 
-  currentTrackId.value = preferredId || currentTrackId.value || tracks.value[0]?.id || fallbackTrack.id
+  currentTrackId.value = preferredId || currentTrackId.value || tracks.value[0]?.id || ''
   setInitialPathCards()
   pathCards.value = pathCards.value.map((item) => ({ ...item, active: item.id === currentTrackId.value }))
   syncPreviewAndLearning()
@@ -547,10 +566,12 @@ function openInlineAi(nodeId?: string) {
   if (!inlineAiNodeId.value) return
   inlineAiVisible.value = true
   contextMenuVisible.value = false
+  pathCardContextMenuVisible.value = false
 }
 
 function closeContextMenu() {
   contextMenuVisible.value = false
+  pathCardContextMenuVisible.value = false
 }
 
 function onNodeRightClick(node: DisplayNode, event: MouseEvent) {
@@ -563,7 +584,49 @@ function onNodeRightClick(node: DisplayNode, event: MouseEvent) {
     y: event.clientY - (rect?.top || 0)
   }
   contextMenuVisible.value = true
+  pathCardContextMenuVisible.value = false
   previewVisible.value = true
+}
+
+function onPathCardRightClick(card: PathCard, event: MouseEvent) {
+  event.preventDefault()
+  contextPathCardId.value = card.id
+  const rect = sidebarOverviewRef.value?.getBoundingClientRect()
+  pathCardContextMenuPos.value = {
+    x: event.clientX - (rect?.left || 0),
+    y: event.clientY - (rect?.top || 0)
+  }
+  pathCardContextMenuVisible.value = true
+  contextMenuVisible.value = false
+}
+
+async function restartTrack(trackId?: string) {
+  const targetId = trackId || contextPathCardId.value
+  if (!targetId) return
+  if (!restartedTrackIds.value.includes(targetId)) restartedTrackIds.value = [...restartedTrackIds.value, targetId]
+  tracks.value = applyTrackLocalState(tracks.value)
+  setInitialPathCards()
+  syncPreviewAndLearning()
+  closeContextMenu()
+  ui.toast('已重置该学习目标进度，可重新开始学习', 'success')
+  await nextTick()
+  centerTree()
+}
+
+async function deleteTrack(trackId?: string) {
+  const targetId = trackId || contextPathCardId.value
+  if (!targetId) return
+  if (!deletedTrackIds.value.includes(targetId)) deletedTrackIds.value = [...deletedTrackIds.value, targetId]
+  tracks.value = tracks.value.filter((track) => track.id !== targetId)
+  if (currentTrackId.value === targetId) currentTrackId.value = tracks.value[0]?.id || ''
+  setInitialPathCards()
+  syncPreviewAndLearning()
+  previewVisible.value = !!tracks.value.length
+  if (!tracks.value.length) viewMode.value = 'chat'
+  closeContextMenu()
+  ui.toast('该学习目标已从左侧目标栏移除', 'success')
+  await nextTick()
+  centerTree()
 }
 
 function onCanvasMouseDown(event: MouseEvent) {
@@ -754,20 +817,34 @@ onUnmounted(() => {
       </div>
 
       <div class="learn-sb-main">
-        <div class="learn-sidebar-overview">
-          <div class="learn-path-stack">
-            <div
-              v-for="card in pathCards"
-              :key="card.id"
-              class="learn-path-card"
-              :class="{ active: card.active }"
-              @click="switchTrack(card)"
-            >
+          <div ref="sidebarOverviewRef" class="learn-sidebar-overview">
+            <div class="learn-path-stack">
+
+              <div
+                v-for="card in pathCards"
+                :key="card.id"
+                class="learn-path-card"
+                :class="{ active: card.active }"
+                @click="switchTrack(card)"
+                @contextmenu.prevent="onPathCardRightClick(card, $event)"
+              >
+
               <div class="learn-path-name">{{ card.title }}</div>
               <div class="learn-path-meta">{{ card.subtitle }}</div>
               <div class="learn-path-progress"><span :style="{ width: `${card.progress}%`, background: 'linear-gradient(90deg,#d18b4f,#f1bf77)' }"></span></div>
               <div class="learn-path-value">{{ card.progress }}%</div>
             </div>
+          </div>
+          <div
+            v-show="pathCardContextMenuVisible"
+            class="learn-context-menu learn-path-card-menu"
+            :style="{ left: `${pathCardContextMenuPos.x}px`, top: `${pathCardContextMenuPos.y}px`, display: pathCardContextMenuVisible ? 'flex' : 'none' }"
+            @click.stop
+          >
+            <div class="learn-context-caption">学习目标操作</div>
+            <div class="learn-context-action" @click="restartTrack(contextPathCardId)">↺ 重新学习</div>
+            <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
+            <div class="learn-context-action" @click="closeContextMenu">取消</div>
           </div>
           <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
         </div>
@@ -1187,7 +1264,7 @@ onUnmounted(() => {
   padding: 12px 10px 16px;
 }
 
-.learn-sidebar-overview { display: flex; flex-direction: column; min-height: 100%; }
+.learn-sidebar-overview { position: relative; display: flex; flex-direction: column; min-height: 100%; }
 .learn-sidebar-study { display: none; flex-direction: column; gap: 14px; }
 .learn-study-head { display: none; width: 100%; }
 .learn-side-tree-card,
@@ -1207,7 +1284,18 @@ onUnmounted(() => {
   margin: 0 0 10px;
 }
 
-.learn-path-stack { display: flex; flex-direction: column; gap: 12px; }
+.learn-path-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 328px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.learn-path-stack::-webkit-scrollbar { display: none; }
 .learn-path-card {
   background: linear-gradient(180deg, rgba(35, 31, 28, 0.94), rgba(22, 20, 18, 0.96));
   border: 0.5px solid rgba(255, 255, 255, 0.05);
@@ -1373,6 +1461,7 @@ onUnmounted(() => {
 .learn-context-caption { padding: 6px 8px 8px; font-size: 10px; color: var(--tx3); border-bottom: 0.5px solid rgba(255,255,255,.04); margin-bottom: 2px; }
 .learn-context-action { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; font-size: 12px; color: var(--tx2); cursor: pointer; transition: all .15s; }
 .learn-context-action:hover { background: rgba(212,132,74,.1); color: var(--tx); }
+.learn-path-card-menu { min-width: 172px; z-index: 7; }
 
 .learn-inline-ai {
   position: absolute;
