@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PostApi, UserApi } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
+import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import type { Post, Comment } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -22,6 +23,7 @@ const replyTo = ref<Comment | null>(null)
 const replyDraft = ref('')
 const submitting = ref(false)
 const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
+const showCoinModal = ref(false)
 const followSubmitting = ref(false)
 const authorFollowed = ref(false)
 
@@ -317,19 +319,30 @@ async function toggleBookmark() {
   }
 }
 
-async function rewardPost() {
+function openRewardPost() {
   if (!post.value) return
-  await submitReward({
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  showCoinModal.value = true
+}
+
+async function confirmRewardPost(payload: { points: number; amount: number; message: string }) {
+  if (!post.value) return
+  const ok = await submitReward({
     targetType: 'post',
     targetId: post.value.id,
-    actionLabel: '投币 / 打赏',
-    successLabel: '投币 / 打赏成功',
+    points: payload.points,
+    amount: payload.amount,
+    message: payload.message,
+    actionLabel: '投币',
+    successLabel: '投币成功',
     onApplied: () => {
       if (!post.value) return
-      post.value.rewardPoints = Number(post.value.rewardPoints || 0) + 1
+      post.value.rewardPoints = Number(post.value.rewardPoints || 0) + payload.points
+      post.value.rewardAmount = Number(post.value.rewardAmount || 0) + payload.amount
       post.value.rewardsCount = Number(post.value.rewardsCount || 0) + 1
     }
   })
+  if (ok) showCoinModal.value = false
 }
 
 async function toggleAuthorFollow() {
@@ -729,9 +742,9 @@ function authorColor(name: string): string {
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
         <div class="pdact-lbl">分享</div>
       </div>
-      <div class="pdact" :class="{ on: rewarded }" @click="rewardPost">
+      <div class="pdact" :class="{ on: rewarded }" @click="openRewardPost">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
-        <div class="pdact-lbl">{{ rewarding ? '处理中...' : rewarded ? `已投币 / 打赏 ${post.rewardPoints || 0}` : `投币 / 打赏 ${post.rewardPoints || 0}` }}</div>
+        <div class="pdact-lbl">{{ rewarding ? '处理中...' : rewarded ? `已投币 ${post.rewardPoints || 0}` : `投币 ${post.rewardPoints || 0}` }}</div>
       </div>
       <div class="pdact" @click="ui.toast('举报已提交，感谢反馈')">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg></div>
@@ -743,6 +756,17 @@ function authorColor(name: string): string {
       </div>
     </div>
     </div>
+
+    <CoinRewardModal
+      :model-value="showCoinModal"
+      :loading="rewarding"
+      :target-title="post?.title || '帖子内容'"
+      :target-subtitle="post?.author?.nickname ? `作者：${post.author.nickname}` : '为喜欢的帖子投币支持一下'"
+      target-icon="📝"
+      target-accent="linear-gradient(135deg, rgba(95, 132, 255, .28), rgba(133, 174, 255, .14))"
+      @update:model-value="showCoinModal = $event"
+      @confirm="confirmRewardPost"
+    />
   </div>
 </template>
 

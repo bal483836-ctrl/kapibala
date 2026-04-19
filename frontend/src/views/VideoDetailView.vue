@@ -3,6 +3,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { UserApi, VideoApi } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
+import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
 import type { Video } from '@/types'
 import { useAuthStore } from '@/stores/auth'
@@ -19,6 +20,7 @@ const commentText = ref('')
 const liked = ref(false)
 const favorited = ref(false)
 const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
+const showCoinModal = ref(false)
 const followSubmitting = ref(false)
 const authorFollowed = ref(false)
 
@@ -93,19 +95,30 @@ async function doLike() {
   }
 }
 
-async function rewardVideo() {
+function openRewardVideo() {
   if (!video.value) return
-  await submitReward({
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  showCoinModal.value = true
+}
+
+async function confirmRewardVideo(payload: { points: number; amount: number; message: string }) {
+  if (!video.value) return
+  const ok = await submitReward({
     targetType: 'video',
     targetId: video.value.id,
-    actionLabel: '投币 / 打赏',
-    successLabel: '投币 / 打赏成功',
+    points: payload.points,
+    amount: payload.amount,
+    message: payload.message,
+    actionLabel: '投币',
+    successLabel: '投币成功',
     onApplied: () => {
       if (!video.value) return
-      video.value.rewardPoints = Number(video.value.rewardPoints || 0) + 1
+      video.value.rewardPoints = Number(video.value.rewardPoints || 0) + payload.points
+      video.value.rewardAmount = Number(video.value.rewardAmount || 0) + payload.amount
       video.value.rewardsCount = Number(video.value.rewardsCount || 0) + 1
     }
   })
+  if (ok) showCoinModal.value = false
 }
 
 async function toggleFollowAuthor() {
@@ -189,8 +202,8 @@ onMounted(() => {
                 <button class="vd-action" :class="{ primary: liked }" @click="doLike()">
                   👍 点赞 {{ fmtCount(video.likes || (video as any).likesCount || 0) }}
                 </button>
-                <button class="vd-action" :class="{ primary: rewarded }" @click="rewardVideo()">
-                  💰 {{ rewarding ? '处理中...' : rewarded ? `已投币 / 打赏 ${video.rewardPoints || 0}` : `投币 / 打赏 ${video.rewardPoints || 0}` }}
+                <button class="vd-action" :class="{ primary: rewarded }" @click="openRewardVideo()">
+                  💰 {{ rewarding ? '处理中...' : rewarded ? `已投币 ${video.rewardPoints || 0}` : `投币 ${video.rewardPoints || 0}` }}
                 </button>
                 <button class="vd-action" :class="{ primary: favorited }" @click="doFavorite()">
                   {{ favorited ? '⭐' : '☆' }} 收藏
@@ -258,6 +271,17 @@ onMounted(() => {
         </aside>
       </div>
     </template>
+
+    <CoinRewardModal
+      :model-value="showCoinModal"
+      :loading="rewarding"
+      :target-title="video?.title || '视频内容'"
+      :target-subtitle="video ? `${authorName(video)} · 视频创作` : '为喜欢的视频投币支持一下'"
+      target-icon="🎬"
+      target-accent="linear-gradient(135deg, rgba(70, 122, 255, .28), rgba(86, 214, 255, .16))"
+      @update:model-value="showCoinModal = $event"
+      @confirm="confirmRewardVideo"
+    />
   </div>
 </template>
 

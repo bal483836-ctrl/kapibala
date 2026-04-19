@@ -15,6 +15,7 @@ interface UseRewardActionOptions {
   targetId: string
   points?: number
   amount?: number
+  message?: string
   actionLabel?: string
   successLabel?: string
   onApplied?: (result: { wallet: RewardWalletSnapshot; refUrl?: string }) => void
@@ -38,7 +39,7 @@ export function useRewardAction() {
       return false
     }
     if (rewarded.value) {
-      ui.toast(`本次访问中已完成${options.actionLabel || '投币 / 打赏'}，可在钱包流水中查看记录`, 'info')
+      ui.toast(`本次访问中已完成${options.actionLabel || '投币'}，可在钱包流水中查看记录`, 'info')
       return false
     }
 
@@ -49,16 +50,17 @@ export function useRewardAction() {
         targetId: options.targetId,
         points: options.points ?? 1,
         amount: options.amount ?? 0,
+        message: options.message,
       })
       rewarded.value = true
       options.onApplied?.({ wallet: result.wallet, refUrl: result.refUrl })
       const balanceParts: string[] = []
       if ((options.points ?? 1) > 0) balanceParts.push(`${result.wallet.points} 枚币`)
       if ((options.amount ?? 0) > 0) balanceParts.push(`¥${Number(result.wallet.cash || 0).toFixed(2)}`)
-      ui.toast(`${options.successLabel || '投币 / 打赏成功'}，当前余额 ${balanceParts.join(' / ') || '已同步'}`, 'success')
+      ui.toast(`${options.successLabel || '投币成功'}，当前余额 ${balanceParts.join(' / ') || '已同步'}`, 'success')
       return true
     } catch (error: any) {
-      ui.toast(error?.message || `${options.actionLabel || '投币 / 打赏'}失败，请稍后重试`, 'warning')
+      ui.toast(error?.message || `${options.actionLabel || '投币'}失败，请稍后重试`, 'warning')
       return false
     } finally {
       rewarding.value = false

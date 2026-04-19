@@ -19,7 +19,7 @@ const RewardBodySchema = z.object({
   amount: z.number().min(0).max(100000).default(0),
   message: z.string().max(120).optional(),
 }).refine((value) => value.points > 0 || value.amount > 0, {
-  message: '至少需要投币或打赏一种数值'
+  message: '至少需要选择一种投币数值'
 })
 
 function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string) {
@@ -223,13 +223,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
-  // ── 统一投币 / 打赏 ────────────────────────────────────────────────────────
+  // ── 统一投币 ───────────────────────────────────────────────────────────────
   app.post('/wallet/reward', { preHandler: app.authenticate }, async (req) => {
     const body = RewardBodySchema.parse(req.body)
     const senderId = req.user!.sub
     const target = await resolveRewardTarget(app.prisma, body.targetType, body.targetId)
     if (!target) throw app.httpErrors.notFound('目标内容不存在')
-    if (target.authorId === senderId) throw app.httpErrors.badRequest('不能给自己投币或打赏')
+    if (target.authorId === senderId) throw app.httpErrors.badRequest('不能给自己投币')
 
     const rewardSummary = await app.prisma.$transaction(async (prismaTx) => {
       const senderWallet = await prismaTx.wallet.upsert({
@@ -265,7 +265,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
           amount: -body.amount,
           pointsDelta: -body.points,
           status: 'SUCCESS',
-          description: `向《${target.title}》投币/打赏`,
+          description: `向《${target.title}》投币`,
           metadata: { targetType: body.targetType, targetId: body.targetId, receiverId: target.authorId, message: body.message ?? null },
         }
       })
@@ -277,7 +277,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
           amount: body.amount,
           pointsDelta: body.points,
           status: 'SUCCESS',
-          description: `《${target.title}》收到投币/打赏`,
+          description: `《${target.title}》收到投币`,
           metadata: { targetType: body.targetType, targetId: body.targetId, senderId, message: body.message ?? null },
         }
       })
@@ -301,8 +301,8 @@ export function registerWalletRoutes(app: FastifyInstance) {
         data: {
           userId: target.authorId,
           type: 'REWARD',
-          title: '收到新的投币/打赏',
-          body: `《${target.title}》获得 ${body.points > 0 ? `${body.points} 枚币` : ''}${body.points > 0 && body.amount > 0 ? ' 与 ' : ''}${body.amount > 0 ? `¥${body.amount.toFixed(2)} 打赏` : ''}`,
+          title: '收到新的投币',
+          body: `《${target.title}》获得 ${body.points > 0 ? `${body.points} 枚币` : ''}${body.points > 0 && body.amount > 0 ? ' 与 ' : ''}${body.amount > 0 ? `¥${body.amount.toFixed(2)}` : ''}`,
           refUrl: target.refUrl,
         }
       })

@@ -104,8 +104,8 @@ function mapTransactionItem(item: any) {
   const labelMap: Record<string, string> = {
     topup: '钱包充值',
     withdraw: '余额提现',
-    reward_sent: '投币 / 打赏支出',
-    reward_received: '投币 / 打赏收入',
+    reward_sent: '投币支出',
+    reward_received: '投币收入',
     sale: '内容销售收入',
     income: '平台收益入账',
     purchase: '购买内容消费'
@@ -134,22 +134,22 @@ const incomeStats = computed(() => {
   return [
     { label: '累计收益', val: formatMoney(totalIncome), change: `内容互动 ${rewardLedger.value.length} 笔` },
     { label: '本月收益', val: formatMoney(monthIncome), change: '' },
-    { label: '打赏收入', val: formatMoney(rewardIncome), change: '' }
+    { label: '投币收入', val: formatMoney(rewardIncome), change: '' }
   ]
 })
 
 const incomeSources = computed(() => {
   const sourceCounts: Record<string, number> = {
-    资源打赏: 0,
-    帖子打赏: 0,
-    视频打赏: 0,
-    服务打赏: 0
+    资源投币: 0,
+    帖子投币: 0,
+    视频投币: 0,
+    服务投币: 0
   }
   rewardLedger.value.forEach((item) => {
-    const type = item.targetType === 'resource' ? '资源打赏'
-      : item.targetType === 'post' ? '帖子打赏'
-      : item.targetType === 'video' ? '视频打赏'
-      : '服务打赏'
+    const type = item.targetType === 'resource' ? '资源投币'
+      : item.targetType === 'post' ? '帖子投币'
+      : item.targetType === 'video' ? '视频投币'
+      : '服务投币'
     sourceCounts[type] += Number(item.amount || 0)
   })
   const total = Object.values(sourceCounts).reduce((sum, item) => sum + item, 0) || 1
