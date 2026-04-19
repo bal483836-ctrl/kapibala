@@ -113,9 +113,11 @@ export const DatasetApi = {
 export const ToolApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Tool>>('/tools', q),
   detail: (id: string) => apiGet<Tool>(`/tools/${id}`),
+  reviews: (id: string) => apiGet<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`),
   create: (body: { name: string; slug: string; tagline?: string; description: string; category?: string; pricing?: string; url?: string; tags?: string[]; cover?: string; icon?: string }) => apiPost<{ id: string }>('/tools', body),
   categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/tools/categories'),
-  star: (id: string) => apiPost<{ starred: boolean }>(`/tools/${id}/star`)
+  star: (id: string) => apiPost<{ starred: boolean }>(`/tools/${id}/star`),
+  submitReview: (id: string, body: { rating: number; content: string }) => apiPost<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`, body)
 }
 export const SkillApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<SkillCard>>('/skills', q),

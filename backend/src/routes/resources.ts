@@ -42,6 +42,51 @@ function paginated(q: Record<string, unknown>) {
   }
 }
 
+async function buildToolReviewPayload(app: FastifyInstance, toolId: string, currentUserId?: string) {
+  const reviews = await app.prisma.toolReview.findMany({
+    where: { toolId },
+    orderBy: { createdAt: 'desc' }
+  })
+
+  const userIds = [...new Set(reviews.map((item) => item.userId))]
+  const users = userIds.length
+    ? await app.prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, nickname: true, username: true, avatar: true }
+      })
+    : []
+  const userMap = new Map(users.map((user) => [user.id, user]))
+
+  const total = reviews.length
+  const average = total ? Math.round((reviews.reduce((sum, item) => sum + Number(item.rating || 0), 0) / total) * 10) / 10 : 0
+  const breakdown = [5, 4, 3, 2, 1].map((stars) => ({
+    stars,
+    count: reviews.filter((item) => Number(item.rating || 0) === stars).length
+  }))
+
+  return {
+    summary: {
+      average,
+      total,
+      breakdown
+    },
+    items: reviews.map((item) => {
+      const user = userMap.get(item.userId)
+      const displayName = user?.nickname || user?.username || `user_${item.userId.slice(-4)}`
+      return {
+        id: item.id,
+        userId: item.userId,
+        author: displayName,
+        avatar: user?.avatar || null,
+        rating: Number(item.rating || 0),
+        content: item.content || '',
+        createdAt: item.createdAt,
+        editable: currentUserId ? currentUserId === item.userId : false
+      }
+    })
+  }
+}
+
 export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/models', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
@@ -277,9 +322,74 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/tools/:id', async (req) => {
     const id = (req.params as { id: string }).id
-    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+    const tool = await app.prisma.tool.findFirst({
+      where: { OR: [{ id }, { slug: id }] },
+      include: {
+        author: {
+          select: { id: true, nickname: true, avatar: true }
+        }
+      }
+    })
     if (!tool) throw app.httpErrors.notFound()
-    return tool
+    const reviewPayload = await buildToolReviewPayload(app, tool.id)
+    return {
+      id: tool.id,
+      name: tool.name,
+      slug: tool.slug,
+      tagline: tool.tagline,
+      description: tool.description,
+      category: tool.category,
+      pricing: tool.pricing,
+      url: tool.url,
+      stars: tool.stars,
+      reviews: tool.reviewsCount,
+      rewardsCount: tool.rewardsCount,
+      rewardPoints: tool.rewardPoints,
+      rewardAmount: Number(tool.rewardAmount),
+      tags: tool.tags,
+      cover: tool.cover,
+      icon: tool.icon,
+      author: normalizeAuthor(tool.author || undefined),
+      reviewSummary: reviewPayload.summary,
+      reviewsList: reviewPayload.items
+    }
+  })
+
+  app.get('/tools/:id/reviews', async (req) => {
+    const id = (req.params as { id: string }).id
+    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] }, select: { id: true } })
+    if (!tool) throw app.httpErrors.notFound()
+    return buildToolReviewPayload(app, tool.id)
+  })
+
+  app.post('/tools/:id/reviews', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({
+      rating: z.number().int().min(1).max(5),
+      content: z.string().trim().min(1).max(500)
+    }).parse(req.body)
+
+    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] }, select: { id: true } })
+    if (!tool) throw app.httpErrors.notFound()
+
+    await app.prisma.toolReview.upsert({
+      where: { toolId_userId: { toolId: tool.id, userId: req.user!.sub } },
+      create: {
+        toolId: tool.id,
+        userId: req.user!.sub,
+        rating: body.rating,
+        content: body.content
+      },
+      update: {
+        rating: body.rating,
+        content: body.content
+      }
+    })
+
+    const reviewsCount = await app.prisma.toolReview.count({ where: { toolId: tool.id } })
+    await app.prisma.tool.update({ where: { id: tool.id }, data: { reviewsCount } })
+
+    return buildToolReviewPayload(app, tool.id, req.user!.sub)
   })
 
   app.get('/skills', async (req) => {

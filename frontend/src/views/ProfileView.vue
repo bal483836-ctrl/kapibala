@@ -1308,6 +1308,25 @@ function openProfileRef(refUrl: string) {
   window.open(refUrl, '_blank', 'noopener,noreferrer')
 }
 
+function resolveApiMarketReviewTool(model: ApiMarketModel) {
+  const source = [model.id, model.name, model.provider, model.vendor].filter(Boolean).join(' ').toLowerCase()
+  if (source.includes('deepseek')) return 'deepseek'
+  if (source.includes('claude') || source.includes('anthropic')) return 'claude'
+  if (source.includes('gemini') || source.includes('google')) return 'gemini'
+  if (source.includes('qwen') || source.includes('通义')) return 'qwen'
+  if (source.includes('gpt') || source.includes('openai') || source.includes('o1')) return 'chatgpt'
+  return ''
+}
+
+function openApiMarketReview(model: ApiMarketModel) {
+  const tool = resolveApiMarketReviewTool(model)
+  if (!tool) {
+    ui.toast('当前模型暂未提供可写评价入口', 'info')
+    return
+  }
+  router.push({ path: '/tools', query: { tool } })
+}
+
 async function loadProfileCenter() {
   if (!auth.isLoggedIn || !auth.user?.id) return
   await Promise.allSettled([
@@ -2234,7 +2253,7 @@ onMounted(() => {
                       </div>
                       <div v-else class="api-market-review api-market-review--empty">暂无社区评价，欢迎成为第一个留下反馈的开发者。</div>
                       <div class="api-market-review-actions">
-                        <button class="btn btn-g btn-sm" @click.stop="ui.toast('💬 评价功能开发中', 'info')">💬 写评价</button>
+                        <button class="btn btn-g btn-sm" @click.stop="openApiMarketReview(model)">💬 写评价</button>
                       </div>
                     </div>
                   </div>

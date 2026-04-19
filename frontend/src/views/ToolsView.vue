@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ToolApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
-import type { Tool as ApiTool } from '@/types'
+import type { Tool as ApiTool, ToolReviewItem as ApiToolReviewItem } from '@/types'
 
 const ui = useUiStore()
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 
 type ToolFeature = { icon: string; label: string }
 type ToolPlan = { name: string; price: string; desc: string; highlight?: boolean }
@@ -32,6 +35,7 @@ type ToolVideo = {
   gradient: string
 }
 type ToolReview = {
+  id?: string
   name: string
   avatarText: string
   avatarBg: string
@@ -40,6 +44,7 @@ type ToolReview = {
   text: string
   likes: number
   replies: number
+  editable?: boolean
 }
 type ToolCard = {
   id: string
@@ -482,6 +487,7 @@ const starRating = ref(5)
 const favorited = ref(false)
 const detailScrollEl = ref<HTMLElement | null>(null)
 const headerCollapsed = ref(false)
+const reviewSubmitting = ref(false)
 
 const featureIcons = ['💬', '💻', '📝', '🔍', '🧠', '⚙️', '🌐', '📊', '🎨', '🧪']
 const reviewAvatarPalette = ['var(--ad)', 'var(--bld)', 'var(--pld)', 'var(--gd)', 'var(--td)']
@@ -612,10 +618,42 @@ function buildVideos(tool: ApiTool): ToolVideo[] {
   ]
 }
 
+function formatReviewTime(value?: string) {
+  if (!value) return '刚刚'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '刚刚'
+  const diff = Date.now() - date.getTime()
+  const day = 24 * 60 * 60 * 1000
+  if (diff < 60 * 60 * 1000) return '1小时内'
+  if (diff < day) return `${Math.max(1, Math.round(diff / (60 * 60 * 1000)))}小时前`
+  if (diff < day * 7) return `${Math.max(1, Math.round(diff / day))}天前`
+  return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+
+function buildReviewFromApi(review: ApiToolReviewItem, index: number): ToolReview {
+  const displayName = review.author || `用户${index + 1}`
+  return {
+    id: review.id,
+    name: displayName,
+    avatarText: displayName.slice(0, 1).toUpperCase(),
+    avatarBg: reviewAvatarPalette[index % reviewAvatarPalette.length],
+    stars: Number(review.rating || 0),
+    time: formatReviewTime(review.createdAt),
+    text: review.content || '该用户暂未留下更多文字评价。',
+    likes: 0,
+    replies: 0,
+    editable: review.editable
+  }
+}
+
 function buildReviews(tool: ApiTool): ToolReview[] {
+  if (Array.isArray(tool.reviewsList) && tool.reviewsList.length) {
+    return tool.reviewsList.map((item, index) => buildReviewFromApi(item, index))
+  }
   const initials = (tool.name || 'T').slice(0, 1).toUpperCase()
   return [
     {
+      id: `${tool.id}-fallback-review`,
       name: `${tool.slug || 'tool'}_user`,
       avatarText: initials,
       avatarBg: reviewAvatarPalette[0],
@@ -661,9 +699,10 @@ function cardFromApi(tool: ApiTool): ToolCard {
 function viewFromApi(tool: ApiTool): ToolView {
   const preset = toolDb[tool.slug]
   const card = cardFromApi(tool)
-  const reviewCount = Number(tool.reviews || preset?.reviewCount || 86)
+  const reviewCount = Number(tool.reviewSummary?.total ?? tool.reviews ?? preset?.reviewCount ?? 86)
   return {
     ...card,
+    rating: Number(tool.reviewSummary?.average || card.rating || preset?.rating || 4.7).toFixed(1),
     tagline: tool.tagline || preset?.tagline || tool.description,
     introHeading: preset?.introHeading || `${tool.name} 是什么`,
     introParagraphs: preset?.introParagraphs || [
@@ -684,8 +723,8 @@ function viewFromApi(tool: ApiTool): ToolView {
     articles: preset?.articles || buildArticles(tool),
     videos: preset?.videos || buildVideos(tool),
     reviewCount,
-    ratingBreakdown: preset?.ratingBreakdown || buildRatingBreakdown(reviewCount),
-    reviewsList: preset?.reviewsList || buildReviews(tool),
+    ratingBreakdown: tool.reviewSummary?.breakdown?.length ? tool.reviewSummary.breakdown : (preset?.ratingBreakdown || buildRatingBreakdown(reviewCount)),
+    reviewsList: buildReviews(tool),
     url: tool.url || preset?.url
   }
 }
@@ -742,6 +781,13 @@ async function loadToolDetail(id: string) {
   }
 }
 
+function syncToolQuery(id: string | null) {
+  const nextQuery = { ...route.query }
+  if (id) nextQuery.tool = id
+  else delete nextQuery.tool
+  router.replace({ path: '/tools', query: nextQuery }).catch(() => undefined)
+}
+
 async function openToolDetail(id: string) {
   currentToolId.value = id
   showDetail.value = true
@@ -750,6 +796,7 @@ async function openToolDetail(id: string) {
   headerCollapsed.value = false
   reviewText.value = ''
   starRating.value = 5
+  syncToolQuery(id)
   void loadToolDetail(id)
   await nextTick()
   if (detailScrollEl.value) detailScrollEl.value.scrollTo({ top: 0 })
@@ -759,6 +806,7 @@ function backToList() {
   showDetail.value = false
   currentToolId.value = null
   headerCollapsed.value = false
+  syncToolQuery(null)
 }
 
 function toggleFaq(i: number) {
@@ -782,10 +830,41 @@ async function toggleFavorite() {
   }
 }
 
-function submitReview() {
-  if (!reviewText.value.trim()) return
-  ui.toast('✅ 评价已发布', 'success')
-  reviewText.value = ''
+async function submitReview() {
+  if (!currentToolId.value) return
+  if (!ensureAuth()) return
+  if (!reviewText.value.trim()) {
+    ui.toast('请先填写评价内容', 'warning')
+    return
+  }
+  reviewSubmitting.value = true
+  try {
+    const response = await ToolApi.submitReview(currentToolId.value, {
+      rating: starRating.value,
+      content: reviewText.value.trim()
+    })
+    const existing = toolDetailCache.value[currentToolId.value] || toolItems.value.find(item => item.id === currentToolId.value || item.slug === currentToolId.value)
+    if (existing) {
+      toolDetailCache.value = {
+        ...toolDetailCache.value,
+        [currentToolId.value]: {
+          ...existing,
+          reviews: response.summary?.total || 0,
+          reviewSummary: response.summary,
+          reviewsList: response.items || []
+        }
+      }
+    }
+    toolItems.value = toolItems.value.map(item => item.id === currentToolId.value || item.slug === currentToolId.value
+      ? { ...item, reviews: response.summary?.total || 0, reviewSummary: response.summary, reviewsList: response.items || [] }
+      : item)
+    ui.toast('评价已发布', 'success')
+    reviewText.value = ''
+  } catch (error: any) {
+    ui.toast(error?.message || '评价发布失败，请稍后重试', 'error')
+  } finally {
+    reviewSubmitting.value = false
+  }
 }
 
 function copyCode(code: string) {
@@ -821,14 +900,36 @@ function shareTool() {
   ui.toast('已复制分享内容', 'success')
 }
 
+function openRelatedSearch(query: string, scope?: string) {
+  const url = new URL('/search', window.location.origin)
+  url.searchParams.set('q', query)
+  if (scope) url.searchParams.set('scope', scope)
+  window.open(url.toString(), '_blank', 'noopener,noreferrer')
+}
+
 function handleDetailScroll(event: Event) {
   const target = event.target as HTMLElement
   const collapseThreshold = window.innerWidth <= 760 ? 56 : 72
   headerCollapsed.value = target.scrollTop > collapseThreshold
 }
 
-onMounted(() => {
-  void loadCatalog()
+onMounted(async () => {
+  await loadCatalog()
+  const initialTool = typeof route.query.tool === 'string' ? route.query.tool : ''
+  if (initialTool) void openToolDetail(initialTool)
+})
+
+watch(() => route.query.tool, (tool) => {
+  const target = typeof tool === 'string' ? tool : ''
+  if (!target) {
+    if (showDetail.value) {
+      showDetail.value = false
+      currentToolId.value = null
+      headerCollapsed.value = false
+    }
+    return
+  }
+  if (target !== currentToolId.value) void openToolDetail(target)
 })
 </script>
 
@@ -1045,10 +1146,10 @@ onMounted(() => {
                   </div>
                   <textarea class="rv-textarea" v-model="reviewText" placeholder="分享你的使用体验..."></textarea>
                   <div class="rv-submit-row">
-                    <button class="btn btn-p btn-sm" @click="submitReview()">发布评价</button>
+                    <button class="btn btn-p btn-sm" :disabled="reviewSubmitting" @click="submitReview()">{{ reviewSubmitting ? '发布中...' : '发布评价' }}</button>
                   </div>
                 </div>
-                <div v-for="review in currentTool.reviewsList" :key="`${review.name}-${review.time}`" class="rv-item">
+                <div v-for="review in currentTool.reviewsList" :key="review.id || `${review.name}-${review.time}`" class="rv-item">
                   <div class="rv-ava"><div class="ava a28" :style="{ background: review.avatarBg }">{{ review.avatarText }}</div></div>
                   <div class="rv-item-body">
                     <div class="rv-item-header">
@@ -1058,8 +1159,8 @@ onMounted(() => {
                     </div>
                     <div class="rv-item-text">{{ review.text }}</div>
                     <div class="rv-item-actions">
-                      <span @click="ui.toast('已点赞', 'success')">👍 {{ review.likes }}</span>
-                      <span @click="ui.toast('回复', 'info')">💬 回复 ({{ review.replies }})</span>
+                      <span>👍 {{ review.likes }}</span>
+                      <span>💬 回复 ({{ review.replies }})</span>
                     </div>
                   </div>
                 </div>
@@ -1069,7 +1170,7 @@ onMounted(() => {
             <aside class="tl-sidebar">
               <section class="tl-tut-section">
                 <div class="tl-tut-title">📚 相关教程</div>
-                <div v-for="article in currentTool.articles" :key="article.title" class="tl-side-card tl-article-card" @click="ui.toast('已打开相关文章', 'info')">
+                <div v-for="article in currentTool.articles" :key="article.title" class="tl-side-card tl-article-card" @click="openRelatedSearch(article.title, 'posts')">
                   <div class="tl-article-meta">
                     <div class="tl-article-author-dot">{{ article.author.slice(0, 1).toUpperCase() }}</div>
                     <div>
@@ -1088,7 +1189,7 @@ onMounted(() => {
 
               <section class="tl-tut-section">
                 <div class="tl-tut-title">🎬 推荐视频</div>
-                <div v-for="video in currentTool.videos" :key="video.title" class="tl-side-card tl-tut-vid" @click="ui.toast('播放视频', 'info')">
+                <div v-for="video in currentTool.videos" :key="video.title" class="tl-side-card tl-tut-vid" @click="openRelatedSearch(video.title, 'videos')">
                   <div class="tl-tut-vid-thumb" :style="{ background: video.gradient }">
                     <div class="play-icon">▶</div>
                     <div class="vid-dur">{{ video.duration }}</div>

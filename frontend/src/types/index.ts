@@ -299,6 +299,23 @@ export interface NoteSearchResult {
   } | null
 }
 
+export interface ToolReviewItem {
+  id: Id
+  userId: Id
+  author: string
+  avatar?: string | null
+  rating: number
+  content: string
+  createdAt: ISODate
+  editable?: boolean
+}
+
+export interface ToolReviewSummary {
+  average: number
+  total: number
+  breakdown: Array<{ stars: number; count: number }>
+}
+
 export interface Tool extends RewardStats {
   id: Id
   name: string
@@ -314,6 +331,8 @@ export interface Tool extends RewardStats {
   reviews?: number
   tags: string[]
   author?: UserProfile | { name?: string; nickname?: string; avatar?: string | null }
+  reviewSummary?: ToolReviewSummary
+  reviewsList?: ToolReviewItem[]
 }
 
 export interface Video extends RewardStats {

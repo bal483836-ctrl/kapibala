@@ -129,17 +129,7 @@ async function getProfileStats(app: FastifyInstance, userId: string) {
 }
 
 async function getHistory(app: FastifyInstance, userId: string, take: number, tab: 'all' | 'browse' | 'learn' | 'download') {
-  const [bookmarks, learnProgress, purchases, orderTransactions] = await Promise.all([
-    app.prisma.bookmark.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take,
-      include: {
-        post: {
-          include: { author: true }
-        }
-      }
-    }),
+  const [learnProgress, purchases, orderTransactions] = await Promise.all([
     app.prisma.learnProgress.findMany({
       where: { userId, done: true },
       orderBy: { updatedAt: 'desc' },
@@ -167,15 +157,6 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
   ])
 
   const rows = [
-    ...bookmarks.map((item) => ({
-      id: `bookmark:${item.id}`,
-      type: '浏览',
-      title: item.post.title,
-      subtitle: item.post.author.nickname || item.post.author.username,
-      createdAt: item.createdAt,
-      refUrl: `/post/${item.postId}`,
-      metaLabel: '收藏的帖子'
-    })),
     ...learnProgress.map((item) => ({
       id: `learn:${item.id}`,
       type: '学习',
