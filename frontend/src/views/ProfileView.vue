@@ -195,7 +195,7 @@ function formatCompactStat(value?: number) {
 
 function formatTokenHint(value?: number) {
   const num = Math.max(0, Math.round(Number(value || 0)))
-  return `${num.toLocaleString('en-US')} tokens = ${formatCompactStat(num)}`
+  return `${num.toLocaleString('en-US')} tokens ≈ ${formatCompactStat(num)}`
 }
 
 function apiProviderLabel(provider?: string) {
@@ -1004,31 +1004,51 @@ async function loadProfileCollections() {
   if (!auth.isLoggedIn || !auth.user?.id) return
   collectionsLoading.value = true
   try {
-    const [bookmarkItems, historyList, posts] = await Promise.all([
+    const [bookmarkResult, historyResult, postsResult] = await Promise.allSettled([
       UserApi.bookmarks(20),
       UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value),
       PostApi.list({ page: 1, pageSize: 20, author: auth.user.id } as any)
     ])
-    favorites.value = bookmarkItems
-    favoriteFolders.value = deriveFavoriteFolders(bookmarkItems)
-    historyItems.value = historyList
-    myPosts.value = posts.items.map((post: any) => ({
-      id: post.id,
-      title: post.title,
-      views: formatCompactStat(post.viewsCount || post.views || 0),
-      likes: formatCompactStat(post.likesCount || post.likes || 0),
-      time: formatRelativeTime(post.createdAt),
-      refUrl: `/post/${post.id}`,
-      kind: 'article',
-      status: 'published'
-    }))
-    profileStats.value = {
-      ...profileStats.value,
-      favorites: bookmarkItems.length,
-      posts: posts.total || posts.items.length
+
+    if (bookmarkResult.status === 'fulfilled') {
+      favorites.value = bookmarkResult.value
+      favoriteFolders.value = deriveFavoriteFolders(bookmarkResult.value)
+      profileStats.value = {
+        ...profileStats.value,
+        favorites: bookmarkResult.value.length
+      }
     }
-  } catch (error: any) {
-    ui.toast(error?.message || '个人内容加载失败', 'error')
+
+    if (historyResult.status === 'fulfilled') {
+      historyItems.value = historyResult.value
+    }
+
+    if (postsResult.status === 'fulfilled') {
+      myPosts.value = postsResult.value.items.map((post: any) => ({
+        id: post.id,
+        title: post.title,
+        views: formatCompactStat(post.viewsCount || post.views || 0),
+        likes: formatCompactStat(post.likesCount || post.likes || 0),
+        time: formatRelativeTime(post.createdAt),
+        refUrl: `/post/${post.id}`,
+        kind: 'article',
+        status: 'published'
+      }))
+      profileStats.value = {
+        ...profileStats.value,
+        posts: postsResult.value.total || postsResult.value.items.length
+      }
+    }
+
+    const failures = [bookmarkResult, historyResult, postsResult].filter((item) => item.status === 'rejected') as PromiseRejectedResult[]
+    const criticalFailures = failures.filter((item) => {
+      const message = String((item.reason as any)?.message || '')
+      return !message.includes('localhost:5432')
+    })
+
+    if (criticalFailures.length) {
+      ui.toast((criticalFailures[0].reason as any)?.message || '个人内容加载失败', 'error')
+    }
   } finally {
     collectionsLoading.value = false
   }
@@ -1595,21 +1615,16 @@ onMounted(() => {
           <button class="btn btn-sm" :class="historyTab === 'learn' ? 'btn-p' : 'btn-g'" @click="historyTab = 'learn'">学习</button>
           <button class="btn btn-sm" :class="historyTab === 'download' ? 'btn-p' : 'btn-g'" @click="historyTab = 'download'">下载</button>
         </div>
-        <div class="soft-card history-summary-card">
-          <div class="creator-metric-row">
-            <span>当前视图</span>
-            <strong>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : historyTab === 'learn' ? '学习行为' : '下载记录' }}</strong>
-          </div>
-          <div class="creator-metric-row">
-            <span>记录数量</span>
-            <strong>{{ visibleHistory.length }}</strong>
-          </div>
+        <div class="history-inline-summary">
+          <span>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : historyTab === 'learn' ? '学习行为' : '下载记录' }}</span>
+          <strong>{{ visibleHistory.length }} 条</strong>
         </div>
         <div v-for="item in visibleHistory" :key="item.id" class="crow history-row" @click="openProfileRef(item.refUrl)">
           <span class="history-row-icon">{{ historyIcon(item.type) }}</span>
           <div class="history-row-copy">
             <div class="history-title">{{ item.title }}</div>
-            <div class="history-sub">{{ item.type }}<span v-if="item.subtitle"> · {{ item.subtitle }}</span></div>
+            <div class="history-sub">{{ item.type }}<span v-if="item.metaLabel"> · {{ item.metaLabel }}</span><span v-else-if="item.subtitle"> · {{ item.subtitle }}</span></div>
+            <div v-if="item.subtitle && item.metaLabel" class="history-meta-line">{{ item.subtitle }}</div>
           </div>
           <span class="row-time">{{ formatRelativeTime(item.createdAt) }}</span>
         </div>
@@ -1936,18 +1951,26 @@ onMounted(() => {
             <div class="api-key-secret-meta">{{ key.revealHint || '仅支持显示前缀，请妥善保管明文 Key' }}</div>
             <div class="api-key-balance-row">
               <div class="api-key-balance-item">
+                <span>本月消耗</span>
+                <strong>{{ formatCompactStat(key.used) }}</strong>
+              </div>
+              <div class="api-key-balance-item">
                 <span>账户余额</span>
                 <strong>${{ Number(key.balanceUsd || 0).toFixed(2) }}</strong>
               </div>
               <div class="api-key-balance-item">
-                <span>额度设置</span>
-                <strong>{{ key.quotaLabel }}</strong>
+                <span>速率限制</span>
+                <strong>{{ key.rateLimitPerMin }} req/min</strong>
               </div>
+            </div>
+            <div class="api-key-meta-row">
+              <span>{{ key.quotaLabel }}</span>
+              <strong>{{ key.unlimitedQuota ? '无限额度' : key.remainingLabel }}</strong>
             </div>
             <div class="api-key-usage-row">
               <div class="api-key-usage-head">
-                <span>本月消耗 {{ formatCompactStat(key.used) }}</span>
-                <span>{{ key.remainingLabel }}</span>
+                <span>额度使用率 {{ key.usedPct }}%</span>
+                <span>{{ key.usageLabel }}</span>
               </div>
               <div class="api-key-usage-track">
                 <div class="api-key-usage-fill" :class="`is-${key.progressTone}`" :style="{ width: `${percentageBarWidth(key.usedPct, key.unlimitedQuota ? 34 : 6)}%` }"></div>
@@ -2969,17 +2992,17 @@ onMounted(() => {
   background: var(--s2);
   border: 0.5px solid var(--bd);
   border-radius: 10px;
-  padding: 11px 12px;
-  margin-bottom: 9px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
   border-bottom: 0;
   cursor: pointer;
 }
 
 .favorite-row-icon,
 .history-row-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.04);
   display: inline-flex;
   align-items: center;
@@ -3011,8 +3034,8 @@ onMounted(() => {
 
 .seg-tabs {
   display: flex;
-  gap: 6px;
-  margin-bottom: 14px;
+  gap: 5px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 
@@ -3029,9 +3052,24 @@ onMounted(() => {
   cursor: pointer;
 }
 
-.history-summary-card {
-  margin-bottom: 12px;
-  padding: 10px 12px;
+.history-inline-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -2px 0 10px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.history-inline-summary strong {
+  color: var(--tx);
+  font-size: 11px;
+}
+
+.history-meta-line {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--tx3);
 }
 
 .history-card-top {
@@ -3657,21 +3695,21 @@ onMounted(() => {
 .api-panel{
   display:flex;
   flex-direction:column;
-  gap:18px;
-  padding:18px 20px 24px;
+  gap:14px;
+  padding:14px 16px 20px;
   background:#050505;
 }
-.api-topbar{align-items:center;gap:16px;margin-bottom:0}
-.api-tabs{gap:8px;flex-wrap:wrap}
-.api-tabs .btn{min-width:60px;height:30px;padding:0 12px;border-radius:8px;font-size:12px}
-.api-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.api-topbar{align-items:center;gap:12px;margin-bottom:0}
+.api-tabs{gap:6px;flex-wrap:wrap}
+.api-tabs .btn{min-width:56px;height:28px;padding:0 10px;border-radius:7px;font-size:11px}
+.api-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .api-overview-card,.api-chart-panel,.api-config-card,.api-key-card,.api-market-main,.api-market-sidebar,.quota-progress-card,.api-distribution-card{background:linear-gradient(180deg,rgba(45,37,33,.96),rgba(35,29,27,.96));border:.5px solid rgba(255,168,89,.12);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,.02) inset}
-.api-overview-card{position:relative;min-height:92px;padding:13px 14px;overflow:hidden}
-.api-overview-card__icon{position:absolute;right:14px;top:12px;opacity:.9;font-size:16px}
-.api-overview-card__label{font-size:10px;line-height:1.2;color:#9e9287}
-.api-overview-card__value{margin-top:8px;font-size:22px;line-height:1;font-weight:700;color:#f6efe8}
-.api-overview-card__sub{margin-top:4px;font-size:10px;line-height:1.35;color:#8f857d}
-.api-overview-card__meta{margin-top:7px;font-size:10px;line-height:1.35;color:#68c36f}
+.api-overview-card{position:relative;min-height:80px;padding:11px 12px;overflow:hidden}
+.api-overview-card__icon{position:absolute;right:12px;top:10px;opacity:.88;font-size:14px}
+.api-overview-card__label{font-size:9.5px;line-height:1.2;color:#9e9287}
+.api-overview-card__value{margin-top:7px;font-size:19px;line-height:1;font-weight:700;color:#f6efe8}
+.api-overview-card__sub{margin-top:3px;font-size:9.5px;line-height:1.35;color:#8f857d}
+.api-overview-card__meta{margin-top:6px;font-size:9.5px;line-height:1.35;color:#68c36f}
 .api-overview-card.is-cost .api-overview-card__value,.api-overview-card.is-cost .api-overview-card__meta{color:#f2ab63}
 .api-overview-card.is-success .api-overview-card__value,.api-overview-card.is-success .api-overview-card__meta{color:#63d17e}
 .api-chart-panel{padding:13px}
@@ -3701,22 +3739,22 @@ onMounted(() => {
 .api-table__head,.api-table__row{display:grid;grid-template-columns:1.9fr .9fr 1.2fr .9fr 1.1fr;gap:10px;padding:0 13px;align-items:center}
 .api-table__head{height:30px;font-size:10px;color:#8f857d;border-bottom:1px solid rgba(255,255,255,.05)}
 .api-table__row{min-height:56px;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px;color:#e7ddd3}.api-table__row:last-child{border-bottom:none}.api-model-cell{display:flex;align-items:center;gap:9px}.api-model-dot{width:8px;height:8px;border-radius:999px;box-shadow:0 0 0 2px rgba(255,255,255,.03)}.api-table__title{font-size:12px;font-weight:700;color:#f5eee6}.api-table__sub{font-size:10px;color:#8f857d}.api-table__ratio{display:flex;align-items:center;gap:7px}.ratio-bar{flex:1;height:5px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden}.ratio-bar i{display:block;height:100%;border-radius:999px}.api-table__cost{color:#eda765}.api-table__remain strong{display:block;font-size:11px;color:#67cb86}.api-table__remain span{display:block;font-size:10px;color:#8f857d}
-.api-config-card{padding:13px 14px}.api-switch-card{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.api-form-hint{margin-top:4px;font-size:10px;line-height:1.5;color:#857b74}.api-form-hint--tight{margin-top:6px}.quota-card-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
-.api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:19px;padding:0 8px;border-radius:7px;font-size:10px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f;white-space:nowrap}
+.api-config-card{padding:11px 12px}.api-switch-card{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.api-form-hint{margin-top:4px;font-size:9.5px;line-height:1.45;color:#857b74}.api-form-hint--tight{margin-top:5px}.quota-card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:18px;padding:0 7px;border-radius:7px;font-size:9.5px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f;white-space:nowrap}
 .api-state-pill.on{background:rgba(86,173,88,.16);color:#63d17e}.api-state-pill.warn{background:rgba(241,167,95,.15);color:#f0ab62}.api-state-pill.danger{background:rgba(209,99,99,.14);color:#ef8c8c}
-.quota-card-input-row{display:flex;align-items:center;gap:10px}.api-config-input{width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:12px}.api-config-input--large{height:34px;font-size:13px;font-weight:500;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 11px}
-.quota-unit-label{font-size:11px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:8px;font-size:10px;color:#a59a90}
+.quota-card-input-row{display:flex;align-items:center;gap:8px}.api-config-input{width:100%;height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:11.5px}.api-config-input--large{height:32px;font-size:12px;font-weight:500;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 10px}
+.quota-unit-label{font-size:10.5px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:7px;font-size:9.5px;color:#a59a90}
 .api-choice-row{display:flex;gap:8px;margin-top:10px}.api-choice-row--wrap{flex-wrap:wrap}
 .api-choice-pill,.api-check-pill{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);font-size:12px;color:#bdb2a8;cursor:pointer}
 .api-choice-pill.on,.api-check-pill.on{border-color:rgba(241,167,95,.45);background:rgba(241,167,95,.16);color:#f0ab62}.api-check-pill input{margin-right:6px}.api-choice-label{margin-top:12px}
 .quota-note-bar{margin-top:12px;padding:9px 11px;border-radius:8px;background:#070707;color:#8f857d;font-size:10px}
 .api-save-btn{width:100%;height:32px;border:none;border-radius:6px;background:#df9252;color:#24160d;font-size:12px;font-weight:800;cursor:pointer}
-.api-key-card{padding:13px}.api-key-card__head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.api-key-card__identity{display:flex;gap:10px;align-items:flex-start}.api-key-provider-badge{width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}
-.api-key-card__title{font-size:13px;line-height:1.35;font-weight:700;color:#efe7de}.api-key-card__sub{margin-top:2px;font-size:10px;color:#8f857d}.api-key-secret-label{margin-top:10px;font-size:10px;color:#8f857d}.api-key-secret-box{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
-.api-key-secret-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#d9d1c8;word-break:break-all}.api-eye-btn{border:none;background:none;color:#7f7670;cursor:pointer;padding:0;font-size:14px}.api-key-secret-meta{margin-top:5px;font-size:10px;line-height:1.45;color:#857b74}
-.api-key-balance-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}.api-key-balance-item{padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.03)}.api-key-balance-item span{display:block;font-size:9.5px;color:#8f857d}.api-key-balance-item strong{display:block;margin-top:4px;font-size:12px;color:#f3ece4}
-.api-key-usage-row{margin-top:10px}.api-key-usage-head,.api-key-usage-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:10px;color:#bfb3a7}.api-key-usage-track{height:6px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden;margin:7px 0}.api-key-usage-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e,#83e39f)}.api-key-usage-fill.is-warning{background:linear-gradient(90deg,#f0ab62,#ffc36d)}.api-key-usage-fill.is-danger{background:linear-gradient(90deg,#ef8c8c,#ff6a6a)}.api-key-usage-foot strong{color:#f0ab62;font-weight:600}
+.api-key-card{padding:12px}.api-key-card__head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.api-key-card__identity{display:flex;gap:9px;align-items:flex-start}.api-key-provider-badge{width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+.api-key-card__title{font-size:12.5px;line-height:1.35;font-weight:700;color:#efe7de}.api-key-card__sub{margin-top:2px;font-size:9.5px;color:#8f857d}.api-key-secret-label{margin-top:9px;font-size:9.5px;color:#8f857d}.api-key-secret-box{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
+.api-key-secret-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#d9d1c8;word-break:break-all}.api-eye-btn{border:none;background:none;color:#7f7670;cursor:pointer;padding:0;font-size:13px}.api-key-secret-meta{margin-top:4px;font-size:9.5px;line-height:1.45;color:#857b74}
+.api-key-balance-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:9px}.api-key-balance-item{padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.03)}.api-key-balance-item span{display:block;font-size:9px;color:#8f857d}.api-key-balance-item strong{display:block;margin-top:4px;font-size:11.5px;color:#f3ece4}.api-key-meta-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:7px;font-size:9.5px;color:#9f9489}.api-key-meta-row strong{color:#f0ab62}
+.api-key-usage-row{margin-top:9px}.api-key-usage-head,.api-key-usage-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:9.5px;color:#bfb3a7}.api-key-usage-track{height:6px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden;margin:6px 0}.api-key-usage-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e,#83e39f)}.api-key-usage-fill.is-warning{background:linear-gradient(90deg,#f0ab62,#ffc36d)}.api-key-usage-fill.is-danger{background:linear-gradient(90deg,#ef8c8c,#ff6a6a)}.api-key-usage-foot strong{color:#f0ab62;font-weight:600}
 .api-key-alert{margin-top:9px;padding:7px 9px;border-radius:8px;border:1px solid rgba(222,91,91,.35);background:rgba(148,44,44,.18);font-size:10px;color:#d96f6f}
 .api-key-card__actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .api-create-panel{padding:0;overflow:hidden}.api-create-panel__toggle{width:100%;display:flex;align-items:center;gap:10px;padding:13px 14px;border:none;background:transparent;color:#e7ddd3;cursor:pointer;text-align:left}.api-create-panel__icon{width:32px;height:32px;border-radius:8px;background:rgba(239,143,107,.18);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}.api-create-panel__text{display:flex;flex-direction:column;gap:2px;flex:1}.api-create-panel__text strong{font-size:13px;line-height:1.2;color:#efe5db}.api-create-panel__text small{font-size:10px;line-height:1.35;color:#8f857d}.api-create-panel__arrow{font-size:12px;color:#8f857d}.api-create-panel__body{padding:13px 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
