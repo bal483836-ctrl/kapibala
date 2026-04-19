@@ -1,1420 +1,1573 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { AiApi, LearnApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AiApi, LearnApi } from '@/api/endpoints'
+import type { LearnNode as ApiLearnNode, LearnTrack as ApiLearnTrack } from '@/types'
 
 const ui = useUiStore()
 const auth = useAuthStore()
 
-// ── 视图状态 ──────────────────────────────────────────
-type LearnViewMode = 'chat' | 'tree' | 'study'
-const viewMode = ref<LearnViewMode>('tree')
-const sidebarCollapsed = ref(false)
-const aiPanelCollapsed = ref(false)
-const studyMode = ref(false)
+type ViewMode = 'chat' | 'tree' | 'study'
+type DisplayNodeType = 'main' | 'branch'
+type DisplayNodeStatus = 'done' | 'active' | 'next' | 'locked' | 'branch'
+type BranchSide = 'left' | 'right'
 
-// ── 节点类型定义（完全对齐原型）──────────────────────
-interface LearnNode {
-  id: string
-  label: string
-  type: 'root' | 'main' | 'branch'
-  status: 'done' | 'active' | 'locked' | 'later' | 'branch'
-  parent?: string | null
-  side?: 'left' | 'right'
-  summary?: string
-  content?: string
-  author?: string
-  authorRole?: string
-  goal?: string
-  // 布局坐标（运行时计算）
-  x?: number
-  y?: number
+type StudyResource = {
+  kind: 'video' | 'post'
+  title: string
+  author: string
+  meta: string
+  description: string
+  tag: string
+  coverLabel?: string
+  coverTone?: 'video-alt-1' | 'video-alt-2' | 'video-alt-3' | 'video-alt-4'
 }
 
-// ── LEARN_STATE（完全对齐原型数据）──────────────────
-const LEARN_STATE = ref({
-  planTitle: 'LLM 从零到实践',
-  focusNodeId: 'attention',
-  learningNodeId: 'attention',
-  prevLearningNodeId: null as string | null,
-  studyMode: false,
-  mainLine: ['foundation', 'attention', 'pretrain', 'alignment', 'infer'],
-  nodes: [
-    {
-      id: 'root', label: 'LLM 从零到实践', type: 'root' as const, status: 'done' as const,
-      summary: '这条路线把结构原理、训练方法、对齐策略与推理优化串成一条清晰主线。',
-      content: '这条路线把结构原理、训练方法、对齐策略与推理优化串成一条清晰主线，并允许你在任意阶段继续扩展支线。',
-      author: 'Kapibala 学习引擎', authorRole: 'AI 路径规划',
-    },
-    {
-      id: 'foundation', label: 'Transformer 基础', type: 'main' as const, status: 'done' as const,
-      summary: '建立 token、embedding、位置编码与自注意力的基础认知。',
-      content: '建议先搞清楚表示学习、序列建模和 attention 的计算路径，再进入不同变体的性能与结构取舍。',
-      author: 'Kapibala 学习引擎', authorRole: '阶段摘要',
-    },
-    {
-      id: 'attention', label: '高效注意力机制', type: 'main' as const, status: 'active' as const,
-      summary: '围绕显存、访存与吞吐，理解 MHA / MQA / GQA / FlashAttention。',
-      content: '这一阶段建议把注意力计算拆成三个视角：数学定义、内存布局与工程加速路径。',
-      author: 'Kapibala 学习引擎', authorRole: '当前主线',
-    },
-    {
-      id: 'kv_branch', label: 'KV Cache 压缩策略', type: 'branch' as const, status: 'done' as const,
-      parent: 'attention', side: 'right' as const,
-      summary: '围绕当前主线补出的工程支线，聚焦量化、分页缓存与长上下文成本控制。',
-      author: 'Kapibala 学习引擎', authorRole: '已完成支线',
-    },
-    {
-      id: 'pretrain', label: '预训练与微调', type: 'main' as const, status: 'locked' as const,
-      summary: '理解数据构建、SFT、LoRA 与评测闭环。',
-      content: '把数据质量、训练策略和评测反馈放在同一个闭环里理解，会更快形成可操作的方法论。',
-      author: 'Kapibala 学习引擎', authorRole: '下一阶段',
-    },
-    {
-      id: 'lora_branch', label: 'LoRA 参数选择复盘', type: 'branch' as const, status: 'branch' as const,
-      parent: 'pretrain', side: 'left' as const,
-      summary: '从 rank、学习率与目标模块切入，补齐微调阶段的实验分支。',
-      author: 'Kapibala 学习引擎', authorRole: '进行中支线',
-    },
-    {
-      id: 'alignment', label: 'RLHF 与对齐', type: 'main' as const, status: 'later' as const,
-      summary: '理解偏好数据、奖励模型与 DPO 等对齐方法。',
-      content: '对齐阶段的重点不只是算法本身，还包括标注体系、奖励信号和上线反馈回路。',
-      author: 'Kapibala 学习引擎', authorRole: '稍后学习',
-    },
-    {
-      id: 'infer', label: '推理优化', type: 'main' as const, status: 'locked' as const,
-      summary: '关注吞吐、部署链路与成本模型。',
-      content: '部署阶段需要把模型大小、并发模式、缓存策略和硬件预算放在一起考虑。',
-      author: 'Kapibala 学习引擎', authorRole: '后续阶段',
-    },
-  ] as LearnNode[],
-})
+type StudyDoc = {
+  subtitle: string
+  paragraphs: string[]
+  bullets: string[]
+  steps: string[]
+  note: string
+  videos: StudyResource[]
+  posts: StudyResource[]
+  assistantHints: string[]
+}
 
-// ── 学习路径列表 ──────────────────────────────────────
-const paths = ref([
-  { id: 'llm', name: 'LLM 从零到实践', meta: 'AI生成 · 12周 · 8阶段', progress: 72, active: true },
-  { id: 'rag', name: 'RAG 系统工程师', meta: 'AI生成 · 8周 · 6阶段', progress: 45, active: false },
-  { id: 'rl', name: '强化学习入门', meta: 'AI生成 · 10周 · 7阶段', progress: 20, active: false },
+type DisplayNode = {
+  id: string
+  trackId: string
+  title: string
+  description?: string
+  level: number
+  kind: ApiLearnNode['kind']
+  parentId?: string
+  done?: boolean
+  type: DisplayNodeType
+  status: DisplayNodeStatus
+  side?: BranchSide
+  x: number
+  y: number
+}
+
+type PathCard = {
+  id: string
+  title: string
+  subtitle: string
+  progress: number
+  active: boolean
+}
+
+type AiBubble = {
+  role: 'assistant' | 'user'
+  content: string
+}
+
+const viewMode = ref<ViewMode>('tree')
+const sidebarCollapsed = ref(false)
+const aiCollapsed = ref(false)
+const loading = ref(false)
+const generatingTrack = ref(false)
+const generatingBranch = ref(false)
+const aiSending = ref(false)
+const chatInput = ref('')
+const aiInput = ref('')
+const inlineAiInput = ref('')
+const previewVisible = ref(true)
+const previewNodeId = ref<string>('')
+const contextMenuVisible = ref(false)
+const contextMenuPos = ref({ x: 0, y: 0 })
+const contextNodeId = ref<string>('')
+const inlineAiVisible = ref(false)
+const inlineAiNodeId = ref<string>('')
+const currentTrackId = ref<string>('')
+const learningNodeId = ref<string>('')
+const tracks = ref<ApiLearnTrack[]>([])
+const pathCards = ref<PathCard[]>([])
+
+const treeScale = ref(1)
+const treeOffset = ref({ x: 0, y: 0 })
+const isDraggingCanvas = ref(false)
+const dragStart = ref({ x: 0, y: 0 })
+const treeOffsetStart = ref({ x: 0, y: 0 })
+const svgWrap = ref<HTMLElement | null>(null)
+
+const aiMessages = ref<AiBubble[]>([
+  { role: 'assistant', content: '同步学习上下文后，你可以让我梳理当前节点重点、生成测验题，或继续扩展支线。' },
+  { role: 'assistant', content: '如果想快速开启新主线，直接输入学习目标；如果在某个节点卡住了，点底部快捷按钮即可。' }
 ])
-const currentTrackId = ref<string | null>(null)
-const learnLoading = ref(false)
 
-function applyTrack(track: any) {
-  const mainNodes = (track.nodes || []).filter((node: any) => !node.parentId)
-  const branchGroups = new Map<string, number>()
-  const activeIndex = Math.max(0, mainNodes.findIndex((node: any) => !node.done))
-  const mappedNodes: LearnNode[] = [
-    {
-      id: 'root',
-      label: track.title,
-      type: 'root',
-      status: 'done',
-      summary: track.description || '这条路线把关键知识与实践节点串成一条可执行主线。',
-      content: track.description || '这条路线把关键知识与实践节点串成一条可执行主线。',
-      author: 'Kapibala 学习引擎',
-      authorRole: 'AI 路径规划'
-    }
+const heatmapData = [
+  1, 0, 1, 2, 2, 3, 0, 2, 3, 2, 1, 0, 1, 2, 1,
+  0, 1, 2, 4, 3, 2, 1, 3, 4, 2, 1, 0, 2, 2, 3
+]
+
+const fallbackTrack: ApiLearnTrack = {
+  id: 'llm-practice-fallback',
+  title: 'LLM 从零到实践',
+  description: 'AI 生成 · 必读 · 6 阶段',
+  color: '#d58a4a',
+  progress: 48,
+  nodes: [
+    { id: 'foundation', trackId: 'llm-practice-fallback', title: 'Transformer 基础', level: 0, kind: 'concept', done: true, description: '建立 token、embedding、位置编码与自注意力的基础认知。' },
+    { id: 'attention', trackId: 'llm-practice-fallback', title: '高效注意力机制', level: 1, kind: 'lesson', done: false, description: '理解 MHA / MQA / GQA 与 FlashAttention 的取舍。' },
+    { id: 'pretrain', trackId: 'llm-practice-fallback', title: '预训练与微调', level: 2, kind: 'lesson', done: false, description: '建立预训练、SFT、LoRA 与评测闭环。' },
+    { id: 'alignment', trackId: 'llm-practice-fallback', title: 'RLHF 与对齐', level: 3, kind: 'concept', done: false, description: '掌握偏好数据、奖励模型和对齐目标。' },
+    { id: 'infer', trackId: 'llm-practice-fallback', title: '推理优化', level: 4, kind: 'project', done: false, description: '串联量化、KV Cache、并行与部署优化。' },
+    { id: 'lora-branch', trackId: 'llm-practice-fallback', title: 'LoRA 参数选择复盘', level: 2, parentId: 'pretrain', kind: 'project', done: false, description: '围绕 rank、target modules 与训练稳定性做一次支线实验。' },
+    { id: 'kv-branch', trackId: 'llm-practice-fallback', title: 'KV Cache 压缩策略', level: 1, parentId: 'attention', kind: 'project', done: true, description: '对比分页缓存、量化缓存与窗口裁剪策略。' }
   ]
+}
 
-  ;(track.nodes || []).forEach((node: any) => {
-    const isBranch = Boolean(node.parentId)
-    const parentId = node.parentId || null
-    const siblingIndex = parentId ? (branchGroups.get(parentId) || 0) : 0
-    if (parentId) branchGroups.set(parentId, siblingIndex + 1)
-    const mainIndex = parentId ? mainNodes.findIndex((item: any) => item.id === parentId) : mainNodes.findIndex((item: any) => item.id === node.id)
-    let status: LearnNode['status'] = 'locked'
-    if (isBranch) {
-      status = node.done ? 'done' : 'branch'
-    } else if (node.done) {
-      status = 'done'
-    } else if (mainIndex === activeIndex) {
-      status = 'active'
-    } else if (mainIndex === activeIndex + 1) {
-      status = 'later'
-    } else {
-      status = 'locked'
+const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> = [
+  {
+    test: (title) => /transformer|基础|token|embedding/i.test(title),
+    value: {
+      subtitle: '建立 token、embedding、位置编码与自注意力的基础认知。',
+      paragraphs: [
+        '这一节点的重点不是背诵术语，而是先把 token 表示、embedding、位置编码与自注意力放进同一条计算链路里理解。只有建立统一的输入到输出视角，后续看高效注意力、KV Cache 或并行训练时，才不会把知识割裂成技巧碎片。',
+        '建议你先用最小样例入手：用一句短文本观察 token 如何被映射成向量，再追踪 self-attention 如何基于 Query、Key、Value 完成信息聚合。此时真正要掌握的不是公式形式，而是模型为什么能在同一层里建立上下文关系。',
+        '完成这部分后，再回到工程视角，总结哪些结构属于表示层、哪些结构属于信息交互层，这样后续切换到更复杂的训练、微调和推理问题时，会更容易定位每个模块的职责。'
+      ],
+      bullets: [
+        '先理解输入表示：把 token、embedding 和位置编码放在同一个最小例子里看，明确每一步在补充什么信息。',
+        '再理解信息流动：沿着 Q/K/V → attention score → weighted sum 的路径走一遍，确认上下文信息如何被聚合。',
+        '最后连接工程目标：把基础结构与后续高效注意力、训练稳定性、推理优化建立映射。'
+      ],
+      steps: [
+        '先画出单层 Transformer 的输入与输出示意图，再标注 embedding、位置编码和残差连接的位置。',
+        '用一个最短句子手动推演 attention 权重，观察不同 token 为什么会互相影响。',
+        '把今天的理解写成一张知识卡片，之后学习高效注意力时再回看，验证自己是否真的理解了主线。'
+      ],
+      note: '建议先把最上面的主线理解成“模型如何建立上下文关系”的总问题，再去看下面的帖子和视频。这样你会把内容吸收到同一套认知框架里，而不是零散记住几个概念。',
+      videos: [
+        { kind: 'video', tag: '视频', title: 'Transformer 输入表示全景图', author: 'deeplearner_zh', meta: '12 分钟 · 基础梳理', description: '从词元到向量，串起 token、embedding 与位置编码的关系。', coverLabel: 'Transformer\n输入表示全景', coverTone: 'video-alt-1' },
+        { kind: 'video', tag: '视频', title: 'Self-Attention 计算路径拆解', author: 'limlab_cn', meta: '10 分钟 · 原理动画', description: '把 Q/K/V、score 和 weighted sum 放到一张图里逐步讲清。', coverLabel: 'Self-Attention\n计算器', coverTone: 'video-alt-2' }
+      ],
+      posts: [
+        { kind: 'post', tag: '帖子', title: '从一句话到向量：Transformer 输入到底做了什么', author: 'deepnotes', meta: '8 分钟', description: '适合在学习到表示层式进入前系统回看一遍，梳理整体认知。' },
+        { kind: 'post', tag: '帖子', title: '为什么说 Attention 是信息路由而不是加权平均', author: 'limlab_cn', meta: '6 分钟', description: '帮助你用更结构化的方式理解注意力的真正作用。' }
+      ],
+      assistantHints: ['帮我总结 Transformer 基础', '生成本节点测试题', '给我一张输入表示心智图']
     }
+  },
+  {
+    test: (title) => /注意力|attention|flash/i.test(title),
+    value: {
+      subtitle: '围绕显存占用、访存与吞吐，理解高效注意力族谱。',
+      paragraphs: [
+        '高效注意力这一层的本质，是在不明显损伤效果的前提下，重新平衡显存占用、带宽瓶颈与延迟。你需要把它看成一组工程约束下的设计选择，而不是几种互相独立的技巧。',
+        '建议先从标准多头注意力出发，再对比 MQA、GQA 与 FlashAttention 分别优化了哪一段链路。只有明确“瓶颈在哪”，你才能理解为什么某些策略对训练友好，而另一些策略更适合推理。'
+      ],
+      bullets: [
+        '明确基线：标准 MHA 的张量形状、KV 存储方式和显存压力来自哪里。',
+        '再看优化目标：MQA / GQA 在 KV 复用上做了什么取舍，FlashAttention 又为什么偏向访存优化。',
+        '最后落到应用：在不同 batch、序列长度和硬件条件下，哪种方案更适合。'
+      ],
+      steps: [
+        '把标准 MHA、MQA、GQA 的 KV 结构画在同一张图里。',
+        '对比训练与推理时最关注的指标分别是什么。',
+        '挑一个推理服务场景，尝试写下你会优先选哪种注意力优化方案，以及理由。'
+      ],
+      note: '不要只盯住“更快”这个结果，而要关注速度提升到底来自减少显存、减少访存，还是减少重复计算。',
+      videos: [
+        { kind: 'video', tag: '视频', title: 'MQA / GQA / FlashAttention 对照图', author: 'ai_ops_daily', meta: '9 分钟 · 工程视角', description: '把三类高效注意力方案的收益点放到统一工程问题里解释。', coverLabel: 'Attention\n优化路线', coverTone: 'video-alt-3' },
+        { kind: 'video', tag: '视频', title: 'KV Cache 的结构与成本', author: 'systems_lab', meta: '11 分钟 · 推理优化', description: '结合大上下文推理说明缓存增长对延迟和成本的影响。', coverLabel: 'KV Cache\n成本分析', coverTone: 'video-alt-4' }
+      ],
+      posts: [
+        { kind: 'post', tag: '帖子', title: 'KV Cache 为什么会成为推理时代的隐形成本', author: 'ml_engineer_pro', meta: '7 分钟', description: '从延迟、显存和并发角度解释 KV Cache 压力。' },
+        { kind: 'post', tag: '帖子', title: 'FlashAttention 不是魔法，它优化的是访存路径', author: 'deepinfra_notes', meta: '5 分钟', description: '适合在你开始记不清优化目标时快速回看。' }
+      ],
+      assistantHints: ['比较 MHA 与 GQA', '帮我生成注意力测试题', '解释 KV Cache 与延迟关系']
+    }
+  },
+  {
+    test: (title) => /预训练|微调|lora|sft/i.test(title),
+    value: {
+      subtitle: '建立预训练、监督微调与轻量适配之间的工程闭环。',
+      paragraphs: [
+        '这一阶段需要把“数据目标—训练方式—评测信号”串起来看。预训练并不是一套独立知识，而是为后续 SFT、LoRA 与对齐打基础的能力底座。',
+        '你应该把 LoRA、全参微调、指令微调看作针对不同资源与目标的策略组合，而不是简单按照成本排序。真正重要的是，哪种方法能在当前数据规模和评测标准下稳定收敛。'
+      ],
+      bullets: [
+        '理解预训练与指令微调的数据目标并不相同。',
+        '明确 LoRA 的核心是低秩增量，而不是“便宜版微调”。',
+        '建立训练过程中的评测闭环：损失下降不代表对真实任务有效。'
+      ],
+      steps: [
+        '把预训练、SFT、LoRA 写成一张决策表，分别记录适用场景与代价。',
+        '回看你关心的任务，判断更需要泛化能力还是领域适配能力。',
+        '用一次小实验记录超参、loss 和人工评估结果，形成自己的微调复盘模板。'
+      ],
+      note: '学这部分时，建议先别急着比较“谁更强”，而是先把训练目标和可用资源写清楚，很多方案选择会因此变得自然。',
+      videos: [
+        { kind: 'video', tag: '视频', title: 'LoRA 实验参数应该怎么选', author: 'adapter_lab', meta: '8 分钟 · 实验复盘', description: '围绕 rank、alpha 与 target modules 给出更稳定的选择路径。', coverLabel: 'LoRA\n参数复盘', coverTone: 'video-alt-2' },
+        { kind: 'video', tag: '视频', title: '从预训练走到 SFT 的中间桥梁', author: 'model_scope_cn', meta: '13 分钟 · 训练链路', description: '帮助你把数据、训练目标与评测指标放在同一流程里。', coverLabel: 'Pretrain → SFT', coverTone: 'video-alt-1' }
+      ],
+      posts: [
+        { kind: 'post', tag: '帖子', title: '为什么 LoRA 调得不稳，往往不是 rank 的问题', author: 'adapter_lab', meta: '9 分钟', description: '从 target modules、学习率和数据组织方式解释常见误区。' },
+        { kind: 'post', tag: '帖子', title: '微调评估别只看 loss：更该关注哪些人工指标', author: 'eval_daily', meta: '6 分钟', description: '避免在训练曲线漂亮时做出错误判断。' }
+      ],
+      assistantHints: ['帮我制定 LoRA 实验方案', '比较 SFT 与 LoRA', '生成微调排错清单']
+    }
+  },
+  {
+    test: (title) => /对齐|rlhf|偏好/i.test(title),
+    value: {
+      subtitle: '从奖励建模、偏好数据到行为约束，理解模型为什么会“更像人类想要的样子”。',
+      paragraphs: [
+        '对齐阶段真正要解决的是“模型会不会朝着任务想要的方向变化”，而不是继续提升语言流畅度。你要把奖励模型、偏好数据、策略优化理解成一条行为塑形链路。',
+        '如果你只把 RLHF 当成一个训练名词，很容易忽视它背后的产品目标与风险边界。对齐的价值在于让模型在真实交互里更可控、更一致，而不是单纯在 benchmark 上多拿几分。'
+      ],
+      bullets: [
+        '偏好数据的质量决定了奖励模型上限。',
+        '奖励建模不稳定时，策略优化很容易出现行为偏移。',
+        '对齐目标应当回到真实产品场景，而不是停留在抽象指标。'
+      ],
+      steps: [
+        '把偏好数据、奖励模型和策略优化写成三阶段流程图。',
+        '挑一个具体场景，说明你希望模型“更谨慎”还是“更主动”。',
+        '列出一套你会关注的上线前行为指标。'
+      ],
+      note: '当你开始考虑对齐时，说明你已经从“模型能不能学会”进入“模型会不会稳定服务”的问题域了。',
+      videos: [
+        { kind: 'video', tag: '视频', title: 'RLHF 的三段式理解', author: 'alignment_weekly', meta: '9 分钟 · 框架图', description: '用一张图解释偏好数据、奖励模型与策略优化的关系。', coverLabel: 'RLHF\n三段式', coverTone: 'video-alt-4' },
+        { kind: 'video', tag: '视频', title: '奖励模型为什么会带来行为偏移', author: 'safeai_cn', meta: '10 分钟 · 风险讨论', description: '适合在你开始思考线上风险时快速建立判断框架。', coverLabel: 'Reward Model\n风险点', coverTone: 'video-alt-3' }
+      ],
+      posts: [
+        { kind: 'post', tag: '帖子', title: '偏好数据标注的三个常见误区', author: 'safeai_cn', meta: '7 分钟', description: '帮助你理解“数据像人”不代表“奖励一定合理”。' },
+        { kind: 'post', tag: '帖子', title: '为什么对齐问题最终都会回到产品目标', author: 'product_alignment', meta: '5 分钟', description: '把技术细节重新拉回真实场景和行为约束。' }
+      ],
+      assistantHints: ['帮我解释 RLHF', '生成对齐知识点问答', '总结奖励模型风险']
+    }
+  },
+  {
+    test: (title) => /推理|部署|量化|缓存/i.test(title),
+    value: {
+      subtitle: '从延迟、吞吐和成本出发，把推理优化当成完整系统工程来理解。',
+      paragraphs: [
+        '推理优化不是只做量化或者缓存，而是要在延迟、吞吐、成本和效果之间找到可接受的平衡。每一个优化策略都需要放回目标场景里看。',
+        '当你把量化、KV Cache、并行和调度放在一张系统图里，很多看似零散的技巧会重新组合成一套部署逻辑。'
+      ],
+      bullets: [
+        '先明确指标：你关注的是单请求时延、并发吞吐还是整体成本。',
+        '再匹配策略：量化、缓存、张量并行和批处理优化解决的问题不同。',
+        '最后做取舍：不同模型尺寸和硬件结构会改变最优方案。'
+      ],
+      steps: [
+        '把你的服务场景写成一个表：QPS、响应时延、平均上下文长度、预算。',
+        '列出最可能成为瓶颈的环节，再决定先优化哪一层。',
+        '为同一任务设计“成本优先”和“体验优先”两套推理方案。'
+      ],
+      note: '很多部署问题不是“不会调参”，而是没有先把系统目标说清楚。先回答你的服务究竟更怕慢，还是更怕贵。',
+      videos: [
+        { kind: 'video', tag: '视频', title: '量化、缓存与批处理怎么一起看', author: 'serving_lab', meta: '12 分钟 · 系统工程', description: '把推理优化拆成一组可组合的系统决策。', coverLabel: 'Inference\n系统图', coverTone: 'video-alt-2' },
+        { kind: 'video', tag: '视频', title: '大上下文推理的成本从哪来', author: 'infra_weekly', meta: '8 分钟 · 成本分析', description: '聚焦缓存与显存增长，帮助你建立成本敏感度。', coverLabel: 'Context Cost', coverTone: 'video-alt-3' }
+      ],
+      posts: [
+        { kind: 'post', tag: '帖子', title: '推理优化常见误判：快不代表整体更优', author: 'infra_weekly', meta: '6 分钟', description: '提醒你把吞吐、时延与成本一起看。' },
+        { kind: 'post', tag: '帖子', title: '什么时候该做量化，什么时候该做缓存优化', author: 'serving_lab', meta: '8 分钟', description: '适合做部署方案选择前的快速阅读。' }
+      ],
+      assistantHints: ['帮我设计推理方案', '比较量化与缓存优化', '生成部署排错清单']
+    }
+  }
+]
 
-    mappedNodes.push({
-      id: node.id,
-      label: node.title,
-      type: isBranch ? 'branch' : 'main',
-      status,
-      parent: parentId,
-      side: siblingIndex % 2 === 0 ? 'right' : 'left',
-      summary: node.description || '继续学习这一节点，补齐关键概念与最小实践。',
-      content: node.description || '继续学习这一节点，补齐关键概念与最小实践。',
-      author: 'Kapibala 学习引擎',
-      authorRole: isBranch ? '扩展支线' : '主线路径'
+function matchPresetDoc(title: string): StudyDoc | null {
+  return presetDocs.find((item) => item.test(title))?.value ?? null
+}
+
+function createGenericDoc(node: DisplayNode): StudyDoc {
+  const summary = node.description || '围绕这一节点建立从概念到实践的稳定理解。'
+  return {
+    subtitle: summary,
+    paragraphs: [
+      `${node.title} 这一节建议先从“它解决什么问题”入手，再回到具体方法和实现细节。这样你会更容易把它放回整条学习主线里。`,
+      `如果你已经完成了前置节点，可以尝试把 ${node.title} 与上一个主线节点连接起来，写出它们在工程链路中的承接关系。`
+    ],
+    bullets: [
+      `先说清 ${node.title} 的问题定义与上下文。`,
+      '再从结构、流程或实验角度提炼关键认知。',
+      '最后用一个最小实践或案例把知识落地。'
+    ],
+    steps: [
+      `阅读节点说明并总结 ${node.title} 的一句话定义。`,
+      '把关键术语整理成一张小卡片。',
+      '为自己写 2 个检验是否理解的问题。'
+    ],
+    note: '当你觉得内容太散时，请回到主线目标：这一节点到底在帮你解决哪一类问题。',
+    videos: [
+      { kind: 'video', tag: '视频', title: `${node.title} 可视化讲解`, author: 'kapibala_lab', meta: '8 分钟 · 精讲', description: `帮助你快速建立 ${node.title} 的整体画面。`, coverLabel: node.title.slice(0, 12), coverTone: 'video-alt-1' },
+      { kind: 'video', tag: '视频', title: `${node.title} 工程案例`, author: 'kapibala_lab', meta: '10 分钟 · 实践', description: `从真实工程场景理解 ${node.title} 的应用边界。`, coverLabel: `${node.title}\n案例`, coverTone: 'video-alt-2' }
+    ],
+    posts: [
+      { kind: 'post', tag: '帖子', title: `${node.title} 应该怎么学`, author: 'kapibala', meta: '5 分钟', description: '把概念、路径和实践顺序拆开说明。' },
+      { kind: 'post', tag: '帖子', title: `${node.title} 的常见误区`, author: 'kapibala', meta: '6 分钟', description: '适合在学习前先排除理解偏差。' }
+    ],
+    assistantHints: [`帮我总结 ${node.title}`, `为 ${node.title} 生成测验`, `扩展 ${node.title} 支线`]
+  }
+}
+
+function buildNodeDoc(node: DisplayNode | null): StudyDoc | null {
+  if (!node) return null
+  return matchPresetDoc(node.title) || createGenericDoc(node)
+}
+
+function statusText(node: DisplayNode) {
+  if (node.type === 'branch') return node.done ? '支线 · 已完成' : '支线'
+  if (node.status === 'done') return '主线 · 已完成'
+  if (node.status === 'active') return '当前主线'
+  if (node.status === 'next') return '主线 · 待解锁'
+  return '主线 · 稍后学习'
+}
+
+function progressText(track: ApiLearnTrack) {
+  const total = Math.max(track.nodes.filter((item) => !item.parentId).length, 1)
+  const done = track.nodes.filter((item) => !item.parentId && item.done).length
+  const weeks = Math.max(total - done, 1)
+  return `${track.progress}% · 预计还需 ${weeks} 周`
+}
+
+function classifyStatus(node: ApiLearnNode, mainline: ApiLearnNode[], currentIndex: number): DisplayNodeStatus {
+  if (node.parentId) return node.done ? 'done' : 'branch'
+  const index = mainline.findIndex((item) => item.id === node.id)
+  if (node.done) return 'done'
+  if (index === currentIndex) return 'active'
+  if (index === currentIndex + 1) return 'next'
+  if (index < currentIndex) return 'done'
+  return 'locked'
+}
+
+function buildDisplayNodes(track: ApiLearnTrack): DisplayNode[] {
+  const mainline = track.nodes.filter((item) => !item.parentId).sort((a, b) => a.level - b.level)
+  const currentIndex = Math.max(mainline.findIndex((item) => !item.done), 0)
+  const mainGap = 152
+  const branchGapX = 252
+  const branchGapY = 126
+  const baseY = 150
+  const nodes: DisplayNode[] = []
+
+  mainline.forEach((node, index) => {
+    nodes.push({
+      ...node,
+      type: 'main',
+      status: classifyStatus(node, mainline, currentIndex),
+      x: 0,
+      y: baseY + index * mainGap
     })
   })
 
-  LEARN_STATE.value = {
-    ...LEARN_STATE.value,
-    planTitle: track.title,
-    focusNodeId: mainNodes[activeIndex]?.id || mainNodes[0]?.id || 'root',
-    learningNodeId: mainNodes[activeIndex]?.id || mainNodes[0]?.id || 'root',
-    mainLine: mainNodes.map((node: any) => node.id),
-    nodes: mappedNodes
+  const branchChildren = track.nodes.filter((item) => item.parentId)
+  const grouped = new Map<string, ApiLearnNode[]>()
+  branchChildren.forEach((node) => {
+    const key = node.parentId as string
+    const list = grouped.get(key) || []
+    list.push(node)
+    grouped.set(key, list)
+  })
+
+  grouped.forEach((items, parentId) => {
+    const parent = nodes.find((node) => node.id === parentId)
+    if (!parent) return
+    items.sort((a, b) => a.level - b.level).forEach((node, index) => {
+      const side: BranchSide = index % 2 === 0 ? 'right' : 'left'
+      nodes.push({
+        ...node,
+        type: 'branch',
+        status: classifyStatus(node, mainline, currentIndex),
+        side,
+        x: side === 'right' ? branchGapX : -branchGapX,
+        y: parent.y + (side === 'right' ? index / 2 : (index + 1) / 2) * branchGapY
+      })
+    })
+  })
+
+  return nodes
+}
+
+const activeTrack = computed(() => tracks.value.find((item) => item.id === currentTrackId.value) || null)
+const displayNodes = computed(() => activeTrack.value ? buildDisplayNodes(activeTrack.value) : buildDisplayNodes(fallbackTrack))
+const mainNodes = computed(() => displayNodes.value.filter((node) => node.type === 'main'))
+const currentTrackTitle = computed(() => activeTrack.value?.title || fallbackTrack.title)
+const currentTrackDescription = computed(() => activeTrack.value?.description || fallbackTrack.description || '')
+
+const focusNode = computed(() => displayNodes.value.find((node) => node.id === (previewNodeId.value || learningNodeId.value)) || null)
+const currentStudyNode = computed(() => displayNodes.value.find((node) => node.id === learningNodeId.value) || focusNode.value || mainNodes.value[0] || null)
+const previewNode = computed(() => displayNodes.value.find((node) => node.id === previewNodeId.value) || mainNodes.value[0] || null)
+const studyDoc = computed(() => buildNodeDoc(currentStudyNode.value))
+
+const sidebarContinueCards = computed(() => {
+  const current = currentStudyNode.value
+  const mains = mainNodes.value
+  if (!current || !mains.length) return []
+  const currentIndex = mains.findIndex((item) => item.id === current.id)
+  const list = [mains[currentIndex + 1], mains[currentIndex + 2]].filter(Boolean) as DisplayNode[]
+  if (!list.length && mains[currentIndex - 1]) list.push(mains[currentIndex - 1])
+  return list
+})
+
+const quickAiActions = computed(() => {
+  if (studyDoc.value?.assistantHints?.length) return studyDoc.value.assistantHints
+  if (focusNode.value) return [`帮我总结 ${focusNode.value.title}`, `生成 ${focusNode.value.title} 测试题`, `扩展 ${focusNode.value.title} 支线`]
+  return ['帮我总结当前主线', '生成测试题', '扩展当前支线']
+})
+
+const svgViewBox = computed(() => '-520 40 1040 910')
+const svgTransform = computed(() => `translate(${treeOffset.value.x} ${treeOffset.value.y}) scale(${treeScale.value})`)
+
+function nodePalette(node: DisplayNode) {
+  if (node.type === 'branch') {
+    return {
+      fill: node.done ? 'rgba(103,72,24,.72)' : 'rgba(79,57,22,.72)',
+      stroke: 'rgba(240,198,113,.75)',
+      text: '#fff1d4',
+      sub: '#e9c98c'
+    }
   }
-  currentTrackId.value = track.id
-  layoutNodes()
+  if (node.status === 'done') {
+    return {
+      fill: 'rgba(44,83,52,.72)',
+      stroke: 'rgba(118,214,138,.82)',
+      text: '#f3fff2',
+      sub: '#a2ddb0'
+    }
+  }
+  if (node.status === 'active') {
+    return {
+      fill: 'rgba(40,78,49,.76)',
+      stroke: 'rgba(111,208,132,.9)',
+      text: '#f7fff7',
+      sub: '#9be3ad'
+    }
+  }
+  return {
+    fill: 'rgba(31,59,37,.64)',
+    stroke: 'rgba(95,178,115,.76)',
+    text: '#f1fff1',
+    sub: '#8fd39e'
+  }
+}
+
+function nodeSize(node: DisplayNode) {
+  return { width: node.type === 'branch' ? 172 : 182, height: 62 }
+}
+
+function edgePath(parent: DisplayNode, child: DisplayNode) {
+  const startX = parent.x
+  const startY = parent.y + nodeSize(parent).height / 2
+  if (child.type === 'main') {
+    const endX = child.x
+    const endY = child.y - nodeSize(child).height / 2
+    const midY = (startY + endY) / 2
+    return `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`
+  }
+  const endX = child.x + (child.side === 'left' ? nodeSize(child).width / 2 : -nodeSize(child).width / 2)
+  const endY = child.y
+  const cp1X = child.side === 'left' ? -56 : 56
+  const cp2X = child.side === 'left' ? endX + 42 : endX - 42
+  return `M ${startX} ${parent.y} C ${cp1X} ${parent.y}, ${cp2X} ${endY}, ${endX} ${endY}`
+}
+
+const edges = computed(() => {
+  const list: Array<{ from: DisplayNode; to: DisplayNode; type: 'main' | 'branch' }> = []
+  mainNodes.value.forEach((node, index) => {
+    if (index === 0) return
+    list.push({ from: mainNodes.value[index - 1], to: node, type: 'main' })
+  })
+  displayNodes.value.filter((node) => node.type === 'branch' && node.parentId).forEach((node) => {
+    const parent = displayNodes.value.find((item) => item.id === node.parentId)
+    if (parent) list.push({ from: parent, to: node, type: 'branch' })
+  })
+  return list
+})
+
+function heatClass(value: number) {
+  if (value >= 4) return 'lv4'
+  if (value === 3) return 'lv3'
+  if (value === 2) return 'lv2'
+  if (value === 1) return 'lv1'
+  return 'off'
+}
+
+function setInitialPathCards() {
+  const source = tracks.value.length ? tracks.value : [fallbackTrack]
+  pathCards.value = source.slice(0, 3).map((track, index) => ({
+    id: track.id,
+    title: track.title,
+    subtitle: track.description || `AI 生成 · ${track.nodes.filter((item) => !item.parentId).length} 阶段`,
+    progress: track.progress,
+    active: track.id === currentTrackId.value || (!currentTrackId.value && index === 0)
+  }))
+}
+
+function syncPreviewAndLearning() {
+  if (!displayNodes.value.length) return
+  if (!previewNodeId.value || !displayNodes.value.some((item) => item.id === previewNodeId.value)) {
+    previewNodeId.value = displayNodes.value.find((item) => item.status === 'active')?.id || displayNodes.value[0].id
+  }
+  if (!learningNodeId.value || !displayNodes.value.some((item) => item.id === learningNodeId.value)) {
+    learningNodeId.value = previewNodeId.value
+  }
+}
+
+function centerTree() {
+  treeScale.value = 1
+  treeOffset.value = { x: 0, y: 0 }
 }
 
 async function loadTracks(preferredId?: string) {
-  learnLoading.value = true
+  loading.value = true
   try {
-    const tracks = await LearnApi.tracks()
-    if (!tracks.length) return
-    paths.value = tracks.map((track: any, index: number) => ({
-      id: track.id,
-      name: track.title,
-      meta: `AI生成 · ${track.nodes.length}节点 · 真实进度`,
-      progress: Math.round((track.progress || 0) * 100),
-      active: false
-    }))
-    const target = tracks.find((track: any) => track.id === (preferredId || currentTrackId.value)) || tracks[0]
-    paths.value.forEach((item) => { item.active = item.id === target.id })
-    applyTrack(target)
+    const list = await LearnApi.tracks()
+    tracks.value = list.length ? list : [fallbackTrack]
   } catch (error: any) {
-    ui.toast(error?.message || '学习路径加载失败', 'error')
+    tracks.value = [fallbackTrack]
+    ui.toast(error?.message || '学习路径加载失败，已使用默认示例', 'error')
   } finally {
-    learnLoading.value = false
-  }
-}
-
-// ── 节点工具函数 ──────────────────────────────────────
-function getNode(id: string): LearnNode | undefined {
-  return LEARN_STATE.value.nodes.find(n => n.id === id)
-}
-
-function getNodeStyle(node: LearnNode) {
-  if (node.type === 'root') return { fill: 'rgba(46,43,40,.36)', stroke: 'rgba(255,255,255,.08)', text: '#d8d2cb', tag: '#8b847c' }
-  if (node.type === 'branch') {
-    if (node.status === 'done') return { fill: 'rgba(212,156,61,.28)', stroke: '#d6a54d', text: '#fff3c9', tag: '#f0c671' }
-    return { fill: 'rgba(212,156,61,.16)', stroke: 'rgba(214,165,77,.72)', text: '#f4ead1', tag: '#ddb56b' }
-  }
-  if (node.status === 'done') return { fill: 'rgba(91,171,110,.28)', stroke: '#60b476', text: '#e3f8e8', tag: '#7cdb95' }
-  return { fill: 'rgba(91,171,110,.16)', stroke: 'rgba(96,180,118,.72)', text: '#dbf3e1', tag: '#8fd8a0' }
-}
-
-function getNodeSize(node: LearnNode) {
-  if (node.type === 'root') return { w: 220, h: 62 }
-  if (node.type === 'branch') return { w: 178, h: 54 }
-  return { w: 194, h: 58 }
-}
-
-function getStatusText(node: LearnNode): string {
-  if (node.type === 'root') return '学习路线'
-  if (node.type === 'branch') return node.status === 'done' ? '支线 · 已完成' : '支线'
-  if (node.status === 'done') return '主线 · 已完成'
-  if (node.status === 'active') return '当前主线'
-  if (node.status === 'later') return '主线 · 稍后学习'
-  if (node.status === 'locked') return '主线 · 待解锁'
-  return '主线'
-}
-
-function getGoalText(node: LearnNode): string {
-  if (node.goal) return node.goal
-  if (node.type === 'branch') return '先完成这条支线中的关键概念梳理与一次最小实践，再把结果整理回当前主线路径。'
-  if (node.status === 'active') return '围绕当前主线完成核心概念理解、关键机制拆解与一轮最小可执行练习。'
-  if (node.status === 'done') return '复盘这一节点中的关键方法，提炼成自己的知识卡片或实践清单。'
-  if (node.status === 'locked') return '为进入这一阶段提前补齐前置知识，并明确接下来要完成的第一个学习动作。'
-  return '明确这一阶段的关键问题、完成标准与下一步执行动作。'
-}
-
-// ── 布局计算（完全对齐原型 layoutLearnNodes）────────
-function layoutNodes() {
-  const startY = -10, gapY = 138
-  const mainLine = LEARN_STATE.value.mainLine
-  const nodes = LEARN_STATE.value.nodes
-
-  // 主线垂直排列
-  mainLine.forEach((id, idx) => {
-    const node = getNode(id)
-    if (!node) return
-    node.x = 0
-    node.y = startY + idx * gapY
-    node.parent = idx === 0 ? null : mainLine[idx - 1]
-  })
-
-  // root 节点放在主线上方
-  const rootNode = getNode('root')
-  if (rootNode) {
-    rootNode.x = 0
-    rootNode.y = startY - gapY
+    loading.value = false
   }
 
-  // 支线节点横向分叉
-  const childrenByParent: Record<string, LearnNode[]> = {}
-  nodes.forEach(node => {
-    if (node.type !== 'branch') return
-    const parentId = node.parent || 'attention'
-    if (!childrenByParent[parentId]) childrenByParent[parentId] = []
-    childrenByParent[parentId].push(node)
-  })
-
-  Object.keys(childrenByParent).forEach(parentId => {
-    const parent = getNode(parentId)
-    if (!parent) return
-    const left = childrenByParent[parentId].filter(n => n.side === 'left')
-    const right = childrenByParent[parentId].filter(n => n.side !== 'left')
-    const parentNode = parent
-
-    function place(list: LearnNode[], side: string) {
-      const step = 100
-      const spread = ((list.length - 1) * step) / 2
-      const baseX = (parentNode.x || 0) + (side === 'right' ? 264 : -264)
-      list.forEach((node, idx) => {
-        node.x = baseX
-        node.y = (parentNode.y || 0) + (idx * step - spread)
-      })
-    }
-    place(left, 'left')
-    place(right, 'right')
-  })
+  currentTrackId.value = preferredId || currentTrackId.value || tracks.value[0]?.id || fallbackTrack.id
+  setInitialPathCards()
+  pathCards.value = pathCards.value.map((item) => ({ ...item, active: item.id === currentTrackId.value }))
+  syncPreviewAndLearning()
+  if (!tracks.value.length) viewMode.value = 'chat'
+  await nextTick()
+  centerTree()
 }
-
-// ── 边路径计算（完全对齐原型 learnEdgePath）──────────
-function edgePath(a: LearnNode, b: LearnNode, type: string): string {
-  const aSize = getNodeSize(a), bSize = getNodeSize(b)
-  const ax = a.x || 0, ay = a.y || 0, bx = b.x || 0, by = b.y || 0
-  if (type === 'main') {
-    const sx = ax, sy = ay + aSize.h / 2, tx = bx, ty = by - bSize.h / 2
-    return `M ${sx} ${sy} L ${tx} ${ty}`
-  }
-  const dir = (bx >= ax) ? 1 : -1
-  const sx = ax + dir * (aSize.w / 2), sy = ay
-  const tx = bx - dir * (bSize.w / 2), ty = by
-  const gap = Math.max(26, Math.min(58, Math.abs(tx - sx) * 0.24))
-  const midX = sx + dir * gap
-  if (Math.abs(ty - sy) < 8) return `M ${sx} ${sy} L ${tx} ${ty}`
-  return `M ${sx} ${sy} L ${midX} ${sy} L ${midX} ${ty} L ${tx} ${ty}`
-}
-
-// ── 计算所有边 ────────────────────────────────────────
-const edges = computed(() => {
-  const result: Array<{ from: LearnNode; to: LearnNode; type: string }> = []
-  const mainLine = LEARN_STATE.value.mainLine
-  const nodes = LEARN_STATE.value.nodes
-
-  // 主线边
-  for (let i = 1; i < mainLine.length; i++) {
-    const a = getNode(mainLine[i - 1])
-    const b = getNode(mainLine[i])
-    if (a && b) result.push({ from: a, to: b, type: 'main' })
-  }
-  // 支线边
-  nodes.forEach(node => {
-    if (node.type !== 'branch') return
-    const parent = getNode(node.parent || 'attention')
-    if (parent) result.push({ from: parent, to: node, type: 'branch' })
-  })
-  return result
-})
-
-// ── 可见节点（排除 root 用于主树显示）───────────────
-const visibleNodes = computed(() =>
-  LEARN_STATE.value.nodes.filter(n => n.type === 'main' || n.type === 'branch')
-)
-
-// ── SVG viewBox 计算 ─────────────────────────────────
-const svgViewBox = computed(() => {
-  const nodes = visibleNodes.value
-  if (!nodes.length) return '-600 -200 1200 800'
-  const padX = 220, padY = 120
-  const xs = nodes.map(n => n.x || 0)
-  const ys = nodes.map(n => n.y || 0)
-  const minX = Math.min(...xs) - padX
-  const maxX = Math.max(...xs) + padX
-  const minY = Math.min(...ys) - padY
-  const maxY = Math.max(...ys) + padY
-  return `${minX} ${minY} ${maxX - minX} ${maxY - minY}`
-})
-
-// ── 拖拽缩放状态 ──────────────────────────────────────
-const treeTransform = ref({ scale: 1, offsetX: 0, offsetY: 0 })
-const isDragging = ref(false)
-const dragStart = ref({ x: 0, y: 0, ox: 0, oy: 0 })
-const hasMoved = ref(false)
-
-function onSvgWheel(e: WheelEvent) {
-  e.preventDefault()
-  const delta = e.deltaY < 0 ? 1.08 : 0.92
-  const newScale = Math.max(0.4, Math.min(3, treeTransform.value.scale * delta))
-  treeTransform.value.scale = newScale
-}
-
-function onSvgMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return
-  isDragging.value = true
-  hasMoved.value = false
-  dragStart.value = { x: e.clientX, y: e.clientY, ox: treeTransform.value.offsetX, oy: treeTransform.value.offsetY }
-  document.addEventListener('mousemove', onSvgMouseMove)
-  document.addEventListener('mouseup', onSvgMouseUp)
-}
-
-function onSvgMouseMove(e: MouseEvent) {
-  if (!isDragging.value) return
-  const dx = e.clientX - dragStart.value.x
-  const dy = e.clientY - dragStart.value.y
-  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) hasMoved.value = true
-  treeTransform.value.offsetX = dragStart.value.ox + dx
-  treeTransform.value.offsetY = dragStart.value.oy + dy
-}
-
-function onSvgMouseUp() {
-  isDragging.value = false
-  document.removeEventListener('mousemove', onSvgMouseMove)
-  document.removeEventListener('mouseup', onSvgMouseUp)
-  setTimeout(() => { hasMoved.value = false }, 0)
-}
-
-const svgTransformAttr = computed(() => {
-  const { scale, offsetX, offsetY } = treeTransform.value
-  return `matrix(${scale} 0 0 ${scale} ${offsetX} ${offsetY})`
-})
-
-// ── 节点预览面板 ──────────────────────────────────────
-const previewNode = ref<LearnNode | null>(null)
-const previewVisible = ref(false)
 
 function openPreview(nodeId: string) {
-  const node = getNode(nodeId)
-  if (!node || node.type === 'root') return
-  LEARN_STATE.value.focusNodeId = node.id
-  previewNode.value = node
+  previewNodeId.value = nodeId
   previewVisible.value = true
+  inlineAiVisible.value = false
+  if (viewMode.value !== 'study') viewMode.value = 'tree'
 }
 
 function closePreview() {
   previewVisible.value = false
 }
 
-function startLearnNode(nodeId: string) {
-  const node = getNode(nodeId)
-  if (!node) return
-  LEARN_STATE.value.learningNodeId = node.id
-  LEARN_STATE.value.focusNodeId = node.id
-  viewMode.value = 'study'
-  studyMode.value = true
-  previewVisible.value = false
-  ui.toast(`开始学习：${node.label}`)
+function openInlineAi(nodeId?: string) {
+  inlineAiNodeId.value = nodeId || focusNode.value?.id || ''
+  if (!inlineAiNodeId.value) return
+  inlineAiVisible.value = true
+  contextMenuVisible.value = false
 }
 
-async function completeNode(nodeId: string) {
-  const node = getNode(nodeId)
-  if (!node) return
-  if (!auth.isLoggedIn) {
-    ui.toast('请先登录后再记录学习进度', 'warning')
-    return
-  }
-  try {
-    await LearnApi.completeNode(nodeId)
-    ui.toast(`已完成：${node.label}，积分 +10`, 'success')
-    await loadTracks(currentTrackId.value || undefined)
-    contextMenuVisible.value = false
-  } catch (error: any) {
-    ui.toast(error?.message || '学习进度保存失败', 'error')
-  }
+function closeContextMenu() {
+  contextMenuVisible.value = false
 }
 
-// ── 右键菜单 ──────────────────────────────────────────
-const contextMenuNode = ref<LearnNode | null>(null)
-const contextMenuPos = ref({ x: 0, y: 0 })
-const contextMenuVisible = ref(false)
-
-function onNodeRightClick(nodeId: string, e: MouseEvent) {
-  e.preventDefault()
-  const node = getNode(nodeId)
-  if (!node) return
-  contextMenuNode.value = node
-  contextMenuPos.value = { x: e.clientX, y: e.clientY }
+function onNodeRightClick(node: DisplayNode, event: MouseEvent) {
+  event.preventDefault()
+  previewNodeId.value = node.id
+  contextNodeId.value = node.id
+  const rect = svgWrap.value?.getBoundingClientRect()
+  contextMenuPos.value = {
+    x: event.clientX - (rect?.left || 0),
+    y: event.clientY - (rect?.top || 0)
+  }
   contextMenuVisible.value = true
+  previewVisible.value = true
+}
+
+function onCanvasMouseDown(event: MouseEvent) {
+  if ((event.target as HTMLElement)?.closest('.learn-preview, .learn-context-menu, .learn-inline-ai')) return
+  isDraggingCanvas.value = true
+  dragStart.value = { x: event.clientX, y: event.clientY }
+  treeOffsetStart.value = { ...treeOffset.value }
+}
+
+function onCanvasMouseMove(event: MouseEvent) {
+  if (!isDraggingCanvas.value) return
+  treeOffset.value = {
+    x: treeOffsetStart.value.x + (event.clientX - dragStart.value.x),
+    y: treeOffsetStart.value.y + (event.clientY - dragStart.value.y)
+  }
+}
+
+function onCanvasMouseUp() {
+  isDraggingCanvas.value = false
+}
+
+function onCanvasWheel(event: WheelEvent) {
+  const delta = event.deltaY < 0 ? 0.08 : -0.08
+  treeScale.value = Math.max(0.82, Math.min(1.32, Number((treeScale.value + delta).toFixed(2))))
+}
+
+async function switchTrack(card: PathCard) {
+  currentTrackId.value = card.id
+  pathCards.value = pathCards.value.map((item) => ({ ...item, active: item.id === card.id }))
+  syncPreviewAndLearning()
+  previewVisible.value = true
+  viewMode.value = 'tree'
+  await nextTick()
+  centerTree()
+}
+
+async function startLearning(nodeId?: string) {
+  const targetId = nodeId || previewNode.value?.id || focusNode.value?.id
+  if (!targetId) return
+  learningNodeId.value = targetId
+  previewNodeId.value = targetId
+  viewMode.value = 'study'
   previewVisible.value = false
 }
-
-function closeContextMenu() { contextMenuVisible.value = false }
-
-const branchGenerating = ref(false)
-
-async function generateBranch() {
-  const node = contextMenuNode.value
-  if (!node || branchGenerating.value) return
-  if (!auth.isLoggedIn) {
-    ui.toast('请先登录后再生成支线', 'warning')
-    contextMenuVisible.value = false
-    return
-  }
-  branchGenerating.value = true
-  try {
-    const result = await LearnApi.generateBranches(node.id, `请围绕「${node.label}」补充更细的学习支线，强调可执行练习与复盘输出。`)
-    ui.toast(`已为「${node.label}」生成 ${result.items.length} 个支线节点`, 'success')
-    await loadTracks(currentTrackId.value || undefined)
-    openPreview(node.id)
-  } catch (error: any) {
-    ui.toast(error?.message || '支线生成失败', 'error')
-  } finally {
-    branchGenerating.value = false
-    contextMenuVisible.value = false
-  }
-}
-
-// ── 聊天视图 ──────────────────────────────────────────
-interface ChatMsg { role: 'user' | 'bot'; text: string }
-const chatMsgs = ref<ChatMsg[]>([
-  { role: 'bot', text: '你好！告诉我你想学什么，我会为你生成一条个性化的学习路径 🌱' },
-  { role: 'bot', text: '例如：「我想从零学 Transformer 工程化」或「我想掌握 RAG 系统设计」' },
-])
-const chatInput = ref('')
-const chatTyping = ref(false)
-
-async function sendChat() {
-  if (!chatInput.value.trim() || chatTyping.value) return
-  if (!auth.isLoggedIn) {
-    ui.toast('请先登录后再生成个人学习路径', 'warning')
-    return
-  }
-  const msg = chatInput.value.trim()
-  chatMsgs.value.push({ role: 'user', text: msg })
-  chatInput.value = ''
-  chatTyping.value = true
-  try {
-    const result = await LearnApi.generateTrack(msg)
-    const generatedTrack = result.track
-    chatMsgs.value.push({
-      role: 'bot',
-      text: `好的，已为你生成「${generatedTrack.title}」学习路径，共 ${generatedTrack.nodes.length} 个节点。你现在可以切到知识树继续学习。`
-    })
-    await loadTracks(generatedTrack.id)
-    viewMode.value = 'tree'
-    ui.toast('学习路径已生成并保存', 'success')
-  } catch (error: any) {
-    chatMsgs.value.push({ role: 'bot', text: '抱歉，这次路径生成失败了。你可以稍后重试，或把目标描述得更具体一些。' })
-    ui.toast(error?.message || '学习路径生成失败', 'error')
-  } finally {
-    chatTyping.value = false
-  }
-}
-
-// ── AI 助手面板 ──────────────────────────────────────
-const aiMsgs = ref<ChatMsg[]>([
-  { role: 'bot', text: '已同步学习上下文。你可以让我根据当前节点生成支线、测试题或一页式总结。' },
-])
-const aiInput = ref('')
-const aiTyping = ref(false)
-
-async function sendAi() {
-  if (!aiInput.value.trim() || aiTyping.value) return
-  const msg = aiInput.value.trim()
-  aiMsgs.value.push({ role: 'user', text: msg })
-  aiInput.value = ''
-  aiTyping.value = true
-  const focusNode = getNode(LEARN_STATE.value.focusNodeId)
-  try {
-    const result = await AiApi.chat([
-      {
-        role: 'system',
-        content: `你是 Kapibala AI 学习助教。请结合当前学习路径与节点，用中文给出准确、可执行、不过度铺陈的回答。当前学习路线：${LEARN_STATE.value.planTitle}。当前焦点节点：${focusNode?.label || '未选择节点'}。当前节点摘要：${focusNode?.summary || focusNode?.content || '暂无摘要'}。`
-      },
-      {
-        role: 'user',
-        content: msg
-      }
-    ])
-    aiMsgs.value.push({ role: 'bot', text: result.text })
-  } catch (error: any) {
-    aiMsgs.value.push({ role: 'bot', text: '抱歉，这次回答失败了。请稍后再试，或者换一种问法。' })
-    ui.toast(error?.message || 'AI 助学暂时不可用', 'error')
-  } finally {
-    aiTyping.value = false
-  }
-}
-
-function askAiQuick(prompt: string) {
-  if (aiTyping.value) return
-  aiInput.value = prompt
-  void sendAi()
-}
-
-// ── 学习内容视图 ──────────────────────────────────────
-const currentStudyNode = computed(() => getNode(LEARN_STATE.value.learningNodeId || LEARN_STATE.value.focusNodeId))
 
 function exitStudy() {
   viewMode.value = 'tree'
-  studyMode.value = false
+  previewVisible.value = true
 }
 
-// ── 热力图 ────────────────────────────────────────────
-const heatmapData = Array.from({ length: 30 }, () => {
-  const v = Math.random()
-  return v < 0.3 ? 0 : v < 0.5 ? 1 : v < 0.7 ? 2 : v < 0.85 ? 3 : 4
+async function completeNode(nodeId?: string) {
+  const targetId = nodeId || currentStudyNode.value?.id
+  if (!targetId) return
+  try {
+    await LearnApi.completeNode(targetId)
+    ui.toast('已完成当前节点', 'success')
+    await loadTracks(currentTrackId.value)
+    previewNodeId.value = targetId
+    learningNodeId.value = targetId
+  } catch (error: any) {
+    ui.toast(error?.message || '节点完成失败', 'error')
+  }
+}
+
+async function generateTrack() {
+  const prompt = chatInput.value.trim()
+  if (!prompt) return
+  generatingTrack.value = true
+  aiMessages.value.push({ role: 'user', content: prompt })
+  try {
+    const result = await LearnApi.generateTrack(prompt)
+    chatInput.value = ''
+    aiMessages.value.push({ role: 'assistant', content: `已为你生成新的学习主线「${result.track.title}」，现在可以进入知识树开始学习。` })
+    await loadTracks(result.track.id)
+    previewVisible.value = true
+    viewMode.value = 'tree'
+  } catch (error: any) {
+    ui.toast(error?.message || '生成学习路径失败', 'error')
+  } finally {
+    generatingTrack.value = false
+  }
+}
+
+async function generateBranch(prompt?: string) {
+  const nodeId = inlineAiNodeId.value || contextNodeId.value || focusNode.value?.id
+  if (!nodeId) return
+  generatingBranch.value = true
+  try {
+    await LearnApi.generateBranches(nodeId, prompt || inlineAiInput.value.trim() || undefined)
+    inlineAiInput.value = ''
+    inlineAiVisible.value = false
+    ui.toast('已为当前节点生成支线', 'success')
+    await loadTracks(currentTrackId.value)
+    previewNodeId.value = nodeId
+    previewVisible.value = true
+  } catch (error: any) {
+    ui.toast(error?.message || '生成支线失败', 'error')
+  } finally {
+    generatingBranch.value = false
+    closeContextMenu()
+  }
+}
+
+async function sendAi(messageText?: string) {
+  const content = (messageText || aiInput.value).trim()
+  if (!content) return
+  aiSending.value = true
+  aiMessages.value.push({ role: 'user', content })
+  aiInput.value = ''
+  const node = currentStudyNode.value || focusNode.value
+  const context = node ? `当前节点：${node.title}。节点说明：${node.description || '暂无说明'}。` : `当前学习路线：${currentTrackTitle.value}`
+  try {
+    const response = await AiApi.chat([
+      { role: 'system', content: '你是 Kapibala 的学习助手，请用中文给出简洁、鼓励式的学习建议，优先围绕当前学习节点总结重点、生成小练习或给出下一步建议。' },
+      { role: 'user', content: `${context}\n用户问题：${content}` }
+    ], 'deepseek-v3', 'chat')
+    aiMessages.value.push({ role: 'assistant', content: response.text })
+  } catch (error: any) {
+    aiMessages.value.push({ role: 'assistant', content: '我刚刚没能顺利生成回复，你可以稍后重试，或者直接点下方快捷操作继续学习。' })
+    ui.toast(error?.message || '学习助手暂时不可用', 'error')
+  } finally {
+    aiSending.value = false
+  }
+}
+
+function useQuickAction(action: string) {
+  if (/支线/.test(action)) {
+    openInlineAi(focusNode.value?.id)
+    inlineAiInput.value = action
+    return
+  }
+  sendAi(action)
+}
+
+function isStudyMode() {
+  return viewMode.value === 'study'
+}
+
+function miniNodePos(node: DisplayNode) {
+  if (node.type === 'main') {
+    return { x: 90, y: 36 + mainNodes.value.findIndex((item) => item.id === node.id) * 28 }
+  }
+  const parentIndex = mainNodes.value.findIndex((item) => item.id === node.parentId)
+  return {
+    x: node.side === 'left' ? 50 : 130,
+    y: 36 + Math.max(parentIndex, 0) * 28
+  }
+}
+
+function nextMainNode() {
+  const current = currentStudyNode.value
+  const mains = mainNodes.value
+  const index = mains.findIndex((item) => item.id === current?.id)
+  if (index === -1) return null
+  return mains[index + 1] || null
+}
+
+function keyboardHandler(event: KeyboardEvent) {
+  if (event.altKey && event.key.toLowerCase() === 'i') {
+    event.preventDefault()
+    openInlineAi(focusNode.value?.id)
+  }
+}
+
+watch(currentTrackId, () => {
+  syncPreviewAndLearning()
 })
 
-function heatColor(v: number) {
-  if (v === 0) return 'var(--s2)'
-  if (v === 1) return 'rgba(212,132,74,.2)'
-  if (v === 2) return 'rgba(212,132,74,.45)'
-  if (v === 3) return 'rgba(212,132,74,.7)'
-  return 'var(--amber)'
-}
-
-// ── 小地图（mini tree）────────────────────────────────
-const miniTransform = ref({ scale: 1, offsetX: 0, offsetY: 0 })
-
-// ── 路径切换 ──────────────────────────────────────────
-async function switchPath(p: typeof paths.value[0]) {
-  paths.value.forEach(x => x.active = false)
-  p.active = true
-  await loadTracks(p.id)
-  ui.toast(`已切换到 ${p.name} 路线`, 'success')
-}
-
-// ── 生命周期 ──────────────────────────────────────────
-onMounted(() => {
-  layoutNodes()
-  loadTracks()
-  document.addEventListener('click', closeContextMenu)
+onMounted(async () => {
+  await loadTracks()
+  document.addEventListener('mousemove', onCanvasMouseMove)
+  document.addEventListener('mouseup', onCanvasMouseUp)
+  document.addEventListener('keydown', keyboardHandler)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('click', closeContextMenu)
-  document.removeEventListener('mousemove', onSvgMouseMove)
-  document.removeEventListener('mouseup', onSvgMouseUp)
+  document.removeEventListener('mousemove', onCanvasMouseMove)
+  document.removeEventListener('mouseup', onCanvasMouseUp)
+  document.removeEventListener('keydown', keyboardHandler)
 })
 </script>
 
 <template>
-  <div id="page-learn" class="page on" :class="{ 'study-mode': studyMode }" @click="closeContextMenu">
-
-    <!-- ── 左侧边栏 ── -->
-    <div class="learn-sidebar" :class="{ collapsed: sidebarCollapsed }">
+  <div id="page-learn" class="page on" :class="{ 'study-mode': isStudyMode() }" @click="closeContextMenu">
+    <aside class="learn-sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="learn-sb-head">
         <div class="learn-sb-hero">
-          <div class="learn-sb-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <path d="M12 4C9.4 4 7.2 5.9 6.7 8.4C4.9 9 3.8 10.4 3.8 12.1C3.8 14.5 5.8 16.3 8.3 16.3H10.9V13.1H9.2L12 7.8L14.8 13.1H13.1V16.3H15.7C18.2 16.3 20.2 14.5 20.2 12.1C20.2 10.4 19.1 9 17.3 8.4C16.8 5.9 14.6 4 12 4Z" fill="currentColor" opacity=".92"/>
-              <path d="M12 16.3V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </div>
           <div>
-            <div class="learn-sb-title" id="learnPlanTitle">{{ LEARN_STATE.planTitle }}</div>
-            <div class="learn-sb-meta" id="learnSidebarGoal">{{ LEARN_STATE.planTitle }}</div>
+            <div class="learn-sb-kicker">每根知识的枝条，都通向更高的天空</div>
+            <div class="learn-sb-title">{{ currentTrackTitle }}</div>
           </div>
         </div>
-        <button class="learn-sb-toggle" @click="sidebarCollapsed = !sidebarCollapsed">
-          {{ sidebarCollapsed ? '›' : '‹' }}
-        </button>
+        <div class="learn-study-head">
+          <div class="learn-sb-kicker">当前学习目标</div>
+          <div class="learn-study-goal">{{ currentTrackTitle }}</div>
+        </div>
       </div>
 
-      <div class="learn-sb-body">
-        <!-- 打卡热力图 -->
-        <div class="learn-heatmap">
-          <div class="learn-hm-title">连续打卡 <strong>7</strong> 天</div>
-          <div class="learn-hm-grid">
-            <div v-for="(v, i) in heatmapData" :key="i" class="learn-hm-cell" :style="{ background: heatColor(v) }"></div>
-          </div>
-        </div>
-
-        <!-- 主线节点列表（可拖拽排序） -->
-        <div class="learn-mainline-box">
-          <div class="learn-ml-label">主线路径</div>
-          <div
-            v-for="(id, idx) in LEARN_STATE.mainLine"
-            :key="id"
-            class="learn-mainline-item"
-            :class="{ focused: id === LEARN_STATE.focusNodeId }"
-            @click="openPreview(id)"
-          >
-            <span class="learn-ml-idx">{{ idx + 1 }}</span>
-            <span class="learn-ml-name">{{ getNode(id)?.label || id }}</span>
-            <span class="learn-ml-status">{{ getStatusText(getNode(id)!) }}</span>
-          </div>
-        </div>
-
-        <!-- 学习路径列表 -->
-        <div class="learn-paths">
-          <div class="learn-ml-label">我的路径</div>
-          <div
-            v-for="p in paths"
-            :key="p.id"
-            class="learn-path-item"
-            :class="{ active: p.active }"
-            @click="switchPath(p)"
-          >
-            <div class="learn-pi-name">{{ p.name }}</div>
-            <div class="learn-pi-meta">{{ p.meta }}</div>
-            <div class="learn-pi-bar">
-              <div class="learn-pi-fill" :style="{ width: p.progress + '%' }"></div>
+      <div class="learn-sb-main">
+        <div class="learn-sidebar-overview">
+          <div class="learn-path-stack">
+            <div
+              v-for="card in pathCards"
+              :key="card.id"
+              class="learn-path-card"
+              :class="{ active: card.active }"
+              @click="switchTrack(card)"
+            >
+              <div class="learn-path-name">{{ card.title }}</div>
+              <div class="learn-path-meta">{{ card.subtitle }}</div>
+              <div class="learn-path-progress"><span :style="{ width: `${card.progress}%`, background: 'linear-gradient(90deg,#d18b4f,#f1bf77)' }"></span></div>
+              <div class="learn-path-value">{{ card.progress }}%</div>
             </div>
           </div>
+          <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
         </div>
-      </div>
-    </div>
 
-    <!-- ── 主内容区 ── -->
-    <div class="learn-main">
+        <div class="learn-sidebar-study">
+          <div class="learn-side-tree-card">
+            <div class="learn-side-label">树状图</div>
+            <div class="learn-mini-tree-wrap">
+              <svg id="learnMiniSvg" viewBox="0 0 180 200">
+                <line x1="90" y1="28" x2="90" :y2="28 + (mainNodes.length - 1) * 28" stroke="rgba(255,255,255,.12)" stroke-width="1.6" stroke-linecap="round" />
+                <template v-for="edge in edges" :key="`mini-${edge.from.id}-${edge.to.id}`">
+                  <path
+                    :d="`M ${miniNodePos(edge.from).x} ${miniNodePos(edge.from).y} C ${(miniNodePos(edge.from).x + miniNodePos(edge.to).x) / 2} ${miniNodePos(edge.from).y}, ${(miniNodePos(edge.from).x + miniNodePos(edge.to).x) / 2} ${miniNodePos(edge.to).y}, ${miniNodePos(edge.to).x} ${miniNodePos(edge.to).y}`"
+                    fill="none"
+                    :stroke="edge.type === 'main' ? 'rgba(109,193,128,.46)' : 'rgba(240,198,113,.48)'"
+                    stroke-width="1.4"
+                  />
+                </template>
+                <g
+                  v-for="node in displayNodes"
+                  :key="`mini-node-${node.id}`"
+                  style="cursor:pointer"
+                  @click="openPreview(node.id)"
+                >
+                  <circle
+                    :cx="miniNodePos(node).x"
+                    :cy="miniNodePos(node).y"
+                    r="8"
+                    :fill="node.type === 'branch' ? 'rgba(79,57,22,.9)' : 'rgba(42,69,48,.92)'"
+                    :stroke="node.id === currentStudyNode?.id ? '#f0b56d' : (node.type === 'branch' ? 'rgba(240,198,113,.78)' : 'rgba(118,214,138,.74)')"
+                    stroke-width="1.6"
+                  />
+                  <text :x="miniNodePos(node).x" :y="miniNodePos(node).y + 17" text-anchor="middle" fill="rgba(255,240,228,.72)" font-size="8.5" font-weight="600">{{ node.title.slice(0, 4) }}</text>
+                </g>
+              </svg>
+            </div>
+          </div>
 
-      <!-- 顶部控制栏 -->
-      <div class="learn-topbar">
-        <div class="learn-tb-left">
-          <button
-            class="btn btn-g btn-xs"
-            :class="{ active: viewMode === 'tree' }"
-            @click="viewMode = 'tree'; studyMode = false"
-          >🌳 知识树</button>
-          <button
-            class="btn btn-g btn-xs"
-            :class="{ active: viewMode === 'chat' }"
-            @click="viewMode = 'chat'"
-          >💬 AI 规划</button>
-          <button
-            v-if="studyMode"
-            class="btn btn-g btn-xs"
-            :class="{ active: viewMode === 'study' }"
-            @click="viewMode = 'study'"
-          >📖 学习中</button>
-        </div>
-        <div class="learn-tb-right">
-          <button class="btn btn-g btn-xs" @click="ui.toast('导出学习路径')">↑ 导出</button>
-          <button class="btn btn-p btn-xs" @click="viewMode = 'chat'">＋ 新建路径</button>
-        </div>
-      </div>
-
-      <!-- ── 知识树视图 ── -->
-      <div v-show="viewMode === 'tree'" id="learnTree" class="learn-tree-wrap">
-        <svg
-          id="learnSvg"
-          class="learn-svg"
-          :viewBox="svgViewBox"
-          @wheel.prevent="onSvgWheel"
-          @mousedown="onSvgMouseDown"
-          :style="{ cursor: isDragging ? 'grabbing' : 'grab' }"
-        >
-          <g id="learnMainViewport" :transform="svgTransformAttr">
-            <!-- 边 -->
-            <g id="ltE">
-              <path
-                v-for="(edge, i) in edges"
-                :key="i"
-                :d="edgePath(edge.from, edge.to, edge.type)"
-                fill="none"
-                :stroke="edge.type === 'main' ? 'rgba(122,208,146,.48)' : 'rgba(240,198,113,.58)'"
-                :stroke-width="edge.type === 'main' ? '2.4' : '1.9'"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </g>
-            <!-- 节点 -->
-            <g id="ltN">
-              <g
-                v-for="node in visibleNodes"
-                :key="node.id"
-                :transform="`translate(${node.x || 0},${node.y || 0})`"
-                style="cursor:pointer"
-                :style="node.id === LEARN_STATE.focusNodeId ? {
-                  filter: node.type === 'branch'
-                    ? 'drop-shadow(0 0 20px rgba(214,165,77,.18))'
-                    : 'drop-shadow(0 0 20px rgba(91,171,110,.2))'
-                } : {}"
-                @click.stop="!hasMoved && openPreview(node.id)"
-                @contextmenu.prevent="onNodeRightClick(node.id, $event)"
+          <div class="learn-continue-panel">
+            <div class="learn-side-label">继续学习</div>
+            <div v-if="sidebarContinueCards.length" class="learn-continue-list">
+              <div
+                v-for="node in sidebarContinueCards"
+                :key="`continue-${node.id}`"
+                class="learn-continue-card"
+                @click="startLearning(node.id)"
               >
-                <rect
-                  :x="-getNodeSize(node).w / 2"
-                  :y="-getNodeSize(node).h / 2"
-                  :width="getNodeSize(node).w"
-                  :height="getNodeSize(node).h"
-                  rx="16"
-                  :fill="getNodeStyle(node).fill"
-                  :stroke="getNodeStyle(node).stroke"
-                  :stroke-width="node.id === LEARN_STATE.focusNodeId ? '2.2' : '1.4'"
-                />
-                <!-- 标题 -->
-                <text
-                  text-anchor="middle"
-                  :fill="getNodeStyle(node).text"
-                  font-size="12"
-                  font-family="'DM Sans',sans-serif"
-                  font-weight="600"
-                  y="-2"
-                >{{ node.label }}</text>
-                <!-- 状态标签 -->
-                <text
-                  text-anchor="middle"
-                  :fill="getNodeStyle(node).tag"
-                  font-size="10"
-                  font-family="'DM Sans',sans-serif"
-                  y="17"
-                >{{ getStatusText(node) }}</text>
-              </g>
-            </g>
-          </g>
-        </svg>
+                <div class="learn-continue-meta">
+                  <span class="learn-continue-dot"></span>
+                  <span>{{ statusText(node) }}</span>
+                </div>
+                <strong>{{ node.title }}</strong>
+                <p>{{ node.description }}</p>
+              </div>
+            </div>
+            <div v-else class="learn-continue-empty">当前路线已经进入收尾阶段，可以继续查看节点总结，或者在右侧让学习助手帮你扩展新的支线。</div>
+          </div>
+        </div>
+      </div>
 
-        <!-- 节点预览面板 -->
-        <div id="learnPreview" class="learn-preview" :class="{ show: previewVisible }">
-          <div v-if="previewNode" class="learn-preview-body">
-            <div class="learn-preview-top">
-              <div>
-                <div class="learn-preview-kicker">{{ previewNode.type === 'branch' ? '支线节点' : '主线节点' }}</div>
-                <div class="learn-preview-title">{{ previewNode.label }}</div>
-                <div class="learn-preview-meta">
-                  <span>{{ previewNode.author || 'Kapibala 学习引擎' }}</span>
-                  <span>·</span>
-                  <span>{{ previewNode.authorRole || getStatusText(previewNode) }}</span>
+      <div class="learn-sb-bottom">
+        <div class="learn-heatmap">
+          <span v-for="(value, index) in heatmapData" :key="index" class="learn-heat-cell" :class="heatClass(value)"></span>
+        </div>
+        <div class="learn-heat-legend">
+          <span>本月打卡</span>
+          <div class="learn-heat-legend-scale">
+            <span class="off"></span>
+            <span class="lv1"></span>
+            <span class="lv2"></span>
+            <span class="lv3"></span>
+            <span class="lv4"></span>
+          </div>
+        </div>
+        <div class="learn-streak">🔥 连续 7 天打卡</div>
+      </div>
+    </aside>
+
+    <button class="learn-expand-strip" @click.stop="sidebarCollapsed = !sidebarCollapsed">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M15 6L9 12L15 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+
+    <main class="learn-main">
+      <section v-show="viewMode === 'chat'" class="learn-chat-view">
+        <div class="learn-chat-hero">
+          <div class="mark">✦</div>
+          <h2>告诉我你想学什么</h2>
+          <p>AI 会生成主线，并先帮你在任意节点处接好学习支线。</p>
+        </div>
+
+        <div class="learn-chat-msgs">
+          <div v-for="(message, index) in aiMessages.slice(0, 2)" :key="`hero-msg-${index}`" class="learn-chat-msg bot">{{ message.content }}</div>
+        </div>
+
+        <div class="learn-chat-input">
+          <input v-model="chatInput" class="input" placeholder="例：我想从零学 Transformer 工程化…" @keydown.enter.prevent="generateTrack" />
+          <button class="btn btn-p btn-sm" :disabled="generatingTrack" @click="generateTrack">{{ generatingTrack ? '生成中…' : '发送' }}</button>
+        </div>
+      </section>
+
+      <section v-show="viewMode === 'tree'" id="learnTree" class="learn-tree-view">
+        <div class="learn-canvas-shell">
+          <div class="learn-canvas-head">
+            <div class="learn-tree-title">{{ currentTrackTitle }}</div>
+          </div>
+
+          <div ref="svgWrap" class="learn-canvas-wrap" :class="{ dragging: isDraggingCanvas }" @mousedown="onCanvasMouseDown">
+            <svg id="learnSvg" :viewBox="svgViewBox" @wheel.prevent="onCanvasWheel">
+              <g :transform="svgTransform">
+                <g>
+                  <path
+                    v-for="edge in edges"
+                    :key="`${edge.from.id}-${edge.to.id}`"
+                    :d="edgePath(edge.from, edge.to)"
+                    fill="none"
+                    :stroke="edge.type === 'main' ? 'rgba(105,193,127,.48)' : 'rgba(240,198,113,.56)'"
+                    :stroke-width="edge.type === 'main' ? '2.4' : '2'"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </g>
+
+                <g v-for="node in displayNodes" :key="node.id" :transform="`translate(${node.x}, ${node.y})`" @click.stop="openPreview(node.id)" @contextmenu.prevent="onNodeRightClick(node, $event)">
+                  <rect
+                    :x="-nodeSize(node).width / 2"
+                    :y="-nodeSize(node).height / 2"
+                    :width="nodeSize(node).width"
+                    :height="nodeSize(node).height"
+                    rx="16"
+                    :fill="nodePalette(node).fill"
+                    :stroke="nodePalette(node).stroke"
+                    :stroke-width="node.id === previewNode?.id ? 2.2 : 1.5"
+                  />
+                  <text text-anchor="middle" y="-2" :fill="nodePalette(node).text" font-size="12.2" font-weight="700">{{ node.title }}</text>
+                  <text text-anchor="middle" y="17" :fill="nodePalette(node).sub" font-size="10.5" font-weight="600">{{ statusText(node) }}</text>
+                </g>
+              </g>
+            </svg>
+
+            <div id="learnPreview" class="learn-preview" :class="{ show: previewVisible && !!previewNode }" @click.stop>
+              <div v-if="previewNode" class="learn-preview-body">
+                <div class="learn-preview-top">
+                  <div>
+                    <div class="learn-preview-kicker">{{ previewNode.type === 'branch' ? '支线节点' : '主线节点' }}</div>
+                    <div class="learn-preview-title">{{ previewNode.title }}</div>
+                    <div class="learn-preview-meta">
+                      <span>Kapibala 学习引擎</span>
+                      <span>·</span>
+                      <span>{{ statusText(previewNode) }}</span>
+                    </div>
+                  </div>
+                  <button class="btn btn-g btn-xs" @click="closePreview">关闭</button>
+                </div>
+                <div class="learn-preview-section">
+                  <div class="learn-preview-label">学习目标</div>
+                  <div class="learn-preview-value">{{ buildNodeDoc(previewNode)?.subtitle || previewNode.description || '围绕当前节点建立完整认知。' }}</div>
+                </div>
+                <div class="learn-preview-section">
+                  <div class="learn-preview-label">学习总结</div>
+                  <div class="learn-preview-value">{{ buildNodeDoc(previewNode)?.paragraphs?.[0] || previewNode.description || '暂无总结' }}</div>
+                </div>
+                <div class="learn-preview-actions">
+                  <button class="btn btn-p btn-sm" @click="startLearning(previewNode.id)">开始学习</button>
+                  <button class="btn btn-g btn-sm" @click="completeNode(previewNode.id)">标记完成</button>
                 </div>
               </div>
-              <button class="btn btn-g btn-xs" @click="closePreview">关闭</button>
             </div>
-            <div class="learn-preview-section">
-              <div class="learn-preview-label">学习目标</div>
-              <div class="learn-preview-value">{{ getGoalText(previewNode) }}</div>
+
+            <div v-show="contextMenuVisible" id="learnContextMenu" class="learn-context-menu" :style="{ left: `${contextMenuPos.x}px`, top: `${contextMenuPos.y}px`, display: contextMenuVisible ? 'flex' : 'none' }" @click.stop>
+              <div class="learn-context-caption">学习节点操作</div>
+              <div class="learn-context-action" @click="startLearning(contextNodeId)">▶ 开始学习</div>
+              <div class="learn-context-action" @click="openInlineAi(contextNodeId)">✨ 生成支线</div>
+              <div class="learn-context-action" @click="completeNode(contextNodeId)">✓ 标记完成</div>
+              <div class="learn-context-action" @click="closeContextMenu">取消</div>
             </div>
-            <div class="learn-preview-section">
-              <div class="learn-preview-label">学习总结</div>
-              <div class="learn-preview-value">{{ previewNode.summary || previewNode.content || '暂无总结' }}</div>
-            </div>
-            <div class="learn-preview-actions">
-              <button class="btn btn-p btn-sm" @click="startLearnNode(previewNode.id)">开始学习</button>
-            <button class="btn btn-g btn-sm" @click="completeNode(previewNode.id)">标记完成</button>
+
+            <div id="learnInlineAi" class="learn-inline-ai" :class="{ show: inlineAiVisible }" @click.stop>
+              <div class="learn-inline-ai-hd">
+                <div class="learn-inline-ai-copy">
+                  <strong>AI 计划助手</strong>
+                  <span>基于节点「{{ displayNodes.find((item) => item.id === inlineAiNodeId)?.title || focusNode?.title }}」生成新支线学习分岔。</span>
+                </div>
+                <button class="btn btn-g btn-xs" @click="inlineAiVisible = false">关闭</button>
+              </div>
+              <div class="learn-preview-text">输入一个你想补齐的视角，例如工程化、调参实验或论文对比实践。</div>
+              <div class="learn-inline-ai-inp">
+                <input v-model="inlineAiInput" class="input" placeholder="例：补一条关于 FlashAttention 与 GQA 的实验支线" @keydown.enter.prevent="generateBranch()" />
+                <button class="btn btn-p btn-sm" :disabled="generatingBranch" @click="generateBranch()">{{ generatingBranch ? '生成中…' : '生成' }}</button>
+              </div>
+              <div class="learn-inline-ai-sug">
+                <button type="button" @click="inlineAiInput = '补一条关于工程优化的支线'">工程优化</button>
+                <button type="button" @click="inlineAiInput = '补一条关于论文对比的支线'">论文对比</button>
+                <button type="button" @click="inlineAiInput = '补一条关于实验复盘的支线'">实验复盘</button>
+              </div>
             </div>
           </div>
         </div>
+      </section>
 
-        <!-- 右键菜单 -->
-        <div
-          v-if="contextMenuVisible"
-          class="learn-ctx-menu"
-          :style="{ left: contextMenuPos.x + 'px', top: contextMenuPos.y + 'px' }"
-          @click.stop
-        >
-          <div class="ctx-item" @click="startLearnNode(contextMenuNode!.id)">▶ 开始学习</div>
-          <div class="ctx-item" @click="generateBranch">✨ 生成支线</div>
-          <div class="ctx-item" @click="completeNode(contextMenuNode!.id)">✓ 标记完成</div>
-          <div class="ctx-item" @click="ui.toast('已添加到稍后学习'); closeContextMenu()">⏰ 稍后学习</div>
-          <div class="ctx-sep"></div>
-          <div class="ctx-item" @click="closeContextMenu">取消</div>
-        </div>
-
-        <!-- 小地图（mini tree） -->
-        <div class="learn-mini-tree-wrap">
-          <svg id="learnMiniSvg" class="learn-mini-svg" viewBox="0 0 280 300">
-            <line x1="140" y1="30" x2="140" :y2="30 + (LEARN_STATE.mainLine.length - 1) * 40" stroke="rgba(255,244,232,.12)" stroke-width="2" stroke-linecap="round"/>
-            <!-- 主线节点 -->
-            <g
-              v-for="(id, idx) in LEARN_STATE.mainLine"
-              :key="'mini-main-' + id"
-              @click="openPreview(id)"
-              style="cursor:pointer"
-            >
-              <circle
-                cx="140"
-                :cy="30 + idx * 40"
-                r="9"
-                :fill="(id === LEARN_STATE.focusNodeId || id === LEARN_STATE.learningNodeId) ? 'rgba(212,132,74,.28)' : 'rgba(255,255,255,.05)'"
-                :stroke="(id === LEARN_STATE.focusNodeId || id === LEARN_STATE.learningNodeId) ? '#efb36c' : 'rgba(255,243,230,.12)'"
-                :stroke-width="(id === LEARN_STATE.focusNodeId || id === LEARN_STATE.learningNodeId) ? '2' : '1.4'"
-              />
-              <text
-                x="140"
-                :y="30 + idx * 40 + 24"
-                text-anchor="middle"
-                :fill="(id === LEARN_STATE.focusNodeId) ? '#fff7ea' : 'rgba(255,236,220,.76)'"
-                font-size="11.5"
-                font-weight="600"
-                font-family="'DM Sans',sans-serif"
-              >{{ (getNode(id)?.label || '').slice(0, 4) }}</text>
-            </g>
-            <!-- 支线节点 -->
-            <g
-              v-for="node in LEARN_STATE.nodes.filter(n => n.type === 'branch')"
-              :key="'mini-branch-' + node.id"
-              @click="openPreview(node.id)"
-              style="cursor:pointer"
-            >
-              <template v-if="getNode(node.parent || 'attention')">
-                <path
-                  :d="`M140 ${30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40} C ${(140 + (node.side === 'left' ? 78 : 202)) / 2} ${30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40}, ${(140 + (node.side === 'left' ? 78 : 202)) / 2} ${30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40 + (node.side === 'left' ? -16 : 16)}, ${node.side === 'left' ? 78 : 202} ${30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40 + (node.side === 'left' ? -16 : 16)}`"
-                  stroke="rgba(212,156,61,.42)" stroke-width="1.6" fill="none"
-                />
-                <circle
-                  :cx="node.side === 'left' ? 78 : 202"
-                  :cy="30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40 + (node.side === 'left' ? -16 : 16)"
-                  r="8"
-                  :fill="node.id === LEARN_STATE.focusNodeId ? 'rgba(212,156,61,.24)' : 'rgba(255,255,255,.035)'"
-                  :stroke="node.id === LEARN_STATE.focusNodeId ? '#f0c671' : 'rgba(255,243,230,.12)'"
-                  :stroke-width="node.id === LEARN_STATE.focusNodeId ? '2' : '1.3'"
-                />
-                <text
-                  :x="node.side === 'left' ? 78 : 202"
-                  :y="30 + LEARN_STATE.mainLine.indexOf(node.parent || 'attention') * 40 + (node.side === 'left' ? -16 : 16) + 22"
-                  text-anchor="middle"
-                  :fill="node.id === LEARN_STATE.focusNodeId ? '#fff7ea' : 'rgba(255,234,214,.66)'"
-                  font-size="10.5"
-                  font-weight="600"
-                  font-family="'DM Sans',sans-serif"
-                >{{ (node.label || '').slice(0, 4) }}</text>
-              </template>
-            </g>
-          </svg>
-        </div>
-      </div>
-
-      <!-- ── 聊天视图 ── -->
-      <div v-show="viewMode === 'chat'" id="learnChat" class="learn-chat-wrap">
-        <div class="learn-chat-msgs">
-          <div v-for="(msg, i) in chatMsgs" :key="i" class="learn-msg" :class="msg.role">
-            <div class="learn-msg-avatar">{{ msg.role === 'bot' ? '🤖' : '👤' }}</div>
-            <div class="learn-msg-bubble">{{ msg.text }}</div>
-          </div>
-          <div v-if="chatTyping" class="learn-msg bot">
-            <div class="learn-msg-avatar">🤖</div>
-            <div class="learn-msg-bubble learn-typing">
-              <span></span><span></span><span></span>
-            </div>
-          </div>
-        </div>
-        <div class="learn-chat-input-row">
-          <input
-            class="fi"
-            v-model="chatInput"
-            placeholder="告诉我你想学什么..."
-            @keydown.enter="sendChat"
-          />
-          <button class="btn btn-p btn-sm" :disabled="chatTyping" @click="sendChat">{{ chatTyping ? '生成中...' : '发送' }}</button>
-        </div>
-      </div>
-
-      <!-- ── 学习内容视图 ── -->
-      <div v-show="viewMode === 'study'" id="learnStudy" class="learn-study-wrap">
-        <div v-if="currentStudyNode" class="learn-study-inner">
+      <section v-show="viewMode === 'study'" id="learnStudy" class="learn-study-view">
+        <div v-if="currentStudyNode && studyDoc" class="learn-study-shell">
           <div class="learn-study-header">
-            <button class="btn btn-g btn-xs" @click="exitStudy">← 返回知识树</button>
-            <div class="learn-study-title">{{ currentStudyNode.label }}</div>
-            <div class="learn-study-meta">{{ currentStudyNode.authorRole }} · {{ currentStudyNode.author }}</div>
-          </div>
-          <div class="learn-study-body">
-            <div class="learn-study-section">
-              <div class="learn-study-section-title">学习目标</div>
-              <p>{{ getGoalText(currentStudyNode) }}</p>
+            <div class="learn-study-topline">
+              <div>
+                <div class="learn-study-kicker">
+                  <span class="learn-node-icon" :class="currentStudyNode.type === 'branch' ? 'branch' : 'main'">{{ currentStudyNode.type === 'branch' ? '支' : '主' }}</span>
+                  <span>{{ currentStudyNode.type === 'branch' ? '支线节点' : '主线节点' }}</span>
+                </div>
+                <div class="learn-study-title">{{ currentStudyNode.title }}</div>
+                <div class="learn-study-subtitle">{{ studyDoc.subtitle }}</div>
+              </div>
+              <div class="learn-study-actions">
+                <button class="learn-study-icon-btn" @click="exitStudy">↶</button>
+                <button class="btn btn-g btn-sm" @click="exitStudy">返回树状图</button>
+              </div>
             </div>
-            <div class="learn-study-section">
-              <div class="learn-study-section-title">内容摘要</div>
-              <p>{{ currentStudyNode.content || currentStudyNode.summary || '暂无内容' }}</p>
+          </div>
+
+          <div class="learn-study-overview">
+            <div class="learn-study-richtext">
+              <p v-for="(paragraph, index) in studyDoc.paragraphs" :key="`paragraph-${index}`">{{ paragraph }}</p>
+
+              <h3>本节重点</h3>
+              <ul class="learn-study-bullets">
+                <li v-for="(bullet, index) in studyDoc.bullets" :key="`bullet-${index}`">{{ bullet }}</li>
+              </ul>
+
+              <h3>建议学习顺序</h3>
+              <ol class="learn-study-steps">
+                <li v-for="(step, index) in studyDoc.steps" :key="`step-${index}`">{{ step }}</li>
+              </ol>
+
+              <div class="learn-study-note">{{ studyDoc.note }}</div>
             </div>
           </div>
-          <div class="learn-study-footer">
-            <button class="btn btn-g btn-sm" @click="exitStudy">← 返回</button>
-            <button class="btn btn-p btn-sm" @click="completeNode(currentStudyNode.id)">标记完成 ✓</button>
+
+          <div class="learn-study-resource-board">
+            <div class="learn-resource-group">
+              <div class="learn-resource-group-head">
+                <div class="learn-side-label">视频推荐</div>
+                <div class="learn-resource-group-actions"><span>{{ studyDoc.videos.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+              </div>
+              <div class="learn-resource-grid">
+                <div v-for="(item, index) in studyDoc.videos" :key="`video-${index}`" class="learn-resource-card">
+                  <div class="learn-resource-cover" :class="item.coverTone || 'video-alt-1'">{{ item.coverLabel || item.title }}</div>
+                  <div class="learn-resource-body">
+                    <div class="learn-resource-meta">
+                      <span class="learn-resource-tag">{{ item.tag }}</span>
+                      <span class="learn-resource-author">作者：{{ item.author }}</span>
+                      <span>{{ item.meta }}</span>
+                    </div>
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.description }}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="learn-resource-group">
+              <div class="learn-resource-group-head">
+                <div class="learn-side-label">帖子推荐</div>
+                <div class="learn-resource-group-actions"><span>{{ studyDoc.posts.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+              </div>
+              <div class="learn-resource-grid">
+                <div v-for="(item, index) in studyDoc.posts" :key="`post-${index}`" class="learn-resource-card">
+                  <div class="learn-resource-post-badge">帖</div>
+                  <div class="learn-resource-body">
+                    <div class="learn-resource-meta">
+                      <span class="learn-resource-tag">{{ item.tag }}</span>
+                      <span class="learn-resource-author">作者：{{ item.author }}</span>
+                      <span>{{ item.meta }}</span>
+                    </div>
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.description }}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="learn-study-footer-nav">
+            <div class="learn-study-footer-copy">
+              <strong>准备进入下一节：{{ nextMainNode()?.title || '继续复盘当前节点' }}</strong>
+              <span>{{ nextMainNode()?.description || '如果你还没准备好进入下一节，也可以先回到知识树继续生成支线或向学习助手提问。' }}</span>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap">
+              <button class="btn btn-g btn-sm" @click="completeNode(currentStudyNode.id)">完成本节</button>
+              <button class="learn-study-next-btn" :disabled="!nextMainNode()" @click="nextMainNode() && startLearning(nextMainNode()!.id)">
+                <span>进入下一节</span>
+                <span class="learn-study-next-arrow">→</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
 
-    <!-- ── 右侧 AI 助手面板 ── -->
-    <div class="learn-ai-panel" :class="{ collapsed: aiPanelCollapsed }">
+    <aside class="learn-ai-side" :class="{ collapsed: aiCollapsed }">
       <div class="learn-ai-head">
-        <span>✦ AI 助手</span>
-        <button class="learn-sb-toggle" @click="aiPanelCollapsed = !aiPanelCollapsed">
-          {{ aiPanelCollapsed ? '‹' : '›' }}
-        </button>
-      </div>
-      <div class="learn-ai-body">
-        <div class="learn-ai-msgs">
-          <div v-for="(msg, i) in aiMsgs" :key="i" class="learn-msg" :class="msg.role">
-            <div class="learn-msg-avatar">{{ msg.role === 'bot' ? '✦' : '👤' }}</div>
-            <div class="learn-msg-bubble">{{ msg.text }}</div>
+        <div class="learn-ai-head-top">
+          <div class="learn-ai-title">
+            <strong>✦ 学习助手</strong>
+            <span>可基于当前节点总结理解、生成测验题，或继续扩展支线。</span>
           </div>
-          <div v-if="aiTyping" class="learn-msg bot">
-            <div class="learn-msg-avatar">✦</div>
-            <div class="learn-msg-bubble learn-typing"><span></span><span></span><span></span></div>
-          </div>
-        </div>
-        <div class="learn-ai-actions">
-          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请基于当前节点生成 3 道测试题，并附上参考答案。')">📝 生成测试题</button>
-          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请把当前节点整理成一页式总结，包含核心概念、关键步骤和常见误区。')">📄 一页总结</button>
-          <button class="btn btn-g btn-xs" :disabled="aiTyping" @click="askAiQuick('请结合当前节点给出 3 个可执行的支线学习建议，并说明分别适合什么目标。')">✨ 生成支线</button>
-        </div>
-        <div class="learn-ai-input-row">
-          <input class="fi" v-model="aiInput" placeholder="问 AI 任何问题..." @keydown.enter="sendAi" />
-          <button class="btn btn-p btn-xs" :disabled="aiTyping" @click="sendAi">{{ aiTyping ? '...' : '↑' }}</button>
+          <button class="learn-ai-toggle-mini" @click.stop="aiCollapsed = true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M15 6L9 12L15 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </div>
-    </div>
 
+      <div class="ai-chat-msgs">
+        <div v-for="(message, index) in aiMessages" :key="`ai-msg-${index}`" class="ai-msg" :class="message.role === 'assistant' ? 'bot' : 'user'">{{ message.content }}</div>
+      </div>
+
+      <div class="learn-ai-quick">
+        <button v-for="action in quickAiActions" :key="action" class="btn btn-g btn-xs" @click="useQuickAction(action)">{{ action }}</button>
+      </div>
+
+      <div class="ai-input-wrap">
+        <input v-model="aiInput" class="input" placeholder="提问当前学习节点…" @keydown.enter.prevent="sendAi()" />
+        <button class="btn btn-p btn-sm" :disabled="aiSending" @click="sendAi()">发送</button>
+      </div>
+    </aside>
+
+    <button class="learn-ai-expand-strip" @click.stop="aiCollapsed = false">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
   </div>
 </template>
 
 <style scoped>
-/* ── 整体布局 ── */
 #page-learn {
+  --tx: #fff6eb;
+  --tx2: rgba(255, 240, 228, 0.82);
+  --tx3: rgba(255, 233, 214, 0.48);
+  --bd: rgba(255, 255, 255, 0.06);
+  --bd2: rgba(212, 132, 74, 0.28);
+  --s1: rgba(255, 255, 255, 0.03);
+  --s2: rgba(255, 255, 255, 0.045);
+  --ad: rgba(212, 132, 74, 0.14);
+  --al: #f0b56d;
   display: flex;
-  flex-direction: row;
+  min-height: calc(100vh - 64px);
+  background: #110f0d;
+  color: var(--tx);
   overflow: hidden;
-  height: 100%;
-  position: relative;
 }
 
-/* ── 左侧边栏 ── */
 .learn-sidebar {
-  width: 220px;
-  min-width: 220px;
+  width: 224px;
+  min-width: 224px;
+  background: #171513;
   border-right: 0.5px solid var(--bd);
   display: flex;
   flex-direction: column;
+  position: relative;
+  transition: width 0.22s ease, min-width 0.22s ease, opacity 0.22s ease;
   overflow: hidden;
-  transition: width 0.2s, min-width 0.2s;
-  background: var(--bg);
 }
 
 .learn-sidebar.collapsed {
-  width: 0;
+  width: 0 !important;
   min-width: 0;
+  opacity: 0;
+  border-right-color: transparent;
 }
 
-.learn-sb-head {
-  padding: 14px 14px 10px;
-  border-bottom: 0.5px solid var(--bd);
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.learn-sb-hero {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-
-.learn-sb-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--ad);
+.learn-expand-strip {
+  position: absolute;
+  left: 224px;
+  top: 98px;
+  width: 18px;
+  height: 44px;
+  border-radius: 0 11px 11px 0;
+  border: 0.5px solid rgba(212, 132, 74, 0.22);
+  border-left: none;
+  background: linear-gradient(180deg, rgba(37, 30, 26, 0.98), rgba(24, 20, 18, 0.98));
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--al);
-  flex-shrink: 0;
-}
-
-.learn-sb-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tx);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.learn-sb-meta {
-  font-size: 10px;
-  color: var(--tx3);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.learn-sb-toggle {
-  background: none;
-  border: none;
-  color: var(--tx3);
   cursor: pointer;
-  font-size: 14px;
+  color: rgba(255, 255, 255, 0.76);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  transition: left 0.2s, color 0.2s, box-shadow 0.2s;
+  z-index: 5;
   padding: 0;
-  flex-shrink: 0;
-  line-height: 1;
-  font-family: var(--fn);
 }
 
-.learn-sb-toggle:hover { color: var(--tx); }
+.learn-sidebar.collapsed + .learn-expand-strip { left: 0; }
+.learn-sidebar.collapsed + .learn-expand-strip svg { transform: rotate(180deg); }
+.learn-expand-strip:hover,
+.learn-ai-expand-strip:hover { color: #fff; box-shadow: 0 14px 28px rgba(0, 0, 0, 0.3); }
+.learn-expand-strip svg,
+.learn-ai-expand-strip svg { width: 11px; height: 11px; transition: transform 0.2s ease; }
 
-.learn-sb-body {
+.learn-sb-head {
+  padding: 16px 12px 12px;
+  border-bottom: 0.5px solid var(--bd);
+  display: flex;
+  align-items: flex-start;
+}
+
+.learn-sb-kicker {
+  font-size: 11px;
+  color: var(--tx3);
+  margin-bottom: 6px;
+  line-height: 1.7;
+}
+
+.learn-sb-title,
+.learn-study-goal {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--tx);
+  line-height: 1.45;
+}
+
+.learn-sb-main {
   flex: 1;
   overflow-y: auto;
-  padding: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--bd2) transparent;
+  padding: 12px 10px 16px;
 }
 
-/* ── 热力图 ── 对齐原型 */
-.learn-heatmap{display:grid;grid-template-columns:repeat(var(--learn-heat-cols,15),9px);grid-template-rows:repeat(2,9px);gap:3px;justify-content:flex-start;margin-bottom:14px}
-.learn-heat-cell{width:9px;height:9px;border-radius:3px;background:#2a2521;border:.5px solid rgba(255,255,255,.04);box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
-.learn-heat-cell.lv1{background:#243429;border-color:rgba(116,196,118,.12)}
-.learn-heat-cell.lv2{background:#375b3f;border-color:rgba(116,196,118,.18)}
-.learn-heat-cell.lv3{background:#4f8d58;border-color:rgba(162,233,166,.22)}
-.learn-heat-cell.lv4{background:#7dcb83;border-color:rgba(196,255,198,.28)}
-.learn-heat-cell.off{background:#2a2521;border-color:rgba(255,255,255,.04)}
-.learn-heat-legend{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;font-size:10px;color:var(--tx3)}
-.learn-heat-legend-scale{display:flex;align-items:center;gap:3px}
-.learn-heat-legend-scale span{width:9px;height:9px;border-radius:3px;display:inline-block;background:#2a2521;border:.5px solid rgba(255,255,255,.04)}
-.learn-heat-legend-scale span.lv1{background:#243429;border-color:rgba(116,196,118,.12)}
-.learn-heat-legend-scale span.lv2{background:#375b3f;border-color:rgba(116,196,118,.18)}
-.learn-heat-legend-scale span.lv3{background:#4f8d58;border-color:rgba(162,233,166,.22)}
-.learn-heat-legend-scale span.lv4{background:#7dcb83;border-color:rgba(196,255,198,.28)}
-.learn-streak{display:flex;align-items:center;justify-content:flex-start;gap:6px;color:var(--tx2);font-size:11px;margin-top:10px}
-/* 小工具类，兼容旧类名 */
-.learn-hm-title { font-size: 10px; color: var(--tx3); margin-bottom: 6px; }
-.learn-hm-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
-.learn-hm-cell { height: 10px; border-radius: 2px; }
-
-/* ── 主线列表 ── 对齐原型 */
-.learn-mainline-box { margin-bottom: 14px; }
-.learn-ml-label { font-size: 9.5px; color: var(--tx3); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
-.learn-side-label{font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:.12em;margin:0 4px 10px}
-.learn-side-section{margin-top:18px}
-.learn-mainline-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--s1);border:.5px solid var(--bd);cursor:grab;transition:all .18s;margin-bottom:4px}
-.learn-mainline-item:hover{border-color:var(--bd2);background:rgba(255,255,255,.02)}
-.learn-mainline-item.dragging{opacity:.45}
-.learn-mainline-item.focused{border-color:rgba(212,132,74,.55);background:rgba(212,132,74,.08)}
-.learn-mainline-no{width:24px;height:24px;border-radius:8px;background:rgba(212,132,74,.12);color:var(--al);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
-.learn-mainline-copy{flex:1;min-width:0}
-.learn-mainline-copy strong{display:block;font-size:12px;color:var(--tx);font-weight:600}
-.learn-mainline-copy span{display:block;font-size:10px;color:var(--tx3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.learn-mainline-tag{font-size:9px;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.05);color:var(--tx3);white-space:nowrap}
-.learn-later-list{display:flex;flex-direction:column;gap:8px}
-.learn-later-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.025);border:.5px dashed var(--bd2);font-size:11.5px;color:var(--tx2);cursor:pointer}
-.learn-later-item .dot{width:8px;height:8px;border-radius:999px;background:var(--amber);box-shadow:0 0 0 4px rgba(212,132,74,.1)}
-.learn-side-btn{width:100%;justify-content:center;height:36px;border-radius:12px;font-size:12.5px;font-weight:600;margin-top:16px}
-.learn-sb-bottom{padding:10px 10px 12px;border-top:.5px solid var(--bd);background:linear-gradient(180deg,rgba(255,255,255,.01),rgba(255,255,255,.015))}
-/* 小工具类，兼容旧类名 */
-.learn-ml-idx { font-size: 9px; color: var(--tx3); width: 14px; flex-shrink: 0; }
-.learn-ml-name { font-size: 11px; color: var(--tx2); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.learn-ml-status { font-size: 9px; color: var(--tx3); white-space: nowrap; }
-
-/* ── 路径列表 ── 对齐原型 */
-.learn-paths { margin-bottom: 14px; }
-.learn-path-card{background:linear-gradient(180deg,rgba(35,31,28,.94),rgba(22,20,18,.96));border:.5px solid rgba(255,255,255,.05);border-radius:16px;padding:16px 14px 14px;cursor:pointer;transition:all .2s;box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
-.learn-path-card:hover{transform:translateY(-1px);border-color:rgba(212,132,74,.38)}
-.learn-path-card.active{background:linear-gradient(180deg,rgba(64,46,30,.96),rgba(43,31,21,.94));border-color:rgba(212,132,74,.75);box-shadow:0 0 0 1px rgba(212,132,74,.18),0 16px 40px rgba(0,0,0,.22)}
-.learn-path-name{font-size:15px;font-weight:700;color:var(--tx);margin-bottom:8px}
-.learn-path-meta{font-size:11px;color:var(--tx3);margin-bottom:14px}
-.learn-path-progress{height:6px;background:rgba(255,255,255,.06);border-radius:999px;overflow:hidden;margin-bottom:8px}
-.learn-path-progress>span{display:block;height:100%;border-radius:999px}
-.learn-path-value{font-size:11px;color:var(--tx3)}
-/* 小工具类，兼容旧类名 */
-.learn-path-item{padding:8px;border-radius:8px;cursor:pointer;transition:background 0.12s;margin-bottom:4px;border:0.5px solid transparent}
-.learn-path-item:hover { background: var(--s2); }
-.learn-path-item.active { background: var(--ad); border-color: rgba(212, 132, 74, 0.3); }
-.learn-pi-name { font-size: 11.5px; color: var(--tx); font-weight: 500; margin-bottom: 2px; }
-.learn-pi-meta { font-size: 9.5px; color: var(--tx3); margin-bottom: 5px; }
-.learn-pi-bar { height: 3px; background: var(--s3); border-radius: 2px; overflow: hidden; }
-.learn-pi-fill { height: 100%; background: var(--amber); border-radius: 2px; }
-
-/* ── 主内容区 ── 对齐原型 */
-.learn-main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0;position:relative;background:radial-gradient(circle at top,rgba(212,132,74,.08),transparent 36%)}
-
-/* ── 顶部控制栏 ── */
-.learn-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 14px;
-  border-bottom: 0.5px solid var(--bd);
-  gap: 8px;
-  flex-shrink: 0;
+.learn-sidebar-overview { display: flex; flex-direction: column; min-height: 100%; }
+.learn-sidebar-study { display: none; flex-direction: column; gap: 14px; }
+.learn-study-head { display: none; width: 100%; }
+.learn-side-tree-card,
+.learn-continue-panel {
+  background: linear-gradient(180deg, rgba(35, 29, 25, 0.96), rgba(22, 18, 15, 0.985));
+  border: 0.5px solid rgba(212, 132, 74, 0.14);
+  border-radius: 20px;
+  padding: 13px 13px 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 16px 30px rgba(0, 0, 0, 0.18);
 }
 
-.learn-tb-left, .learn-tb-right { display: flex; gap: 6px; }
-
-.btn.active {
-  background: var(--ad) !important;
-  color: var(--al) !important;
-  border-color: rgba(212, 132, 74, 0.4) !important;
-}
-
-/* ── 知识树 SVG ── */
-.learn-tree-wrap {
-  flex: 1;
-  position: relative;
-  overflow: hidden;
-}
-
-.learn-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-  user-select: none;
-}
-
-/* ── 节点预览面板 ── */
-.learn-preview {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  width: 280px;
-  background: rgba(18, 16, 14, 0.96);
-  border: 0.5px solid var(--bd2);
-  border-radius: 13px;
-  padding: 0;
-  backdrop-filter: blur(16px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
-  transform: translateX(110%);
-  transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-  z-index: 20;
-  overflow: hidden;
-}
-
-.learn-preview.show { transform: translateX(0); }
-
-.learn-preview-body { padding: 16px; }
-
-.learn-preview-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 12px;
-}
-
-.learn-preview-kicker {
-  font-size: 9.5px;
-  color: var(--tx3);
+.learn-side-label {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 233, 214, 0.58);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin-bottom: 4px;
+  margin: 0 0 10px;
 }
 
-.learn-preview-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--tx);
-  margin-bottom: 4px;
-}
-
-.learn-preview-meta {
-  display: flex;
-  gap: 5px;
-  font-size: 10px;
-  color: var(--tx3);
-}
-
-.learn-preview-section { margin-bottom: 10px; }
-
-.learn-preview-label {
-  font-size: 9.5px;
-  color: var(--tx3);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin-bottom: 4px;
-}
-
-.learn-preview-value {
-  font-size: 11.5px;
-  color: var(--tx2);
-  line-height: 1.6;
-}
-
-.learn-preview-actions { margin-top: 12px; }
-
-/* ── 右键菜单 ── */
-.learn-ctx-menu {
-  position: fixed;
-  background: rgba(22, 20, 18, 0.98);
-  border: 0.5px solid var(--bd2);
-  border-radius: 10px;
-  padding: 5px;
-  min-width: 160px;
-  z-index: 100;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(12px);
-}
-
-.ctx-item {
-  padding: 7px 12px;
-  font-size: 12px;
-  color: var(--tx2);
-  border-radius: 6px;
+.learn-path-stack { display: flex; flex-direction: column; gap: 12px; }
+.learn-path-card {
+  background: linear-gradient(180deg, rgba(35, 31, 28, 0.94), rgba(22, 20, 18, 0.96));
+  border: 0.5px solid rgba(255, 255, 255, 0.05);
+  border-radius: 16px;
+  padding: 16px 14px 14px;
   cursor: pointer;
-  transition: background 0.1s;
+  transition: all 0.2s;
 }
 
-.ctx-item:hover { background: var(--s2); color: var(--tx); }
-.ctx-sep { height: 0.5px; background: var(--bd); margin: 4px 8px; }
+.learn-path-card:hover { transform: translateY(-1px); border-color: rgba(212, 132, 74, 0.38); }
+.learn-path-card.active {
+  background: linear-gradient(180deg, rgba(64, 46, 30, 0.96), rgba(43, 31, 21, 0.94));
+  border-color: rgba(212, 132, 74, 0.75);
+  box-shadow: 0 0 0 1px rgba(212, 132, 74, 0.18), 0 16px 40px rgba(0, 0, 0, 0.22);
+}
 
-/* ── 小地图 ── */
-.learn-mini-tree-wrap {
-  position: absolute;
-  bottom: 14px;
-  left: 14px;
-  width: 140px;
-  height: 200px;
-  background: rgba(18, 16, 14, 0.88);
-  border: 0.5px solid var(--bd2);
-  border-radius: 10px;
+.learn-path-name { font-size: 15px; font-weight: 700; color: var(--tx); margin-bottom: 8px; }
+.learn-path-meta { font-size: 11px; color: var(--tx3); margin-bottom: 14px; line-height: 1.65; }
+.learn-path-progress { height: 6px; background: rgba(255,255,255,.06); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+.learn-path-progress > span { display: block; height: 100%; border-radius: 999px; }
+.learn-path-value { font-size: 11px; color: var(--tx3); }
+.learn-side-btn { width: 100%; justify-content: center; height: 36px; border-radius: 12px; font-size: 12.5px; font-weight: 600; margin-top: 16px; }
+
+.learn-sb-bottom {
+  padding: 10px 10px 12px;
+  border-top: 0.5px solid var(--bd);
+  background: linear-gradient(180deg, rgba(255,255,255,.01), rgba(255,255,255,.015));
+}
+
+.learn-heatmap { display: grid; grid-template-columns: repeat(15, 9px); grid-template-rows: repeat(2, 9px); gap: 3px; }
+.learn-heat-cell,
+.learn-heat-legend-scale span {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+  background: #2a2521;
+  border: 0.5px solid rgba(255,255,255,.04);
+}
+.learn-heat-cell.lv1,
+.learn-heat-legend-scale span.lv1 { background: #243429; border-color: rgba(116,196,118,.12); }
+.learn-heat-cell.lv2,
+.learn-heat-legend-scale span.lv2 { background: #375b3f; border-color: rgba(116,196,118,.18); }
+.learn-heat-cell.lv3,
+.learn-heat-legend-scale span.lv3 { background: #4f8d58; border-color: rgba(162,233,166,.22); }
+.learn-heat-cell.lv4,
+.learn-heat-legend-scale span.lv4 { background: #7dcb83; border-color: rgba(196,255,198,.28); }
+.learn-heat-legend { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; font-size: 10px; color: var(--tx3); }
+.learn-heat-legend-scale { display: flex; align-items: center; gap: 3px; }
+.learn-streak { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: 11px; margin-top: 10px; }
+
+.learn-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  backdrop-filter: blur(8px);
+  min-width: 0;
+  position: relative;
+  background: radial-gradient(circle at top, rgba(212, 132, 74, 0.08), transparent 36%);
+}
+
+.learn-chat-view,
+.learn-study-view { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.learn-chat-view {
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.learn-chat-hero { text-align: center; padding: 56px 0 18px; }
+.learn-chat-hero .mark {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: rgba(212, 132, 74, 0.12);
+  border: 0.5px solid rgba(212, 132, 74, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  color: var(--al);
+  margin-bottom: 16px;
+}
+
+.learn-chat-hero h2 { margin: 0; font-size: 42px; line-height: 1.25; }
+.learn-chat-hero p { margin: 12px 0 0; color: var(--tx3); font-size: 14px; }
+.learn-chat-msgs { flex: 1; display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+.learn-chat-msg {
+  max-width: 78%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 12px;
+  line-height: 1.8;
+  background: var(--s2);
+  color: var(--tx2);
+}
+.learn-chat-input { display: flex; gap: 10px; padding: 12px 0 0; }
+
+.learn-tree-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.learn-canvas-shell { flex: 1; padding: 14px 16px 16px; display: flex; flex-direction: column; min-height: 0; }
+.learn-canvas-head { display: flex; align-items: center; padding: 0 2px 12px; }
+.learn-tree-title { font-size: 15px; font-weight: 700; color: var(--tx); line-height: 1.2; }
+
+.learn-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 560px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(17, 15, 13, 0.95), rgba(14, 13, 11, 0.98));
+  overflow: hidden;
   cursor: grab;
 }
 
-.learn-mini-svg {
-  width: 100%;
-  height: 100%;
-}
+.learn-canvas-wrap.dragging { cursor: grabbing; }
+#learnSvg { width: 100%; height: 100%; display: block; background: radial-gradient(circle at 50% 0%, rgba(212,132,74,.05), transparent 40%); }
+#learnSvg text { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; user-select: none; }
 
-/* ── 聊天视图 ── */
-.learn-chat-wrap {
-  flex: 1;
-  display: flex;
+.learn-preview {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 340px;
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  border-radius: 18px;
+  background: rgba(20, 18, 16, 0.92);
+  border: 0.5px solid rgba(255,255,255,.08);
+  box-shadow: 0 20px 60px rgba(0,0,0,.35);
+  backdrop-filter: blur(16px);
+  transform: translateX(14px);
+  opacity: 0;
+  pointer-events: none;
+  transition: all 0.2s;
+  z-index: 4;
+}
+.learn-preview.show { transform: translateX(0); opacity: 1; pointer-events: auto; }
+.learn-preview-body { padding: 18px; }
+.learn-preview-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.learn-preview-kicker { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--tx3); margin-bottom: 6px; }
+.learn-preview-title { font-size: 16px; font-weight: 700; color: var(--tx); line-height: 1.4; }
+.learn-preview-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--tx3); margin-top: 8px; flex-wrap: wrap; }
+.learn-preview-text { font-size: 12px; color: var(--tx2); line-height: 1.86; margin-top: 12px; }
+.learn-preview-section { margin-top: 14px; padding: 13px 14px; border-radius: 14px; background: rgba(255,255,255,.03); border: 0.5px solid var(--bd); }
+.learn-preview-label { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); margin-bottom: 8px; }
+.learn-preview-value { font-size: 12px; color: var(--tx2); line-height: 1.82; }
+.learn-preview-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.learn-preview-actions .btn { min-width: 108px; justify-content: center; }
+
+.learn-context-menu {
+  position: absolute;
+  min-width: 184px;
+  background: rgba(20,18,16,.96);
+  border: 0.5px solid var(--bd2);
+  border-radius: 14px;
+  padding: 8px;
+  display: none;
   flex-direction: column;
+  gap: 4px;
+  z-index: 6;
+  box-shadow: 0 18px 50px rgba(0,0,0,.35);
+}
+.learn-context-caption { padding: 6px 8px 8px; font-size: 10px; color: var(--tx3); border-bottom: 0.5px solid rgba(255,255,255,.04); margin-bottom: 2px; }
+.learn-context-action { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; font-size: 12px; color: var(--tx2); cursor: pointer; transition: all .15s; }
+.learn-context-action:hover { background: rgba(212,132,74,.1); color: var(--tx); }
+
+.learn-inline-ai {
+  position: absolute;
+  left: 22px;
+  bottom: 22px;
+  width: 320px;
+  background: rgba(20,18,16,.94);
+  border: 0.5px solid rgba(212,132,74,.26);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: 0 16px 50px rgba(0,0,0,.35);
+  backdrop-filter: blur(14px);
+  z-index: 5;
+  display: none;
+}
+.learn-inline-ai.show { display: block; }
+.learn-inline-ai-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.learn-inline-ai-copy strong { display: block; font-size: 13px; color: var(--tx); }
+.learn-inline-ai-copy span { display: block; font-size: 11px; color: var(--tx3); margin-top: 3px; line-height: 1.7; }
+.learn-inline-ai-inp { display: flex; gap: 8px; margin-top: 10px; }
+.learn-inline-ai-sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.learn-inline-ai-sug button { border: none; background: rgba(255,255,255,.05); color: var(--tx2); font-size: 10.5px; padding: 6px 9px; border-radius: 999px; cursor: pointer; }
+.learn-inline-ai-sug button:hover { background: rgba(212,132,74,.12); color: var(--tx); }
+
+#page-learn.study-mode .learn-sidebar-overview { display: none; }
+#page-learn.study-mode .learn-sidebar-study { display: flex; }
+#page-learn.study-mode .learn-sb-bottom { display: none; }
+#page-learn.study-mode .learn-sb-hero { display: none; }
+#page-learn.study-mode .learn-study-head { display: block; }
+#page-learn.study-mode #learnTree { display: none; }
+#page-learn.study-mode #learnStudy { display: block; }
+
+.learn-mini-tree-wrap {
+  height: 208px;
+  border-radius: 15px;
+  background: linear-gradient(180deg, rgba(28,23,19,.96), rgba(18,15,13,.98));
+  border: 0.5px solid rgba(212,132,74,.12);
   overflow: hidden;
+  position: relative;
 }
+#learnMiniSvg { width: 100%; height: 100%; display: block; background: radial-gradient(circle at 50% 0%, rgba(212,132,74,.08), transparent 44%); }
+.learn-continue-list { display: flex; flex-direction: column; gap: 9px; }
+.learn-continue-card { padding: 12px 12px 11px; border-radius: 15px; background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.018)); border: 0.5px solid rgba(255,255,255,.045); cursor: pointer; transition: all .18s; }
+.learn-continue-card:hover { transform: translateY(-1px); border-color: rgba(212,132,74,.3); }
+.learn-continue-card strong { display: block; font-size: 14px; color: #fff; line-height: 1.42; }
+.learn-continue-card p { margin: 6px 0 0; font-size: 11.5px; color: rgba(255,255,255,.52); line-height: 1.68; }
+.learn-continue-meta { display: flex; align-items: center; gap: 7px; font-size: 9.5px; color: var(--tx3); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 8px; }
+.learn-continue-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--al); box-shadow: 0 0 0 3px rgba(212,132,74,.12); }
+.learn-continue-empty { padding: 14px; border-radius: 15px; background: rgba(255,255,255,.022); border: 0.5px dashed rgba(212,132,74,.16); font-size: 11.5px; color: var(--tx3); line-height: 1.72; }
 
-.learn-chat-msgs {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--bd2) transparent;
-}
+.learn-study-view { display: none; padding: 22px 36px 28px; overflow-y: auto; }
+.learn-study-shell { max-width: 940px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 18px; }
+.learn-study-header { padding: 10px 2px 0; }
+.learn-study-topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 10px; }
+.learn-study-kicker { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 999px; background: rgba(255,255,255,.04); border: 0.5px solid rgba(255,255,255,.06); font-size: 10.5px; color: var(--tx2); letter-spacing: .08em; text-transform: uppercase; }
+.learn-node-icon { width: 18px; height: 18px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+.learn-node-icon.main { background: rgba(91,171,110,.18); color: #9ee6b0; }
+.learn-node-icon.branch { background: rgba(212,156,61,.18); color: #f0c671; }
+.learn-study-title { font-size: 30px; font-weight: 700; color: var(--tx); line-height: 1.28; margin: 12px 0 0; }
+.learn-study-subtitle { margin-top: 10px; font-size: 13px; color: var(--tx3); line-height: 1.85; max-width: 760px; }
+.learn-study-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.learn-study-icon-btn { width: 36px; height: 36px; border-radius: 999px; border: 0.5px solid rgba(255,255,255,.08); background: rgba(255,255,255,.03); color: var(--tx2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all .2s; }
+.learn-study-icon-btn:hover { border-color: rgba(212,132,74,.45); color: #f0c08f; background: rgba(212,132,74,.08); }
+.learn-study-richtext { padding: 22px 0 8px; border-top: 0.5px solid rgba(255,255,255,.08); }
+.learn-study-richtext p { margin: 0 0 16px; font-size: 14px; color: var(--tx2); line-height: 1.98; }
+.learn-study-richtext h3 { margin: 28px 0 14px; font-size: 16px; font-weight: 700; color: var(--tx); }
+.learn-study-bullets,
+.learn-study-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+.learn-study-bullets li,
+.learn-study-steps li { color: var(--tx2); font-size: 13px; line-height: 1.86; }
+.learn-study-note { margin-top: 18px; padding: 14px 16px; border-left: 3px solid rgba(212,132,74,.55); background: rgba(255,255,255,.025); border-radius: 0 14px 14px 0; font-size: 12.5px; color: var(--tx3); line-height: 1.84; }
+.learn-study-resource-board { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 0.5px solid rgba(255,255,255,.08); }
+.learn-resource-group { display: flex; flex-direction: column; gap: 10px; }
+.learn-resource-group-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.learn-resource-group-actions { display: flex; align-items: center; gap: 8px; color: var(--tx3); font-size: 10.5px; }
+.learn-resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.learn-resource-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.028); border: 0.5px solid rgba(255,255,255,.05); }
+.learn-resource-cover { width: 96px; height: 62px; border-radius: 10px; flex-shrink: 0; display: flex; align-items: flex-end; justify-content: flex-start; padding: 10px; color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; white-space: pre-line; }
+.learn-resource-cover.video-alt-1 { background: linear-gradient(135deg, #273861, #192238); }
+.learn-resource-cover.video-alt-2 { background: linear-gradient(135deg, #553522, #2d1f18); }
+.learn-resource-cover.video-alt-3 { background: linear-gradient(135deg, #20483f, #132924); }
+.learn-resource-cover.video-alt-4 { background: linear-gradient(135deg, #47315d, #211929); }
+.learn-resource-post-badge { width: 54px; height: 54px; border-radius: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(212,132,74,.14); border: 0.5px solid rgba(255,255,255,.05); color: #f1ba86; font-size: 12px; font-weight: 700; }
+.learn-resource-body { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.learn-resource-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 10.5px; color: var(--tx3); }
+.learn-resource-tag { display: inline-flex; align-items: center; justify-content: center; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.05); color: var(--tx2); }
+.learn-resource-author { color: var(--tx2); }
+.learn-resource-body strong { font-size: 13px; color: var(--tx); line-height: 1.6; }
+.learn-resource-card p { margin: 2px 0 0; font-size: 12px; color: var(--tx3); line-height: 1.76; }
+.learn-resource-refresh { padding: 6px 10px; border-radius: 999px; border: 0.5px solid rgba(255,255,255,.08); background: rgba(255,255,255,.03); color: var(--tx2); font-size: 10.5px; cursor: pointer; transition: all .2s; }
+.learn-resource-refresh:hover { border-color: rgba(212,132,74,.45); color: #f0c08f; background: rgba(212,132,74,.08); }
+.learn-study-footer-nav { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 8px; padding: 18px 0 6px; border-top: 0.5px solid rgba(255,255,255,.08); }
+.learn-study-footer-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.learn-study-footer-copy strong { font-size: 14px; color: var(--tx); font-weight: 650; }
+.learn-study-footer-copy span { font-size: 12px; color: var(--tx3); line-height: 1.7; }
+.learn-study-next-btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 14px; border: none; background: linear-gradient(135deg, #d08a4a, #f0b56d); color: #1f140d; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 10px 24px rgba(208,138,74,.2); transition: transform .2s, box-shadow .2s, opacity .2s; }
+.learn-study-next-btn:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(208,138,74,.24); }
+.learn-study-next-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
+.learn-study-next-arrow { font-size: 14px; line-height: 1; }
 
-.learn-chat-input-row {
-  display: flex;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 0.5px solid var(--bd);
-}
-
-/* ── 学习内容视图 ── */
-.learn-study-wrap {
-  flex: 1;
-  overflow-y: auto;
-  padding: 24px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--bd2) transparent;
-}
-
-.learn-study-inner { max-width: 680px; margin: 0 auto; }
-
-.learn-study-header { margin-bottom: 20px; }
-.learn-study-title { font-size: 22px; font-weight: 600; color: var(--tx); margin: 10px 0 4px; }
-.learn-study-meta { font-size: 11px; color: var(--tx3); }
-
-.learn-study-section { margin-bottom: 18px; }
-.learn-study-section-title { font-size: 13px; font-weight: 600; color: var(--tx2); margin-bottom: 8px; }
-.learn-study-section p { font-size: 13px; color: var(--tx2); line-height: 1.7; }
-
-.learn-study-footer { display: flex; gap: 8px; margin-top: 24px; }
-
-/* ── 消息气泡 ── */
-.learn-msg {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-}
-
-.learn-msg.user { flex-direction: row-reverse; }
-
-.learn-msg-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--s2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.learn-msg-bubble {
-  max-width: 80%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  background: var(--s1);
-  border: 0.5px solid var(--bd);
-  color: var(--tx2);
-}
-
-.learn-msg.user .learn-msg-bubble {
-  background: var(--ad);
-  border-color: rgba(212, 132, 74, 0.3);
-  color: var(--al);
-}
-
-/* 打字动画 */
-.learn-typing { display: flex; gap: 4px; align-items: center; padding: 10px 14px; }
-.learn-typing span {
-  width: 5px; height: 5px; border-radius: 50%;
-  background: var(--tx3); animation: typingDot 1.2s infinite;
-}
-.learn-typing span:nth-child(2) { animation-delay: 0.2s; }
-.learn-typing span:nth-child(3) { animation-delay: 0.4s; }
-
-@keyframes typingDot {
-  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-  30% { transform: translateY(-4px); opacity: 1; }
-}
-
-/* ── 右侧 AI 助手面板 ── */
-.learn-ai-panel {
-  width: 260px;
-  min-width: 260px;
+.learn-ai-side {
+  width: 308px;
+  min-width: 220px;
+  background: #161412;
   border-left: 0.5px solid var(--bd);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  transition: width 0.2s, min-width 0.2s;
-  background: var(--bg);
-}
-
-.learn-ai-panel.collapsed {
-  width: 0;
-  min-width: 0;
-}
-
-.learn-ai-head {
-  padding: 12px 14px;
-  border-bottom: 0.5px solid var(--bd);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--tx2);
   flex-shrink: 0;
-}
-
-.learn-ai-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
+  transition: width .2s, opacity .2s, border-color .2s;
   overflow: hidden;
+  position: relative;
+}
+.learn-ai-side.collapsed { width: 0 !important; min-width: 0; opacity: 0; border-left-color: transparent; }
+.learn-ai-head { padding: 14px 12px 12px; border-bottom: 0.5px solid var(--bd); }
+.learn-ai-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.learn-ai-head strong { display: block; font-size: 14px; color: var(--tx); }
+.learn-ai-head span { display: block; font-size: 11px; color: var(--tx3); margin-top: 4px; line-height: 1.7; }
+.learn-ai-toggle-mini { width: 22px; height: 22px; min-width: 22px; border-radius: 7px; border: 0.5px solid rgba(255,255,255,.08); background: rgba(255,255,255,.025); color: rgba(255,255,255,.74); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.learn-ai-toggle-mini svg { width: 10px; height: 10px; }
+.learn-ai-expand-strip {
+  position: absolute;
+  right: 0;
+  top: 98px;
+  width: 18px;
+  height: 44px;
+  border-radius: 11px 0 0 11px;
+  border: 0.5px solid rgba(212,132,74,.22);
+  border-right: none;
+  background: linear-gradient(180deg, rgba(37,30,26,.98), rgba(24,20,18,.98));
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: rgba(255,255,255,.76);
+  box-shadow: 0 10px 24px rgba(0,0,0,.22);
+  z-index: 5;
+  padding: 0;
+}
+.learn-ai-side.collapsed + .learn-ai-expand-strip { display: flex; }
+.ai-chat-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ai-msg { max-width: 90%; padding: 8px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.7; }
+.ai-msg.bot { background: var(--s2); color: var(--tx2); align-self: flex-start; border-bottom-left-radius: 3px; }
+.ai-msg.user { background: var(--ad); color: var(--al); align-self: flex-end; border-bottom-right-radius: 3px; }
+.ai-input-wrap { padding: 10px 12px; border-top: 0.5px solid var(--bd); display: flex; gap: 6px; }
+.learn-ai-quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
+.learn-ai-quick .btn { flex: 1; min-width: 0; justify-content: center; }
+
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  border-radius: 12px;
+  border: 0.5px solid rgba(212,132,74,.26);
+  background: rgba(255,255,255,.03);
+  color: var(--tx);
+  padding: 0 12px;
+  outline: none;
 }
 
-.learn-ai-msgs {
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--bd2) transparent;
+.input::placeholder { color: rgba(255, 233, 214, 0.3); }
+.input:focus { border-color: rgba(212,132,74,.48); box-shadow: 0 0 0 3px rgba(212,132,74,.08); }
+
+@media (max-width: 1280px) {
+  .learn-ai-side { width: 286px; }
+  .learn-preview { width: 312px; }
 }
 
-.learn-ai-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 8px 10px;
-  border-top: 0.5px solid var(--bd);
+@media (max-width: 1040px) {
+  .learn-sidebar { width: 208px; min-width: 208px; }
+  .learn-expand-strip { left: 208px; }
+  .learn-resource-grid { grid-template-columns: 1fr; }
 }
 
-.learn-ai-input-row {
-  display: flex;
-  gap: 6px;
-  padding: 8px 10px;
-  border-top: 0.5px solid var(--bd);
+@media (max-width: 900px) {
+  .learn-ai-side { display: none; }
+  .learn-ai-expand-strip { display: none !important; }
+  .learn-study-view { padding: 18px; }
 }
 </style>
