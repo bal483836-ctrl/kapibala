@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ToolApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -12,6 +12,34 @@ type ToolFeature = { icon: string; label: string }
 type ToolPlan = { name: string; price: string; desc: string; highlight?: boolean }
 type ToolFaq = { q: string; a: string }
 type ToolSimilar = { id: string; icon: string; name: string; rating: string; saves: string }
+type ToolLink = { icon: string; label: string; url?: string }
+type ToolArticle = {
+  title: string
+  author: string
+  age: string
+  tags: string[]
+  likes: string
+  comments: string
+  views: string
+}
+type ToolVideo = {
+  title: string
+  duration: string
+  views: string
+  rewards: string
+  likes: string
+  gradient: string
+}
+type ToolReview = {
+  name: string
+  avatarText: string
+  avatarBg: string
+  stars: number
+  time: string
+  text: string
+  likes: number
+  replies: number
+}
 type ToolCard = {
   id: string
   icon: string
@@ -27,51 +55,417 @@ type ToolCard = {
 }
 type ToolView = ToolCard & {
   tagline: string
+  introHeading: string
+  introParagraphs: string[]
   features: ToolFeature[]
+  featureBullets: string[]
   plans: ToolPlan[]
+  usageSections: Array<{ title: string; body: string }>
   codeExample: string
   faqItems: ToolFaq[]
   similar: ToolSimilar[]
+  quickLinks: ToolLink[]
+  articles: ToolArticle[]
+  videos: ToolVideo[]
+  reviewCount: number
+  ratingBreakdown: Array<{ stars: number; count: number }>
+  reviewsList: ToolReview[]
   url?: string
 }
 
 const toolDb: Record<string, ToolView> = {
   chatgpt: {
-    id: 'chatgpt', icon: '🤖', iconBg: 'rgba(16,163,127,.15)', name: 'ChatGPT', category: '文本生成',
-    desc: 'OpenAI旗舰对话，多模态全能', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '12.4k', rating: '4.8',
-    tagline: 'OpenAI 旗舰对话模型，支持多模态输入，GPT-4o 性能强大',
-    features: [{ icon: '💬', label: '智能对话' }, { icon: '👁', label: '图像理解' }, { icon: '💻', label: '代码生成' }, { icon: '📝', label: '文案写作' }, { icon: '🔍', label: '知识问答' }, { icon: '🌐', label: '多语言' }],
-    plans: [{ name: '免费版', price: '¥0', desc: '每日 50 次对话\nGPT-3.5 访问\n社区支持' }, { name: 'Plus', price: '$20/月', desc: '无限制对话\nGPT-4o 访问\n优先响应', highlight: true }, { name: 'Team', price: '$25/人/月', desc: '团队协作\n高级分析\n专属支持' }],
-    codeExample: `from openai import OpenAI\nclient = OpenAI(api_key="sk-...")\nresponse = client.chat.completions.create(\n    model="gpt-4o",\n    messages=[{"role": "user", "content": "Hello!"}]\n)`,
-    faqItems: [{ q: 'ChatGPT 免费版和 Plus 版有什么区别？', a: '免费版使用 GPT-3.5，Plus 版可访问 GPT-4o，响应速度更快，支持图像理解和更长上下文。' }, { q: '支持中文吗？', a: '完全支持中文，中文理解和生成质量非常高，是目前最好的中文 AI 助手之一。' }],
-    similar: [{ id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' }, { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' }, { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.6', saves: '5.1k' }],
+    id: 'chatgpt',
+    icon: '🤖',
+    iconBg: 'rgba(16,163,127,.15)',
+    name: 'ChatGPT',
+    category: '文本生成',
+    desc: 'OpenAI 旗舰对话模型，支持多模态输入与复杂任务协同。',
+    pricing: 'Freemium',
+    pricingBg: 'var(--bld)',
+    pricingColor: 'var(--blue)',
+    saves: '12.4k',
+    rating: '4.8',
+    tagline: '多模态全能助手，适合通用对话、创作、代码与工作流编排。',
+    introHeading: 'ChatGPT 是什么',
+    introParagraphs: [
+      'ChatGPT 是 OpenAI 推出的通用型 AI 助手，支持文本、图像、语音等多模态交互，能够覆盖问答、创作、分析、编程和办公自动化等高频场景。',
+      '在 Kapibala 的工具聚合视图中，ChatGPT 更适合作为通用入口工具，既能快速验证想法，也适合连接更复杂的工作流和外部工具。'
+    ],
+    features: [
+      { icon: '💬', label: '智能对话' },
+      { icon: '🧠', label: '复杂推理' },
+      { icon: '💻', label: '代码生成' },
+      { icon: '📝', label: '文案写作' },
+      { icon: '🖼️', label: '图像理解' },
+      { icon: '🌐', label: '多语言' }
+    ],
+    featureBullets: [
+      '多轮上下文理解稳定，适合通用知识问答与办公场景。',
+      '支持代码解释、重构、单测补全与技术文档撰写。',
+      '多模态输入能力成熟，适合图文混合工作流。',
+      '生态丰富，便于与第三方 API、自动化平台和 Agent 工具链集成。'
+    ],
+    plans: [
+      { name: '免费版', price: '¥0', desc: '基础模型访问\n适合轻量体验\n支持网页端' },
+      { name: 'Plus', price: '$20/月', desc: '更高模型权限\n优先响应\n多模态能力', highlight: true },
+      { name: 'Team', price: '$25/人/月', desc: '团队工作区\n管理权限\n协作增强' }
+    ],
+    usageSections: [
+      { title: '方法1：网页端', body: '访问 chatgpt.com 即可开始对话，适合内容生成、研究问答、代码讨论与日常效率场景。' },
+      { title: '方法2：API 调用', body: '通过 OpenAI SDK 或兼容 SDK 快速接入业务系统，适合客服、分析和自动化 Agent。' }
+    ],
+    codeExample: `from openai import OpenAI\nclient = OpenAI(api_key="sk-...")\nresp = client.chat.completions.create(\n  model="gpt-4o",\n  messages=[{"role": "user", "content": "你好，帮我写一个项目计划"}]\n)\nprint(resp.choices[0].message.content)`,
+    faqItems: [
+      { q: 'ChatGPT 免费版和付费版有什么区别？', a: '付费版通常拥有更高等级模型、更稳定的响应速度以及更完整的多模态能力，适合生产环境和重度使用。' },
+      { q: '适合企业接入吗？', a: '适合。其 API 生态成熟，适合客服、知识库检索、文档生成、代码辅助和内部工具编排。' },
+      { q: '支持中文吗？', a: '支持中文，并且在中英双语、多语言翻译、文案润色等场景有较强表现。' }
+    ],
+    similar: [
+      { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' },
+      { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' },
+      { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.7', saves: '5.1k' }
+    ],
+    quickLinks: [
+      { icon: '🌐', label: '官方网站', url: 'https://chatgpt.com' },
+      { icon: '💻', label: 'API 平台', url: 'https://platform.openai.com' },
+      { icon: '📖', label: 'API 文档', url: 'https://platform.openai.com/docs' },
+      { icon: '📄', label: '模型说明', url: 'https://platform.openai.com/docs/models' }
+    ],
+    articles: [
+      { title: '从提示词到工作流：ChatGPT 实战指南', author: 'agent_builder', age: '1天前', tags: ['Prompt', 'Workflow'], likes: '2.4k', comments: '186', views: '8.9k' },
+      { title: '用 ChatGPT 提升研发效率的 10 个技巧', author: 'eng_notes', age: '3天前', tags: ['研发', '效率'], likes: '1.3k', comments: '92', views: '5.1k' }
+    ],
+    videos: [
+      { title: 'ChatGPT 快速入门：从对话到自动化', duration: '12:18', views: '4.8k', rewards: '136', likes: '521', gradient: 'linear-gradient(135deg,#24304a,#1f2a3d)' },
+      { title: '如何把 ChatGPT 接进自己的产品', duration: '09:42', views: '3.2k', rewards: '91', likes: '417', gradient: 'linear-gradient(135deg,#1f3a2a,#17311f)' }
+    ],
+    reviewCount: 124,
+    ratingBreakdown: [
+      { stars: 5, count: 101 },
+      { stars: 4, count: 17 },
+      { stars: 3, count: 5 },
+      { stars: 2, count: 1 },
+      { stars: 1, count: 0 }
+    ],
+    reviewsList: [
+      { name: 'agent_writer', avatarText: 'A', avatarBg: 'var(--ad)', stars: 5, time: '1天前', text: '写作、梳理提纲和改稿效率非常高，适合作为通用型主力工具。', likes: 31, replies: 4 },
+      { name: 'pm_daily', avatarText: 'P', avatarBg: 'var(--bld)', stars: 4, time: '4天前', text: '适合原型梳理和需求拆解，但复杂行业知识最好配合自有资料使用。', likes: 18, replies: 2 }
+    ],
     url: 'https://chatgpt.com'
   },
   deepseek: {
-    id: 'deepseek', icon: '🧠', iconBg: 'var(--bld)', name: 'DeepSeek', category: '文本生成',
-    desc: '顶级开源，推理强，API成本低', pricing: 'Freemium', pricingBg: 'var(--bld)', pricingColor: 'var(--blue)', saves: '9.2k', rating: '4.9',
-    tagline: '深度求索推出的顶级开源大语言模型，MoE 架构，性价比极高',
-    features: [{ icon: '💬', label: '智能对话' }, { icon: '💻', label: '代码生成' }, { icon: '📝', label: '文案写作' }, { icon: '🔍', label: '知识问答' }, { icon: '🧮', label: '数学推理' }, { icon: '🌐', label: '多语言' }],
-    plans: [{ name: '免费版', price: '¥0', desc: '每日 50 次对话\n基础模型访问\n社区支持' }, { name: 'Pro', price: '$0.27/1M tokens', desc: '无限制 API 调用\nDeepSeek-V3 完整访问\n128K 上下文', highlight: true }, { name: 'Enterprise', price: '定制', desc: '私有化部署\nSLA 保障\n专属技术支持' }],
-    codeExample: `from openai import OpenAI\nclient = OpenAI(api_key="sk-...", base_url="https://api.deepseek.com")\nresponse = client.chat.completions.create(\n    model="deepseek-chat",\n    messages=[{"role": "user", "content": "Hello!"}]\n)`,
-    faqItems: [{ q: 'DeepSeek 是免费的吗？', a: 'DeepSeek 提供免费的网页端使用和有限的 API 调用额度。API 按量计费价格极低，是目前最具性价比的大模型之一。' }, { q: 'DeepSeek 和 ChatGPT 相比如何？', a: 'DeepSeek-V3 在多项基准测试中接近 GPT-4-Turbo 水平，在代码生成和中文理解方面甚至更优。' }, { q: '可以本地部署吗？', a: '可以。DeepSeek 模型完全开源（MIT 许可），支持通过 vLLM、Ollama、llama.cpp 等工具本地部署。' }],
-    similar: [{ id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' }, { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' }, { id: 'qwen', icon: '🌐', name: 'Qwen', rating: '4.7', saves: '3.2k' }],
+    id: 'deepseek',
+    icon: '🧠',
+    iconBg: 'rgba(212,132,74,.12)',
+    name: 'DeepSeek',
+    category: '文本生成',
+    desc: '顶级开源，推理强，API 成本低。',
+    pricing: 'Freemium',
+    pricingBg: 'var(--bld)',
+    pricingColor: 'var(--blue)',
+    saves: '9.2k',
+    rating: '4.9',
+    tagline: '顶级开源，推理强，API 成本低。',
+    introHeading: 'DeepSeek 是什么',
+    introParagraphs: [
+      'DeepSeek 是深度求索公司推出的大语言模型系列。最新的 DeepSeek-V3 采用混合专家（MoE）架构，总参数量达到 671B，每次推理激活约 37B 参数，在保持较低推理成本的同时实现了接近 GPT-4 级别的性能。',
+      'DeepSeek 提供免费网页端和低成本 API 调用，并且模型生态开放，支持本地部署。在代码生成、数学推理、中文理解等方面表现尤为突出，是目前性价比较高的大语言模型之一。'
+    ],
+    features: [
+      { icon: '💬', label: '智能对话' },
+      { icon: '💻', label: '代码生成' },
+      { icon: '📝', label: '文案写作' },
+      { icon: '🔎', label: '知识问答' },
+      { icon: '🧮', label: '数学推理' },
+      { icon: '🌐', label: '多语言' }
+    ],
+    featureBullets: [
+      '文本生成与对话：支持多轮对话、角色扮演、创意写作等通用任务。',
+      '代码生成：在多类代码评测中表现稳定，适合生成脚本、接口示例和工程样板。',
+      '数学推理：对公式推导、题目拆解、链式推理问题有较强处理能力。',
+      '长文本理解：支持较长上下文窗口，适合文档总结、资料抽取与分析。',
+      '函数调用：适合集成到外部工具调用与工作流编排场景。',
+      '多语言：兼顾中文与英文场景，适合跨语言协作。'
+    ],
+    plans: [
+      { name: '免费版', price: '¥0', desc: '每日 50 次对话\n基础模型访问\n社区支持' },
+      { name: 'Pro', price: '$0.27/1M tokens', desc: '无限制 API 调用\nDeepSeek-V3 完整访问\n128K 上下文', highlight: true },
+      { name: 'Enterprise', price: '定制', desc: '私有化部署\nSLA 保障\n专属技术支持' }
+    ],
+    usageSections: [
+      { title: '方法1：网页端', body: '访问 chat.deepseek.com 即可免费使用，支持多轮对话和文件上传。' },
+      { title: '方法2：API 调用', body: '注册 platform.deepseek.com 获取 API Key，兼容 OpenAI SDK，可快速接入业务系统。' }
+    ],
+    codeExample: `from openai import OpenAI\nclient = OpenAI(\n  api_key="sk-...",\n  base_url="https://api.deepseek.com"\n)\nresp = client.chat.completions.create(\n  model="deepseek-chat",\n  messages=[{"role": "user", "content": "给我一个 Python SDK 接入示例"}]\n)\nprint(resp.choices[0].message.content)`,
+    faqItems: [
+      { q: 'DeepSeek 是免费的吗？', a: '网页端可以免费体验，API 则按量计费，整体价格相对友好，适合研发测试和中小团队接入。' },
+      { q: 'DeepSeek 和 ChatGPT 相比如何？', a: 'DeepSeek 在代码生成、中文理解和性价比方面很有优势，适合成本敏感又追求效果的应用场景。' },
+      { q: '支持哪些编程语言？', a: '适合 Python、JavaScript、TypeScript、Java、Go 等常见语言的代码补全、解释和重构。' },
+      { q: '可以本地部署吗？', a: '可以。其开源模型生态适合通过 vLLM、Ollama、llama.cpp 等方式做本地部署和私有化试验。' }
+    ],
+    similar: [
+      { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' },
+      { id: 'claude', icon: '🟠', name: 'Claude', rating: '4.9', saves: '7.8k' },
+      { id: 'qwen', icon: '🌐', name: 'Qwen', rating: '4.7', saves: '3.2k' },
+      { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.7', saves: '5.1k' }
+    ],
+    quickLinks: [
+      { icon: '🌐', label: '官方网站', url: 'https://www.deepseek.com' },
+      { icon: '💻', label: 'GitHub 仓库', url: 'https://github.com/deepseek-ai' },
+      { icon: '📖', label: 'API 文档', url: 'https://api-docs.deepseek.com' },
+      { icon: '📄', label: '技术论文 (arXiv)', url: 'https://arxiv.org' }
+    ],
+    articles: [
+      { title: '从零实现 LLaMA3 架构：GQA 深度解析', author: 'deeplearner_zh', age: '2天前', tags: ['LLM', 'Attention'], likes: '2.4k', comments: '631', views: '7.6k' },
+      { title: 'DeepSeek API 实战：构建智能客服系统', author: 'ml_engineer_pro', age: '5天前', tags: ['DeepSeek', 'RAG', '实战'], likes: '1.8k', comments: '542', views: '8.7k' },
+      { title: 'DeepSeek vs GPT-4o：全方位性能对比测评', author: 'ai_ops_daily', age: '1周前', tags: ['评测', 'Benchmark'], likes: '1.1k', comments: '321', views: '7.2k' }
+    ],
+    videos: [
+      { title: 'DeepSeek API 快速入门：从零开始搭建 AI 应用', duration: '16:21', views: '3.8k', rewards: '156', likes: '423', gradient: 'linear-gradient(135deg,#27304d,#1e2742)' },
+      { title: 'MCP 协议入门：5 分钟搞懂 AI 工具链', duration: '08:45', views: '2.4k', rewards: '87', likes: '289', gradient: 'linear-gradient(135deg,#0d3b1b,#133b1d)' }
+    ],
+    reviewCount: 156,
+    ratingBreakdown: [
+      { stars: 5, count: 137 },
+      { stars: 4, count: 14 },
+      { stars: 3, count: 5 },
+      { stars: 2, count: 0 },
+      { stars: 1, count: 0 }
+    ],
+    reviewsList: [
+      { name: 'ai_enthusiast', avatarText: 'A', avatarBg: 'var(--ad)', stars: 5, time: '1天前', text: 'API 速度很快，价格也很友好，已经可以覆盖大量研发和自动化场景。代码生成能力尤其强，复杂逻辑也能给出比较完整的草稿。', likes: 45, replies: 8 },
+      { name: 'coder_pro', avatarText: 'C', avatarBg: 'var(--pld)', stars: 5, time: '3天前', text: '用来写 Python 和 TypeScript 很顺手，尤其适合作为低成本的编码与推理工具。', likes: 23, replies: 3 }
+    ],
     url: 'https://platform.deepseek.com'
   },
-  midjourney: {
-    id: 'midjourney', icon: '✦', iconBg: 'var(--ad)', name: 'Midjourney', category: '文生图',
-    desc: '顶级AI绘图，v6效果惊艳', pricing: '付费', pricingBg: 'var(--ad)', pricingColor: 'var(--al)', saves: '8.9k', rating: '4.9',
-    tagline: '全球顶级 AI 图像生成工具，v6 版本效果惊艳，风格多样',
-    features: [{ icon: '🎨', label: '图像生成' }, { icon: '🖼', label: '风格迁移' }, { icon: '✏️', label: '图像编辑' }, { icon: '🔄', label: '变体生成' }, { icon: '📐', label: '精准控制' }, { icon: '🌈', label: '多种风格' }],
-    plans: [{ name: 'Basic', price: '$10/月', desc: '200 图/月\n基础功能\n社区访问' }, { name: 'Standard', price: '$30/月', desc: '无限慢速生成\n15h 快速生成\n私信访问', highlight: true }, { name: 'Pro', price: '$60/月', desc: '无限慢速生成\n30h 快速生成\n隐私模式' }],
-    codeExample: `/imagine prompt: a futuristic city at night,\ncyberpunk style, neon lights,\nultra detailed, 8k --ar 16:9 --v 6`,
-    faqItems: [{ q: 'Midjourney 如何使用？', a: '通过 Discord 服务器使用 /imagine 命令生成图像，或访问 midjourney.com 使用网页版。' }, { q: '生成的图像版权归谁？', a: '付费用户对生成的图像拥有商业使用权，免费用户仅限个人非商业使用。' }],
-    similar: [{ id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' }, { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' }, { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.6', saves: '5.1k' }],
-    url: 'https://www.midjourney.com'
+  claude: {
+    id: 'claude',
+    icon: '🟠',
+    iconBg: 'rgba(212,132,74,.15)',
+    name: 'Claude',
+    category: '文本生成',
+    desc: '长文本与写作体验优秀，适合文档处理与高质量表达。',
+    pricing: 'Freemium',
+    pricingBg: 'var(--bld)',
+    pricingColor: 'var(--blue)',
+    saves: '7.8k',
+    rating: '4.9',
+    tagline: '擅长长文理解、总结和高质量文本表达的对话式 AI 工具。',
+    introHeading: 'Claude 是什么',
+    introParagraphs: [
+      'Claude 更偏向长文本处理和稳健表达场景，适合文档阅读、长文改写、规范生成和知识整理。',
+      '对于需要结构化输出、严谨语气和大量上下文输入的使用者，Claude 通常会带来较稳定体验。'
+    ],
+    features: [
+      { icon: '📚', label: '长文处理' },
+      { icon: '📝', label: '高质量写作' },
+      { icon: '🧾', label: '规范整理' },
+      { icon: '💬', label: '多轮问答' },
+      { icon: '🔍', label: '资料总结' },
+      { icon: '🌐', label: '双语表达' }
+    ],
+    featureBullets: [
+      '适合合同、方案、报告等长文阅读与整理。',
+      '输出语气更平滑，适合正式文本润色。',
+      '对结构化说明、执行 SOP 和规范文档支持较好。',
+      '适合作为写作和知识整理主力工具。'
+    ],
+    plans: [
+      { name: '免费版', price: '¥0', desc: '基础对话能力\n轻量试用\n网页端可用' },
+      { name: 'Pro', price: '$20/月', desc: '长上下文\n更高额度\n优先响应', highlight: true },
+      { name: 'Team', price: '定制', desc: '团队空间\n权限管理\n企业支持' }
+    ],
+    usageSections: [
+      { title: '方法1：网页端', body: '适合直接进行文档阅读、写作和总结任务。' },
+      { title: '方法2：业务接入', body: '可用于长文本解析、政策文档问答和内部知识整理系统。' }
+    ],
+    codeExample: `# Claude API example\nimport requests\nprint("Use Claude for long-context workflows")`,
+    faqItems: [
+      { q: 'Claude 适合什么场景？', a: '适合文档处理、写作润色、长上下文阅读、制度整理等对表达质量要求较高的场景。' },
+      { q: '是否适合研发使用？', a: '适合，但更偏文档、说明和架构推理场景，纯代码体验常与其他模型配合使用。' }
+    ],
+    similar: [
+      { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' },
+      { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' },
+      { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.7', saves: '5.1k' }
+    ],
+    quickLinks: [
+      { icon: '🌐', label: '官方网站', url: 'https://claude.ai' },
+      { icon: '💻', label: '开发平台', url: 'https://console.anthropic.com' },
+      { icon: '📖', label: 'API 文档', url: 'https://docs.anthropic.com' },
+      { icon: '📄', label: '最佳实践', url: 'https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/overview' }
+    ],
+    articles: [
+      { title: 'Claude 长上下文实践经验整理', author: 'policy_reader', age: '2天前', tags: ['长文', '总结'], likes: '948', comments: '78', views: '2.1k' }
+    ],
+    videos: [
+      { title: '用 Claude 做长文分析工作流', duration: '11:35', views: '2.6k', rewards: '65', likes: '201', gradient: 'linear-gradient(135deg,#362615,#25170d)' }
+    ],
+    reviewCount: 82,
+    ratingBreakdown: [
+      { stars: 5, count: 63 },
+      { stars: 4, count: 14 },
+      { stars: 3, count: 4 },
+      { stars: 2, count: 1 },
+      { stars: 1, count: 0 }
+    ],
+    reviewsList: [
+      { name: 'doc_master', avatarText: 'D', avatarBg: 'var(--bld)', stars: 5, time: '2天前', text: '适合读政策、合同和长报告，结构化总结很稳。', likes: 14, replies: 1 }
+    ],
+    url: 'https://claude.ai'
+  },
+  gemini: {
+    id: 'gemini',
+    icon: '💎',
+    iconBg: 'rgba(90,159,212,.15)',
+    name: 'Gemini',
+    category: '多模态',
+    desc: '谷歌多模态工具，搜索、文档和生态协同能力强。',
+    pricing: 'Freemium',
+    pricingBg: 'var(--bld)',
+    pricingColor: 'var(--blue)',
+    saves: '5.1k',
+    rating: '4.7',
+    tagline: '适合多模态理解、搜索增强和 Google 生态协同场景。',
+    introHeading: 'Gemini 是什么',
+    introParagraphs: [
+      'Gemini 适合多模态输入、资料检索和生产力工具协同场景。',
+      '如果你依赖 Google 生态或重视搜索增强，Gemini 是一个值得长期观察的选项。'
+    ],
+    features: [
+      { icon: '🖼️', label: '图像理解' },
+      { icon: '🔍', label: '搜索增强' },
+      { icon: '🧠', label: '多模态推理' },
+      { icon: '📝', label: '内容生成' },
+      { icon: '📊', label: '信息整理' },
+      { icon: '🌐', label: '云端协同' }
+    ],
+    featureBullets: [
+      '适合图文混合理解任务。',
+      '搜索增强和网页信息整理能力突出。',
+      '适合连接云文档、搜索和生产力流程。'
+    ],
+    plans: [
+      { name: '基础版', price: '¥0', desc: '轻量体验\n基础调用\n适合试用' },
+      { name: 'Advanced', price: '订阅制', desc: '更强模型\n更高额度\n多模态增强', highlight: true },
+      { name: 'Workspace', price: '定制', desc: '团队协同\n工作区集成\n管理能力' }
+    ],
+    usageSections: [
+      { title: '方法1：网页端', body: '适合搜索增强、整理资料和图像理解。' },
+      { title: '方法2：生态集成', body: '适合与文档、云端工作区和企业流程结合。' }
+    ],
+    codeExample: `# Gemini example\nprint("Use Gemini for multimodal workflows")`,
+    faqItems: [
+      { q: 'Gemini 的优势是什么？', a: '多模态和搜索增强是其关键优势，适合资料搜集与图文协同场景。' }
+    ],
+    similar: [
+      { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' },
+      { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' },
+      { id: 'qwen', icon: '🌐', name: 'Qwen', rating: '4.7', saves: '3.2k' }
+    ],
+    quickLinks: [
+      { icon: '🌐', label: '官方网站', url: 'https://gemini.google.com' },
+      { icon: '💻', label: '开发者平台', url: 'https://ai.google.dev' },
+      { icon: '📖', label: 'API 文档', url: 'https://ai.google.dev/docs' },
+      { icon: '📄', label: '模型概览', url: 'https://deepmind.google/technologies/gemini/' }
+    ],
+    articles: [
+      { title: 'Gemini 在图文搜索场景中的实践', author: 'search_lab', age: '3天前', tags: ['搜索', '多模态'], likes: '632', comments: '41', views: '1.8k' }
+    ],
+    videos: [
+      { title: 'Gemini 多模态工作流入门', duration: '10:05', views: '1.9k', rewards: '54', likes: '187', gradient: 'linear-gradient(135deg,#223b5a,#1b2f44)' }
+    ],
+    reviewCount: 64,
+    ratingBreakdown: [
+      { stars: 5, count: 41 },
+      { stars: 4, count: 17 },
+      { stars: 3, count: 5 },
+      { stars: 2, count: 1 },
+      { stars: 1, count: 0 }
+    ],
+    reviewsList: [
+      { name: 'vision_ops', avatarText: 'V', avatarBg: 'var(--gd)', stars: 4, time: '5天前', text: '图文理解不错，适合做搜索与资料协同。', likes: 9, replies: 1 }
+    ],
+    url: 'https://gemini.google.com'
+  },
+  qwen: {
+    id: 'qwen',
+    icon: '🌐',
+    iconBg: 'rgba(61,184,154,.14)',
+    name: 'Qwen',
+    category: '文本生成',
+    desc: '阿里系大模型工具，适合中文应用和企业场景。',
+    pricing: 'Freemium',
+    pricingBg: 'var(--bld)',
+    pricingColor: 'var(--blue)',
+    saves: '3.2k',
+    rating: '4.7',
+    tagline: '在中文理解、企业接入与开源生态方面具有稳定表现。',
+    introHeading: 'Qwen 是什么',
+    introParagraphs: [
+      'Qwen 更偏向中文与企业应用场景，适合工作台、知识库问答和业务接入。',
+      '如果你的重点是中文交互、国产云生态或企业内用场景，Qwen 是一个稳定选项。'
+    ],
+    features: [
+      { icon: '💬', label: '中文问答' },
+      { icon: '🧾', label: '企业应用' },
+      { icon: '💻', label: '代码支持' },
+      { icon: '📚', label: '知识整理' },
+      { icon: '🌐', label: '云生态' },
+      { icon: '🔧', label: '可扩展' }
+    ],
+    featureBullets: [
+      '中文场景表现稳定。',
+      '适合企业知识库、客服与内部平台接入。',
+      '开源生态和云服务支持较完善。'
+    ],
+    plans: [
+      { name: '基础版', price: '¥0', desc: '基础体验\n轻量调用\n适合试用' },
+      { name: '专业版', price: '按量计费', desc: '更高额度\nAPI 接入\n企业友好', highlight: true },
+      { name: '私有化', price: '定制', desc: '部署支持\n安全合规\n专属方案' }
+    ],
+    usageSections: [
+      { title: '方法1：控制台体验', body: '适合快速试用中文问答、写作和资料整理。' },
+      { title: '方法2：企业接入', body: '适合通过 API 或云产品接入内部应用。' }
+    ],
+    codeExample: `# Qwen example\nprint("Use Qwen in Chinese enterprise workflows")`,
+    faqItems: [
+      { q: 'Qwen 适合什么团队？', a: '适合偏中文、偏企业内部工具和云生态接入的团队。' }
+    ],
+    similar: [
+      { id: 'deepseek', icon: '🧠', name: 'DeepSeek', rating: '4.9', saves: '9.2k' },
+      { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' },
+      { id: 'gemini', icon: '💎', name: 'Gemini', rating: '4.7', saves: '5.1k' }
+    ],
+    quickLinks: [
+      { icon: '🌐', label: '官方网站', url: 'https://tongyi.aliyun.com' },
+      { icon: '💻', label: '模型平台', url: 'https://help.aliyun.com/zh/model-studio/' },
+      { icon: '📖', label: 'API 文档', url: 'https://help.aliyun.com/zh/model-studio/api-reference/' },
+      { icon: '📄', label: '模型介绍', url: 'https://qianwenlm.github.io/' }
+    ],
+    articles: [
+      { title: 'Qwen 在中文知识库中的应用实践', author: 'cn_ai_team', age: '4天前', tags: ['中文', '知识库'], likes: '421', comments: '38', views: '1.3k' }
+    ],
+    videos: [
+      { title: 'Qwen 企业接入流程概览', duration: '07:58', views: '1.2k', rewards: '36', likes: '112', gradient: 'linear-gradient(135deg,#103347,#0f2533)' }
+    ],
+    reviewCount: 48,
+    ratingBreakdown: [
+      { stars: 5, count: 29 },
+      { stars: 4, count: 14 },
+      { stars: 3, count: 4 },
+      { stars: 2, count: 1 },
+      { stars: 1, count: 0 }
+    ],
+    reviewsList: [
+      { name: 'cn_builder', avatarText: 'Q', avatarBg: 'var(--td)', stars: 4, time: '6天前', text: '中文场景很顺手，适合企业知识和内部问答。', likes: 8, replies: 0 }
+    ],
+    url: 'https://tongyi.aliyun.com'
   }
 }
 
-const fallbackCards: ToolCard[] = Object.values(toolDb).map(({ tagline, features, plans, codeExample, faqItems, similar, url, ...card }) => card)
+const fallbackCards: ToolCard[] = Object.values(toolDb).map(({ tagline, introHeading, introParagraphs, features, featureBullets, plans, usageSections, codeExample, faqItems, similar, quickLinks, articles, videos, reviewCount, ratingBreakdown, reviewsList, url, ...card }) => card)
 const categoryMeta = ref<Array<{ key: string; name: string; count: number }>>([])
 const toolItems = ref<ApiTool[]>([])
 const toolDetailCache = ref<Record<string, ApiTool>>({})
@@ -83,8 +477,11 @@ const openFaq = ref<number | null>(null)
 const reviewText = ref('')
 const starRating = ref(5)
 const favorited = ref(false)
+const detailScrollEl = ref<HTMLElement | null>(null)
+const headerCollapsed = ref(false)
 
 const featureIcons = ['💬', '💻', '📝', '🔍', '🧠', '⚙️', '🌐', '📊', '🎨', '🧪']
+const reviewAvatarPalette = ['var(--ad)', 'var(--bld)', 'var(--pld)', 'var(--gd)', 'var(--td)']
 
 function formatCompact(value?: number | string | null) {
   const num = Number(value || 0)
@@ -109,23 +506,41 @@ function iconForTool(tool: Partial<ApiTool> & { slug?: string; name?: string; ca
   if (seed.includes('voice') || seed.includes('audio') || seed.includes('语音')) return '🔊'
   if (seed.includes('code') || seed.includes('开发')) return '⌨️'
   if (seed.includes('chat') || seed.includes('gpt')) return '🤖'
+  if (seed.includes('qwen') || seed.includes('通义')) return '🌐'
+  if (seed.includes('claude')) return '🟠'
   return '🧠'
 }
 
 function iconBg(icon: string) {
-  return ({ '🤖': 'rgba(16,163,127,.15)', '🧠': 'var(--bld)', '✦': 'var(--ad)', '⌨️': 'rgba(90,159,212,.15)', '🔍': 'rgba(16,185,129,.15)', '🔊': 'rgba(50,180,120,.15)', '🎬': 'rgba(180,50,200,.15)' } as Record<string, string>)[icon] || 'var(--s2)'
+  return ({
+    '🤖': 'rgba(16,163,127,.15)',
+    '🧠': 'rgba(212,132,74,.12)',
+    '✦': 'var(--ad)',
+    '⌨️': 'rgba(90,159,212,.15)',
+    '🔍': 'rgba(16,185,129,.15)',
+    '🔊': 'rgba(50,180,120,.15)',
+    '🎬': 'rgba(180,50,200,.15)',
+    '🌐': 'rgba(61,184,154,.14)',
+    '🟠': 'rgba(212,132,74,.15)',
+    '💎': 'rgba(90,159,212,.15)'
+  } as Record<string, string>)[icon] || 'var(--s2)'
 }
 
 function buildFeatures(tool: ApiTool): ToolFeature[] {
-  const source = tool.tags?.length ? tool.tags.slice(0, 6) : ['智能对话', '多语言', '文档处理', '工作流']
+  const source = tool.tags?.length ? tool.tags.slice(0, 6) : ['智能对话', '多语言', '文档处理', '工作流', '生成能力', '知识辅助']
   return source.map((label, index) => ({ icon: featureIcons[index % featureIcons.length], label }))
+}
+
+function buildFeatureBullets(tool: ApiTool) {
+  const source = tool.tags?.length ? tool.tags.slice(0, 5) : ['智能对话', '内容生成', '工作流辅助', '知识问答']
+  return source.map((label) => `${label}：适合在 ${tool.category || 'AI 工具'} 场景中快速落地使用。`)
 }
 
 function buildFaq(tool: ApiTool): ToolFaq[] {
   return [
     { q: `${tool.name} 适合哪些使用场景？`, a: `${tool.name} 当前主要面向 ${tool.category} 相关场景，可用于团队生产、原型验证与个人效率提升。` },
-    { q: `${tool.name} 是否支持商业使用？`, a: `具体商业授权以官方条款为准。当前页面展示的是平台聚合信息，建议在使用前确认官网价格、协议与 SLA。` },
-    { q: `如何快速上手 ${tool.name}？`, a: `建议先访问官网了解功能边界，再结合平台里的教程、视频与评论区经验进行试用。` }
+    { q: `${tool.name} 是否支持商业使用？`, a: '具体商业授权以官方条款为准。当前页面展示的是平台聚合信息，建议在使用前确认官网价格、协议与 SLA。' },
+    { q: `如何快速上手 ${tool.name}？`, a: '建议先访问官网了解功能边界，再结合平台里的教程、视频与评论区经验进行试用。' }
   ]
 }
 
@@ -139,10 +554,10 @@ function buildPlans(tool: ApiTool): ToolPlan[] {
 }
 
 function buildSimilar(tool: ApiTool): ToolSimilar[] {
-  const pool = (toolItems.value.length ? toolItems.value : []).filter(item => item.id !== tool.id).slice(0, 4)
+  const pool = toolItems.value.length ? toolItems.value.filter(item => item.id !== tool.id).slice(0, 4) : Object.values(toolDb).filter(item => item.id !== tool.slug).slice(0, 4) as unknown as ApiTool[]
   return pool.map(item => ({
-    id: item.id,
-    icon: iconForTool(item),
+    id: item.id || item.slug,
+    icon: toolDb[item.slug]?.icon || iconForTool(item),
     name: item.name,
     rating: (Number(item.rewardAmount || 0) > 0 ? Math.min(5, 4.5 + Number(item.rewardsCount || 0) / 1000) : 4.7).toFixed(1),
     saves: formatCompact(item.stars || item.rewardsCount || 0)
@@ -150,7 +565,57 @@ function buildSimilar(tool: ApiTool): ToolSimilar[] {
 }
 
 function buildCodeExample(tool: ApiTool) {
-  return `# ${tool.name}\n# ${tool.tagline || tool.description}\nimport requests\n\nresponse = requests.get("${tool.url}")\nprint(response.status_code)`
+  return `# ${tool.name}\n# ${tool.tagline || tool.description}\nimport requests\n\nresp = requests.get("${tool.url}")\nprint(resp.status_code)`
+}
+
+function buildQuickLinks(tool: ApiTool): ToolLink[] {
+  return [
+    { icon: '🌐', label: '官方网站', url: tool.url },
+    { icon: '💻', label: '产品主页', url: tool.url },
+    { icon: '📖', label: '使用文档', url: tool.url },
+    { icon: '📄', label: '相关资料', url: tool.url }
+  ]
+}
+
+function buildArticles(tool: ApiTool): ToolArticle[] {
+  return [
+    { title: `${tool.name} 上手指南：从入门到工作流`, author: 'kapibala_editor', age: '2天前', tags: [tool.category, '入门'], likes: '628', comments: '48', views: '2.3k' },
+    { title: `如何把 ${tool.name} 接入真实业务场景`, author: 'builder_notes', age: '5天前', tags: ['实战', '效率'], likes: '413', comments: '31', views: '1.4k' }
+  ]
+}
+
+function buildVideos(tool: ApiTool): ToolVideo[] {
+  return [
+    { title: `${tool.name} 快速入门：从零开始上手`, duration: '10:24', views: '2.1k', rewards: '73', likes: '261', gradient: 'linear-gradient(135deg,#27304d,#1d2437)' },
+    { title: `${tool.name} 真实项目接入思路`, duration: '08:36', views: '1.4k', rewards: '41', likes: '188', gradient: 'linear-gradient(135deg,#17391f,#112918)' }
+  ]
+}
+
+function buildReviews(tool: ApiTool): ToolReview[] {
+  const initials = (tool.name || 'T').slice(0, 1).toUpperCase()
+  return [
+    {
+      name: `${tool.slug || 'tool'}_user`,
+      avatarText: initials,
+      avatarBg: reviewAvatarPalette[0],
+      stars: 5,
+      time: '2天前',
+      text: `${tool.name} 的上手门槛不高，适合快速体验 ${tool.category} 场景，整体体验比较稳定。`,
+      likes: 12,
+      replies: 1
+    }
+  ]
+}
+
+function buildRatingBreakdown(total: number) {
+  if (!total) return [{ stars: 5, count: 0 }, { stars: 4, count: 0 }, { stars: 3, count: 0 }, { stars: 2, count: 0 }, { stars: 1, count: 0 }]
+  return [
+    { stars: 5, count: Math.max(1, Math.round(total * 0.78)) },
+    { stars: 4, count: Math.max(0, Math.round(total * 0.14)) },
+    { stars: 3, count: Math.max(0, Math.round(total * 0.06)) },
+    { stars: 2, count: Math.max(0, Math.round(total * 0.02)) },
+    { stars: 1, count: 0 }
+  ]
 }
 
 function cardFromApi(tool: ApiTool): ToolCard {
@@ -175,14 +640,31 @@ function cardFromApi(tool: ApiTool): ToolCard {
 function viewFromApi(tool: ApiTool): ToolView {
   const preset = toolDb[tool.slug]
   const card = cardFromApi(tool)
+  const reviewCount = Number(tool.reviews || preset?.reviewCount || 86)
   return {
     ...card,
     tagline: tool.tagline || preset?.tagline || tool.description,
+    introHeading: preset?.introHeading || `${tool.name} 是什么`,
+    introParagraphs: preset?.introParagraphs || [
+      `${tool.name} 是一款面向 ${tool.category || 'AI'} 场景的工具，当前页面展示的是平台聚合后的结构化信息。`,
+      `${tool.name} 在 Kapibala 中主要承担工具发现、对比、收藏与经验沉淀的作用，便于用户快速判断是否适合自己的工作流。`
+    ],
     features: preset?.features || buildFeatures(tool),
+    featureBullets: preset?.featureBullets || buildFeatureBullets(tool),
     plans: preset?.plans || buildPlans(tool),
+    usageSections: preset?.usageSections || [
+      { title: '方法1：网页端', body: `访问 ${tool.url} 即可体验 ${tool.name} 的核心能力。` },
+      { title: '方法2：业务接入', body: `若 ${tool.name} 提供开发接口，可用于脚本、工作流或业务系统中。` }
+    ],
     codeExample: preset?.codeExample || buildCodeExample(tool),
     faqItems: preset?.faqItems || buildFaq(tool),
     similar: preset?.similar || buildSimilar(tool),
+    quickLinks: preset?.quickLinks || buildQuickLinks(tool),
+    articles: preset?.articles || buildArticles(tool),
+    videos: preset?.videos || buildVideos(tool),
+    reviewCount,
+    ratingBreakdown: preset?.ratingBreakdown || buildRatingBreakdown(reviewCount),
+    reviewsList: preset?.reviewsList || buildReviews(tool),
     url: tool.url || preset?.url
   }
 }
@@ -210,14 +692,18 @@ const currentTool = computed<ToolView | null>(() => {
 })
 
 const filteredTools = computed(() => visibleCards.value)
+const ratingMax = computed(() => {
+  if (!currentTool.value) return 1
+  return Math.max(...currentTool.value.ratingBreakdown.map(item => item.count), 1)
+})
 
 async function loadCatalog() {
   try {
     const [cats, list] = await Promise.all([
       ToolApi.categories().catch(() => []),
-      ToolApi.list({ page: 1, pageSize: 60 }).catch(() => null)
+      ToolApi.list({ page: 1, pageSize: 24 }).catch(() => ({ items: [] }))
     ])
-    categoryMeta.value = cats
+    if (Array.isArray(cats) && cats.length) categoryMeta.value = cats
     if (list?.items?.length) toolItems.value = list.items
   } catch {
     ui.toast('AI 工具目录加载失败，已切换到本地展示', 'warning')
@@ -235,17 +721,23 @@ async function loadToolDetail(id: string) {
   }
 }
 
-function openToolDetail(id: string) {
+async function openToolDetail(id: string) {
   currentToolId.value = id
   showDetail.value = true
   openFaq.value = null
   favorited.value = false
+  headerCollapsed.value = false
+  reviewText.value = ''
+  starRating.value = 5
   void loadToolDetail(id)
+  await nextTick()
+  if (detailScrollEl.value) detailScrollEl.value.scrollTo({ top: 0 })
 }
 
 function backToList() {
   showDetail.value = false
   currentToolId.value = null
+  headerCollapsed.value = false
 }
 
 function toggleFaq(i: number) {
@@ -285,13 +777,20 @@ function copyToolName(name: string) {
   ui.toast('已复制工具名', 'success')
 }
 
-function openOfficial() {
-  const url = currentTool.value?.url
+function openUrl(url?: string, label = '链接') {
   if (!url) {
-    ui.toast('当前工具暂未提供官网地址', 'warning')
+    ui.toast(`${label}暂未提供`, 'warning')
     return
   }
   window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+function openOfficial() {
+  if (!currentTool.value?.url) {
+    ui.toast('当前工具暂未提供官网地址', 'warning')
+    return
+  }
+  openUrl(currentTool.value.url, '官网地址')
   ui.toast('已在新标签页打开官网', 'success')
 }
 
@@ -301,6 +800,11 @@ function shareTool() {
   ui.toast('已复制分享内容', 'success')
 }
 
+function handleDetailScroll(event: Event) {
+  const target = event.target as HTMLElement
+  headerCollapsed.value = target.scrollTop > 88
+}
+
 onMounted(() => {
   void loadCatalog()
 })
@@ -308,14 +812,17 @@ onMounted(() => {
 
 <template>
   <div id="page-tools" class="page on" style="overflow:hidden">
-    <!-- ── 工具列表 ── -->
     <template v-if="!showDetail">
       <div class="tools-main">
         <div class="tools-hd">
           <div style="display:flex; gap:5px; flex-wrap:wrap; flex:1">
-            <span v-for="cat in categories" :key="cat"
-                  class="tcat" :class="{ on: activeCategory === cat }"
-                  @click="activeCategory = cat">{{ cat }}</span>
+            <span
+              v-for="cat in categories"
+              :key="cat"
+              class="tcat"
+              :class="{ on: activeCategory === cat }"
+              @click="activeCategory = cat"
+            >{{ cat }}</span>
           </div>
           <div class="mini-srch" style="width:160px">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
@@ -324,8 +831,7 @@ onMounted(() => {
         </div>
         <div class="tools-body">
           <div class="tgrid">
-            <div v-for="t in filteredTools" :key="t.id"
-                 class="tcrd" @click="openToolDetail(t.id)">
+            <div v-for="t in filteredTools" :key="t.id" class="tcrd" @click="openToolDetail(t.id)">
               <div class="tch">
                 <div class="tlogo" :style="{ background: t.iconBg }">{{ t.icon }}</div>
                 <div>
@@ -349,16 +855,13 @@ onMounted(() => {
       </div>
       <div class="tools-sidebar">
         <div class="sec-lbl">✦ 编辑推荐</div>
-        <div style="background:var(--ad); border:.5px solid rgba(212,132,74,.3); border-radius:8px; padding:10px; cursor:pointer; margin-bottom:10px"
-             @click="openToolDetail('perplexity')">
+        <div class="tools-sidebar-card tools-sidebar-feature" @click="openToolDetail('deepseek')">
           <div style="font-size:9px; color:var(--al); margin-bottom:4px">本周推荐</div>
-          <div style="font-size:12px; font-weight:500; color:var(--tx)">🔍 Perplexity AI</div>
-          <div style="font-size:10px; color:var(--tx2)">AI搜索新标杆</div>
+          <div style="font-size:12px; font-weight:600; color:var(--tx)">🧠 DeepSeek</div>
+          <div style="font-size:10px; color:var(--tx2)">低成本高性能的大模型热门入口</div>
         </div>
         <div class="sec-lbl" style="margin-top:12px">热门工具</div>
-        <div v-for="t in visibleCards.slice(0,5)" :key="t.id"
-             class="card" style="cursor:pointer; margin-bottom:6px; padding:8px 10px"
-             @click="openToolDetail(t.id)">
+        <div v-for="t in visibleCards.slice(0, 5)" :key="t.id" class="tools-sidebar-card" @click="openToolDetail(t.id)">
           <div style="display:flex; align-items:center; gap:8px">
             <span style="font-size:20px">{{ t.icon }}</span>
             <div>
@@ -370,122 +873,121 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- ── 工具详情页 ── -->
     <template v-else-if="currentTool">
-      <div class="dp-wrap" style="overflow:hidden; display:flex; flex-direction:column; height:100%">
-        <!-- 头部 -->
-        <div class="dp-header tl-dp-header">
+      <div class="dp-wrap">
+        <div class="dp-header tl-dp-header" :class="{ collapsed: headerCollapsed }">
           <div class="tl-header-full">
-            <button class="dp-back" @click="backToList()">← 返回AI工具</button>
-            <div class="tl-hero">
-              <div class="tl-hero-img">{{ currentTool.icon }}</div>
-              <div style="flex:1">
-                <div class="dp-tags" style="margin-bottom:4px">
-                  <span class="tag t-bl">{{ currentTool.category }}</span>
-                  <span class="tag" :style="{ color: currentTool.pricingColor }">{{ currentTool.pricing }}</span>
+            <button class="dp-back" @click="backToList()">← 返回 AI 工具</button>
+            <div class="tl-hero-card">
+              <div class="tl-hero">
+                <div class="tl-hero-main">
+                  <div class="tl-hero-img" :style="{ background: currentTool.iconBg }">{{ currentTool.icon }}</div>
+                  <div class="tl-hero-copy">
+                    <div class="dp-tags tl-top-tags">
+                      <span class="tag t-bl">{{ currentTool.category }}</span>
+                      <span class="tag" :style="{ color: currentTool.pricingColor }">{{ currentTool.pricing }}</span>
+                    </div>
+                    <div class="dp-name">
+                      {{ currentTool.name }}
+                      <button class="copy-btn" @click="copyToolName(currentTool.name)" title="复制工具名">⎘</button>
+                    </div>
+                    <div class="tl-tagline">{{ currentTool.tagline }}</div>
+                    <div class="tl-hero-actions">
+                      <button class="btn btn-p btn-sm" @click="openOfficial()">访问官网 ›</button>
+                      <button class="btn btn-g btn-sm" :class="{ active: favorited }" @click="toggleFavorite()">{{ favorited ? '★ 已收藏' : '☆ 收藏' }}</button>
+                      <button class="btn btn-g btn-sm" @click="shareTool()">↗ 分享</button>
+                    </div>
+                  </div>
                 </div>
-                <div class="dp-name" style="margin-bottom:2px">
-                  {{ currentTool.name }}
-                  <button class="copy-btn" @click="copyToolName(currentTool.name)" title="复制工具名">⎘</button>
-                </div>
-                <div style="font-size:11px; color:var(--tx2); margin-bottom:6px">{{ currentTool.tagline }}</div>
-                <div style="display:flex; gap:8px">
-                  <button class="btn btn-p btn-sm" @click="openOfficial()">访问官网 ›</button>
-                  <button class="btn btn-g btn-sm" :class="{ active: favorited }"
-                          @click="toggleFavorite()">
-                    {{ favorited ? '⭐' : '☆' }} 收藏
-                  </button>
-                  <button class="btn btn-g btn-sm" @click="shareTool()">↗ 分享</button>
-                </div>
-              </div>
-              <div class="tl-feature-grid">
-                <div v-for="f in currentTool.features" :key="f.label" class="tl-feature">
-                  <span class="f-icon">{{ f.icon }}</span>
-                  <span class="f-label">{{ f.label }}</span>
+                <div class="tl-feature-grid">
+                  <div v-for="f in currentTool.features" :key="f.label" class="tl-feature">
+                    <span class="f-icon">{{ f.icon }}</span>
+                    <span class="f-label">{{ f.label }}</span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+
+          <div class="tl-header-mini">
+            <button class="dp-back dp-back-mini" @click="backToList()">←</button>
+            <div class="tl-mini-icon" :style="{ background: currentTool.iconBg }">{{ currentTool.icon }}</div>
+            <div class="tl-mini-copy">
+              <div class="tl-mini-name-row">
+                <span class="tl-mini-name">{{ currentTool.name }}</span>
+                <span class="tl-mini-tag">{{ currentTool.category }}</span>
+              </div>
+              <div class="tl-mini-sub">{{ currentTool.tagline }}</div>
+            </div>
+            <div class="tl-mini-actions">
+              <button class="btn btn-p btn-sm" @click="openOfficial()">访问官网</button>
+              <button class="btn btn-g btn-sm" @click="toggleFavorite()">{{ favorited ? '已收藏' : '收藏' }}</button>
+            </div>
+          </div>
         </div>
 
-        <!-- 双栏布局 -->
-        <div style="flex:1; overflow-y:auto; padding:0">
+        <div ref="detailScrollEl" class="tl-scroll" @scroll="handleDetailScroll">
           <div class="tl-layout">
-            <!-- 左侧详情 -->
             <div class="tl-main">
-              <!-- 详细介绍 -->
-              <div class="tl-section">
-                <div class="tl-section-title">📖 工具介绍</div>
+              <section class="tl-section">
+                <div class="tl-section-title">🔎 {{ currentTool.introHeading }}</div>
                 <div class="dp-markdown">
-                  <p><strong>{{ currentTool.name }}</strong> 是 {{ currentTool.tagline }}。</p>
-                  <p>{{ currentTool.desc }}，在业界享有极高声誉，被全球数百万开发者和创作者广泛使用。</p>
+                  <p v-for="(paragraph, index) in currentTool.introParagraphs" :key="`${currentTool.id}-intro-${index}`">{{ paragraph }}</p>
                 </div>
-              </div>
+              </section>
 
-              <!-- 主要功能 -->
-              <div class="tl-section">
+              <section class="tl-section">
                 <div class="tl-section-title">⚡ 主要功能</div>
                 <div class="dp-markdown">
                   <ul>
-                    <li v-for="f in currentTool.features" :key="f.label">
-                      <strong>{{ f.icon }} {{ f.label }}</strong>：{{ currentTool.name }} 在此方面表现卓越
-                    </li>
+                    <li v-for="bullet in currentTool.featureBullets" :key="bullet"><strong>{{ bullet.split('：')[0] }}</strong><span v-if="bullet.includes('：')">：{{ bullet.split('：').slice(1).join('：') }}</span></li>
                   </ul>
                 </div>
-              </div>
+              </section>
 
-              <!-- 产品定价 -->
-              <div class="tl-section">
+              <section class="tl-section">
                 <div class="tl-section-title">💰 产品定价</div>
                 <div class="tl-pricing">
-                  <div v-for="plan in currentTool.plans" :key="plan.name"
-                       class="tl-plan" :style="plan.highlight ? { borderColor: 'var(--amber)' } : {}">
+                  <div v-for="plan in currentTool.plans" :key="plan.name" class="tl-plan" :class="{ highlight: plan.highlight }">
                     <div class="tl-plan-name">{{ plan.name }}</div>
                     <div class="tl-plan-price">{{ plan.price }}</div>
                     <div class="tl-plan-desc" style="white-space:pre-line">{{ plan.desc }}</div>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              <!-- 使用方法 / 代码示例 -->
-              <div class="tl-section">
-                <div class="tl-section-title">📖 使用方法</div>
+              <section class="tl-section">
+                <div class="tl-section-title">📘 使用方法</div>
                 <div class="dp-markdown">
-                  <h3>方法1：网页端</h3>
-                  <p>访问官方网站即可免费使用，支持多轮对话和文件上传。</p>
-                  <h3>方法2：API 调用</h3>
-                  <p>注册获取 API Key 后，通过 SDK 调用：</p>
+                  <template v-for="step in currentTool.usageSections" :key="step.title">
+                    <h3>{{ step.title }}</h3>
+                    <p>{{ step.body }}</p>
+                  </template>
                 </div>
                 <div class="dp-code">
                   <pre>{{ currentTool.codeExample }}</pre>
                   <button class="copy-code" @click="copyCode(currentTool.codeExample)">复制</button>
                 </div>
-              </div>
+              </section>
 
-              <!-- FAQ -->
-              <div class="tl-section">
+              <section class="tl-section">
                 <div class="tl-section-title">❓ 常见问题</div>
                 <div class="tl-faq">
-                  <div v-for="(faq, i) in currentTool.faqItems" :key="i" class="tl-faq-item">
-                    <div class="tl-faq-q" :class="{ open: openFaq === i }" @click="toggleFaq(i)">
-                      {{ faq.q }}
-                    </div>
+                  <div v-for="(faq, i) in currentTool.faqItems" :key="faq.q" class="tl-faq-item">
+                    <div class="tl-faq-q" :class="{ open: openFaq === i }" @click="toggleFaq(i)">{{ faq.q }}</div>
                     <div v-show="openFaq === i" class="tl-faq-a">{{ faq.a }}</div>
                   </div>
                 </div>
+              </section>
+
+              <div class="tl-disclaimer">
+                <strong>⚠ 免责声明：</strong>本页面信息来源于公开资料，仅供参考。工具的具体功能、定价和服务条款以官方网站为准。Kapibala 社区不对第三方工具的服务质量承担责任。
               </div>
 
-              <!-- 免责声明 -->
-              <div style="padding:12px; background:var(--s2); border-radius:8px; margin-bottom:22px; font-size:10px; color:var(--tx3); line-height:1.6">
-                <strong style="color:var(--amber)">⚠ 免责声明：</strong>本页面信息来源于公开资料，仅供参考。工具的具体功能、定价和服务条款以官方网站为准。kapibala 社区不对第三方工具的服务质量承担责任。
-              </div>
-
-              <!-- 类似工具 -->
-              <div class="tl-section">
+              <section class="tl-section">
                 <div class="tl-section-title">🔗 类似工具</div>
                 <div class="tl-similar-grid">
-                  <div v-for="s in currentTool.similar" :key="s.id"
-                       class="tl-similar-card" @click="openToolDetail(s.id)">
+                  <div v-for="s in currentTool.similar" :key="s.id" class="tl-similar-card" @click="openToolDetail(s.id)">
                     <div style="display:flex; align-items:center; gap:10px">
                       <span style="font-size:28px">{{ s.icon }}</span>
                       <div>
@@ -495,131 +997,94 @@ onMounted(() => {
                     </div>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              <!-- 用户评价 -->
-              <div class="rv-section">
+              <section class="rv-section">
                 <div class="rv-header">
-                  <div class="rv-title">用户评价<span class="rv-count">(156)</span></div>
+                  <div class="rv-title">用户评价<span class="rv-count">({{ currentTool.reviewCount }})</span></div>
                 </div>
                 <div class="rv-summary">
                   <div class="rv-avg">
                     <div class="rv-avg-num">{{ currentTool.rating }}</div>
                     <div class="rv-avg-stars">⭐⭐⭐⭐⭐</div>
-                    <div class="rv-avg-total">156 条评价</div>
+                    <div class="rv-avg-total">{{ currentTool.reviewCount }} 条评价</div>
                   </div>
                   <div class="rv-bars">
-                    <div class="rv-bar-row"><span>5⭐</span><div class="bar"><div class="fill" style="width:88%"></div></div><span>137</span></div>
-                    <div class="rv-bar-row"><span>4⭐</span><div class="bar"><div class="fill" style="width:9%"></div></div><span>14</span></div>
-                    <div class="rv-bar-row"><span>3⭐</span><div class="bar"><div class="fill" style="width:3%"></div></div><span>5</span></div>
-                    <div class="rv-bar-row"><span>2⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div>
-                    <div class="rv-bar-row"><span>1⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div>
+                    <div v-for="row in currentTool.ratingBreakdown" :key="row.stars" class="rv-bar-row">
+                      <span>{{ row.stars }}★</span>
+                      <div class="bar"><div class="fill" :style="{ width: `${(row.count / ratingMax) * 100}%` }"></div></div>
+                      <span>{{ row.count }}</span>
+                    </div>
                   </div>
                 </div>
-                <!-- 写评价 -->
                 <div class="rv-composer">
                   <div class="rv-stars-input">
-                    <span v-for="n in 5" :key="n" class="star" :class="{ on: n <= starRating }"
-                          @click="starRating = n">⭐</span>
+                    <span v-for="n in 5" :key="n" class="star" :class="{ on: n <= starRating }" @click="starRating = n">⭐</span>
                   </div>
                   <textarea class="rv-textarea" v-model="reviewText" placeholder="分享你的使用体验..."></textarea>
                   <div class="rv-submit-row">
                     <button class="btn btn-p btn-sm" @click="submitReview()">发布评价</button>
                   </div>
                 </div>
-                <!-- 评价列表 -->
-                <div class="rv-item">
-                  <div class="rv-ava"><div class="ava a28" style="background:var(--ad)">A</div></div>
+                <div v-for="review in currentTool.reviewsList" :key="`${review.name}-${review.time}`" class="rv-item">
+                  <div class="rv-ava"><div class="ava a28" :style="{ background: review.avatarBg }">{{ review.avatarText }}</div></div>
                   <div class="rv-item-body">
                     <div class="rv-item-header">
-                      <span class="rv-item-name">ai_enthusiast</span>
-                      <span class="rv-item-stars">⭐⭐⭐⭐⭐</span>
-                      <span class="rv-item-time">1天前</span>
+                      <span class="rv-item-name">{{ review.name }}</span>
+                      <span class="rv-item-stars">{{ '⭐'.repeat(review.stars) }}</span>
+                      <span class="rv-item-time">{{ review.time }}</span>
                     </div>
-                    <div class="rv-item-text">API 速度很快，价格也非常良心，已经完全替代 GPT-3.5 了。代码生成能力尤其强，复杂逻辑也能写得很好。</div>
+                    <div class="rv-item-text">{{ review.text }}</div>
                     <div class="rv-item-actions">
-                      <span @click="ui.toast('已点赞', 'success')">👍 45</span>
-                      <span @click="ui.toast('回复', 'info')">💬 回复 (8)</span>
+                      <span @click="ui.toast('已点赞', 'success')">👍 {{ review.likes }}</span>
+                      <span @click="ui.toast('回复', 'info')">💬 回复 ({{ review.replies }})</span>
                     </div>
                   </div>
                 </div>
-                <div class="rv-item">
-                  <div class="rv-ava"><div class="ava a28" style="background:var(--pld)">C</div></div>
-                  <div class="rv-item-body">
-                    <div class="rv-item-header">
-                      <span class="rv-item-name">coder_pro</span>
-                      <span class="rv-item-stars">⭐⭐⭐⭐⭐</span>
-                      <span class="rv-item-time">3天前</span>
-                    </div>
-                    <div class="rv-item-text">用来写代码真的太爽了，Python 和 TypeScript 的代码质量非常高，基本不需要修改。</div>
-                    <div class="rv-item-actions">
-                      <span @click="ui.toast('已点赞', 'success')">👍 23</span>
-                      <span @click="ui.toast('回复', 'info')">💬 回复 (3)</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </section>
             </div>
 
-            <!-- 右侧侧边栏 -->
-            <div class="tl-sidebar">
-              <!-- 工具信息卡 -->
-              <div class="tl-tut-section">
-                <div class="tl-tut-title">📊 工具信息</div>
-                <div style="display:flex; flex-direction:column; gap:8px; font-size:12px">
-                  <div style="display:flex; justify-content:space-between">
-                    <span style="color:var(--tx3)">分类</span>
-                    <span style="color:var(--tx)">{{ currentTool.category }}</span>
+            <aside class="tl-sidebar">
+              <section class="tl-tut-section">
+                <div class="tl-tut-title">📚 相关教程</div>
+                <div v-for="article in currentTool.articles" :key="article.title" class="tl-side-card tl-article-card" @click="ui.toast('已打开相关文章', 'info')">
+                  <div class="tl-article-meta">
+                    <div class="tl-article-author-dot">{{ article.author.slice(0, 1).toUpperCase() }}</div>
+                    <div>
+                      <div class="tl-article-author">{{ article.author }}</div>
+                      <div class="tl-article-age">{{ article.age }}</div>
+                    </div>
                   </div>
-                  <div style="display:flex; justify-content:space-between">
-                    <span style="color:var(--tx3)">定价</span>
-                    <span :style="{ color: currentTool.pricingColor }">{{ currentTool.pricing }}</span>
+                  <div class="tl-article-title">{{ article.title }}</div>
+                  <div class="tl-article-tags">
+                    <span v-for="tag in article.tags" :key="tag" class="tag">{{ tag }}</span>
                   </div>
-                  <div style="display:flex; justify-content:space-between">
-                    <span style="color:var(--tx3)">收藏数</span>
-                    <span style="color:var(--tx)">💾 {{ currentTool.saves }}</span>
-                  </div>
-                  <div style="display:flex; justify-content:space-between">
-                    <span style="color:var(--tx3)">评分</span>
-                    <span style="color:var(--amber)">⭐ {{ currentTool.rating }}</span>
-                  </div>
+                  <div class="tl-article-stats"><span>⭐ {{ article.likes }}</span><span>🔥 {{ article.comments }}</span><span>👁 {{ article.views }}</span></div>
                 </div>
-              </div>
+              </section>
 
-              <!-- 快速链接 -->
-              <div class="tl-tut-section">
-                <div class="tl-tut-title">🔗 快速链接</div>
-                <div class="tl-tut-link" @click="ui.toast('跳转官网', 'info')"><span>🌐</span> 官方网站</div>
-                <div class="tl-tut-link" @click="ui.toast('跳转 GitHub', 'info')"><span>💻</span> GitHub 仓库</div>
-                <div class="tl-tut-link" @click="ui.toast('跳转 API 文档', 'info')"><span>📖</span> API 文档</div>
-                <div class="tl-tut-link" @click="ui.toast('跳转论文', 'info')"><span>📄</span> 技术论文 (arXiv)</div>
-              </div>
-
-              <!-- 推荐视频 -->
-              <div class="tl-tut-section">
+              <section class="tl-tut-section">
                 <div class="tl-tut-title">🎬 推荐视频</div>
-                <div class="tl-tut-vid" @click="ui.toast('播放视频', 'info')">
-                  <div class="tl-tut-vid-thumb" style="background:linear-gradient(135deg,#1a2033,#2a3a55)">
+                <div v-for="video in currentTool.videos" :key="video.title" class="tl-side-card tl-tut-vid" @click="ui.toast('播放视频', 'info')">
+                  <div class="tl-tut-vid-thumb" :style="{ background: video.gradient }">
                     <div class="play-icon">▶</div>
-                    <div class="vid-dur">16:21</div>
+                    <div class="vid-dur">{{ video.duration }}</div>
                   </div>
                   <div class="tl-tut-vid-body">
-                    <div class="tl-tut-vid-title">【实战】用 LoRA 微调 Qwen2.5，10分钟搞定</div>
-                    <div class="tl-tut-vid-stats"><span>▶ 5.2k</span><span>💰 342</span><span>⭐ 891</span></div>
+                    <div class="tl-tut-vid-title">{{ video.title }}</div>
+                    <div class="tl-tut-vid-stats"><span>▶ {{ video.views }}</span><span>🔥 {{ video.rewards }}</span><span>⭐ {{ video.likes }}</span></div>
                   </div>
                 </div>
-                <div class="tl-tut-vid" @click="ui.toast('播放视频', 'info')">
-                  <div class="tl-tut-vid-thumb" style="background:linear-gradient(135deg,#2a1c00,#1a0e1a)">
-                    <div class="play-icon">▶</div>
-                    <div class="vid-dur">12:08</div>
-                  </div>
-                  <div class="tl-tut-vid-body">
-                    <div class="tl-tut-vid-title">DeepSeek API 快速入门：从零开始搭建 AI 应用</div>
-                    <div class="tl-tut-vid-stats"><span>▶ 3.8k</span><span>💰 156</span><span>⭐ 423</span></div>
-                  </div>
+              </section>
+
+              <section class="tl-tut-section">
+                <div class="tl-tut-title">🔗 快速链接</div>
+                <div v-for="link in currentTool.quickLinks" :key="link.label" class="tl-tut-link" @click="openUrl(link.url, link.label)">
+                  <span>{{ link.icon }}</span>
+                  <span>{{ link.label }}</span>
                 </div>
-              </div>
-            </div>
+              </section>
+            </aside>
           </div>
         </div>
       </div>
@@ -628,7 +1093,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* ── 工具列表 ── 完全对齐原型 CSS */
 .tools-main{flex:1;display:flex;flex-direction:column;overflow:hidden}
 .tools-hd{padding:10px 18px;border-bottom:.5px solid var(--bd);flex-shrink:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .tcat{padding:4px 13px;border-radius:20px;background:var(--s2);border:.5px solid var(--bd2);font-size:11.5px;color:var(--tx2);cursor:pointer;transition:all .15s;white-space:nowrap}
@@ -645,116 +1109,151 @@ onMounted(() => {
 .td-desc{font-size:11.5px;color:var(--tx2);line-height:1.6;margin-bottom:9px;flex:1}
 .tft{display:flex;align-items:center;gap:7px;margin-top:auto}
 .tools-sidebar{width:220px;background:var(--s1);border-left:.5px solid var(--bd);padding:14px;overflow-y:auto;flex-shrink:0}
+.tools-sidebar-card{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:10px;cursor:pointer;transition:all .15s;margin-bottom:8px}
+.tools-sidebar-card:hover{border-color:var(--bd2);background:var(--s3)}
+.tools-sidebar-feature{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.22)}
 
-/* ── 工具详情 ── */
-.dp-wrap { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
-.dp-header { flex-shrink: 0; padding: 16px 20px; border-bottom: .5px solid var(--bd); background: rgba(11,11,11,.96); }
-.tl-dp-header { padding: 14px 20px 12px; }
-.tl-header-full {}
-.dp-back { background: none; border: .5px solid var(--bd); border-radius: 6px; color: var(--tx2); font-size: 11px; padding: 4px 10px; cursor: pointer; margin-bottom: 10px; font-family: var(--fn); transition: all .15s; }
-.dp-back:hover { background: var(--s2); color: var(--tx); }
-.tl-hero { display: flex; align-items: flex-start; gap: 16px; }
-.tl-hero-img { width: 56px; height: 56px; border-radius: 14px; background: var(--s2); border: .5px solid var(--bd); display: flex; align-items: center; justify-content: center; font-size: 28px; flex-shrink: 0; }
-.dp-tags { display: flex; gap: 6px; flex-wrap: wrap; }
-.dp-name { font-size: 20px; font-weight: 700; color: var(--tx); display: flex; align-items: center; gap: 8px; }
-.copy-btn { background: none; border: .5px solid var(--bd); border-radius: 4px; color: var(--tx3); font-size: 12px; padding: 2px 6px; cursor: pointer; font-family: var(--fn); }
-.tl-feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; min-width: 200px; }
-.tl-feature { display: flex; align-items: center; gap: 5px; padding: 5px 8px; background: var(--s2); border-radius: 6px; font-size: 10px; }
-.f-icon { font-size: 13px; }
-.f-label { color: var(--tx2); }
-
-/* ── 双栏布局 ── */
-.tl-layout { display: grid; grid-template-columns: minmax(0,1fr) 280px; gap: 0; }
-.tl-main { padding: 20px 24px 32px; border-right: .5px solid var(--bd); }
-.tl-sidebar { padding: 16px; }
-.tl-section { margin-bottom: 22px; }
-.tl-section-title { font-size: 13px; font-weight: 600; color: var(--tx); margin-bottom: 12px; }
-.dp-markdown { font-size: 12px; color: var(--tx2); line-height: 1.85; }
-.dp-markdown h3 { font-size: 12px; font-weight: 600; color: var(--tx); margin: 12px 0 6px; }
-.dp-markdown p { margin-bottom: 8px; }
-.dp-markdown ul { padding-left: 16px; }
-.dp-markdown li { margin-bottom: 6px; }
-.dp-markdown a { color: var(--amber); }
-.dp-code { position: relative; background: var(--s2); border: .5px solid var(--bd); border-radius: 8px; padding: 12px 14px; font-family: monospace; font-size: 11px; color: var(--teal); line-height: 1.7; margin-top: 8px; overflow-x: auto; }
-.dp-code pre { margin: 0; white-space: pre-wrap; }
-.copy-code { position: absolute; top: 8px; right: 8px; background: var(--s3); border: .5px solid var(--bd); border-radius: 4px; color: var(--tx3); font-size: 10px; padding: 2px 8px; cursor: pointer; font-family: var(--fn); }
-
-/* ── 定价 ── */
-.tl-pricing { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.tl-plan { background: var(--s2); border: .5px solid var(--bd); border-radius: 10px; padding: 14px; }
-.tl-plan-name { font-size: 12px; font-weight: 600; color: var(--tx); margin-bottom: 6px; }
-.tl-plan-price { font-size: 16px; font-weight: 700; color: var(--amber); margin-bottom: 8px; }
-.tl-plan-desc { font-size: 11px; color: var(--tx3); line-height: 1.7; }
-
-/* ── FAQ ── */
-.tl-faq { display: flex; flex-direction: column; gap: 6px; }
-.tl-faq-item { border: .5px solid var(--bd); border-radius: 8px; overflow: hidden; }
-.tl-faq-q { padding: 10px 14px; font-size: 12px; color: var(--tx); cursor: pointer; transition: background .12s; }
-.tl-faq-q:hover { background: var(--s2); }
-.tl-faq-q.open { background: var(--s2); color: var(--amber); }
-.tl-faq-a { padding: 10px 14px; font-size: 11px; color: var(--tx2); line-height: 1.7; background: var(--s1); border-top: .5px solid var(--bd); }
-
-/* ── 类似工具 ── */
-.tl-similar-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.tl-similar-card { background: var(--s2); border: .5px solid var(--bd); border-radius: 8px; padding: 10px; cursor: pointer; transition: all .15s; }
-.tl-similar-card:hover { border-color: var(--bd2); background: var(--s3); }
-
-/* ── 评价 ── */
-.rv-section { margin-top: 22px; }
-.rv-header { margin-bottom: 14px; }
-.rv-title { font-size: 14px; font-weight: 600; color: var(--tx); }
-.rv-count { font-size: 11px; color: var(--tx3); margin-left: 6px; }
-.rv-summary { display: flex; gap: 20px; padding: 14px; background: var(--s2); border-radius: 10px; margin-bottom: 16px; }
-.rv-avg { text-align: center; }
-.rv-avg-num { font-size: 36px; font-weight: 700; color: var(--tx); }
-.rv-avg-stars { font-size: 14px; margin: 4px 0; }
-.rv-avg-total { font-size: 10px; color: var(--tx3); }
-.rv-bars { flex: 1; display: flex; flex-direction: column; gap: 4px; justify-content: center; }
-.rv-bar-row { display: flex; align-items: center; gap: 8px; font-size: 10px; color: var(--tx3); }
-.rv-bar-row .bar { flex: 1; height: 6px; background: var(--s3); border-radius: 3px; overflow: hidden; }
-.rv-bar-row .fill { height: 100%; background: var(--amber); border-radius: 3px; }
-.rv-composer { background: var(--s2); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
-.rv-stars-input { display: flex; gap: 4px; margin-bottom: 10px; }
-.star { font-size: 18px; cursor: pointer; opacity: .3; transition: opacity .12s; }
-.star.on { opacity: 1; }
-.rv-textarea { width: 100%; background: var(--s1); border: .5px solid var(--bd); border-radius: 6px; color: var(--tx); font-family: var(--fn); font-size: 12px; padding: 8px 10px; resize: vertical; min-height: 72px; outline: none; box-sizing: border-box; }
-.rv-submit-row { display: flex; justify-content: flex-end; margin-top: 8px; }
-.rv-item { display: flex; gap: 10px; padding: 14px 0; border-top: .5px solid var(--bd); }
-.rv-ava { flex-shrink: 0; }
-.rv-item-body { flex: 1; min-width: 0; }
-.rv-item-header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.rv-item-name { font-size: 12px; font-weight: 600; color: var(--tx); }
-.rv-item-stars { font-size: 11px; }
-.rv-item-time { font-size: 10px; color: var(--tx3); margin-left: auto; }
-.rv-item-text { font-size: 12px; color: var(--tx2); line-height: 1.75; }
-.rv-item-actions { display: flex; gap: 12px; font-size: 10px; color: var(--tx3); margin-top: 8px; cursor: pointer; }
-
-/* ── 侧边栏 ── */
-.tl-tut-section { margin-bottom: 16px; }
-.tl-tut-title { font-size: 12px; font-weight: 600; color: var(--tx); margin-bottom: 10px; }
-.tl-tut-link { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; font-size: 12px; color: var(--tx2); cursor: pointer; transition: background .12s; }
-.tl-tut-link:hover { background: var(--s2); color: var(--tx); }
-.tl-tut-vid { display: flex; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; transition: background .12s; margin-bottom: 6px; }
-.tl-tut-vid:hover { background: var(--s2); }
-.tl-tut-vid-thumb { width: 80px; aspect-ratio: 16/9; border-radius: 6px; position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
-.play-icon { font-size: 16px; color: #fff; }
-.vid-dur { position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,.8); padding: 1px 5px; border-radius: 4px; font-size: 9px; color: #fff; }
-.tl-tut-vid-body { flex: 1; min-width: 0; }
-.tl-tut-vid-title { font-size: 11px; font-weight: 500; color: var(--tx); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tl-tut-vid-stats { display: flex; gap: 8px; font-size: 9px; color: var(--tx3); margin-top: 4px; }
-
-/* ── mini-srch ── */
+.dp-wrap{display:flex;flex-direction:column;height:100%;overflow:hidden;background:linear-gradient(180deg,#0f0e0c 0%,#12100e 100%)}
+.dp-header{flex-shrink:0;background:rgba(11,11,11,.96)}
+.tl-dp-header{padding:12px 20px 0;transition:all .35s cubic-bezier(.4,0,.2,1);overflow:hidden;border-bottom:.5px solid transparent}
+.tl-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:320px;transform-origin:top center}
+.tl-header-mini{display:none;align-items:center;gap:10px;padding:6px 0;opacity:0;transition:all .35s cubic-bezier(.4,0,.2,1)}
+.tl-dp-header.collapsed{padding:6px 20px;border-bottom:.5px solid var(--bd);background:rgba(11,11,11,.97);backdrop-filter:blur(8px)}
+.tl-dp-header.collapsed .tl-header-full{opacity:0;max-height:0;pointer-events:none;margin:0;overflow:hidden}
+.tl-dp-header.collapsed .tl-header-mini{display:flex;opacity:1}
+.dp-back{background:none;border:.5px solid var(--bd);border-radius:6px;color:var(--tx2);font-size:11px;padding:4px 10px;cursor:pointer;margin-bottom:10px;font-family:var(--fn);transition:all .15s}
+.dp-back:hover{background:var(--s2);color:var(--tx)}
+.dp-back-mini{margin-bottom:0;padding:4px 8px}
+.tl-hero-card{padding-bottom:12px}
+.tl-hero{display:flex;gap:18px;align-items:flex-start;justify-content:space-between}
+.tl-hero-main{display:flex;gap:16px;align-items:flex-start;min-width:0;flex:1}
+.tl-hero-copy{min-width:0;flex:1}
+.tl-hero-img{width:76px;height:76px;border-radius:16px;border:.5px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:40px;flex-shrink:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.dp-tags{display:flex;gap:6px;flex-wrap:wrap}
+.tl-top-tags{margin-bottom:6px}
+.dp-name{font-size:30px;font-weight:700;color:var(--tx);display:flex;align-items:center;gap:8px;line-height:1.1}
+.copy-btn{background:none;border:.5px solid var(--bd);border-radius:4px;color:var(--tx3);font-size:12px;padding:2px 6px;cursor:pointer;font-family:var(--fn)}
+.tl-tagline{font-size:12px;color:var(--tx2);margin:8px 0 12px;line-height:1.65}
+.tl-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.tl-feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;min-width:408px;max-width:408px}
+.tl-feature{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:12px 8px;border-radius:12px;background:rgba(36,34,32,.92);border:.5px solid rgba(255,255,255,.05);cursor:pointer;transition:all .18s;min-height:74px}
+.tl-feature:hover{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.28)}
+.f-icon{font-size:20px}
+.f-label{font-size:10.5px;color:var(--tx2);text-align:center;line-height:1.4}
+.tl-mini-icon{width:28px;height:28px;border-radius:7px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.tl-mini-copy{min-width:0;flex:1}
+.tl-mini-name-row{display:flex;align-items:center;gap:8px;min-width:0}
+.tl-mini-name{font-size:13px;font-weight:600;color:var(--tx)}
+.tl-mini-tag{font-size:10px;color:var(--tx3);padding:2px 6px;background:var(--s2);border-radius:4px}
+.tl-mini-sub{font-size:10px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.tl-mini-actions{display:flex;gap:6px;flex-shrink:0}
+.tl-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 20px 28px}
+.tl-layout{display:flex;gap:24px;width:100%;align-items:flex-start}
+.tl-main{flex:1;min-width:0;padding-left:4px;padding-top:14px}
+.tl-sidebar{width:312px;flex-shrink:0;position:sticky;top:12px;padding-top:14px}
+.tl-section{margin-bottom:26px}
+.tl-section-title{font-size:18px;font-weight:700;color:var(--tx);margin-bottom:14px;letter-spacing:.01em}
+.dp-markdown{font-size:13px;color:var(--tx2);line-height:1.95}
+.dp-markdown h3{font-size:13px;font-weight:700;color:var(--tx);margin:14px 0 6px}
+.dp-markdown p{margin-bottom:10px}
+.dp-markdown ul{padding-left:18px}
+.dp-markdown li{margin-bottom:8px}
+.dp-code{position:relative;background:rgba(36,34,32,.94);border:.5px solid rgba(255,255,255,.06);border-radius:12px;padding:14px 16px;font-family:monospace;font-size:11.5px;color:var(--teal);line-height:1.8;margin-top:12px;overflow-x:auto}
+.dp-code pre{margin:0;white-space:pre-wrap}
+.copy-code{position:absolute;top:8px;right:8px;background:var(--s3);border:.5px solid var(--bd);border-radius:4px;color:var(--tx3);font-size:10px;padding:2px 8px;cursor:pointer;font-family:var(--fn)}
+.tl-pricing{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.tl-plan{background:rgba(36,34,32,.9);border:.5px solid rgba(255,255,255,.05);border-radius:14px;padding:16px;min-height:132px}
+.tl-plan.highlight{border-color:rgba(212,132,74,.5);box-shadow:0 0 0 1px rgba(212,132,74,.08) inset}
+.tl-plan-name{font-size:13px;font-weight:600;color:var(--tx);margin-bottom:8px}
+.tl-plan-price{font-size:27px;font-weight:700;color:var(--amber);margin-bottom:10px;line-height:1.1}
+.tl-plan-desc{font-size:11.5px;color:var(--tx3);line-height:1.7}
+.tl-faq{display:flex;flex-direction:column;gap:8px}
+.tl-faq-item{border-top:.5px solid rgba(255,255,255,.05);border-bottom:.5px solid rgba(255,255,255,.02)}
+.tl-faq-q{padding:13px 6px;font-size:12.5px;color:var(--tx);cursor:pointer;transition:all .12s}
+.tl-faq-q:hover{color:var(--al)}
+.tl-faq-q.open{color:var(--al)}
+.tl-faq-a{padding:0 6px 14px;font-size:11.5px;color:var(--tx2);line-height:1.8}
+.tl-disclaimer{padding:12px 14px;background:rgba(36,34,32,.92);border-radius:10px;margin-bottom:24px;font-size:10.5px;color:var(--tx3);line-height:1.7;border:.5px solid rgba(255,255,255,.05)}
+.tl-disclaimer strong{color:var(--amber)}
+.tl-similar-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tl-similar-card{background:rgba(36,34,32,.9);border:.5px solid rgba(255,255,255,.05);border-radius:10px;padding:12px;cursor:pointer;transition:all .15s}
+.tl-similar-card:hover{border-color:rgba(212,132,74,.28);background:rgba(50,46,43,.96)}
+.rv-section{margin-top:26px;padding-top:12px;border-top:.5px solid rgba(255,255,255,.05)}
+.rv-header{margin-bottom:14px}
+.rv-title{font-size:18px;font-weight:700;color:var(--tx)}
+.rv-count{font-size:12px;color:var(--tx3);margin-left:6px}
+.rv-summary{display:flex;gap:24px;padding:16px 18px;background:rgba(36,34,32,.9);border-radius:12px;border:.5px solid rgba(255,255,255,.05);margin-bottom:16px}
+.rv-avg{text-align:center;min-width:112px}
+.rv-avg-num{font-size:46px;font-weight:700;color:var(--amber);line-height:1}
+.rv-avg-stars{font-size:16px;margin:6px 0}
+.rv-avg-total{font-size:10px;color:var(--tx3)}
+.rv-bars{flex:1;display:flex;flex-direction:column;gap:8px;justify-content:center}
+.rv-bar-row{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--tx3)}
+.rv-bar-row .bar{flex:1;height:6px;background:var(--s3);border-radius:999px;overflow:hidden}
+.rv-bar-row .fill{height:100%;background:linear-gradient(90deg,var(--al),var(--amber));border-radius:999px}
+.rv-composer{background:rgba(36,34,32,.9);border-radius:12px;padding:14px;border:.5px solid rgba(255,255,255,.05);margin-bottom:16px}
+.rv-stars-input{display:flex;gap:4px;margin-bottom:10px}
+.star{font-size:18px;cursor:pointer;opacity:.28;transition:opacity .12s}
+.star.on{opacity:1}
+.rv-textarea{width:100%;background:var(--s1);border:.5px solid var(--bd);border-radius:8px;color:var(--tx);font-family:var(--fn);font-size:12px;padding:10px 12px;resize:vertical;min-height:74px;outline:none;box-sizing:border-box}
+.rv-submit-row{display:flex;justify-content:flex-end;margin-top:10px}
+.rv-item{display:flex;gap:10px;padding:16px 0;border-top:.5px solid rgba(255,255,255,.05)}
+.rv-ava{flex-shrink:0}
+.rv-item-body{flex:1;min-width:0}
+.rv-item-header{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.rv-item-name{font-size:12px;font-weight:600;color:var(--tx)}
+.rv-item-stars{font-size:11px}
+.rv-item-time{font-size:10px;color:var(--tx3);margin-left:auto}
+.rv-item-text{font-size:12px;color:var(--tx2);line-height:1.8}
+.rv-item-actions{display:flex;gap:12px;font-size:10px;color:var(--tx3);margin-top:8px;cursor:pointer}
+.tl-tut-section{margin-bottom:18px}
+.tl-tut-title{font-size:14px;font-weight:700;color:var(--tx);margin-bottom:10px}
+.tl-side-card{background:rgba(36,34,32,.92);border:.5px solid rgba(255,255,255,.05);border-radius:12px;padding:12px;transition:all .16s;cursor:pointer}
+.tl-side-card + .tl-side-card{margin-top:10px}
+.tl-side-card:hover{border-color:rgba(212,132,74,.24);background:rgba(45,41,38,.96)}
+.tl-article-card{display:flex;flex-direction:column;gap:10px}
+.tl-article-meta{display:flex;align-items:center;gap:8px}
+.tl-article-author-dot{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(212,132,74,.18);font-size:11px;color:var(--al);flex-shrink:0}
+.tl-article-author{font-size:11px;color:var(--tx)}
+.tl-article-age{font-size:10px;color:var(--tx3)}
+.tl-article-title{font-size:13px;font-weight:600;color:var(--tx);line-height:1.6}
+.tl-article-tags{display:flex;gap:6px;flex-wrap:wrap}
+.tl-article-stats{display:flex;gap:10px;font-size:10px;color:var(--tx3)}
+.tl-tut-link{display:flex;align-items:center;gap:8px;padding:11px 12px;border-radius:10px;font-size:12px;color:var(--tx2);cursor:pointer;transition:background .12s;border:.5px solid rgba(255,255,255,.05);background:rgba(36,34,32,.92)}
+.tl-tut-link + .tl-tut-link{margin-top:8px}
+.tl-tut-link:hover{background:rgba(50,46,43,.96);color:var(--tx);border-color:rgba(212,132,74,.24)}
+.tl-tut-vid{display:flex;flex-direction:column;gap:10px}
+.tl-tut-vid-thumb{width:100%;aspect-ratio:16/9;border-radius:10px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.play-icon{width:42px;height:42px;border-radius:50%;background:rgba(15,14,12,.65);display:flex;align-items:center;justify-content:center;font-size:16px;color:#fff}
+.vid-dur{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,.8);padding:2px 6px;border-radius:5px;font-size:9px;color:#fff}
+.tl-tut-vid-body{flex:1;min-width:0}
+.tl-tut-vid-title{font-size:12px;font-weight:600;color:var(--tx);line-height:1.6}
+.tl-tut-vid-stats{display:flex;gap:10px;font-size:10px;color:var(--tx3);margin-top:6px}
 .mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
 .mini-srch input{background:none;border:none;color:var(--tx);font-size:11px;font-family:var(--fn);outline:none;flex:1;min-width:0}
 .mini-srch input::placeholder{color:var(--tx3)}
 
-@media (max-width: 900px) {
-  .tgrid { grid-template-columns: repeat(2, 1fr); }
-  .tl-layout { grid-template-columns: 1fr; }
-  .tl-sidebar { border-left: none; border-top: .5px solid var(--bd); }
+@media (max-width: 1280px) {
+  .tl-layout{gap:18px}
+  .tl-feature-grid{min-width:348px;max-width:348px}
+  .tl-similar-grid{grid-template-columns:repeat(2,1fr)}
 }
-@media (max-width: 600px) {
-  .tgrid { grid-template-columns: 1fr; }
-  .tl-pricing { grid-template-columns: 1fr; }
+@media (max-width: 1080px) {
+  .tgrid{grid-template-columns:repeat(2,1fr)}
+  .tl-hero{flex-direction:column}
+  .tl-feature-grid{min-width:0;max-width:none;width:100%}
+  .tl-layout{flex-direction:column}
+  .tl-sidebar{width:100%;position:static;top:auto}
+}
+@media (max-width: 760px) {
+  .tools-sidebar{display:none}
+  .tgrid{grid-template-columns:1fr}
+  .tl-scroll{padding:0 14px 24px}
+  .tl-dp-header,.tl-dp-header.collapsed{padding-left:14px;padding-right:14px}
+  .dp-name{font-size:24px}
+  .tl-pricing{grid-template-columns:1fr}
+  .tl-similar-grid{grid-template-columns:1fr}
+  .rv-summary{flex-direction:column}
+  .tl-mini-actions{display:none}
 }
 </style>
