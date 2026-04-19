@@ -238,6 +238,51 @@ export const useInboxStore = defineStore('inbox', {
         await this.hydrate(true)
       }
     },
+    async openDmThread(options: {
+      peerId: string
+      actorName: string
+      actorAvatar?: string | null
+      subtitle?: string
+      actorSubtitle?: string
+      avatarColor?: string
+    }) {
+      const auth = useAuthStore()
+      if (!auth.isLoggedIn) throw new Error('AUTH_REQUIRED')
+
+      await this.hydrate()
+
+      let thread = this.dmThreads.find((item) => item.peerId === options.peerId || item.id === options.peerId)
+      if (!thread) {
+        const createdAt = new Date().toISOString()
+        const label = options.actorName.trim().slice(0, 1).toUpperCase() || 'K'
+        thread = {
+          id: options.peerId,
+          tab: 'dm',
+          unread: false,
+          badgeLabel: '私信',
+          actorName: options.actorName,
+          actorAvatar: options.actorAvatar || null,
+          actorLabel: label,
+          actorSubtitle: options.actorSubtitle || '开始新的私信对话',
+          avatarColor: options.avatarColor || 'linear-gradient(135deg,#6e56cf,#4f46e5)',
+          title: `与 ${options.actorName} 的私信对话`,
+          summary: '发送第一条消息开始沟通',
+          detailTitle: `与 ${options.actorName} 的私信对话`,
+          detailBody: '你可以在这里继续发送真实私信消息。',
+          createdAt,
+          quickActions: ['你好，想和你交流一下', '方便进一步沟通吗？'],
+          peerId: options.peerId,
+          unreadCount: 0,
+          subtitle: options.subtitle || '',
+          avatar: options.actorAvatar || null
+        }
+        this.dmThreads = sortItems([thread as MessageCenterItem, ...this.dmThreads])
+      }
+
+      const targetThread = thread as MessageCenterItem
+      await this.select(targetThread.peerId || targetThread.id, 'dm')
+      return targetThread
+    },
     async sendDm(peerId: string, content: string) {
       const result = await InboxApi.sendDm(peerId, content)
       await this.hydrate(true)

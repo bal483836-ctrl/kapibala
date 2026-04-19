@@ -1699,7 +1699,7 @@ onMounted(() => {
       <section v-else-if="activePanel === 'create'" class="ppanel panel-scroll">
         <div class="panel-header">
           <div class="ppanel-title">✏️ 创作中心</div>
-          <button class="btn btn-p btn-sm" @click="ui.toast('发布入口已在现有内容发布流程中可用', 'info')">+ 新建</button>
+          <button class="btn btn-p btn-sm" @click="ui.openPublish()">+ 新建</button>
         </div>
         <div class="seg-tabs">
           <button class="btn btn-sm" :class="createTab === 'content' ? 'btn-p' : 'btn-g'" @click="createTab = 'content'">内容管理</button>

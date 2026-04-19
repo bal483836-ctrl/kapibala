@@ -719,7 +719,7 @@ function authorColor(name: string): string {
         <!-- 相关推荐 -->
         <div style="margin-bottom:12px">
           <div class="sec-lbl">相关推荐</div>
-          <div v-for="r in relatedPosts" :key="r.id" class="hot-row" style="cursor:pointer" @click="ui.toast('即将跳转...')">
+          <div v-for="r in relatedPosts" :key="r.id" class="hot-row" style="cursor:pointer" @click="router.push({ name: 'post', params: { id: r.id } })">
             <span class="hot-n">→</span>
             <span class="hot-t">{{ r.title }}</span>
           </div>

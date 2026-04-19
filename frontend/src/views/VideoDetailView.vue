@@ -5,12 +5,14 @@ import { UserApi, VideoApi } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
+import { useInboxStore } from '@/stores/inbox'
 import type { Video } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
+const inbox = useInboxStore()
 const auth = useAuthStore()
 
 const video = ref<Video | null>(null)
@@ -141,6 +143,47 @@ function doFavorite() {
   favorited.value = !favorited.value
   ui.toast(favorited.value ? '已收藏' : '取消收藏', 'success')
 }
+
+async function openAuthorDm() {
+  const author = (video.value as any)?.author
+  const peerId = author?.id
+  if (!peerId) {
+    ui.toast('当前作者暂未提供私信入口', 'warning')
+    return
+  }
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
+  try {
+    await inbox.openDmThread({
+      peerId,
+      actorName: authorName(video.value!),
+      actorAvatar: author?.avatar || null,
+      subtitle: author?.username || '',
+      actorSubtitle: author?.bio || `${authorName(video.value!)} · 创作者`,
+      avatarColor: authorBg(video.value!)
+    })
+    ui.openMsgDrawer('dm')
+  } catch (error: any) {
+    ui.toast(error?.message || '私信入口打开失败', 'warning')
+  }
+}
+
+async function shareCurrentVideo() {
+  const text = window.location.href
+  if (!navigator.clipboard) {
+    ui.toast('当前环境不支持自动复制，请手动复制地址栏', 'warning')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    ui.toast('视频链接已复制到剪贴板', 'success')
+  } catch {
+    ui.toast('复制失败，请手动复制地址栏', 'warning')
+  }
+}
+
 function sendComment() {
   if (!commentText.value.trim()) return
   ui.toast('评论已发布', 'success')
@@ -208,7 +251,7 @@ onMounted(() => {
                 <button class="vd-action" :class="{ primary: favorited }" @click="doFavorite()">
                   {{ favorited ? '⭐' : '☆' }} 收藏
                 </button>
-                <button class="vd-action" @click="ui.toast('已复制分享链接', 'success')">
+                <button class="vd-action" @click="shareCurrentVideo()">
                   ↗ 分享
                 </button>
               </div>
@@ -226,7 +269,7 @@ onMounted(() => {
                 </div>
               </div>
               <div style="display:flex; gap:10px; align-items:center">
-                <button class="btn btn-g btn-sm" @click="ui.toast('已私信', 'success')">私信</button>
+                <button class="btn btn-g btn-sm" @click="openAuthorDm()">私信</button>
                 <button class="btn btn-p btn-sm" :class="{ 'btn-g': authorFollowed }" :disabled="followSubmitting" @click="toggleFollowAuthor()">{{ followSubmitting ? '处理中...' : authorFollowed ? '已关注' : '+ 关注' }}</button>
               </div>
             </div>
