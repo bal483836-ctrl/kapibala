@@ -21,6 +21,7 @@ type ToolArticle = {
   likes: string
   comments: string
   views: string
+  desc?: string
 }
 type ToolVideo = {
   title: string
@@ -160,49 +161,50 @@ const toolDb: Record<string, ToolView> = {
     iconBg: 'rgba(212,132,74,.12)',
     name: 'DeepSeek',
     category: '文本生成',
-    desc: '顶级开源，推理强，API 成本低。',
+    desc: '官方 API 兼容 OpenAI，128K 上下文，输入输出成本低。',
     pricing: 'Freemium',
     pricingBg: 'var(--bld)',
     pricingColor: 'var(--blue)',
     saves: '9.2k',
     rating: '4.9',
-    tagline: '顶级开源，推理强，API 成本低。',
+    tagline: '官方 API 兼容 OpenAI，128K 上下文，输入输出成本低。',
     introHeading: 'DeepSeek 是什么',
     introParagraphs: [
-      'DeepSeek 是深度求索公司推出的大语言模型系列。最新的 DeepSeek-V3 采用混合专家（MoE）架构，总参数量达到 671B，每次推理激活约 37B 参数，在保持较低推理成本的同时实现了接近 GPT-4 级别的性能。',
-      'DeepSeek 提供免费网页端和低成本 API 调用，并且模型生态开放，支持本地部署。在代码生成、数学推理、中文理解等方面表现尤为突出，是目前性价比较高的大语言模型之一。'
+      'DeepSeek 是深度求索推出的大语言模型与应用生态。当前官方 API 文档显示，`deepseek-chat` 与 `deepseek-reasoner` 对应 DeepSeek-V3.2，提供 128K 上下文窗口，并分别覆盖非思维模式与思维模式。',
+      '从接入方式看，DeepSeek API 直接兼容 OpenAI API 格式，开发者可以继续沿用 OpenAI SDK，只需替换 `base_url` 即可完成调用。这使它在低成本接入、研发验证和自动化工作流里具有很强实用性。'
     ],
     features: [
       { icon: '💬', label: '智能对话' },
       { icon: '💻', label: '代码生成' },
       { icon: '📝', label: '文案写作' },
-      { icon: '🔎', label: '知识问答' },
+      { icon: '🔍', label: '知识问答' },
       { icon: '🧮', label: '数学推理' },
       { icon: '🌐', label: '多语言' }
     ],
     featureBullets: [
-      '文本生成与对话：支持多轮对话、角色扮演、创意写作等通用任务。',
-      '代码生成：在多类代码评测中表现稳定，适合生成脚本、接口示例和工程样板。',
-      '数学推理：对公式推导、题目拆解、链式推理问题有较强处理能力。',
-      '长文本理解：支持较长上下文窗口，适合文档总结、资料抽取与分析。',
-      '函数调用：适合集成到外部工具调用与工作流编排场景。',
-      '多语言：兼顾中文与英文场景，适合跨语言协作。'
+      'OpenAI 兼容：官方文档明确支持 OpenAI SDK 与兼容 OpenAI API 的软件接入。',
+      '128K 上下文：`deepseek-chat` 与 `deepseek-reasoner` 都提供 128K context length。',
+      'Tool Calls / JSON Output：公开文档已列出 Tool Calls、Json Output 等能力。',
+      'Thinking Mode：`deepseek-reasoner` 适合更长推理链和复杂任务。',
+      '成本低：官方公开定价中，输入与输出价格明显偏低，适合高频调用场景。',
+      '工程友好：支持 `https://api.deepseek.com` 与兼容形式的 `/v1` base_url。'
     ],
     plans: [
-      { name: '免费版', price: '¥0', desc: '每日 50 次对话\n基础模型访问\n社区支持' },
-      { name: 'Pro', price: '$0.27/1M tokens', desc: '无限制 API 调用\nDeepSeek-V3 完整访问\n128K 上下文', highlight: true },
-      { name: 'Enterprise', price: '定制', desc: '私有化部署\nSLA 保障\n专属技术支持' }
+      { name: '网页端', price: '免费体验', desc: '官方网页 / APP\n适合快速试用\n具体额度以官网为准' },
+      { name: 'API', price: '$0.28 / $0.42', desc: '1M 输入 cache miss\n1M 输出 tokens\n128K 上下文', highlight: true },
+      { name: 'Reasoner', price: '32K 默认输出', desc: 'Thinking Mode\n最大输出 64K\n适合复杂推理' }
     ],
     usageSections: [
-      { title: '方法1：网页端', body: '访问 chat.deepseek.com 即可免费使用，支持多轮对话和文件上传。' },
-      { title: '方法2：API 调用', body: '注册 platform.deepseek.com 获取 API Key，兼容 OpenAI SDK，可快速接入业务系统。' }
+      { title: '方法1：网页端', body: '访问 DeepSeek 官方网页端即可直接体验对话能力，适合先试用模型效果和中文交互表现。' },
+      { title: '方法2：API 调用', body: '官方文档说明其 API 兼容 OpenAI 格式，推荐 base_url 为 https://api.deepseek.com，也可使用兼容形式 https://api.deepseek.com/v1。' },
+      { title: '方法3：模型选择', body: '`deepseek-chat` 对应 Non-thinking Mode，`deepseek-reasoner` 对应 Thinking Mode；二者均为 128K 上下文。' }
     ],
-    codeExample: `from openai import OpenAI\nclient = OpenAI(\n  api_key="sk-...",\n  base_url="https://api.deepseek.com"\n)\nresp = client.chat.completions.create(\n  model="deepseek-chat",\n  messages=[{"role": "user", "content": "给我一个 Python SDK 接入示例"}]\n)\nprint(resp.choices[0].message.content)`,
+    codeExample: `from openai import OpenAI\n\nclient = OpenAI(\n  api_key="YOUR_DEEPSEEK_API_KEY",\n  base_url="https://api.deepseek.com"\n)\n\nresponse = client.chat.completions.create(\n  model="deepseek-chat",\n  messages=[\n    {"role": "system", "content": "You are a helpful assistant."},\n    {"role": "user", "content": "Hello!"}\n  ],\n  stream=False\n)\n\nprint(response.choices[0].message.content)`,
     faqItems: [
-      { q: 'DeepSeek 是免费的吗？', a: '网页端可以免费体验，API 则按量计费，整体价格相对友好，适合研发测试和中小团队接入。' },
-      { q: 'DeepSeek 和 ChatGPT 相比如何？', a: 'DeepSeek 在代码生成、中文理解和性价比方面很有优势，适合成本敏感又追求效果的应用场景。' },
-      { q: '支持哪些编程语言？', a: '适合 Python、JavaScript、TypeScript、Java、Go 等常见语言的代码补全、解释和重构。' },
-      { q: '可以本地部署吗？', a: '可以。其开源模型生态适合通过 vLLM、Ollama、llama.cpp 等方式做本地部署和私有化试验。' }
+      { q: 'DeepSeek 是免费的吗？', a: '官方网页端可以直接体验；API 部分则按 token 计费。当前公开定价页列出了 cache hit、cache miss 与 output token 的价格，实际费率应以官方定价页实时信息为准。' },
+      { q: '如何接入 DeepSeek API？', a: '最直接的方式是继续使用 OpenAI SDK，然后把 base_url 改成 `https://api.deepseek.com`。官方文档也说明可以使用兼容形式的 `/v1` 地址。' },
+      { q: 'deepseek-chat 和 deepseek-reasoner 有什么区别？', a: '`deepseek-chat` 是 Non-thinking Mode，默认最大输出更短，适合普通生成和对话；`deepseek-reasoner` 是 Thinking Mode，默认 32K、最大 64K 输出，更适合复杂推理任务。' },
+      { q: '支持函数调用和结构化输出吗？', a: '官方定价与能力表已列出 Json Output、Tool Calls、Chat Prefix Completion 等能力，其中 FIM Completion 仅在 `deepseek-chat` 上可用。' }
     ],
     similar: [
       { id: 'chatgpt', icon: '🤖', name: 'ChatGPT', rating: '4.8', saves: '12.4k' },
@@ -212,14 +214,14 @@ const toolDb: Record<string, ToolView> = {
     ],
     quickLinks: [
       { icon: '🌐', label: '官方网站', url: 'https://www.deepseek.com' },
-      { icon: '💻', label: 'GitHub 仓库', url: 'https://github.com/deepseek-ai' },
+      { icon: '💻', label: '开发平台', url: 'https://platform.deepseek.com' },
       { icon: '📖', label: 'API 文档', url: 'https://api-docs.deepseek.com' },
-      { icon: '📄', label: '技术论文 (arXiv)', url: 'https://arxiv.org' }
+      { icon: '📄', label: '模型定价', url: 'https://api-docs.deepseek.com/quick_start/pricing' }
     ],
     articles: [
-      { title: '从零实现 LLaMA3 架构：GQA 深度解析', author: 'deeplearner_zh', age: '2天前', tags: ['LLM', 'Attention'], likes: '2.4k', comments: '631', views: '7.6k' },
-      { title: 'DeepSeek API 实战：构建智能客服系统', author: 'ml_engineer_pro', age: '5天前', tags: ['DeepSeek', 'RAG', '实战'], likes: '1.8k', comments: '542', views: '8.7k' },
-      { title: 'DeepSeek vs GPT-4o：全方位性能对比测评', author: 'ai_ops_daily', age: '1周前', tags: ['评测', 'Benchmark'], likes: '1.1k', comments: '321', views: '7.2k' }
+      { title: '从零实现 LLaMA3 架构：GQA 深度解析', author: 'deeplearner_zh', age: '2天前', tags: ['LLM', 'Attention'], likes: '2.4k', comments: '126', views: '891', desc: '本文从数学推导出发，逐步实现 GQA 机制，包含代码与性能对比，适合深入理解 Transformer 架构的开发者。' },
+      { title: 'DeepSeek API 实战：构建智能客服系统', author: 'ml_engineer_pro', age: '5天前', tags: ['DeepSeek', 'RAG', '实战'], likes: '1.8k', comments: '87', views: '542', desc: '手把手用 DeepSeek API 构建生产级智能客服，覆盖多轮对话、知识库检索和意图识别等关键环节。' },
+      { title: 'DeepSeek vs GPT-4o：全方位性能对比测评', author: 'ai_ops_daily', age: '1周前', tags: ['评测', 'Benchmark'], likes: '3.1k', comments: '203', views: '1.2k', desc: '在代码、数学、推理和中文理解等多个维度，对比 DeepSeek 与 GPT-4o 的实际表现。' }
     ],
     videos: [
       { title: 'DeepSeek API 快速入门：从零开始搭建 AI 应用', duration: '16:21', views: '3.8k', rewards: '156', likes: '423', gradient: 'linear-gradient(135deg,#27304d,#1e2742)' },
@@ -235,7 +237,8 @@ const toolDb: Record<string, ToolView> = {
     ],
     reviewsList: [
       { name: 'ai_enthusiast', avatarText: 'A', avatarBg: 'var(--ad)', stars: 5, time: '1天前', text: 'API 速度很快，价格也很友好，已经可以覆盖大量研发和自动化场景。代码生成能力尤其强，复杂逻辑也能给出比较完整的草稿。', likes: 45, replies: 8 },
-      { name: 'coder_pro', avatarText: 'C', avatarBg: 'var(--pld)', stars: 5, time: '3天前', text: '用来写 Python 和 TypeScript 很顺手，尤其适合作为低成本的编码与推理工具。', likes: 23, replies: 3 }
+      { name: 'coder_pro', avatarText: 'C', avatarBg: 'var(--pld)', stars: 5, time: '3天前', text: '用来写 Python 和 TypeScript 很顺手，尤其适合作为低成本的编码与推理工具。', likes: 23, replies: 3 },
+      { name: 'nlp_student', avatarText: 'N', avatarBg: 'var(--bld)', stars: 4, time: '1周前', text: '中文理解能力很强，但涉及关键业务时仍建议配合人工校验。整体而言性价比非常高。', likes: 12, replies: 1 }
     ],
     url: 'https://platform.deepseek.com'
   },
@@ -579,8 +582,26 @@ function buildQuickLinks(tool: ApiTool): ToolLink[] {
 
 function buildArticles(tool: ApiTool): ToolArticle[] {
   return [
-    { title: `${tool.name} 上手指南：从入门到工作流`, author: 'kapibala_editor', age: '2天前', tags: [tool.category, '入门'], likes: '628', comments: '48', views: '2.3k' },
-    { title: `如何把 ${tool.name} 接入真实业务场景`, author: 'builder_notes', age: '5天前', tags: ['实战', '效率'], likes: '413', comments: '31', views: '1.4k' }
+    {
+      title: `${tool.name} 上手指南：从入门到工作流`,
+      author: 'kapibala_editor',
+      age: '2天前',
+      tags: [tool.category, '入门'],
+      likes: '628',
+      comments: '48',
+      views: '2.3k',
+      desc: `${tool.name} 的入门路径、典型使用方式和常见误区整理，适合第一次接触这类工具的用户。`
+    },
+    {
+      title: `如何把 ${tool.name} 接入真实业务场景`,
+      author: 'builder_notes',
+      age: '5天前',
+      tags: ['实战', '效率'],
+      likes: '413',
+      comments: '31',
+      views: '1.4k',
+      desc: `围绕 ${tool.name} 的 API 或工作流接口，拆解从试用到接进业务系统的关键步骤。`
+    }
   ]
 }
 
@@ -802,7 +823,8 @@ function shareTool() {
 
 function handleDetailScroll(event: Event) {
   const target = event.target as HTMLElement
-  headerCollapsed.value = target.scrollTop > 88
+  const collapseThreshold = window.innerWidth <= 760 ? 56 : 72
+  headerCollapsed.value = target.scrollTop > collapseThreshold
 }
 
 onMounted(() => {
@@ -1056,10 +1078,11 @@ onMounted(() => {
                     </div>
                   </div>
                   <div class="tl-article-title">{{ article.title }}</div>
+                  <div v-if="article.desc" class="tl-article-desc">{{ article.desc }}</div>
                   <div class="tl-article-tags">
                     <span v-for="tag in article.tags" :key="tag" class="tag">{{ tag }}</span>
                   </div>
-                  <div class="tl-article-stats"><span>⭐ {{ article.likes }}</span><span>🔥 {{ article.comments }}</span><span>👁 {{ article.views }}</span></div>
+                  <div class="tl-article-stats"><span>⭐ {{ article.likes }}</span><span>🔥 {{ article.views }}</span><span>💬 {{ article.comments }}</span></div>
                 </div>
               </section>
 
@@ -1113,33 +1136,34 @@ onMounted(() => {
 .tools-sidebar-card:hover{border-color:var(--bd2);background:var(--s3)}
 .tools-sidebar-feature{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.22)}
 
-.dp-wrap{display:flex;flex-direction:column;height:100%;overflow:hidden;background:linear-gradient(180deg,#0f0e0c 0%,#12100e 100%)}
+.dp-wrap{display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg)}
 .dp-header{flex-shrink:0;background:rgba(11,11,11,.96)}
 .tl-dp-header{padding:12px 20px 0;transition:all .35s cubic-bezier(.4,0,.2,1);overflow:hidden;border-bottom:.5px solid transparent}
-.tl-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:320px;transform-origin:top center}
+.tl-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:300px;transform-origin:top center}
 .tl-header-mini{display:none;align-items:center;gap:10px;padding:6px 0;opacity:0;transition:all .35s cubic-bezier(.4,0,.2,1)}
 .tl-dp-header.collapsed{padding:6px 20px;border-bottom:.5px solid var(--bd);background:rgba(11,11,11,.97);backdrop-filter:blur(8px)}
 .tl-dp-header.collapsed .tl-header-full{opacity:0;max-height:0;pointer-events:none;margin:0;overflow:hidden}
 .tl-dp-header.collapsed .tl-header-mini{display:flex;opacity:1}
-.dp-back{background:none;border:.5px solid var(--bd);border-radius:6px;color:var(--tx2);font-size:11px;padding:4px 10px;cursor:pointer;margin-bottom:10px;font-family:var(--fn);transition:all .15s}
-.dp-back:hover{background:var(--s2);color:var(--tx)}
-.dp-back-mini{margin-bottom:0;padding:4px 8px}
-.tl-hero-card{padding-bottom:12px}
-.tl-hero{display:flex;gap:18px;align-items:flex-start;justify-content:space-between}
+.dp-back{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--tx3);cursor:pointer;margin-bottom:12px;padding:4px 8px;border-radius:6px;border:none;background:none;transition:all .2s;font-family:var(--fn)}
+.dp-back:hover{color:var(--tx);background:var(--s2)}
+.dp-back-mini{margin-bottom:0;padding:2px 6px;font-size:10px}
+.tl-hero-card{padding-bottom:10px}
+.tl-hero{display:flex;gap:18px;align-items:flex-start;margin-bottom:14px}
 .tl-hero-main{display:flex;gap:16px;align-items:flex-start;min-width:0;flex:1}
 .tl-hero-copy{min-width:0;flex:1}
-.tl-hero-img{width:76px;height:76px;border-radius:16px;border:.5px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:40px;flex-shrink:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
-.dp-tags{display:flex;gap:6px;flex-wrap:wrap}
-.tl-top-tags{margin-bottom:6px}
-.dp-name{font-size:30px;font-weight:700;color:var(--tx);display:flex;align-items:center;gap:8px;line-height:1.1}
-.copy-btn{background:none;border:.5px solid var(--bd);border-radius:4px;color:var(--tx3);font-size:12px;padding:2px 6px;cursor:pointer;font-family:var(--fn)}
-.tl-tagline{font-size:12px;color:var(--tx2);margin:8px 0 12px;line-height:1.65}
+.tl-hero-img{width:80px;height:80px;border-radius:14px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:42px;flex-shrink:0}
+.dp-tags{display:flex;gap:5px;flex-wrap:wrap}
+.tl-top-tags{margin-bottom:4px}
+.dp-name{font-size:24px;font-weight:650;color:var(--tx);display:flex;align-items:center;gap:8px;line-height:1.08}
+.copy-btn{font-size:14px;cursor:pointer;color:var(--tx3);transition:color .2s;background:none;border:none;padding:2px}
+.copy-btn:hover{color:var(--amber)}
+.tl-tagline{font-size:11px;color:var(--tx2);margin:0 0 8px;line-height:1.6}
 .tl-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
-.tl-feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;min-width:408px;max-width:408px}
-.tl-feature{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:12px 8px;border-radius:12px;background:rgba(36,34,32,.92);border:.5px solid rgba(255,255,255,.05);cursor:pointer;transition:all .18s;min-height:74px}
-.tl-feature:hover{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.28)}
+.tl-feature-grid{display:flex;gap:8px;flex-wrap:wrap;min-width:340px;max-width:360px}
+.tl-feature{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 14px;border-radius:10px;background:var(--s2);cursor:pointer;transition:all .2s;min-width:72px}
+.tl-feature:hover{background:var(--ad)}
 .f-icon{font-size:20px}
-.f-label{font-size:10.5px;color:var(--tx2);text-align:center;line-height:1.4}
+.f-label{font-size:10px;color:var(--tx2);text-align:center}
 .tl-mini-icon{width:28px;height:28px;border-radius:7px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
 .tl-mini-copy{min-width:0;flex:1}
 .tl-mini-name-row{display:flex;align-items:center;gap:8px;min-width:0}
@@ -1147,95 +1171,99 @@ onMounted(() => {
 .tl-mini-tag{font-size:10px;color:var(--tx3);padding:2px 6px;background:var(--s2);border-radius:4px}
 .tl-mini-sub{font-size:10px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .tl-mini-actions{display:flex;gap:6px;flex-shrink:0}
-.tl-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 20px 28px}
+.tl-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 20px 24px}
 .tl-layout{display:flex;gap:24px;width:100%;align-items:flex-start}
-.tl-main{flex:1;min-width:0;padding-left:4px;padding-top:14px}
-.tl-sidebar{width:312px;flex-shrink:0;position:sticky;top:12px;padding-top:14px}
-.tl-section{margin-bottom:26px}
-.tl-section-title{font-size:18px;font-weight:700;color:var(--tx);margin-bottom:14px;letter-spacing:.01em}
-.dp-markdown{font-size:13px;color:var(--tx2);line-height:1.95}
-.dp-markdown h3{font-size:13px;font-weight:700;color:var(--tx);margin:14px 0 6px}
+.tl-main{flex:1;min-width:0;padding-left:16px;padding-top:4px}
+.tl-sidebar{width:340px;flex-shrink:0;position:sticky;top:12px}
+.tl-section{margin-bottom:22px}
+.tl-section-title{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.dp-markdown{font-size:13px;color:var(--tx2);line-height:1.8}
+.dp-markdown h3{font-size:13px;font-weight:600;color:var(--tx);margin:14px 0 6px}
 .dp-markdown p{margin-bottom:10px}
-.dp-markdown ul{padding-left:18px}
-.dp-markdown li{margin-bottom:8px}
-.dp-code{position:relative;background:rgba(36,34,32,.94);border:.5px solid rgba(255,255,255,.06);border-radius:12px;padding:14px 16px;font-family:monospace;font-size:11.5px;color:var(--teal);line-height:1.8;margin-top:12px;overflow-x:auto}
+.dp-markdown ul{padding-left:18px;margin-bottom:10px}
+.dp-markdown li{margin-bottom:4px}
+.dp-code{position:relative;background:var(--s2);border-radius:8px;padding:10px 12px;font-family:monospace;font-size:11px;color:var(--teal);line-height:1.6;margin-top:10px;overflow-x:auto;border:.5px solid var(--bd)}
 .dp-code pre{margin:0;white-space:pre-wrap}
-.copy-code{position:absolute;top:8px;right:8px;background:var(--s3);border:.5px solid var(--bd);border-radius:4px;color:var(--tx3);font-size:10px;padding:2px 8px;cursor:pointer;font-family:var(--fn)}
-.tl-pricing{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.tl-plan{background:rgba(36,34,32,.9);border:.5px solid rgba(255,255,255,.05);border-radius:14px;padding:16px;min-height:132px}
-.tl-plan.highlight{border-color:rgba(212,132,74,.5);box-shadow:0 0 0 1px rgba(212,132,74,.08) inset}
-.tl-plan-name{font-size:13px;font-weight:600;color:var(--tx);margin-bottom:8px}
-.tl-plan-price{font-size:27px;font-weight:700;color:var(--amber);margin-bottom:10px;line-height:1.1}
-.tl-plan-desc{font-size:11.5px;color:var(--tx3);line-height:1.7}
-.tl-faq{display:flex;flex-direction:column;gap:8px}
-.tl-faq-item{border-top:.5px solid rgba(255,255,255,.05);border-bottom:.5px solid rgba(255,255,255,.02)}
-.tl-faq-q{padding:13px 6px;font-size:12.5px;color:var(--tx);cursor:pointer;transition:all .12s}
-.tl-faq-q:hover{color:var(--al)}
-.tl-faq-q.open{color:var(--al)}
-.tl-faq-a{padding:0 6px 14px;font-size:11.5px;color:var(--tx2);line-height:1.8}
-.tl-disclaimer{padding:12px 14px;background:rgba(36,34,32,.92);border-radius:10px;margin-bottom:24px;font-size:10.5px;color:var(--tx3);line-height:1.7;border:.5px solid rgba(255,255,255,.05)}
+.copy-code{position:absolute;top:8px;right:8px;background:var(--s3);border:none;border-radius:4px;color:var(--tx3);font-size:10px;padding:4px 8px;cursor:pointer;font-family:var(--fn)}
+.tl-pricing{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.tl-plan{background:var(--s2);border-radius:10px;padding:16px;border:.5px solid var(--bd);transition:border-color .2s}
+.tl-plan:hover,.tl-plan.highlight{border-color:var(--amber)}
+.tl-plan-name{font-size:12px;font-weight:500;color:var(--tx);margin-bottom:4px}
+.tl-plan-price{font-size:16px;font-weight:600;color:var(--amber);margin-bottom:6px;line-height:1.2}
+.tl-plan-desc{font-size:10.5px;color:var(--tx3);line-height:1.6}
+.tl-faq{margin-bottom:14px}
+.tl-faq-item{border-bottom:.5px solid var(--bd);padding:10px 0}
+.tl-faq-q{font-size:12px;font-weight:500;color:var(--tx);cursor:pointer;display:flex;align-items:center;gap:6px}
+.tl-faq-q::before{content:'▸';color:var(--amber);transition:transform .2s}
+.tl-faq-q.open::before{transform:rotate(90deg)}
+.tl-faq-a{font-size:12px;color:var(--tx2);line-height:1.7;padding:8px 0 0 16px}
+.tl-disclaimer{padding:12px;background:var(--s2);border-radius:8px;margin-bottom:22px;font-size:10px;color:var(--tx3);line-height:1.6}
 .tl-disclaimer strong{color:var(--amber)}
-.tl-similar-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-.tl-similar-card{background:rgba(36,34,32,.9);border:.5px solid rgba(255,255,255,.05);border-radius:10px;padding:12px;cursor:pointer;transition:all .15s}
-.tl-similar-card:hover{border-color:rgba(212,132,74,.28);background:rgba(50,46,43,.96)}
-.rv-section{margin-top:26px;padding-top:12px;border-top:.5px solid rgba(255,255,255,.05)}
-.rv-header{margin-bottom:14px}
-.rv-title{font-size:18px;font-weight:700;color:var(--tx)}
-.rv-count{font-size:12px;color:var(--tx3);margin-left:6px}
-.rv-summary{display:flex;gap:24px;padding:16px 18px;background:rgba(36,34,32,.9);border-radius:12px;border:.5px solid rgba(255,255,255,.05);margin-bottom:16px}
-.rv-avg{text-align:center;min-width:112px}
-.rv-avg-num{font-size:46px;font-weight:700;color:var(--amber);line-height:1}
-.rv-avg-stars{font-size:16px;margin:6px 0}
-.rv-avg-total{font-size:10px;color:var(--tx3)}
-.rv-bars{flex:1;display:flex;flex-direction:column;gap:8px;justify-content:center}
-.rv-bar-row{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--tx3)}
-.rv-bar-row .bar{flex:1;height:6px;background:var(--s3);border-radius:999px;overflow:hidden}
-.rv-bar-row .fill{height:100%;background:linear-gradient(90deg,var(--al),var(--amber));border-radius:999px}
-.rv-composer{background:rgba(36,34,32,.9);border-radius:12px;padding:14px;border:.5px solid rgba(255,255,255,.05);margin-bottom:16px}
-.rv-stars-input{display:flex;gap:4px;margin-bottom:10px}
-.star{font-size:18px;cursor:pointer;opacity:.28;transition:opacity .12s}
-.star.on{opacity:1}
-.rv-textarea{width:100%;background:var(--s1);border:.5px solid var(--bd);border-radius:8px;color:var(--tx);font-family:var(--fn);font-size:12px;padding:10px 12px;resize:vertical;min-height:74px;outline:none;box-sizing:border-box}
-.rv-submit-row{display:flex;justify-content:flex-end;margin-top:10px}
-.rv-item{display:flex;gap:10px;padding:16px 0;border-top:.5px solid rgba(255,255,255,.05)}
+.tl-similar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.tl-similar-card{background:var(--s2);border-radius:10px;padding:12px;cursor:pointer;transition:all .2s;border:.5px solid transparent}
+.tl-similar-card:hover{border-color:var(--bd);transform:translateY(-1px)}
+.rv-section{margin-top:20px;padding-top:16px;border-top:.5px solid var(--bd)}
+.rv-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.rv-title{font-size:14px;font-weight:500;color:var(--tx)}
+.rv-count{font-size:11px;color:var(--tx3);margin-left:6px}
+.rv-summary{display:flex;gap:16px;margin-bottom:16px;padding:14px;background:var(--s2);border-radius:10px}
+.rv-avg{text-align:center;padding-right:16px;border-right:.5px solid var(--bd);min-width:96px}
+.rv-avg-num{font-size:28px;font-weight:700;color:var(--amber)}
+.rv-avg-stars{font-size:12px;color:var(--amber);margin-top:2px}
+.rv-avg-total{font-size:10px;color:var(--tx3);margin-top:2px}
+.rv-bars{flex:1;display:flex;flex-direction:column;gap:3px;justify-content:center}
+.rv-bar-row{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--tx3)}
+.rv-bar-row .bar{flex:1;height:4px;background:var(--s3);border-radius:2px;overflow:hidden}
+.rv-bar-row .fill{height:100%;background:var(--amber);border-radius:2px}
+.rv-composer{margin-bottom:16px;padding:14px;background:var(--s2);border-radius:10px}
+.rv-stars-input{display:flex;gap:4px;margin-bottom:8px}
+.star{font-size:18px;cursor:pointer;color:var(--s4);transition:color .2s}
+.star.on{color:var(--amber);opacity:1}
+.star:not(.on){opacity:1}
+.star:hover{color:var(--amber)}
+.rv-textarea{width:100%;min-height:60px;background:var(--s3);border:.5px solid var(--bd);border-radius:8px;padding:8px 10px;color:var(--tx);font-size:12px;resize:vertical;font-family:var(--fn);outline:none;box-sizing:border-box}
+.rv-submit-row{display:flex;justify-content:flex-end;margin-top:8px}
+.rv-item{display:flex;gap:10px;padding:12px 0;border-bottom:.5px solid var(--bd)}
+.rv-item:last-child{border-bottom:none}
 .rv-ava{flex-shrink:0}
 .rv-item-body{flex:1;min-width:0}
-.rv-item-header{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.rv-item-name{font-size:12px;font-weight:600;color:var(--tx)}
-.rv-item-stars{font-size:11px}
+.rv-item-header{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.rv-item-name{font-size:12px;font-weight:500;color:var(--tx)}
+.rv-item-stars{font-size:10px;color:var(--amber)}
 .rv-item-time{font-size:10px;color:var(--tx3);margin-left:auto}
-.rv-item-text{font-size:12px;color:var(--tx2);line-height:1.8}
-.rv-item-actions{display:flex;gap:12px;font-size:10px;color:var(--tx3);margin-top:8px;cursor:pointer}
+.rv-item-text{font-size:12px;color:var(--tx2);line-height:1.6}
+.rv-item-actions{display:flex;gap:10px;margin-top:6px;font-size:10px;color:var(--tx3);cursor:pointer}
 .tl-tut-section{margin-bottom:18px}
-.tl-tut-title{font-size:14px;font-weight:700;color:var(--tx);margin-bottom:10px}
-.tl-side-card{background:rgba(36,34,32,.92);border:.5px solid rgba(255,255,255,.05);border-radius:12px;padding:12px;transition:all .16s;cursor:pointer}
-.tl-side-card + .tl-side-card{margin-top:10px}
-.tl-side-card:hover{border-color:rgba(212,132,74,.24);background:rgba(45,41,38,.96)}
-.tl-article-card{display:flex;flex-direction:column;gap:10px}
-.tl-article-meta{display:flex;align-items:center;gap:8px}
-.tl-article-author-dot{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(212,132,74,.18);font-size:11px;color:var(--al);flex-shrink:0}
-.tl-article-author{font-size:11px;color:var(--tx)}
+.tl-tut-title{font-size:13px;font-weight:600;color:var(--tx);margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.tl-side-card{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:14px;cursor:pointer;transition:all .2s;margin-bottom:10px}
+.tl-side-card:hover{border-color:var(--amber);background:var(--s3)}
+.tl-article-card{display:flex;flex-direction:column;gap:8px}
+.tl-article-meta{display:flex;align-items:center;gap:8px;margin-bottom:0}
+.tl-article-author-dot{width:24px;height:24px;border-radius:50%;background:var(--ad);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--al);font-weight:600;flex-shrink:0}
+.tl-article-author{font-size:11px;color:var(--tx2)}
 .tl-article-age{font-size:10px;color:var(--tx3)}
-.tl-article-title{font-size:13px;font-weight:600;color:var(--tx);line-height:1.6}
-.tl-article-tags{display:flex;gap:6px;flex-wrap:wrap}
-.tl-article-stats{display:flex;gap:10px;font-size:10px;color:var(--tx3)}
-.tl-tut-link{display:flex;align-items:center;gap:8px;padding:11px 12px;border-radius:10px;font-size:12px;color:var(--tx2);cursor:pointer;transition:background .12s;border:.5px solid rgba(255,255,255,.05);background:rgba(36,34,32,.92)}
-.tl-tut-link + .tl-tut-link{margin-top:8px}
-.tl-tut-link:hover{background:rgba(50,46,43,.96);color:var(--tx);border-color:rgba(212,132,74,.24)}
-.tl-tut-vid{display:flex;flex-direction:column;gap:10px}
-.tl-tut-vid-thumb{width:100%;aspect-ratio:16/9;border-radius:10px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.play-icon{width:42px;height:42px;border-radius:50%;background:rgba(15,14,12,.65);display:flex;align-items:center;justify-content:center;font-size:16px;color:#fff}
-.vid-dur{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,.8);padding:2px 6px;border-radius:5px;font-size:9px;color:#fff}
-.tl-tut-vid-body{flex:1;min-width:0}
-.tl-tut-vid-title{font-size:12px;font-weight:600;color:var(--tx);line-height:1.6}
-.tl-tut-vid-stats{display:flex;gap:10px;font-size:10px;color:var(--tx3);margin-top:6px}
+.tl-article-title{font-size:12.5px;font-weight:600;color:var(--tx);line-height:1.5}
+.tl-article-desc{font-size:11px;color:var(--tx3);line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tl-article-tags{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:0}
+.tl-article-tags .tag{font-size:9px;padding:2px 6px}
+.tl-article-stats{display:flex;gap:12px;font-size:10px;color:var(--tx3)}
+.tl-tut-link{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--s2);border-radius:8px;font-size:11px;color:var(--tx2);cursor:pointer;text-decoration:none;transition:background .2s;margin-bottom:6px}
+.tl-tut-link:hover{background:var(--s3)}
+.tl-tut-vid{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;cursor:pointer;transition:all .2s;padding:0}
+.tl-tut-vid:hover{border-color:var(--amber)}
+.tl-tut-vid-thumb{height:100px;background:linear-gradient(135deg,#1a2033,#2a3a55);display:flex;align-items:center;justify-content:center;position:relative;border-radius:0}
+.play-icon{width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;backdrop-filter:blur(4px)}
+.vid-dur{position:absolute;bottom:6px;right:8px;font-size:9px;color:#fff;background:rgba(0,0,0,.6);padding:1px 5px;border-radius:3px}
+.tl-tut-vid-body{padding:10px 12px}
+.tl-tut-vid-title{font-size:12px;font-weight:500;color:var(--tx);margin-bottom:4px;line-height:1.4}
+.tl-tut-vid-stats{font-size:10px;color:var(--tx3);display:flex;gap:10px}
 .mini-srch{background:var(--s2);border:.5px solid var(--bd2);border-radius:6px;padding:5px 9px;display:flex;align-items:center;gap:6px;font-size:11px}
 .mini-srch input{background:none;border:none;color:var(--tx);font-size:11px;font-family:var(--fn);outline:none;flex:1;min-width:0}
 .mini-srch input::placeholder{color:var(--tx3)}
 
 @media (max-width: 1280px) {
   .tl-layout{gap:18px}
-  .tl-feature-grid{min-width:348px;max-width:348px}
+  .tl-feature-grid{min-width:320px;max-width:340px}
   .tl-similar-grid{grid-template-columns:repeat(2,1fr)}
 }
 @media (max-width: 1080px) {
@@ -1244,13 +1272,14 @@ onMounted(() => {
   .tl-feature-grid{min-width:0;max-width:none;width:100%}
   .tl-layout{flex-direction:column}
   .tl-sidebar{width:100%;position:static;top:auto}
+  .tl-main{padding-left:0}
 }
 @media (max-width: 760px) {
   .tools-sidebar{display:none}
   .tgrid{grid-template-columns:1fr}
   .tl-scroll{padding:0 14px 24px}
   .tl-dp-header,.tl-dp-header.collapsed{padding-left:14px;padding-right:14px}
-  .dp-name{font-size:24px}
+  .dp-name{font-size:20px}
   .tl-pricing{grid-template-columns:1fr}
   .tl-similar-grid{grid-template-columns:1fr}
   .rv-summary{flex-direction:column}
