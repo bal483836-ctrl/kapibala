@@ -495,13 +495,78 @@ export function registerWalletRoutes(app: FastifyInstance) {
 
     const totalInputTokens = usage.reduce((s, u) => s + u.inputTokens, 0)
     const totalOutputTokens = usage.reduce((s, u) => s + u.outputTokens, 0)
+    const totalTokens = usage.reduce((s, u) => s + (u.totalTokens || 0), 0)
     const totalCost = usage.reduce((s, u) => s + Number(u.costCny), 0)
+
+    const providerStats: Record<string, { totalTokens: number; totalCost: number }> = {}
+    const sceneStats: Record<string, { totalTokens: number; totalCost: number }> = {}
+    const statusStats: Record<string, number> = {}
+    const modelStats: Record<string, { totalTokens: number; totalCost: number }> = {}
+
+    for (const item of usage) {
+      const providerKey = item.provider || 'unknown'
+      const sceneKey = item.scene || 'default'
+      const statusKey = item.status || 'success'
+      const modelKey = item.model || 'unknown'
+      const itemTotalTokens = item.totalTokens || 0
+      const itemCost = Number(item.costCny)
+
+      if (!providerStats[providerKey]) providerStats[providerKey] = { totalTokens: 0, totalCost: 0 }
+      if (!sceneStats[sceneKey]) sceneStats[sceneKey] = { totalTokens: 0, totalCost: 0 }
+      if (!modelStats[modelKey]) modelStats[modelKey] = { totalTokens: 0, totalCost: 0 }
+
+      providerStats[providerKey].totalTokens += itemTotalTokens
+      providerStats[providerKey].totalCost += itemCost
+      sceneStats[sceneKey].totalTokens += itemTotalTokens
+      sceneStats[sceneKey].totalCost += itemCost
+      modelStats[modelKey].totalTokens += itemTotalTokens
+      modelStats[modelKey].totalCost += itemCost
+      statusStats[statusKey] = (statusStats[statusKey] || 0) + 1
+    }
+
+    const apiKeys = await app.prisma.apiKey.findMany({
+      where: { userId: req.user!.sub },
+      orderBy: { createdAt: 'desc' }
+    })
 
     return {
       totalInputTokens,
       totalOutputTokens,
+      totalTokens,
       totalCost: Math.round(totalCost * 10000) / 10000,
       dailyStats: Object.entries(byDay).map(([date, stat]) => ({ date, ...stat })),
+      providerStats: Object.entries(providerStats).map(([provider, stat]) => ({
+        provider,
+        totalTokens: stat.totalTokens,
+        totalCost: Math.round(stat.totalCost * 10000) / 10000
+      })),
+      sceneStats: Object.entries(sceneStats).map(([scene, stat]) => ({
+        scene,
+        totalTokens: stat.totalTokens,
+        totalCost: Math.round(stat.totalCost * 10000) / 10000
+      })),
+      modelStats: Object.entries(modelStats).map(([model, stat]) => ({
+        model,
+        totalTokens: stat.totalTokens,
+        totalCost: Math.round(stat.totalCost * 10000) / 10000
+      })),
+      statusStats: Object.entries(statusStats).map(([status, count]) => ({ status, count })),
+      apiKeys: apiKeys.map((key) => {
+        const quotaTokens = Number(key.quotaTokens)
+        const usedTokens = Number(key.usedTokens)
+        const remainingTokens = quotaTokens > 0 ? Math.max(quotaTokens - usedTokens, 0) : null
+        return {
+          id: key.id,
+          name: key.name,
+          provider: key.provider,
+          enabled: key.enabled,
+          quotaTokens,
+          usedTokens,
+          remainingTokens,
+          expiresAt: key.expiresAt,
+          createdAt: key.createdAt
+        }
+      })
     }
   })
 

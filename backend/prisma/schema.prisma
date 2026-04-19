@@ -632,21 +632,22 @@ model RewardRecord {
 }
 
 model ApiKey {
-  id        String   @id @default(cuid())
-  userId    String
-  name      String
-  prefix    String
-  keyHash   String
-  provider  String
-  quotaTokens BigInt @default(0)
-  usedTokens BigInt  @default(0)
-  enabled   Boolean  @default(true)
-  expiresAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String   @id @default(cuid())
+  userId       String
+  name         String
+  prefix       String
+  keyHash      String
+  provider     String
+  quotaTokens  BigInt   @default(0)
+  usedTokens   BigInt   @default(0)
+  enabled      Boolean  @default(true)
+  expiresAt    DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId])
+  @@index([userId, provider, enabled])
 }
 
 // ===== Uploads / Files =====
@@ -755,17 +756,28 @@ model SearchProjection {
 // ===== AI usage tracking =====
 
 model AiUsage {
-  id         String   @id @default(cuid())
-  userId     String
-  provider   String
-  model      String
+  id           String   @id @default(cuid())
+  userId       String
+  provider     String
+  model        String
   inputTokens  Int
   outputTokens Int
-  costCny    Decimal  @default(0) @db.Decimal(12,4)
-  scene      String?
-  createdAt  DateTime @default(now())
+  totalTokens  Int      @default(0)
+  requestChars Int      @default(0)
+  responseChars Int     @default(0)
+  latencyMs    Int?
+  costCny      Decimal  @default(0) @db.Decimal(12,4)
+  scene        String?
+  source       String?
+  status       String   @default("success")
+  errorMessage String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
 
   @@index([userId, createdAt])
+  @@index([userId, provider, createdAt])
+  @@index([userId, scene, createdAt])
+  @@index([status, createdAt])
 }
 
 // ===== Service Market =====

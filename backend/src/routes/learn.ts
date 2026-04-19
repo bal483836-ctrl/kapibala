@@ -1,6 +1,12 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { routeChatResult } from '../services/ai.js'
+import { resolveModelRoute, routeChatResult } from '../services/ai.js'
+import {
+  assertUserAiQuotaAvailable,
+  commitUserAiQuotaUsage,
+  estimateMessagesTokens,
+  recordAiUsageLog
+} from '../services/ai-metering.js'
 
 const generateTrackBody = z.object({
   prompt: z.string().trim().min(2).max(300)
@@ -89,19 +95,49 @@ function fallbackBranchPlan(nodeTitle: string, prompt?: string): PlannedNode[] {
   ]
 }
 
-async function buildTrackPlan(prompt: string): Promise<PlannedTrack> {
+async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: string): Promise<PlannedTrack> {
   const fallback = fallbackTrackPlan(prompt)
+  const messages = [
+    {
+      role: 'system' as const,
+      content: '你是 Kapibala 学习路径规划器。请根据用户目标生成一条中文学习路径。只输出 JSON，不要输出解释文字。JSON 格式必须为 {"title":"...","description":"...","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}。nodes 需要 5 到 8 个主线节点，节点标题简洁，描述必须可执行。'
+    },
+    {
+      role: 'user' as const,
+      content: `请为以下学习目标生成学习路径：${prompt}`
+    }
+  ]
+  const expectedRoute = resolveModelRoute({
+    scene: 'chat',
+    taskInput: messages.map((message) => message.content).join('\n')
+  })
+  const estimatedInputTokens = estimateMessagesTokens(messages)
+  const startedAt = Date.now()
+
+  await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
+
   try {
-    const result = await routeChatResult([
-      {
-        role: 'system',
-        content: '你是 Kapibala 学习路径规划器。请根据用户目标生成一条中文学习路径。只输出 JSON，不要输出解释文字。JSON 格式必须为 {"title":"...","description":"...","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}。nodes 需要 5 到 8 个主线节点，节点标题简洁，描述必须可执行。'
-      },
-      {
-        role: 'user',
-        content: `请为以下学习目标生成学习路径：${prompt}`
+    const result = await routeChatResult(messages, undefined, 'chat')
+    const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
+
+    await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: result.route.providerId,
+      model: result.route.model,
+      messages,
+      responseText: result.text,
+      scene: 'chat',
+      source: 'learn.track.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'success',
+      metadata: {
+        routeSource: result.route.source,
+        routeReason: result.route.reason,
+        complexity: result.route.complexity
       }
-    ], undefined, 'chat')
+    }).catch(() => undefined)
 
     const parsed = parseJsonBlock<any>(result.text)
     const nodes = Array.isArray(parsed?.nodes)
@@ -115,24 +151,72 @@ async function buildTrackPlan(prompt: string): Promise<PlannedTrack> {
       description: String(parsed?.description || fallback.description).trim().slice(0, 500) || fallback.description,
       nodes: nodes.slice(0, 8)
     }
-  } catch {
+  } catch (error) {
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: expectedRoute.providerId,
+      model: expectedRoute.model,
+      messages,
+      scene: 'chat',
+      source: 'learn.track.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: (error as Error).message,
+      metadata: {
+        routeSource: expectedRoute.source,
+        routeReason: expectedRoute.reason,
+        complexity: expectedRoute.complexity
+      }
+    }).catch(() => undefined)
     return fallback
   }
 }
 
-async function buildBranchPlan(trackTitle: string, nodeTitle: string, prompt?: string): Promise<PlannedNode[]> {
+async function buildBranchPlan(app: FastifyInstance, userId: string, trackTitle: string, nodeTitle: string, prompt?: string): Promise<PlannedNode[]> {
   const fallback = fallbackBranchPlan(nodeTitle, prompt)
+  const messages = [
+    {
+      role: 'system' as const,
+      content: '你是 Kapibala 学习支线规划器。请围绕给定主线节点生成 2 到 3 个中文支线节点。只输出 JSON，不要输出解释文字。JSON 格式必须为 {"branches":[{"title":"...","description":"...","kind":"branch|practice|reading","level":2}]}。标题简洁，描述必须可执行。'
+    },
+    {
+      role: 'user' as const,
+      content: `当前学习路线：${trackTitle}\n当前主线节点：${nodeTitle}\n额外需求：${prompt || '无'}\n请生成适合插入当前节点下的学习支线。`
+    }
+  ]
+  const expectedRoute = resolveModelRoute({
+    scene: 'chat',
+    taskInput: messages.map((message) => message.content).join('\n')
+  })
+  const estimatedInputTokens = estimateMessagesTokens(messages)
+  const startedAt = Date.now()
+
+  await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
+
   try {
-    const result = await routeChatResult([
-      {
-        role: 'system',
-        content: '你是 Kapibala 学习支线规划器。请围绕给定主线节点生成 2 到 3 个中文支线节点。只输出 JSON，不要输出解释文字。JSON 格式必须为 {"branches":[{"title":"...","description":"...","kind":"branch|practice|reading","level":2}]}。标题简洁，描述必须可执行。'
-      },
-      {
-        role: 'user',
-        content: `当前学习路线：${trackTitle}\n当前主线节点：${nodeTitle}\n额外需求：${prompt || '无'}\n请生成适合插入当前节点下的学习支线。`
+    const result = await routeChatResult(messages, undefined, 'chat')
+    const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
+
+    await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: result.route.providerId,
+      model: result.route.model,
+      messages,
+      responseText: result.text,
+      scene: 'chat',
+      source: 'learn.branch.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'success',
+      metadata: {
+        routeSource: result.route.source,
+        routeReason: result.route.reason,
+        complexity: result.route.complexity,
+        nodeTitle
       }
-    ], undefined, 'chat')
+    }).catch(() => undefined)
 
     const parsed = parseJsonBlock<any>(result.text)
     const branches = Array.isArray(parsed?.branches)
@@ -140,7 +224,25 @@ async function buildBranchPlan(trackTitle: string, nodeTitle: string, prompt?: s
       : []
 
     return branches.length ? branches.slice(0, 3) : fallback
-  } catch {
+  } catch (error) {
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: expectedRoute.providerId,
+      model: expectedRoute.model,
+      messages,
+      scene: 'chat',
+      source: 'learn.branch.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: (error as Error).message,
+      metadata: {
+        routeSource: expectedRoute.source,
+        routeReason: expectedRoute.reason,
+        complexity: expectedRoute.complexity,
+        nodeTitle
+      }
+    }).catch(() => undefined)
     return fallback
   }
 }
@@ -206,7 +308,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
   app.post('/learn/tracks/generate', { preHandler: app.authenticate }, async (req) => {
     const body = generateTrackBody.parse(req.body)
-    const plan = await buildTrackPlan(body.prompt)
+    const plan = await buildTrackPlan(app, req.user!.sub, body.prompt)
     const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
 
     const track = await app.prisma.learnTrack.create({
@@ -261,7 +363,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
       where: { trackId: node.trackId, parentId: node.id }
     })
 
-    const branches = await buildBranchPlan(node.track.title, node.title, body.prompt)
+    const branches = await buildBranchPlan(app, req.user!.sub, node.track.title, node.title, body.prompt)
     const created = await Promise.all(branches.map((branch, index) => (
       app.prisma.learnNode.create({
         data: {

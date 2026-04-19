@@ -156,7 +156,8 @@ class DeepSeekProvider implements AiProvider {
   constructor(private apiKey: string) {}
 
   async chat(messages: ChatMessage[], model = 'deepseek-chat'): Promise<string> {
-    const data = await postJson('https://api.deepseek.com/chat/completions', {
+    const baseUrl = env.AI_DEEPSEEK_BASE_URL.replace(/\/$/, '')
+    const data = await postJson(`${baseUrl}/chat/completions`, {
       authorization: `Bearer ${this.apiKey}`
     }, {
       model,

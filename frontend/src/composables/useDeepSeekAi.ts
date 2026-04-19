@@ -1,9 +1,8 @@
 /**
  * useDeepSeekAi — 统一 AI 服务层
  *
- * 优先通过后端 API 调用（支持多模型路由），
- * 后端不可用时 fallback 到 DeepSeek 直连。
- * 支持 SSE 流式输出。
+ * 默认仅通过后端 API 调用，避免在前端暴露真实模型密钥。
+ * 如需临时启用浏览器端直连回退，必须显式配置环境变量。
  */
 
 import { AiApi, NoteApi } from '@/api/endpoints'
@@ -17,8 +16,9 @@ export interface ModelConfig {
   enabled: boolean
 }
 
-const DEEPSEEK_DIRECT_KEY = 'sk-e6be56c752ee4906a7f5a4ce2c4de9fd'
-const DEEPSEEK_API_BASE = 'https://api.deepseek.com/v1'
+const DEEPSEEK_DIRECT_FALLBACK_ENABLED = import.meta.env.VITE_ENABLE_AI_DIRECT_FALLBACK === 'true'
+const DEEPSEEK_DIRECT_KEY = String(import.meta.env.VITE_DEEPSEEK_WEB_FALLBACK_KEY || '').trim()
+const DEEPSEEK_API_BASE = String(import.meta.env.VITE_DEEPSEEK_WEB_FALLBACK_BASE || 'https://api.deepseek.com').replace(/\/$/, '')
 
 /* ── 预留模型列表 ── */
 export const MODEL_PRESETS: ModelConfig[] = [
@@ -44,8 +44,21 @@ export interface ChatResult {
   tokensUsed?: number
 }
 
-/* ── DeepSeek 直连 fallback ── */
+function canUseDirectFallback() {
+  return DEEPSEEK_DIRECT_FALLBACK_ENABLED && Boolean(DEEPSEEK_DIRECT_KEY)
+}
+
+function throwBackendUnavailable(error: unknown): never {
+  const reason = error instanceof Error ? error.message : 'unknown error'
+  throw new Error(`AI 服务暂时不可用，请检查后端 DeepSeek 配置。原始错误：${reason}`)
+}
+
+/* ── DeepSeek 浏览器端直连 fallback（仅显式启用时可用） ── */
 async function deepseekDirect(messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number } = {}): Promise<ChatResult> {
+  if (!canUseDirectFallback()) {
+    throw new Error('浏览器端 AI 直连回退未启用')
+  }
+
   const { maxTokens = 1024, temperature = 0.7 } = opts
   const response = await fetch(`${DEEPSEEK_API_BASE}/chat/completions`, {
     method: 'POST',
@@ -64,7 +77,7 @@ async function deepseekDirect(messages: ChatMessage[], opts: { maxTokens?: numbe
 
 /* ── 后端 API 调用 ── */
 async function backendChat(messages: ChatMessage[], model?: string, scene: AiScene = 'chat'): Promise<ChatResult> {
-  const aiMessages: AiMessage[] = messages.map(m => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
+  const aiMessages: AiMessage[] = messages.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
   const result = await AiApi.chat(aiMessages, model || 'deepseek-chat', scene)
   return {
     text: result.text,
@@ -75,16 +88,19 @@ async function backendChat(messages: ChatMessage[], model?: string, scene: AiSce
 
 /* ── 公开 API ── */
 
-/** AI 助手对话（后端优先，fallback 直连） */
+/** AI 助手对话（默认仅走后端） */
 export async function aiChat(messages: ChatMessage[], modelId?: string): Promise<ChatResult> {
   try {
     return await backendChat(messages, modelId, 'chat')
-  } catch {
-    return await deepseekDirect(messages, { maxTokens: 2048, temperature: 0.7 })
+  } catch (error) {
+    if (canUseDirectFallback()) {
+      return await deepseekDirect(messages, { maxTokens: 2048, temperature: 0.7 })
+    }
+    throwBackendUnavailable(error)
   }
 }
 
-/** 幽灵续写（后端优先） */
+/** 幽灵续写（默认仅走后端） */
 export async function aiGhost(prefix: string, suffix: string, noteTitle?: string, _modelId?: string): Promise<ChatResult> {
   try {
     const result = await AiApi.completeGhost(prefix, suffix, noteTitle)
@@ -93,7 +109,10 @@ export async function aiGhost(prefix: string, suffix: string, noteTitle?: string
       model: result.route?.model || 'deepseek-chat',
       provider: result.route?.providerId || 'deepseek'
     }
-  } catch {
+  } catch (error) {
+    if (!canUseDirectFallback()) {
+      throwBackendUnavailable(error)
+    }
     const messages: ChatMessage[] = [
       { role: 'system', content: '你是写作助手。只输出最多 20 个字的高质量续写，不要解释。' },
       { role: 'user', content: `续写：\n【上文】${prefix.slice(-300)}\n【光标】▌\n【下文】${suffix.slice(0, 200)}\n请直接输出：` }
@@ -102,7 +121,7 @@ export async function aiGhost(prefix: string, suffix: string, noteTitle?: string
   }
 }
 
-/** 内联 AI 处理（后端优先） */
+/** 内联 AI 处理（默认仅走后端） */
 export async function aiInline(
   selection: string,
   instruction: string,
@@ -119,8 +138,11 @@ export async function aiInline(
   ]
   try {
     return await backendChat(messages, modelId, 'inline')
-  } catch {
-    return await deepseekDirect(messages, { maxTokens: 1500, temperature: 0.6 })
+  } catch (error) {
+    if (canUseDirectFallback()) {
+      return await deepseekDirect(messages, { maxTokens: 1500, temperature: 0.6 })
+    }
+    throwBackendUnavailable(error)
   }
 }
 
@@ -135,7 +157,7 @@ export function aiChatStream(
 ): AbortController {
   const controller = new AbortController()
   const streamUrl = AiApi.streamUrl()
-  const aiMessages: AiMessage[] = messages.map(m => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
+  const aiMessages: AiMessage[] = messages.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
 
   fetch(streamUrl, {
     method: 'POST',
@@ -176,7 +198,9 @@ export function aiChatStream(
             onError(parsed.error)
             return
           }
-        } catch { /* skip malformed */ }
+        } catch {
+          // skip malformed payload
+        }
       }
     }
     if (fullText) onDone(fullText)
@@ -210,4 +234,4 @@ export async function uploadFile(file: File): Promise<{ id: string; url: string;
 
 /** 获取模型列表 */
 export function getAllModels(): ModelConfig[] { return MODEL_PRESETS }
-export function getAvailableModels(): ModelConfig[] { return MODEL_PRESETS.filter(m => m.enabled) }
+export function getAvailableModels(): ModelConfig[] { return MODEL_PRESETS.filter((m) => m.enabled) }
