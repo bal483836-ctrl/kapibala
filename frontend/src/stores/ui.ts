@@ -9,7 +9,7 @@ interface UiState {
   searchOpen: boolean
   searchScope: 'community' | 'web'
   msgDrawerOpen: boolean
-  msgDrawerTab: 'notif' | 'dm'
+  msgDrawerTab: 'notification' | 'dm' | 'order' | 'reply'
   msgDrawerExpanded: boolean
   notificationOpen: boolean
   detailOpen: boolean
@@ -30,7 +30,7 @@ export const useUiStore = defineStore('ui', {
     searchOpen: false,
     searchScope: 'community',
     msgDrawerOpen: false,
-    msgDrawerTab: 'notif',
+    msgDrawerTab: 'notification',
     msgDrawerExpanded: false,
     notificationOpen: false,
     detailOpen: false,
@@ -59,7 +59,7 @@ export const useUiStore = defineStore('ui', {
       if (tab) this.msgDrawerTab = tab
       this.msgDrawerOpen = !this.msgDrawerOpen
     },
-    openMsgDrawer(tab: UiState['msgDrawerTab'] = 'notif') {
+    openMsgDrawer(tab: UiState['msgDrawerTab'] = 'notification') {
       this.msgDrawerTab = tab
       this.msgDrawerOpen = true
     },

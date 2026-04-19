@@ -419,6 +419,14 @@ export interface InboxSummary {
   totalUnread: number
 }
 
+export interface MessageCenterSummary {
+  notificationUnread: number
+  replyUnread: number
+  dmUnread: number
+  orderUnread: number
+  totalUnread: number
+}
+
 export interface DmThread {
   id: Id
   peerId: Id
@@ -448,6 +456,53 @@ export interface InboxBootstrap {
   summary: InboxSummary
   notifications: NotificationItem[]
   dmThreads: DmThread[]
+}
+
+export type MessageCenterTab = 'notification' | 'dm' | 'order' | 'reply'
+
+export interface MessageCenterItem {
+  id: Id
+  tab: MessageCenterTab
+  unread: boolean
+  badgeLabel: string
+  actorName: string
+  actorAvatar?: string | null
+  actorLabel: string
+  actorSubtitle?: string
+  sourceTitle?: string
+  title: string
+  summary: string
+  detailTitle: string
+  detailBody: string
+  refUrl?: string
+  createdAt: ISODate
+  quickActions?: string[]
+  meta?: Record<string, any>
+  peerId?: Id
+  unreadCount?: number
+  lastMessageId?: Id
+  lastMessageAt?: ISODate
+  lastMessageDirection?: 'in' | 'out'
+  lastMessageRead?: boolean
+  subtitle?: string
+  avatar?: string | null
+  orderId?: Id
+  status?: string
+  statusLabel?: string
+  amount?: number
+  requirement?: string
+  deliverable?: string
+  serviceTitle?: string
+  sellerId?: Id
+  buyerId?: Id
+}
+
+export interface MessageCenterBootstrap {
+  summary: MessageCenterSummary
+  notifications: MessageCenterItem[]
+  replies: MessageCenterItem[]
+  orders: MessageCenterItem[]
+  dmThreads: MessageCenterItem[]
 }
 
 export interface Service extends RewardStats {

@@ -5,7 +5,7 @@ import type {
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, SearchResponse,
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
-  RewardRecord, RewardTargetType
+  RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary
 } from '@/types'
 
 // -------- Auth --------
@@ -181,6 +181,14 @@ export const InboxApi = {
   dmMessages: (peerId: string, take = 50) => apiGet<DmMessage[]>(`/inbox/dm/threads/${peerId}/messages`, { take }),
   sendDm: (peerId: string, content: string) => apiPost<{ message: DmMessage; thread: DmThread; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/messages`, { content }),
   markDmThreadRead: (peerId: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/read`)
+}
+
+export const MessageCenterApi = {
+  bootstrap: (take = 20) => apiGet<MessageCenterBootstrap>('/message-center/bootstrap', { take }),
+  markAllRead: (tab: 'notification' | 'reply' | 'order' | 'dm') => apiPost<{ ok: boolean; summary: MessageCenterSummary }>('/message-center/read-all', { tab }),
+  markOrderRead: (orderId: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/read`),
+  deliverOrder: (orderId: string, deliverable: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary; order: { id: string; status: string; statusLabel: string; deliverable?: string; updatedAt: string } }>(`/message-center/orders/${orderId}/deliver`, { deliverable }),
+  confirmOrder: (orderId: string, body: { rating?: number; review?: string } = {}) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/confirm`, body)
 }
 
 // -------- AI proxy --------

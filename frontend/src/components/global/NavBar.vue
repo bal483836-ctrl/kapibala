@@ -40,7 +40,7 @@ function goProfile(tab: string) {
   avatarMenuOpen.value = false
   router.push({ name: 'profile', params: { tab } })
 }
-async function openInbox(tab: 'notif' | 'dm' = 'notif') {
+async function openInbox(tab: 'notification' | 'dm' | 'order' | 'reply' = 'notification') {
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   await inbox.hydrate()
   inbox.ensureActive(tab)
@@ -104,7 +104,7 @@ function initials(text?: string) {
       </div>
 
       <!-- 通知铃铛 -->
-      <div class="ibt" @click="openInbox('notif')">
+      <div class="ibt" @click="openInbox('notification')">
         🔔
         <div v-if="unreadCount > 0" class="ndot"></div>
       </div>

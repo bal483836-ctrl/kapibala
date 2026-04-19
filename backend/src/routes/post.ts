@@ -246,17 +246,32 @@ export function registerPostRoutes(app: FastifyInstance) {
     ])
 
     if (updated.authorId !== req.user!.sub) {
-      app.prisma.notification
-        .create({
+      app.prisma.user.findUnique({
+        where: { id: req.user!.sub },
+        select: { id: true, nickname: true, username: true, avatar: true }
+      }).then((actor) => {
+        const actorName = actor?.nickname || actor?.username || '新用户'
+        return app.prisma.notification.create({
           data: {
             userId: updated.authorId,
             type: 'LIKE',
             title: '收到新点赞',
             body: `有人喜欢了《${updated.title}》`,
-            refUrl: `/post/${id}`
+            refUrl: `/post/${id}`,
+            avatar: actor?.avatar || undefined,
+            metadata: {
+              actorId: actor?.id,
+              actorName,
+              actorAvatar: actor?.avatar,
+              sourceTitle: updated.title,
+              listTitle: '点赞了你的文章',
+              listSummary: `${actorName} 刚刚点赞了《${updated.title}》，建议及时回到评论区互动。`,
+              detailTitle: '内容互动提醒',
+              detailBody: `${actorName} 刚刚点赞了你的文章《${updated.title}》。该内容可继续通过评论区互动提升转化。`
+            }
           }
         })
-        .catch(() => undefined)
+      }).catch(() => undefined)
     }
 
     return { liked: true, likes: updated.likesCount }
@@ -312,11 +327,80 @@ export function registerPostRoutes(app: FastifyInstance) {
   app.post('/posts/:id/comments', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = z.object({ content: z.string().min(1).max(2000), parentId: z.string().optional() }).parse(req.body)
+
+    const [post, parentComment, actor] = await Promise.all([
+      app.prisma.post.findUnique({ where: { id }, select: { id: true, title: true, authorId: true } }),
+      body.parentId
+        ? app.prisma.comment.findUnique({
+            where: { id: body.parentId },
+            include: { author: { select: { id: true, nickname: true, username: true, avatar: true } } }
+          })
+        : Promise.resolve(null),
+      app.prisma.user.findUnique({
+        where: { id: req.user!.sub },
+        select: { id: true, nickname: true, username: true, avatar: true }
+      })
+    ])
+
+    if (!post) throw app.httpErrors.notFound('帖子不存在')
+    if (body.parentId && (!parentComment || parentComment.postId !== id)) {
+      throw app.httpErrors.badRequest('回复目标不存在')
+    }
+
     const comment = await app.prisma.comment.create({
       data: { postId: id, authorId: req.user!.sub, content: body.content, parentId: body.parentId },
       include: { author: true }
     })
     await app.prisma.post.update({ where: { id }, data: { commentsCount: { increment: 1 } } })
+
+    const actorName = actor?.nickname || actor?.username || '新用户'
+    const replyTargets = new Map<string, { type: 'COMMENT' | 'MENTION'; listTitle: string; detailTitle: string; detailBody: string }>()
+
+    if (post.authorId !== req.user!.sub) {
+      replyTargets.set(post.authorId, {
+        type: 'COMMENT',
+        listTitle: body.parentId ? '回复了你在帖子下的评论' : '回复了你在帖子下的评论',
+        detailTitle: body.parentId ? '回复了你在帖子下的评论' : '回复了你在帖子下的评论',
+        detailBody: `${actorName} 在《${post.title}》下回复了你：${body.content}`
+      })
+    }
+
+    if (parentComment?.authorId && parentComment.authorId !== req.user!.sub) {
+      replyTargets.set(parentComment.authorId, {
+        type: 'MENTION',
+        listTitle: '回复了你在帖子下的评论',
+        detailTitle: '回复了你在帖子下的评论',
+        detailBody: `${actorName} 回复了你在《${post.title}》下的评论：${body.content}`
+      })
+    }
+
+    await Promise.all(
+      [...replyTargets.entries()].map(([targetUserId, meta]) =>
+        app.prisma.notification.create({
+          data: {
+            userId: targetUserId,
+            type: meta.type,
+            title: meta.listTitle,
+            body: body.content,
+            avatar: actor?.avatar || undefined,
+            refUrl: `/post/${id}`,
+            metadata: {
+              actorId: actor?.id,
+              actorName,
+              actorAvatar: actor?.avatar,
+              sourceTitle: post.title,
+              listTitle: meta.listTitle,
+              listSummary: body.content,
+              detailTitle: meta.detailTitle,
+              detailBody: meta.detailBody,
+              commentId: comment.id,
+              parentId: body.parentId || null,
+              quickActions: ['点击查看上下文', '继续讨论这个技术点']
+            }
+          }
+        })
+      )
+    )
 
     return {
       id: comment.id,

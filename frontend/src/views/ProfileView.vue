@@ -403,29 +403,28 @@ const createStats = computed(() => [
   { label: '收益（累计）', val: incomeStats.value[0]?.val || '¥0.00', icon: '💰' }
 ])
 
-const profileBadgeCount = computed(() => filteredMessages.value.filter((item) => !item.read).length)
-
+const profileBadgeCount = computed(() => filteredMessages.value.filter((item: any) => !item.read).length)
 // ── 消息通知 ──
 const msgTab = ref<'system' | 'official' | 'interaction'>('system')
-const messages = computed(() => inbox.notificationItems.map((item: any) => ({
+const messages = computed(() => inbox.notifications.map((item: any) => ({
   id: item.id,
-  type: item.type === 'SYSTEM' ? 'system' : item.type === 'ANNOUNCEMENT' ? 'official' : 'interaction',
-  icon: item.type === 'FOLLOW' ? '👥' : item.type === 'REWARD_RECEIVED' ? '💰' : item.type === 'COMMENT' ? '💬' : item.type === 'ANNOUNCEMENT' ? '📢' : '🔔',
+  type: item.badgeLabel === '通知' ? 'system' : 'interaction',
+  icon: item.sourceTitle ? '💬' : '🔔',
   title: item.title,
-  text: item.body,
+  text: item.summary,
   time: formatRelativeTime(item.createdAt),
-  read: item.read,
+  read: !item.unread,
   rawId: item.id
 })))
 
 const filteredMessages = computed(() => {
   const map = { system: 'system', official: 'official', interaction: 'interaction' }
-  return messages.value.filter((m) => m.type === map[msgTab.value])
+  return messages.value.filter((m: any) => m.type === map[msgTab.value])
 })
 
 async function markAllRead() {
   try {
-    await inbox.markAll('notif')
+    await inbox.markAll('notification')
     ui.toast('✅ 全部已读', 'success')
   } catch (error: any) {
     ui.toast(error?.message || '操作失败', 'error')
@@ -434,7 +433,7 @@ async function markAllRead() {
 
 async function openMessage(msg: any) {
   if (!msg.read) {
-    await inbox.select(msg.rawId, 'notif')
+    await inbox.select(msg.rawId, 'notification')
   }
 }
 

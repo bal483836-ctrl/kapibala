@@ -273,6 +273,59 @@ export function registerServiceRoutes(app: FastifyInstance) {
       return newOrder
     })
 
+    const [buyer, seller] = await Promise.all([
+      app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { id: true, nickname: true, username: true, avatar: true } }),
+      app.prisma.user.findUnique({ where: { id: service.authorId }, select: { id: true, nickname: true, username: true, avatar: true } })
+    ])
+    const buyerName = buyer?.nickname || buyer?.username || '买家'
+    const sellerName = seller?.nickname || seller?.username || '服务商'
+
+    await Promise.all([
+      app.prisma.notification.create({
+        data: {
+          userId: service.authorId,
+          type: 'ORDER',
+          title: `订单 #${order.id.slice(-8)} 待处理`,
+          body: body.requirement || '买家已创建订单，等待你确认需求并开始交付。',
+          avatar: buyer?.avatar || undefined,
+          refUrl: `/orders/${order.id}`,
+          metadata: {
+            actorId: buyer?.id,
+            actorName: buyerName,
+            actorAvatar: buyer?.avatar,
+            actorSubtitle: '待确认',
+            sourceTitle: service.title,
+            listTitle: `订单 #${order.id.slice(-8)} 待处理`,
+            listSummary: body.requirement || '买家已创建订单，等待你确认需求并开始交付。',
+            detailTitle: '订单进度更新',
+            detailBody: body.requirement || '买家已创建订单，当前订单等待服务商确认并开始交付。'
+          }
+        }
+      }),
+      app.prisma.notification.create({
+        data: {
+          userId: req.user!.sub,
+          type: 'ORDER',
+          title: `订单 #${order.id.slice(-8)} 已创建`,
+          body: '订单已创建，等待服务商处理。',
+          avatar: seller?.avatar || undefined,
+          refUrl: `/orders/${order.id}`,
+          read: true,
+          metadata: {
+            actorId: seller?.id,
+            actorName: sellerName,
+            actorAvatar: seller?.avatar,
+            actorSubtitle: '待确认',
+            sourceTitle: service.title,
+            listTitle: `订单 #${order.id.slice(-8)} 已创建`,
+            listSummary: '订单已创建，等待服务商处理。',
+            detailTitle: '订单进度更新',
+            detailBody: '订单已创建，平台已冻结对应金额，等待服务商开始处理。'
+          }
+        }
+      })
+    ])
+
     return { orderId: order.id, status: order.status }
   })
 
@@ -324,7 +377,7 @@ export function registerServiceRoutes(app: FastifyInstance) {
         where: { serviceId: order.serviceId, status: 'COMPLETED', rating: { not: null } },
         select: { rating: true }
       })
-      const avgRating = allRatings.reduce((s, r) => s + (r.rating ?? 0), 0) / allRatings.length
+      const avgRating = allRatings.length ? allRatings.reduce((s, r) => s + (r.rating ?? 0), 0) / allRatings.length : 0
       await prismaTx.service.update({
         where: { id: order.serviceId },
         data: {
@@ -334,6 +387,59 @@ export function registerServiceRoutes(app: FastifyInstance) {
         }
       })
     })
+
+    const [buyer, seller] = await Promise.all([
+      app.prisma.user.findUnique({ where: { id: order.buyerId }, select: { id: true, nickname: true, username: true, avatar: true } }),
+      app.prisma.user.findUnique({ where: { id: order.sellerId }, select: { id: true, nickname: true, username: true, avatar: true } })
+    ])
+    const buyerName = buyer?.nickname || buyer?.username || '买家'
+    const sellerName = seller?.nickname || seller?.username || '服务商'
+
+    await Promise.all([
+      app.prisma.notification.create({
+        data: {
+          userId: order.sellerId,
+          type: 'SALE',
+          title: `订单 #${orderId.slice(-8)} 已确认收货`,
+          body: '买家已确认收货，款项已结算到你的钱包。',
+          avatar: buyer?.avatar || undefined,
+          refUrl: `/orders/${orderId}`,
+          metadata: {
+            actorId: buyer?.id,
+            actorName: buyerName,
+            actorAvatar: buyer?.avatar,
+            actorSubtitle: '订单已完成',
+            sourceTitle: order.service.title,
+            listTitle: `订单 #${orderId.slice(-8)} 已确认收货`,
+            listSummary: '买家已确认收货，款项已结算到你的钱包。',
+            detailTitle: '订单已完成',
+            detailBody: '买家已确认收货，平台已按规则将本次交易收入结算到你的钱包。'
+          }
+        }
+      }),
+      app.prisma.notification.create({
+        data: {
+          userId: order.buyerId,
+          type: 'REVIEW',
+          title: `订单 #${orderId.slice(-8)} 已完成`,
+          body: '你已确认收货，订单交易已完成。',
+          avatar: seller?.avatar || undefined,
+          refUrl: `/orders/${orderId}`,
+          read: true,
+          metadata: {
+            actorId: seller?.id,
+            actorName: sellerName,
+            actorAvatar: seller?.avatar,
+            actorSubtitle: '订单已完成',
+            sourceTitle: order.service.title,
+            listTitle: `订单 #${orderId.slice(-8)} 已完成`,
+            listSummary: '你已确认收货，订单交易已完成。',
+            detailTitle: '订单已完成',
+            detailBody: '你已确认收货，订单交易已完成；如需继续沟通，可通过私信联系服务商。'
+          }
+        }
+      })
+    ])
 
     return { ok: true }
   })

@@ -1,91 +1,139 @@
-import type { DmMessage, DmThread, InboxSummary, NotificationItem } from '@/types'
-import { InboxApi, NotificationApi } from '@/api/endpoints'
+import type { DmMessage, MessageCenterItem, MessageCenterSummary, MessageCenterTab } from '@/types'
+import { InboxApi, MessageCenterApi, NotificationApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 
 interface InboxState {
-  notifications: NotificationItem[]
-  dmThreads: DmThread[]
+  notifications: MessageCenterItem[]
+  replies: MessageCenterItem[]
+  orders: MessageCenterItem[]
+  dmThreads: MessageCenterItem[]
   dmMessages: Record<string, DmMessage[]>
-  summary: InboxSummary
+  summary: MessageCenterSummary
   loading: boolean
   hydrated: boolean
-  activeId: string | null
+  activeByTab: Record<MessageCenterTab, string | null>
 }
 
-function sortNotifications(items: NotificationItem[]) {
+function sortItems(items: MessageCenterItem[]) {
   return [...items].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-}
-
-function sortThreads(items: DmThread[]) {
-  return [...items].sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime())
 }
 
 function sortMessages(items: DmMessage[]) {
   return [...items].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
 }
 
+function emptySummary(): MessageCenterSummary {
+  return {
+    notificationUnread: 0,
+    replyUnread: 0,
+    dmUnread: 0,
+    orderUnread: 0,
+    totalUnread: 0
+  }
+}
+
 export const useInboxStore = defineStore('inbox', {
   state: (): InboxState => ({
     notifications: [],
+    replies: [],
+    orders: [],
     dmThreads: [],
     dmMessages: {},
-    summary: {
-      notificationsUnread: 0,
-      dmUnread: 0,
-      totalUnread: 0
-    },
+    summary: emptySummary(),
     loading: false,
     hydrated: false,
-    activeId: null
+    activeByTab: {
+      notification: null,
+      reply: null,
+      order: null,
+      dm: null
+    }
   }),
   getters: {
-    notificationItems: (state) => state.notifications,
-    unreadNotificationCount: (state) => state.summary.notificationsUnread,
-    unreadDmCount: (state) => state.summary.dmUnread,
-    totalUnread: (state) => state.summary.totalUnread,
-    activeNotification: (state) => state.notifications.find((item) => item.id === state.activeId) || null,
-    activeThread: (state) => state.dmThreads.find((item) => item.id === state.activeId || item.peerId === state.activeId) || null,
-    activeMessages(): DmMessage[] {
-      const peerId = this.activeThread?.peerId
-      return peerId ? (this.dmMessages[peerId] || []) : []
+    notificationItems: (state): MessageCenterItem[] => state.notifications,
+    replyItems: (state): MessageCenterItem[] => state.replies,
+    orderItems: (state): MessageCenterItem[] => state.orders,
+    unreadNotificationCount: (state): number => state.summary.notificationUnread,
+    unreadReplyCount: (state): number => state.summary.replyUnread,
+    unreadOrderCount: (state): number => state.summary.orderUnread,
+    unreadDmCount: (state): number => state.summary.dmUnread,
+    totalUnread: (state): number => state.summary.totalUnread,
+    activeNotification: (state): MessageCenterItem | null => state.notifications.find((item) => item.id === state.activeByTab.notification) || null,
+    activeReply: (state): MessageCenterItem | null => state.replies.find((item) => item.id === state.activeByTab.reply) || null,
+    activeOrder: (state): MessageCenterItem | null => state.orders.find((item) => item.id === state.activeByTab.order) || null,
+    activeThread: (state): MessageCenterItem | null => state.dmThreads.find((item) => item.id === state.activeByTab.dm || item.peerId === state.activeByTab.dm) || null,
+    activeMessages: (state): DmMessage[] => {
+      const activeId = state.activeByTab.dm
+      const thread = state.dmThreads.find((item) => item.id === activeId || item.peerId === activeId)
+      const peerId = thread?.peerId
+      return peerId ? (state.dmMessages[peerId] || []) : []
     }
   },
   actions: {
     reset() {
       this.notifications = []
+      this.replies = []
+      this.orders = []
       this.dmThreads = []
       this.dmMessages = {}
-      this.summary = {
-        notificationsUnread: 0,
-        dmUnread: 0,
-        totalUnread: 0
-      }
+      this.summary = emptySummary()
       this.loading = false
       this.hydrated = false
-      this.activeId = null
-    },
-    setSummary(summary: InboxSummary) {
-      this.summary = { ...summary }
-    },
-    mergeThread(thread: DmThread) {
-      const next = this.dmThreads.filter((item) => item.peerId !== thread.peerId)
-      next.unshift({ ...thread })
-      this.dmThreads = sortThreads(next)
-    },
-    upsertMessage(message: DmMessage) {
-      const existing = this.dmMessages[message.peerId] || []
-      const next = existing.filter((item) => item.id !== message.id)
-      next.push(message)
-      this.dmMessages = {
-        ...this.dmMessages,
-        [message.peerId]: sortMessages(next)
+      this.activeByTab = {
+        notification: null,
+        reply: null,
+        order: null,
+        dm: null
       }
     },
-    applyNotificationRead(id: string) {
-      this.notifications = this.notifications.map((item) => item.id === id ? { ...item, read: true } : item)
+    currentItems(tab: MessageCenterTab) {
+      if (tab === 'notification') return this.notifications
+      if (tab === 'reply') return this.replies
+      if (tab === 'order') return this.orders
+      return this.dmThreads
     },
-    applyAllNotificationsRead() {
-      this.notifications = this.notifications.map((item) => ({ ...item, read: true }))
+    currentActive(tab: MessageCenterTab) {
+      const activeId = this.activeByTab[tab]
+      return this.currentItems(tab).find((item) => item.id === activeId) || null
+    },
+    setSummary(summary: MessageCenterSummary) {
+      this.summary = { ...summary }
+    },
+    setActive(tab: MessageCenterTab, id: string | null) {
+      this.activeByTab = {
+        ...this.activeByTab,
+        [tab]: id
+      }
+    },
+    ensureActive(tab: MessageCenterTab) {
+      const visible = this.currentItems(tab)
+      if (!visible.length) {
+        this.setActive(tab, null)
+        return
+      }
+      const activeId = this.activeByTab[tab]
+      if (!activeId || !visible.some((item) => item.id === activeId)) {
+        this.setActive(tab, visible[0].id)
+      }
+    },
+    markLocalRead(tab: MessageCenterTab, id: string) {
+      const mapper = (item: MessageCenterItem) => item.id === id ? { ...item, unread: false, unreadCount: 0 } : item
+      if (tab === 'notification') this.notifications = this.notifications.map(mapper)
+      else if (tab === 'reply') this.replies = this.replies.map(mapper)
+      else if (tab === 'order') this.orders = this.orders.map(mapper)
+      else this.dmThreads = this.dmThreads.map(mapper)
+    },
+    markAllLocal(tab: MessageCenterTab) {
+      const mapper = (item: MessageCenterItem) => ({ ...item, unread: false, unreadCount: 0 })
+      if (tab === 'notification') this.notifications = this.notifications.map(mapper)
+      else if (tab === 'reply') this.replies = this.replies.map(mapper)
+      else if (tab === 'order') this.orders = this.orders.map(mapper)
+      else {
+        this.dmThreads = this.dmThreads.map(mapper)
+        this.dmMessages = Object.fromEntries(
+          Object.entries(this.dmMessages).map(([peerId, items]) => [peerId, items.map((item) => item.direction === 'in' ? { ...item, read: true } : item)])
+        )
+      }
     },
     async hydrate(force = false) {
       const auth = useAuthStore()
@@ -98,40 +146,34 @@ export const useInboxStore = defineStore('inbox', {
 
       this.loading = true
       try {
-        const data = await InboxApi.bootstrap()
-        this.notifications = sortNotifications(data.notifications)
-        this.dmThreads = sortThreads(data.dmThreads)
+        const data = await MessageCenterApi.bootstrap()
+        this.notifications = sortItems(data.notifications)
+        this.replies = sortItems(data.replies)
+        this.orders = sortItems(data.orders)
+        this.dmThreads = sortItems(data.dmThreads)
         this.setSummary(data.summary)
         this.hydrated = true
-        if (!this.activeId) {
-          this.activeId = this.notifications[0]?.id || this.dmThreads[0]?.id || null
-        }
+        this.ensureActive('notification')
+        this.ensureActive('reply')
+        this.ensureActive('order')
+        this.ensureActive('dm')
       } finally {
         this.loading = false
       }
     },
-    visibleItems(tab: 'notif' | 'dm') {
-      return tab === 'dm' ? this.dmThreads : this.notificationItems
-    },
-    ensureActive(tab: 'notif' | 'dm') {
-      const visible = this.visibleItems(tab)
-      if (!visible.length) {
-        this.activeId = null
+    async select(id: string, tab: MessageCenterTab) {
+      this.setActive(tab, id)
+      this.ensureActive(tab)
+      if (tab === 'notification' || tab === 'reply') {
+        await this.markNotificationRead(id, tab)
         return
       }
-      if (!this.activeId || !visible.some((item: { id: string }) => item.id === this.activeId)) {
-        this.activeId = visible[0].id
-      }
-    },
-    async select(id: string, tab: 'notif' | 'dm') {
-      this.activeId = id
-      this.ensureActive(tab)
-      if (tab === 'notif') {
-        await this.markNotificationRead(id)
+      if (tab === 'order') {
+        await this.markOrderRead(id)
         return
       }
       const thread = this.dmThreads.find((item) => item.id === id || item.peerId === id)
-      if (!thread) return
+      if (!thread?.peerId) return
       await this.hydrateThread(thread.peerId)
       await this.markDmThreadRead(thread.peerId)
     },
@@ -143,97 +185,86 @@ export const useInboxStore = defineStore('inbox', {
         [peerId]: sortMessages(messages)
       }
     },
-    async markNotificationRead(id: string) {
-      const found = this.notifications.find((item) => item.id === id)
-      if (!found || found.read) return
-      this.applyNotificationRead(id)
-      this.setSummary({
-        notificationsUnread: Math.max(0, this.summary.notificationsUnread - 1),
-        dmUnread: this.summary.dmUnread,
-        totalUnread: Math.max(0, this.summary.totalUnread - 1)
-      })
+    async markNotificationRead(id: string, tab: 'notification' | 'reply' = 'notification') {
+      const found = this.currentItems(tab).find((item) => item.id === id)
+      if (!found || !found.unread) return
+      this.markLocalRead(tab, id)
       try {
-        const result = await NotificationApi.markRead(id)
+        await NotificationApi.markRead(id)
+        const next = await MessageCenterApi.bootstrap(20)
+        this.notifications = sortItems(next.notifications)
+        this.replies = sortItems(next.replies)
+        this.orders = sortItems(next.orders)
+        this.dmThreads = sortItems(next.dmThreads)
+        this.setSummary(next.summary)
+      } catch {
+        found.unread = true
+      }
+    },
+    async markOrderRead(id: string) {
+      const found = this.orders.find((item) => item.id === id || item.orderId === id)
+      if (!found || !found.unread) return
+      this.markLocalRead('order', found.id)
+      try {
+        const result = await MessageCenterApi.markOrderRead(found.orderId || found.id)
         this.setSummary(result.summary)
       } catch {
-        found.read = false
+        found.unread = true
       }
     },
     async markDmThreadRead(peerId: string) {
       const thread = this.dmThreads.find((item) => item.peerId === peerId)
-      if (!thread || thread.unreadCount <= 0) return
-      const unreadCount = thread.unreadCount
-      this.dmThreads = this.dmThreads.map((item) => item.peerId === peerId ? { ...item, unreadCount: 0, lastMessageRead: true } : item)
+      if (!thread || !thread.unread) return
+      this.markLocalRead('dm', thread.id)
       this.dmMessages = {
         ...this.dmMessages,
         [peerId]: (this.dmMessages[peerId] || []).map((item) => item.direction === 'in' ? { ...item, read: true } : item)
       }
-      this.setSummary({
-        notificationsUnread: this.summary.notificationsUnread,
-        dmUnread: Math.max(0, this.summary.dmUnread - unreadCount),
-        totalUnread: Math.max(0, this.summary.totalUnread - unreadCount)
-      })
       try {
-        const result = await InboxApi.markDmThreadRead(peerId)
-        this.setSummary(result.summary)
+        await InboxApi.markDmThreadRead(peerId)
+        const data = await MessageCenterApi.bootstrap(20)
+        this.dmThreads = sortItems(data.dmThreads)
+        this.setSummary(data.summary)
       } catch {
-        this.dmThreads = this.dmThreads.map((item) => item.peerId === peerId ? { ...item, unreadCount } : item)
+        thread.unread = true
       }
     },
-    async markAll(tab: 'notif' | 'dm') {
-      if (tab === 'notif') {
-        const backup = this.notifications
-        this.applyAllNotificationsRead()
-        try {
-          const result = await NotificationApi.markAllRead()
-          this.setSummary(result.summary)
-        } catch {
-          this.notifications = backup
-        }
-        return
-      }
-
-      const unreadThreads = this.dmThreads.filter((item) => item.unreadCount > 0)
-      for (const thread of unreadThreads) {
-        await this.markDmThreadRead(thread.peerId)
+    async markAll(tab: MessageCenterTab) {
+      this.markAllLocal(tab)
+      try {
+        const result = await MessageCenterApi.markAllRead(tab)
+        this.setSummary(result.summary)
+      } catch {
+        await this.hydrate(true)
       }
     },
     async sendDm(peerId: string, content: string) {
       const result = await InboxApi.sendDm(peerId, content)
-      this.mergeThread(result.thread)
-      this.upsertMessage(result.message)
-      this.setSummary(result.summary)
-      this.activeId = result.thread.id
+      await this.hydrate(true)
+      await this.hydrateThread(peerId, true)
+      this.setActive('dm', result.thread.id)
       return result.message
+    },
+    async deliverOrder(orderId: string, deliverable: string) {
+      const result = await MessageCenterApi.deliverOrder(orderId, deliverable)
+      this.setSummary(result.summary)
+      await this.hydrate(true)
+      return result.order
+    },
+    async confirmOrder(orderId: string, body: { rating?: number; review?: string } = {}) {
+      const result = await MessageCenterApi.confirmOrder(orderId, body)
+      this.setSummary(result.summary)
+      await this.hydrate(true)
+      return result
     },
     applyRealtime(payload: Record<string, any>) {
       if (payload.type === 'inbox.dm.message' && payload.thread && payload.message) {
-        this.mergeThread(payload.thread as DmThread)
-        this.upsertMessage(payload.message as DmMessage)
-        if (payload.summary) this.setSummary(payload.summary as InboxSummary)
+        this.hydrate(true).catch(() => undefined)
         return
       }
 
-      if (payload.type === 'inbox.dm.read' && payload.peerId) {
-        const peerId = String(payload.peerId)
-        this.dmThreads = this.dmThreads.map((item) => item.peerId === peerId ? { ...item, unreadCount: 0, lastMessageRead: true } : item)
-        this.dmMessages = {
-          ...this.dmMessages,
-          [peerId]: (this.dmMessages[peerId] || []).map((item) => item.direction === 'in' ? { ...item, read: true } : item)
-        }
-        if (payload.summary) this.setSummary(payload.summary as InboxSummary)
-        return
-      }
-
-      if (payload.type === 'inbox.notifications.read' && payload.id) {
-        this.applyNotificationRead(String(payload.id))
-        if (payload.summary) this.setSummary(payload.summary as InboxSummary)
-        return
-      }
-
-      if (payload.type === 'inbox.notifications.read-all') {
-        this.applyAllNotificationsRead()
-        if (payload.summary) this.setSummary(payload.summary as InboxSummary)
+      if (payload.type === 'inbox.dm.read' || payload.type === 'inbox.notifications.read' || payload.type === 'inbox.notifications.read-all') {
+        this.hydrate(true).catch(() => undefined)
       }
     }
   }

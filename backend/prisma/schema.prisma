@@ -691,11 +691,13 @@ model Notification {
   body       String?
   avatar     String?
   refUrl     String?
+  metadata   Json?
   read       Boolean          @default(false)
   createdAt  DateTime         @default(now())
 
   user User @relation("NotifRecipient", fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, read, createdAt])
+  @@index([userId, type, read, createdAt])
 }
 
 model DirectMessage {
