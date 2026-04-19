@@ -407,12 +407,6 @@ const sidebarContinueCards = computed(() => {
   return list
 })
 
-const quickAiActions = computed(() => {
-  if (studyDoc.value?.assistantHints?.length) return studyDoc.value.assistantHints
-  if (focusNode.value) return [`帮我总结 ${focusNode.value.title}`, `生成 ${focusNode.value.title} 测试题`, `扩展 ${focusNode.value.title} 支线`]
-  return ['帮我总结当前主线', '生成测试题', '扩展当前支线']
-})
-
 const svgViewBox = computed(() => '-520 40 1040 910')
 const svgTransform = computed(() => `translate(${treeOffset.value.x} ${treeOffset.value.y}) scale(${treeScale.value})`)
 
@@ -693,15 +687,6 @@ async function sendAi(messageText?: string) {
   } finally {
     aiSending.value = false
   }
-}
-
-function useQuickAction(action: string) {
-  if (/支线/.test(action)) {
-    openInlineAi(focusNode.value?.id)
-    inlineAiInput.value = action
-    return
-  }
-  sendAi(action)
 }
 
 function isStudyMode() {
@@ -1095,10 +1080,6 @@ onUnmounted(() => {
 
       <div class="ai-chat-msgs">
         <div v-for="(message, index) in aiMessages" :key="`ai-msg-${index}`" class="ai-msg" :class="message.role === 'assistant' ? 'bot' : 'user'">{{ message.content }}</div>
-      </div>
-
-      <div class="learn-ai-quick">
-        <button v-for="action in quickAiActions" :key="action" class="btn btn-g btn-xs" @click="useQuickAction(action)">{{ action }}</button>
       </div>
 
       <div class="ai-input-wrap">
@@ -1531,13 +1512,11 @@ onUnmounted(() => {
   padding: 0;
 }
 .learn-ai-side.collapsed + .learn-ai-expand-strip { display: flex; }
-.ai-chat-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ai-chat-msgs { flex: 1; overflow-y: auto; padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 8px; }
 .ai-msg { max-width: 90%; padding: 8px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.7; }
 .ai-msg.bot { background: var(--s2); color: var(--tx2); align-self: flex-start; border-bottom-left-radius: 3px; }
 .ai-msg.user { background: var(--ad); color: var(--al); align-self: flex-end; border-bottom-right-radius: 3px; }
-.ai-input-wrap { padding: 10px 12px; border-top: 0.5px solid var(--bd); display: flex; gap: 6px; }
-.learn-ai-quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 12px; }
-.learn-ai-quick .btn { flex: 1; min-width: 0; justify-content: center; }
+.ai-input-wrap { padding: 12px; border-top: 0.5px solid var(--bd); display: flex; gap: 6px; margin-top: auto; background: linear-gradient(180deg, rgba(22,20,18,0), rgba(22,20,18,.96) 28%); }
 
 .input {
   width: 100%;
