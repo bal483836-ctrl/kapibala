@@ -591,10 +591,11 @@ function onNodeRightClick(node: DisplayNode, event: MouseEvent) {
 function onPathCardRightClick(card: PathCard, event: MouseEvent) {
   event.preventDefault()
   contextPathCardId.value = card.id
-  const rect = sidebarOverviewRef.value?.getBoundingClientRect()
+  const menuWidth = 196
+  const menuHeight = 164
   pathCardContextMenuPos.value = {
-    x: event.clientX - (rect?.left || 0),
-    y: event.clientY - (rect?.top || 0)
+    x: Math.min(event.clientX + 8, window.innerWidth - menuWidth),
+    y: Math.min(event.clientY + 8, window.innerHeight - menuHeight)
   }
   pathCardContextMenuVisible.value = true
   contextMenuVisible.value = false
@@ -805,10 +806,13 @@ onUnmounted(() => {
     <aside class="learn-sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="learn-sb-head">
         <div class="learn-sb-hero">
-          <div>
-            <div class="learn-sb-kicker">每根知识的枝条，都通向更高的天空</div>
-            <div class="learn-sb-title">{{ currentTrackTitle }}</div>
+          <div class="learn-sb-hero-icon">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 4C9.4 4 7.2 5.9 6.7 8.4C4.9 9 3.8 10.4 3.8 12.1C3.8 14.5 5.8 16.3 8.3 16.3H10.9V13.1H9.2L12 7.8L14.8 13.1H13.1V16.3H15.7C18.2 16.3 20.2 14.5 20.2 12.1C20.2 10.4 19.1 9 17.3 8.4C16.8 5.9 14.6 4 12 4Z" fill="currentColor" opacity=".92"/>
+              <path d="M12 16.3V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
           </div>
+          <div class="learn-sb-hero-copy">每根知识的枝条，都通向更高的天空</div>
         </div>
         <div class="learn-study-head">
           <div class="learn-sb-kicker">当前学习目标</div>
@@ -1243,6 +1247,38 @@ onUnmounted(() => {
   align-items: flex-start;
 }
 
+.learn-sb-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.learn-sb-hero-icon {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 10px;
+  background: var(--ad);
+  border: 0.5px solid rgba(212, 132, 74, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--al);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+}
+
+.learn-sb-hero-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.learn-sb-hero-copy {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: #fff;
+  padding-top: 2px;
+}
+
 .learn-sb-kicker {
   font-size: 11px;
   color: var(--tx3);
@@ -1264,7 +1300,7 @@ onUnmounted(() => {
   padding: 12px 10px 16px;
 }
 
-.learn-sidebar-overview { position: relative; display: flex; flex-direction: column; min-height: 100%; }
+.learn-sidebar-overview { position: relative; display: flex; flex-direction: column; min-height: 100%; overflow: visible; }
 .learn-sidebar-study { display: none; flex-direction: column; gap: 14px; }
 .learn-study-head { display: none; width: 100%; }
 .learn-side-tree-card,
@@ -1288,7 +1324,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 328px;
+  height: min(468px, calc(100vh - 312px));
+  max-height: 468px;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
   scrollbar-width: none;
@@ -1461,7 +1499,11 @@ onUnmounted(() => {
 .learn-context-caption { padding: 6px 8px 8px; font-size: 10px; color: var(--tx3); border-bottom: 0.5px solid rgba(255,255,255,.04); margin-bottom: 2px; }
 .learn-context-action { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; font-size: 12px; color: var(--tx2); cursor: pointer; transition: all .15s; }
 .learn-context-action:hover { background: rgba(212,132,74,.1); color: var(--tx); }
-.learn-path-card-menu { min-width: 172px; z-index: 7; }
+.learn-path-card-menu {
+  position: fixed;
+  min-width: 172px;
+  z-index: 80;
+}
 
 .learn-inline-ai {
   position: absolute;
