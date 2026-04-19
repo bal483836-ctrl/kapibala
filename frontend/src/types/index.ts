@@ -469,6 +469,7 @@ export interface MessageCenterItem {
   actorAvatar?: string | null
   actorLabel: string
   actorSubtitle?: string
+  avatarColor?: string
   sourceTitle?: string
   title: string
   summary: string

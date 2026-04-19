@@ -78,6 +78,9 @@ const demoDmCandidates = [
     username: 'product_xiaolin',
     nickname: '产品经理小林',
     bio: 'Kapibala 消息中心演示账号',
+    presenceLabel: '在线 · 通常 5 分钟内回复',
+    avatarColor: 'linear-gradient(135deg,#ef8f6b 0%,#9b4dff 100%)',
+    quickActions: ['帮我把这个需求拆成下一步', '你先给我一个最小实现方案', '这块我们继续贴近原型细节'],
     messages: [
       {
         direction: 'in',
@@ -97,6 +100,9 @@ const demoDmCandidates = [
     username: 'deeplearner_zh',
     nickname: 'deeplearner_zh',
     bio: 'Kapibala 消息中心演示账号',
+    presenceLabel: '离线 · 最近 2 小时活跃',
+    avatarColor: 'linear-gradient(135deg,#47c6a3 0%,#2e6cff 100%)',
+    quickActions: ['继续讲一下块级并行', '给我一个最小实现示例', '这部分适合放到学习树哪里'],
     messages: [
       {
         direction: 'in',
@@ -109,6 +115,42 @@ const demoDmCandidates = [
     ]
   }
 ] as const
+
+const defaultDmQuickActions = ['你好，我们继续这个话题', '可以给我一个更具体的示例吗', '这部分你建议我先做哪一步'] as const
+const avatarGradientPalette = [
+  'linear-gradient(135deg,#5b8def 0%,#7c4dff 100%)',
+  'linear-gradient(135deg,#ef8f6b 0%,#9b4dff 100%)',
+  'linear-gradient(135deg,#47c6a3 0%,#2e6cff 100%)',
+  'linear-gradient(135deg,#f3b457 0%,#dd6b4d 100%)',
+  'linear-gradient(135deg,#56c3ff 0%,#19a07d 100%)'
+] as const
+
+function hashSeed(seed: string) {
+  return Array.from(seed).reduce((total, char, index) => total + char.charCodeAt(0) * (index + 1), 0)
+}
+
+function getFallbackAvatarColor(seed: string) {
+  const normalized = seed.trim() || 'kapibala'
+  return avatarGradientPalette[hashSeed(normalized) % avatarGradientPalette.length]
+}
+
+function getDmPresentation(username: string, nickname: string) {
+  const profile = demoDmCandidates.find((item) => item.username === username)
+  if (profile) {
+    return {
+      avatarColor: profile.avatarColor,
+      presenceLabel: profile.presenceLabel,
+      quickActions: [...profile.quickActions]
+    }
+  }
+
+  const seed = username || nickname || 'kapibala'
+  return {
+    avatarColor: getFallbackAvatarColor(seed),
+    presenceLabel: '在线 · 刚刚活跃',
+    quickActions: [...defaultDmQuickActions]
+  }
+}
 
 async function ensureDemoDmSeed(app: FastifyInstance, userId: string) {
   const viewer = await app.prisma.user.findUnique({
@@ -313,31 +355,37 @@ async function listDmThreads(app: FastifyInstance, userId: string, take: number)
     LIMIT ${take}
   `)
 
-  return rows.map((row) => ({
-    id: row.peerId,
-    tab: 'dm' as const,
-    peerId: row.peerId,
-    unread: Number(row.unreadCount || 0) > 0,
-    unreadCount: Number(row.unreadCount || 0),
-    badgeLabel: getBadgeLabel('dm'),
-    actorName: row.peerNickname || row.peerUsername,
-    actorAvatar: row.peerAvatar,
-    actorLabel: getAvatarLabel(row.peerNickname || row.peerUsername, row.peerUsername),
-    actorSubtitle: '在线 · 刚刚活跃',
-    sourceTitle: '',
-    title: row.lastMessage,
-    summary: row.lastMessage,
-    detailTitle: row.peerNickname || row.peerUsername,
-    detailBody: row.lastMessage,
-    createdAt: row.lastMessageAt,
-    quickActions: ['继续讲一下块级并行', '给我一个最小实现示例', '这部分适合放到学习树哪里'],
-    lastMessageAt: row.lastMessageAt,
-    lastMessageId: row.lastMessageId,
-    lastMessageDirection: row.lastAuthorId === userId ? 'out' as const : 'in' as const,
-    lastMessageRead: row.lastRead,
-    subtitle: row.peerUsername,
-    avatar: row.peerAvatar
-  }))
+  return rows.map((row) => {
+    const actorName = row.peerNickname || row.peerUsername
+    const presentation = getDmPresentation(row.peerUsername, actorName)
+
+    return {
+      id: row.peerId,
+      tab: 'dm' as const,
+      peerId: row.peerId,
+      unread: Number(row.unreadCount || 0) > 0,
+      unreadCount: Number(row.unreadCount || 0),
+      badgeLabel: getBadgeLabel('dm'),
+      actorName,
+      actorAvatar: row.peerAvatar,
+      actorLabel: getAvatarLabel(actorName, row.peerUsername),
+      actorSubtitle: presentation.presenceLabel,
+      avatarColor: presentation.avatarColor,
+      sourceTitle: '',
+      title: row.lastMessage,
+      summary: row.lastMessage,
+      detailTitle: actorName,
+      detailBody: row.lastMessage,
+      createdAt: row.lastMessageAt,
+      quickActions: presentation.quickActions,
+      lastMessageAt: row.lastMessageAt,
+      lastMessageId: row.lastMessageId,
+      lastMessageDirection: row.lastAuthorId === userId ? 'out' as const : 'in' as const,
+      lastMessageRead: row.lastRead,
+      subtitle: row.peerUsername,
+      avatar: row.peerAvatar
+    }
+  })
 }
 
 async function listOrderCards(app: FastifyInstance, userId: string, take: number) {

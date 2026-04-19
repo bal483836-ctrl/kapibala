@@ -95,6 +95,66 @@ function badgeClass(tab: MessageCenterTab) {
   return `msg-chat-tag is-${tab}`
 }
 
+const dmAvatarPalette = [
+  'linear-gradient(135deg,#5b8def 0%,#7c4dff 100%)',
+  'linear-gradient(135deg,#ef8f6b 0%,#9b4dff 100%)',
+  'linear-gradient(135deg,#47c6a3 0%,#2e6cff 100%)',
+  'linear-gradient(135deg,#f3b457 0%,#dd6b4d 100%)',
+  'linear-gradient(135deg,#56c3ff 0%,#19a07d 100%)'
+] as const
+
+const dmProfileMap: Record<string, { avatarColor: string; presenceLabel: string; quickActions: string[] }> = {
+  product_xiaolin: {
+    avatarColor: 'linear-gradient(135deg,#ef8f6b 0%,#9b4dff 100%)',
+    presenceLabel: '在线 · 通常 5 分钟内回复',
+    quickActions: ['帮我把这个需求拆成下一步', '你先给我一个最小实现方案', '这块我们继续贴近原型细节']
+  },
+  deeplearner_zh: {
+    avatarColor: 'linear-gradient(135deg,#47c6a3 0%,#2e6cff 100%)',
+    presenceLabel: '离线 · 最近 2 小时活跃',
+    quickActions: ['继续讲一下块级并行', '给我一个最小实现示例', '这部分适合放到学习树哪里']
+  }
+}
+
+const defaultDmQuickActions = ['你好，我们继续这个话题', '可以给我一个更具体的示例吗', '这部分你建议我先做哪一步']
+
+function hashDmSeed(seed: string) {
+  return Array.from(seed).reduce((total, char, index) => total + char.charCodeAt(0) * (index + 1), 0)
+}
+
+function fallbackDmAvatarColor(seed: string) {
+  const normalized = seed.trim() || 'kapibala'
+  return dmAvatarPalette[hashDmSeed(normalized) % dmAvatarPalette.length]
+}
+
+function resolveDmPresentation(item: Pick<MessageCenterItem, 'peerId' | 'subtitle' | 'actorName' | 'actorSubtitle' | 'avatarColor' | 'quickActions' | 'createdAt'> | null) {
+  const username = item?.subtitle || ''
+  const matched = username ? dmProfileMap[username] : undefined
+  const seed = item?.peerId || username || item?.actorName || 'kapibala'
+
+  return {
+    avatarColor: item?.avatarColor || matched?.avatarColor || fallbackDmAvatarColor(seed),
+    presenceLabel: item?.actorSubtitle || matched?.presenceLabel || `在线 · ${formatInboxTime(item?.createdAt)}`,
+    quickActions: item?.quickActions?.length ? item.quickActions : matched?.quickActions || defaultDmQuickActions
+  }
+}
+
+function avatarStyle(item: MessageCenterItem | null) {
+  return { background: resolveDmPresentation(item).avatarColor }
+}
+
+function presenceLabel(item: MessageCenterItem | null) {
+  return resolveDmPresentation(item).presenceLabel
+}
+
+function isOfflinePresence(item: MessageCenterItem | null) {
+  return presenceLabel(item).includes('离线')
+}
+
+function dmQuickActions(item: MessageCenterItem | null) {
+  return resolveDmPresentation(item).quickActions
+}
+
 function isBuyer(item: MessageCenterItem | null) {
   return !!item && item.buyerId === auth.user?.id
 }
@@ -133,9 +193,29 @@ function openReference(item: MessageCenterItem | null = activeItem.value) {
   window.open(refUrl, '_blank', 'noopener,noreferrer')
 }
 
-function ensureDmThread(peerId: string, actorName: string, actorAvatar?: string | null, subtitle?: string) {
+function ensureDmThread(
+  peerId: string,
+  actorName: string,
+  actorAvatar?: string | null,
+  subtitle?: string,
+  actorSubtitle?: string,
+  avatarColor?: string,
+  quickActions?: string[]
+) {
   const existing = inbox.dmThreads.find((item) => item.peerId === peerId)
   if (existing) return existing
+
+  const createdAt = new Date().toISOString()
+  const presentation = resolveDmPresentation({
+    peerId,
+    subtitle: subtitle || '',
+    actorName,
+    actorSubtitle,
+    avatarColor,
+    quickActions,
+    createdAt
+  })
+
   const placeholder: MessageCenterItem = {
     id: peerId,
     tab: 'dm',
@@ -144,14 +224,15 @@ function ensureDmThread(peerId: string, actorName: string, actorAvatar?: string 
     actorName,
     actorAvatar: actorAvatar || null,
     actorLabel: actorName.slice(0, 1).toUpperCase() || 'K',
-    actorSubtitle: subtitle || '新的私信会话',
+    actorSubtitle: presentation.presenceLabel,
+    avatarColor: presentation.avatarColor,
     sourceTitle: '',
     title: '开启新的私信对话',
     summary: '输入消息后即可向对方发起私信。',
     detailTitle: actorName,
     detailBody: '输入消息后即可向对方发起私信。',
-    createdAt: new Date().toISOString(),
-    quickActions: ['你好，我想继续沟通这个需求'],
+    createdAt,
+    quickActions: presentation.quickActions,
     peerId,
     unreadCount: 0,
     subtitle: subtitle || '',
@@ -164,7 +245,7 @@ function ensureDmThread(peerId: string, actorName: string, actorAvatar?: string 
 async function openOrderDm() {
   const item = activeItem.value
   if (!item?.peerId) return
-  ensureDmThread(item.peerId, item.actorName, item.actorAvatar, item.actorSubtitle)
+  ensureDmThread(item.peerId, item.actorName, item.actorAvatar, item.subtitle, item.actorSubtitle, item.avatarColor, item.quickActions)
   ui.msgDrawerTab = 'dm'
   await inbox.select(item.peerId, 'dm')
 }
@@ -272,8 +353,9 @@ async function confirmOrder() {
             :class="{ active: activeItem?.id === item.id, unread: item.unread }"
             @click="select(item.id)"
           >
-            <div class="msg-thread-top">
-              <div class="msg-thread-ava">{{ item.actorLabel }}</div>
+              <div class="msg-thread-top">
+              <div class="msg-thread-ava" :style="avatarStyle(item)">{{ item.actorLabel }}</div>
+
               <div class="msg-thread-copy">
                 <div class="msg-thread-name">{{ item.actorName }}</div>
                 <div class="msg-thread-meta">
@@ -299,12 +381,20 @@ async function confirmOrder() {
           <div class="msg-chat on">
             <div class="msg-chat-head">
               <div class="msg-chat-profile">
-                <div class="msg-chat-ava">{{ activeItem.actorLabel }}</div>
+                <div class="msg-chat-ava" :style="avatarStyle(activeItem)">{{ activeItem.actorLabel }}</div>
                 <div>
                   <div class="msg-chat-name">{{ activeItem.actorName }}</div>
-                  <div class="msg-chat-sub">
-                    <template v-if="activeItem.sourceTitle">《{{ activeItem.sourceTitle }}》 · </template>
-                    {{ activeItem.actorSubtitle || formatInboxTime(activeItem.createdAt) }}
+                  <div class="msg-chat-sub" :class="{ 'is-dm': ui.msgDrawerTab === 'dm' }">
+                    <template v-if="ui.msgDrawerTab === 'dm'">
+                      <span class="msg-presence-badge" :class="{ offline: isOfflinePresence(activeItem) }">
+                        <span class="msg-presence-dot"></span>
+                        {{ presenceLabel(activeItem) }}
+                      </span>
+                    </template>
+                    <template v-else>
+                      <template v-if="activeItem.sourceTitle">《{{ activeItem.sourceTitle }}》 · </template>
+                      {{ activeItem.actorSubtitle || formatInboxTime(activeItem.createdAt) }}
+                    </template>
                   </div>
                 </div>
               </div>
@@ -329,8 +419,8 @@ async function confirmOrder() {
                   <p>输入一条消息，开始这段私信对话。</p>
                 </div>
               </div>
-              <div v-if="activeItem.quickActions?.length" class="msg-quick-actions">
-                <button v-for="action in activeItem.quickActions" :key="action" class="msg-chip" @click="useQuickAction(action)">{{ action }}</button>
+              <div v-if="dmQuickActions(activeItem).length" class="msg-quick-actions">
+                <button v-for="action in dmQuickActions(activeItem)" :key="action" class="msg-chip" @click="useQuickAction(action)">{{ action }}</button>
               </div>
               <div class="msg-chat-compose">
                 <div class="msg-compose-box">
@@ -593,6 +683,25 @@ async function confirmOrder() {
 .msg-chat-profile{display:flex;align-items:center;gap:14px;min-width:0}
 .msg-chat-name{font-size:18px;font-weight:700;color:#f5efe7}
 .msg-chat-sub{margin-top:4px;font-size:13px;color:#8f8478}
+.msg-chat-sub.is-dm{display:flex;align-items:center;gap:8px}
+.msg-presence-badge{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  color:#95d8b2;
+}
+.msg-presence-badge.offline{color:#b6ab9f}
+.msg-presence-dot{
+  width:8px;
+  height:8px;
+  border-radius:999px;
+  background:#4fd38b;
+  box-shadow:0 0 0 4px rgba(79,211,139,.14);
+}
+.msg-presence-badge.offline .msg-presence-dot{
+  background:#8f8478;
+  box-shadow:0 0 0 4px rgba(143,132,120,.14);
+}
 .msg-chat-tag{
   border-radius:999px;
   border:1px solid rgba(217,139,72,.24);
