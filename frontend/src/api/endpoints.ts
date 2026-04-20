@@ -7,7 +7,7 @@ import type {
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
   RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
   ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
-  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig
+  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig, UserVerificationProfile, BankAccountProfile, WithdrawalRequestItem
 } from '@/types'
 
 // -------- Auth --------
@@ -155,8 +155,17 @@ export const WalletApi = {
   rewards: (q: { role?: 'sent' | 'received'; page?: number; pageSize?: number } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: RewardRecord[] }>('/wallet/rewards', q),
   reward: (body: { targetType: RewardTargetType; targetId: string; points?: number; amount?: number; message?: string }) =>
     apiPost<{ ok: boolean; rewardId: string; wallet: { points: number; cash: number; frozen: number }; refUrl?: string }>('/wallet/reward', body),
+  verification: () => apiGet<{ item: UserVerificationProfile | null }>('/wallet/verification'),
+  submitVerification: (body: { realName: string; idNumber: string; idType?: string }) =>
+    apiPost<{ item: UserVerificationProfile }>('/wallet/verification', body),
+  bankAccounts: () => apiGet<{ items: BankAccountProfile[] }>('/wallet/bank-accounts'),
+  addBankAccount: (body: { bankName: string; bankCode?: string; cardNumber: string; cardHolderName: string; phoneReserved?: string; isDefault?: boolean }) =>
+    apiPost<{ item: BankAccountProfile }>('/wallet/bank-accounts', body),
+  setDefaultBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/default`),
+  disableBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/disable`),
   topup: (amount: number, channel: 'alipay' | 'wechat' | 'stripe') => apiPost<{ payUrl: string; orderId: string }>('/wallet/topup', { amount, channel }),
-  withdraw: (amount: number, withdrawAccount?: string) => apiPost<{ orderId: string }>('/wallet/withdraw', { amount, alipayAccount: withdrawAccount }),
+  withdrawals: (q: { page?: number; pageSize?: number } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: WithdrawalRequestItem[] }>('/wallet/withdrawals', q),
+  withdraw: (amount: number, bankAccountId: string) => apiPost<{ orderId: string; withdrawalId: string; item: WithdrawalRequestItem }>('/wallet/withdraw', { amount, bankAccountId }),
   apiKeys: () => apiGet<WalletApiKey[]>('/wallet/apikeys'),
   apiCenter: (days = 7) => apiGet<ApiCenterOverview>('/wallet/api-center', { days }),
   quotaConfig: () => apiGet<ApiQuotaConfig>('/wallet/api-config/quota'),

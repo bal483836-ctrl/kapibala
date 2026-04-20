@@ -453,6 +453,59 @@ export interface WalletBalance {
   userPoints?: number
 }
 
+export interface UserVerificationProfile {
+  id: Id
+  realName: string
+  idType: string
+  idNumberMasked: string
+  status: 'unverified' | 'pending' | 'verified' | 'rejected' | 'risk_review'
+  reviewStatus: 'pending' | 'approved' | 'rejected'
+  riskDecision: 'pass' | 'review' | 'block'
+  submittedAt?: ISODate | null
+  reviewedAt?: ISODate | null
+  rejectReason?: string | null
+  riskReason?: string | null
+  createdAt?: ISODate
+  updatedAt?: ISODate
+}
+
+export interface BankAccountProfile {
+  id: Id
+  bankName: string
+  bankCode?: string | null
+  cardHolderName: string
+  cardMasked: string
+  cardLast4: string
+  phoneReserved?: string | null
+  status: 'pending' | 'active' | 'rejected' | 'disabled' | 'risk_hold'
+  riskDecision: 'pass' | 'review' | 'block'
+  isDefault: boolean
+  verified: boolean
+  submittedAt?: ISODate | null
+  reviewedAt?: ISODate | null
+  rejectReason?: string | null
+  riskReason?: string | null
+  createdAt?: ISODate
+  updatedAt?: ISODate
+}
+
+export interface WithdrawalRequestItem {
+  id: Id
+  amount: number
+  status: 'pending' | 'under_review' | 'approved' | 'processing' | 'success' | 'rejected' | 'failed' | 'cancelled' | 'risk_blocked'
+  riskDecision: 'pass' | 'review' | 'block'
+  requestedAt?: ISODate | null
+  reviewedAt?: ISODate | null
+  processedAt?: ISODate | null
+  rejectReason?: string | null
+  riskReason?: string | null
+  failureReason?: string | null
+  bankAccount?: BankAccountProfile
+  transactionId?: Id | null
+  createdAt?: ISODate
+  updatedAt?: ISODate
+}
+
 export type RewardTargetType = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service'
 
 export interface Transaction {

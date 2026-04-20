@@ -12,6 +12,82 @@ function generateApiKey(): { raw: string; prefix: string } {
   return { raw, prefix: raw.slice(0, 10) + '...' }
 }
 
+function maskIdNumber(raw: string): string {
+  const normalized = String(raw || '').trim()
+  if (normalized.length <= 8) return normalized.slice(0, 2) + '****'
+  return `${normalized.slice(0, 2)}********${normalized.slice(-4)}`
+}
+
+function maskCardNumber(raw: string): string {
+  const digits = String(raw || '').replace(/\s+/g, '')
+  if (digits.length <= 4) return digits
+  return `**** **** **** ${digits.slice(-4)}`
+}
+
+function ensureAdmin(user: { role?: string } | null | undefined) {
+  return ['ADMIN', 'MODERATOR'].includes(String(user?.role || '').toUpperCase())
+}
+
+function serializeVerification(record: any) {
+  if (!record) return null
+  return {
+    id: record.id,
+    realName: record.realName,
+    idType: record.idType,
+    idNumberMasked: record.idNumberMasked,
+    status: String(record.status || '').toLowerCase(),
+    reviewStatus: String(record.reviewStatus || '').toLowerCase(),
+    riskDecision: String(record.riskDecision || '').toLowerCase(),
+    submittedAt: record.submittedAt,
+    reviewedAt: record.reviewedAt,
+    rejectReason: record.rejectReason,
+    riskReason: record.riskReason,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  }
+}
+
+function serializeBankAccount(record: any) {
+  return {
+    id: record.id,
+    bankName: record.bankName,
+    bankCode: record.bankCode,
+    cardHolderName: record.cardHolderName,
+    cardMasked: `**** **** **** ${record.cardLast4}`,
+    cardLast4: record.cardLast4,
+    phoneReserved: record.phoneReserved,
+    status: String(record.status || '').toLowerCase(),
+    riskDecision: String(record.riskDecision || '').toLowerCase(),
+    isDefault: Boolean(record.isDefault),
+    verified: Boolean(record.verified),
+    submittedAt: record.submittedAt,
+    reviewedAt: record.reviewedAt,
+    rejectReason: record.rejectReason,
+    riskReason: record.riskReason,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  }
+}
+
+function serializeWithdrawal(record: any) {
+  return {
+    id: record.id,
+    amount: Number(record.amount),
+    status: String(record.status || '').toLowerCase(),
+    riskDecision: String(record.riskDecision || '').toLowerCase(),
+    requestedAt: record.requestedAt,
+    reviewedAt: record.reviewedAt,
+    processedAt: record.processedAt,
+    rejectReason: record.rejectReason,
+    riskReason: record.riskReason,
+    failureReason: record.failureReason,
+    bankAccount: record.bankAccount ? serializeBankAccount(record.bankAccount) : undefined,
+    transactionId: record.transactionId,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  }
+}
+
 const RewardBodySchema = z.object({
   targetType: z.enum(['post', 'video', 'model', 'dataset', 'skill', 'mcp', 'service']),
   targetId: z.string().min(1),
@@ -149,6 +225,196 @@ export function registerWalletRoutes(app: FastifyInstance) {
         createdAt: tx.createdAt,
       }))
     }
+  })
+
+  app.get('/wallet/verification', { preHandler: app.authenticate }, async (req) => {
+    const verification = await app.prisma.userVerification.findUnique({ where: { userId: req.user!.sub } })
+    return { item: serializeVerification(verification) }
+  })
+
+  app.post('/wallet/verification', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      realName: z.string().min(2).max(60),
+      idNumber: z.string().min(6).max(32),
+      idType: z.string().default('CN_ID'),
+    }).parse(req.body)
+
+    const verification = await app.prisma.userVerification.upsert({
+      where: { userId: req.user!.sub },
+      create: {
+        userId: req.user!.sub,
+        realName: body.realName,
+        idType: body.idType,
+        idNumberHash: hashKey(body.idNumber),
+        idNumberMasked: maskIdNumber(body.idNumber),
+        status: 'PENDING',
+        reviewStatus: 'PENDING',
+        riskDecision: 'PASS',
+        submittedAt: new Date(),
+      },
+      update: {
+        realName: body.realName,
+        idType: body.idType,
+        idNumberHash: hashKey(body.idNumber),
+        idNumberMasked: maskIdNumber(body.idNumber),
+        status: 'PENDING',
+        reviewStatus: 'PENDING',
+        riskDecision: 'PASS',
+        rejectReason: null,
+        riskReason: null,
+        reviewedAt: null,
+        reviewerId: null,
+        submittedAt: new Date(),
+      }
+    })
+
+    await app.prisma.verificationAuditLog.create({
+      data: {
+        userId: req.user!.sub,
+        verificationId: verification.id,
+        actorId: req.user!.sub,
+        action: 'SUBMIT',
+        toStatus: 'PENDING',
+        payload: { idType: body.idType }
+      }
+    })
+
+    return { item: serializeVerification(verification) }
+  })
+
+  app.get('/wallet/bank-accounts', { preHandler: app.authenticate }, async (req) => {
+    const items = await app.prisma.bankAccount.findMany({
+      where: { userId: req.user!.sub },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }]
+    })
+    return { items: items.map(serializeBankAccount) }
+  })
+
+  app.post('/wallet/bank-accounts', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      bankName: z.string().min(2).max(80),
+      bankCode: z.string().max(32).optional(),
+      cardNumber: z.string().min(8).max(40),
+      cardHolderName: z.string().min(2).max(60),
+      phoneReserved: z.string().min(6).max(30).optional(),
+      isDefault: z.boolean().default(false),
+    }).parse(req.body)
+
+    const verification = await app.prisma.userVerification.findUnique({ where: { userId: req.user!.sub } })
+    if (!verification || verification.status !== 'VERIFIED' || verification.reviewStatus !== 'APPROVED') {
+      throw app.httpErrors.badRequest('请先完成实名验证并通过审核后再绑定银行卡')
+    }
+    if (verification.realName !== body.cardHolderName) {
+      throw app.httpErrors.badRequest('持卡人姓名必须与实名信息一致')
+    }
+
+    const existingCount = await app.prisma.bankAccount.count({ where: { userId: req.user!.sub } })
+    if (body.isDefault || existingCount === 0) {
+      await app.prisma.bankAccount.updateMany({ where: { userId: req.user!.sub }, data: { isDefault: false } })
+    }
+
+    const bankAccount = await app.prisma.bankAccount.create({
+      data: {
+        userId: req.user!.sub,
+        verificationId: verification.id,
+        bankName: body.bankName,
+        bankCode: body.bankCode,
+        cardHolderName: body.cardHolderName,
+        cardNumberHash: hashKey(body.cardNumber),
+        cardLast4: body.cardNumber.replace(/\s+/g, '').slice(-4),
+        phoneReserved: body.phoneReserved,
+        status: 'PENDING',
+        riskDecision: 'PASS',
+        isDefault: body.isDefault || existingCount === 0,
+        verified: false,
+        submittedAt: new Date(),
+        metadata: { cardMasked: maskCardNumber(body.cardNumber) }
+      }
+    })
+
+    await app.prisma.bankAccountAuditLog.create({
+      data: {
+        userId: req.user!.sub,
+        bankAccountId: bankAccount.id,
+        actorId: req.user!.sub,
+        action: 'BIND_SUBMIT',
+        toStatus: 'PENDING',
+        payload: { bankName: body.bankName, cardMasked: maskCardNumber(body.cardNumber) }
+      }
+    })
+
+    return { item: serializeBankAccount(bankAccount) }
+  })
+
+  app.post('/wallet/bank-accounts/:id/default', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const account = await app.prisma.bankAccount.findFirst({ where: { id, userId: req.user!.sub, status: 'ACTIVE' } })
+    if (!account) throw app.httpErrors.notFound('银行卡不存在或未审核通过')
+
+    await app.prisma.$transaction(async (prismaTx) => {
+      await prismaTx.bankAccount.updateMany({ where: { userId: req.user!.sub }, data: { isDefault: false } })
+      await prismaTx.bankAccount.update({ where: { id }, data: { isDefault: true } })
+      await prismaTx.bankAccountAuditLog.create({
+        data: {
+          userId: req.user!.sub,
+          bankAccountId: id,
+          actorId: req.user!.sub,
+          action: 'SET_DEFAULT',
+          toStatus: 'ACTIVE',
+        }
+      })
+    })
+
+    const updated = await app.prisma.bankAccount.findUnique({ where: { id } })
+    return { item: serializeBankAccount(updated) }
+  })
+
+  app.post('/wallet/bank-accounts/:id/disable', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const account = await app.prisma.bankAccount.findFirst({ where: { id, userId: req.user!.sub } })
+    if (!account) throw app.httpErrors.notFound('银行卡不存在')
+
+    const activeWithdraw = await app.prisma.withdrawalRequest.count({
+      where: {
+        bankAccountId: id,
+        status: { in: ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'RISK_BLOCKED'] }
+      }
+    })
+    if (activeWithdraw > 0) throw app.httpErrors.badRequest('该银行卡仍有关联中的提现申请，暂不能停用')
+
+    const updated = await app.prisma.bankAccount.update({
+      where: { id },
+      data: { status: 'DISABLED', verified: false, isDefault: false }
+    })
+    await app.prisma.bankAccountAuditLog.create({
+      data: {
+        userId: req.user!.sub,
+        bankAccountId: id,
+        actorId: req.user!.sub,
+        action: 'DISABLE',
+        fromStatus: account.status,
+        toStatus: 'DISABLED',
+      }
+    })
+    return { item: serializeBankAccount(updated) }
+  })
+
+  app.get('/wallet/withdrawals', { preHandler: app.authenticate }, async (req) => {
+    const q = z.object({
+      page: z.coerce.number().default(1),
+      pageSize: z.coerce.number().max(100).default(20),
+    }).parse(req.query)
+    const [total, items] = await Promise.all([
+      app.prisma.withdrawalRequest.count({ where: { userId: req.user!.sub } }),
+      app.prisma.withdrawalRequest.findMany({
+        where: { userId: req.user!.sub },
+        include: { bankAccount: true },
+        orderBy: { createdAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      })
+    ])
+    return { total, page: q.page, pageSize: q.pageSize, items: items.map(serializeWithdrawal) }
   })
 
   // ── 充值（创建支付订单）──────────────────────────────────────────────────
@@ -374,32 +640,269 @@ export function registerWalletRoutes(app: FastifyInstance) {
   app.post('/wallet/withdraw', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       amount: z.number().positive().max(50000),
-      bankAccount: z.string().optional(),
-      alipayAccount: z.string().optional(),
+      bankAccountId: z.string().min(1),
     }).parse(req.body)
+
+    const verification = await app.prisma.userVerification.findUnique({ where: { userId: req.user!.sub } })
+    if (!verification || verification.status !== 'VERIFIED' || verification.reviewStatus !== 'APPROVED') {
+      throw app.httpErrors.badRequest('提现前必须先完成实名验证并通过审核')
+    }
+
+    const bankAccount = await app.prisma.bankAccount.findFirst({
+      where: { id: body.bankAccountId, userId: req.user!.sub }
+    })
+    if (!bankAccount) throw app.httpErrors.notFound('银行卡不存在')
+    if (bankAccount.status !== 'ACTIVE' || !bankAccount.verified) {
+      throw app.httpErrors.badRequest('仅支持使用审核通过的银行卡提现')
+    }
 
     const wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
     const available = wallet ? Number(wallet.cashCny) - Number(wallet.frozenCny) : 0
     if (available < body.amount) throw app.httpErrors.badRequest('可用余额不足')
     if (body.amount < 10) throw app.httpErrors.badRequest('最低提现金额为 ¥10')
 
-    const transaction = await app.prisma.$transaction(async (prismaTx) => {
+    const result = await app.prisma.$transaction(async (prismaTx) => {
       await prismaTx.wallet.update({
         where: { userId: req.user!.sub },
         data: { frozenCny: { increment: body.amount } }
       })
-      return prismaTx.transaction.create({
+      const transaction = await prismaTx.transaction.create({
         data: {
           userId: req.user!.sub,
           kind: 'WITHDRAW',
           amount: -body.amount,
           status: 'PENDING',
           description: `提现 ¥${body.amount}`,
-          metadata: { bankAccount: body.bankAccount, alipayAccount: body.alipayAccount },
+          metadata: { bankAccountId: bankAccount.id, bankName: bankAccount.bankName, cardLast4: bankAccount.cardLast4 },
         }
       })
+      const withdrawal = await prismaTx.withdrawalRequest.create({
+        data: {
+          userId: req.user!.sub,
+          bankAccountId: bankAccount.id,
+          transactionId: transaction.id,
+          amount: body.amount,
+          status: 'PENDING',
+          riskDecision: 'PASS',
+          requestedAt: new Date(),
+          metadata: { bankName: bankAccount.bankName, cardLast4: bankAccount.cardLast4 }
+        },
+        include: { bankAccount: true }
+      })
+      await prismaTx.withdrawalReviewAction.create({
+        data: {
+          withdrawalRequestId: withdrawal.id,
+          actorId: req.user!.sub,
+          action: 'SUBMIT',
+          toStatus: 'PENDING',
+        }
+      })
+      await prismaTx.settlementLedger.create({
+        data: {
+          userId: req.user!.sub,
+          withdrawalId: withdrawal.id,
+          transactionId: transaction.id,
+          kind: 'WITHDRAW_FREEZE',
+          amount: body.amount,
+          direction: 'DEBIT',
+          balanceDelta: -body.amount,
+          description: `提现申请冻结 ¥${body.amount}`,
+          metadata: { bankAccountId: bankAccount.id, cardLast4: bankAccount.cardLast4 }
+        }
+      })
+      return { transaction, withdrawal }
     })
-    return { orderId: transaction.id, message: '提现申请已提交，预计 1-3 个工作日到账' }
+
+    return {
+      orderId: result.transaction.id,
+      withdrawalId: result.withdrawal.id,
+      message: '提现申请已提交，待平台审核后处理',
+      item: serializeWithdrawal(result.withdrawal)
+    }
+  })
+
+  app.post('/wallet/review/verification/:userId', { preHandler: app.authenticate }, async (req) => {
+    if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核实名信息')
+    const { userId } = req.params as { userId: string }
+    const body = z.object({
+      decision: z.enum(['approve', 'reject', 'risk_review']),
+      reason: z.string().max(300).optional(),
+    }).parse(req.body)
+
+    const verification = await app.prisma.userVerification.findUnique({ where: { userId } })
+    if (!verification) throw app.httpErrors.notFound('实名信息不存在')
+    const toStatus = body.decision === 'approve' ? 'VERIFIED' : body.decision === 'reject' ? 'REJECTED' : 'RISK_REVIEW'
+    const reviewStatus = body.decision === 'approve' ? 'APPROVED' : 'REJECTED'
+    const updated = await app.prisma.userVerification.update({
+      where: { userId },
+      data: {
+        status: toStatus as any,
+        reviewStatus: reviewStatus as any,
+        riskDecision: body.decision === 'risk_review' ? 'REVIEW' : 'PASS',
+        reviewedAt: new Date(),
+        reviewerId: req.user!.sub,
+        rejectReason: body.decision === 'reject' ? body.reason ?? '审核未通过' : null,
+        riskReason: body.decision === 'risk_review' ? body.reason ?? '进入风险复核' : null,
+      }
+    })
+    await app.prisma.verificationAuditLog.create({
+      data: {
+        userId,
+        verificationId: updated.id,
+        actorId: req.user!.sub,
+        action: `REVIEW_${body.decision.toUpperCase()}`,
+        fromStatus: verification.status,
+        toStatus,
+        reason: body.reason,
+      }
+    })
+    return { item: serializeVerification(updated) }
+  })
+
+  app.post('/wallet/review/bank-accounts/:id', { preHandler: app.authenticate }, async (req) => {
+    if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核银行卡')
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      decision: z.enum(['approve', 'reject', 'risk_hold']),
+      reason: z.string().max(300).optional(),
+    }).parse(req.body)
+
+    const account = await app.prisma.bankAccount.findUnique({ where: { id } })
+    if (!account) throw app.httpErrors.notFound('银行卡不存在')
+    const status = body.decision === 'approve' ? 'ACTIVE' : body.decision === 'reject' ? 'REJECTED' : 'RISK_HOLD'
+    const updated = await app.prisma.bankAccount.update({
+      where: { id },
+      data: {
+        status: status as any,
+        verified: body.decision === 'approve',
+        riskDecision: body.decision === 'risk_hold' ? 'REVIEW' : 'PASS',
+        reviewedAt: new Date(),
+        reviewerId: req.user!.sub,
+        rejectReason: body.decision === 'reject' ? body.reason ?? '银行卡审核未通过' : null,
+        riskReason: body.decision === 'risk_hold' ? body.reason ?? '银行卡进入风控冻结' : null,
+      }
+    })
+    await app.prisma.bankAccountAuditLog.create({
+      data: {
+        userId: account.userId,
+        bankAccountId: id,
+        actorId: req.user!.sub,
+        action: `REVIEW_${body.decision.toUpperCase()}`,
+        fromStatus: account.status,
+        toStatus: status,
+        reason: body.reason,
+      }
+    })
+    return { item: serializeBankAccount(updated) }
+  })
+
+  app.post('/wallet/review/withdrawals/:id', { preHandler: app.authenticate }, async (req) => {
+    if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核提现申请')
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      decision: z.enum(['approve', 'reject', 'process', 'success', 'fail', 'risk_block']),
+      reason: z.string().max(300).optional(),
+    }).parse(req.body)
+
+    const request = await app.prisma.withdrawalRequest.findUnique({
+      where: { id },
+      include: { bankAccount: true, transaction: true }
+    })
+    if (!request) throw app.httpErrors.notFound('提现申请不存在')
+
+    const result = await app.prisma.$transaction(async (prismaTx) => {
+      if (body.decision === 'approve') {
+        const updated = await prismaTx.withdrawalRequest.update({
+          where: { id },
+          data: { status: 'APPROVED', reviewedAt: new Date(), reviewerId: req.user!.sub, rejectReason: null, riskReason: null }
+        })
+        await prismaTx.withdrawalReviewAction.create({ data: { withdrawalRequestId: id, actorId: req.user!.sub, action: 'APPROVE', fromStatus: request.status, toStatus: 'APPROVED', reason: body.reason } })
+        return updated
+      }
+
+      if (body.decision === 'process') {
+        const updated = await prismaTx.withdrawalRequest.update({
+          where: { id },
+          data: { status: 'PROCESSING', reviewedAt: request.reviewedAt ?? new Date(), reviewerId: request.reviewerId ?? req.user!.sub, processedAt: new Date() }
+        })
+        await prismaTx.withdrawalReviewAction.create({ data: { withdrawalRequestId: id, actorId: req.user!.sub, action: 'PROCESS', fromStatus: request.status, toStatus: 'PROCESSING', reason: body.reason } })
+        return updated
+      }
+
+      if (body.decision === 'success') {
+        const updated = await prismaTx.withdrawalRequest.update({
+          where: { id },
+          data: { status: 'SUCCESS', processedAt: new Date(), reviewerId: request.reviewerId ?? req.user!.sub }
+        })
+        if (request.transactionId) {
+          await prismaTx.transaction.update({ where: { id: request.transactionId }, data: { status: 'SUCCESS' } })
+        }
+        await prismaTx.wallet.update({
+          where: { userId: request.userId },
+          data: { frozenCny: { decrement: request.amount }, cashCny: { decrement: request.amount } }
+        })
+        await prismaTx.withdrawalReviewAction.create({ data: { withdrawalRequestId: id, actorId: req.user!.sub, action: 'SUCCESS', fromStatus: request.status, toStatus: 'SUCCESS', reason: body.reason } })
+        await prismaTx.settlementLedger.create({
+          data: {
+            userId: request.userId,
+            withdrawalId: id,
+            transactionId: request.transactionId,
+            kind: 'WITHDRAW_SUCCESS',
+            amount: request.amount,
+            direction: 'DEBIT',
+            balanceDelta: -request.amount,
+            description: `提现成功 ¥${Number(request.amount).toFixed(2)}`,
+            metadata: { bankAccountId: request.bankAccountId, cardLast4: request.bankAccount.cardLast4 }
+          }
+        })
+        return updated
+      }
+
+      if (body.decision === 'risk_block') {
+        const updated = await prismaTx.withdrawalRequest.update({
+          where: { id },
+          data: { status: 'RISK_BLOCKED', riskDecision: 'REVIEW', riskReason: body.reason ?? '提现触发风险拦截', reviewerId: req.user!.sub, reviewedAt: new Date() }
+        })
+        await prismaTx.withdrawalReviewAction.create({ data: { withdrawalRequestId: id, actorId: req.user!.sub, action: 'RISK_BLOCK', fromStatus: request.status, toStatus: 'RISK_BLOCKED', reason: body.reason } })
+        return updated
+      }
+
+      await prismaTx.wallet.update({
+        where: { userId: request.userId },
+        data: { frozenCny: { decrement: request.amount } }
+      })
+      if (request.transactionId) {
+        await prismaTx.transaction.update({ where: { id: request.transactionId }, data: { status: body.decision === 'reject' ? 'CANCELLED' : 'FAILED' } })
+      }
+      const updated = await prismaTx.withdrawalRequest.update({
+        where: { id },
+        data: {
+          status: body.decision === 'reject' ? 'REJECTED' : 'FAILED',
+          reviewedAt: new Date(),
+          reviewerId: req.user!.sub,
+          rejectReason: body.decision === 'reject' ? body.reason ?? '提现审核拒绝' : null,
+          failureReason: body.decision === 'fail' ? body.reason ?? '出款失败' : null,
+        }
+      })
+      await prismaTx.withdrawalReviewAction.create({ data: { withdrawalRequestId: id, actorId: req.user!.sub, action: body.decision === 'reject' ? 'REJECT' : 'FAIL', fromStatus: request.status, toStatus: body.decision === 'reject' ? 'REJECTED' : 'FAILED', reason: body.reason } })
+      await prismaTx.settlementLedger.create({
+        data: {
+          userId: request.userId,
+          withdrawalId: id,
+          transactionId: request.transactionId,
+          kind: 'WITHDRAW_REVERT',
+          amount: request.amount,
+          direction: 'CREDIT',
+          balanceDelta: request.amount,
+          description: body.decision === 'reject' ? '提现审核驳回，释放冻结金额' : '提现失败，释放冻结金额',
+          metadata: { bankAccountId: request.bankAccountId, cardLast4: request.bankAccount.cardLast4 }
+        }
+      })
+      return updated
+    })
+
+    const updated = await app.prisma.withdrawalRequest.findUnique({ where: { id }, include: { bankAccount: true } })
+    return { item: serializeWithdrawal(updated ?? result) }
   })
 
   const RouteConfigItemSchema = z.object({
