@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
+import { createServiceOrderHoldLedger, settleCompletedServiceOrder } from '../services/service-settlement.js'
 
 const ServiceBody = z.object({
   title: z.string().min(1).max(100),
@@ -270,6 +271,13 @@ export function registerServiceRoutes(app: FastifyInstance) {
           reference: newOrder.id,
         }
       })
+      await createServiceOrderHoldLedger(prismaTx, {
+        orderId: newOrder.id,
+        serviceId: service.id,
+        buyerId: req.user!.sub,
+        sellerId: service.authorId,
+        amount: service.price,
+      })
       return newOrder
     })
 
@@ -344,47 +352,15 @@ export function registerServiceRoutes(app: FastifyInstance) {
     if (!order) throw app.httpErrors.notFound()
 
     await app.prisma.$transaction(async (prismaTx) => {
-      // 完成订单
-      await prismaTx.serviceOrder.update({
-        where: { id: orderId },
-        data: { status: 'COMPLETED', rating: body.rating, review: body.review }
-      })
-      // 解冻买家金额
-      await prismaTx.wallet.update({
-        where: { userId: req.user!.sub },
-        data: { frozenCny: { decrement: order.amount }, cashCny: { decrement: order.amount } }
-      })
-      // 打款给卖家（扣除 10% 平台费）
-      const platformFee = Number(order.amount) * 0.1
-      const sellerAmount = Number(order.amount) - platformFee
-      await prismaTx.wallet.upsert({
-        where: { userId: order.sellerId },
-        create: { userId: order.sellerId, cashCny: sellerAmount },
-        update: { cashCny: { increment: sellerAmount } }
-      })
-      await prismaTx.transaction.create({
-        data: {
-          userId: order.sellerId,
-          kind: 'SELL',
-          amount: sellerAmount,
-          status: 'SUCCESS',
-          description: `服务收入：${order.service.title}（已扣除 10% 平台费）`,
-          reference: orderId,
-        }
-      })
-      // 更新服务评分
-      const allRatings = await prismaTx.serviceOrder.findMany({
-        where: { serviceId: order.serviceId, status: 'COMPLETED', rating: { not: null } },
-        select: { rating: true }
-      })
-      const avgRating = allRatings.length ? allRatings.reduce((s, r) => s + (r.rating ?? 0), 0) / allRatings.length : 0
-      await prismaTx.service.update({
-        where: { id: order.serviceId },
-        data: {
-          rating: Math.round(avgRating * 10) / 10,
-          reviewsCount: allRatings.length,
-          ordersCount: { increment: 1 }
-        }
+      await settleCompletedServiceOrder(prismaTx, {
+        orderId,
+        serviceId: order.serviceId,
+        serviceTitle: order.service.title,
+        buyerId: req.user!.sub,
+        sellerId: order.sellerId,
+        amount: order.amount,
+        rating: body.rating,
+        review: body.review,
       })
     })
 

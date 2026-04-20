@@ -16,7 +16,9 @@ import type {
   ProfileHistoryItem,
   ProfileSubscriptionItem,
   WalletApiKey,
-  UserProfile
+  UserProfile,
+  BankAccountProfile,
+  UserVerificationProfile
 } from '@/types'
 
 const route = useRoute()
@@ -92,6 +94,8 @@ const payMethod = ref<'alipay' | 'wechat'>('alipay')
 const withdrawAmt = ref('')
 const withdrawAccount = ref('')
 const walletLoading = ref(false)
+const walletVerification = ref<UserVerificationProfile | null>(null)
+const walletBankAccounts = ref<BankAccountProfile[]>([])
 
 const transactions = ref<Array<{ icon: string; text: string; amount: string; positive: boolean; time: string }>>([])
 const rewardLedger = ref<any[]>([])
@@ -152,6 +156,9 @@ const visibleKeyIds = ref<string[]>([])
 const codeTab = ref<'python' | 'js' | 'curl'>('python')
 
 const profileBadgeCount = computed(() => filteredMessages.value.filter((item) => !item.read).length)
+const activeBankAccounts = computed(() => walletBankAccounts.value.filter((item) => item.status === 'active' && item.verified))
+const selectedBankAccount = computed(() => activeBankAccounts.value.find((item) => item.id === withdrawAccount.value) || null)
+const hasVerifiedIdentity = computed(() => walletVerification.value?.status === 'verified' && walletVerification.value?.reviewStatus === 'approved')
 
 const codeSamples = {
   python: `from openai import OpenAI\nclient = OpenAI(\n    base_url=\"https://api.kapibala.ai/v1\",\n    api_key=\"YOUR_KAPIBALA_KEY\"\n)\nresp = client.chat.completions.create(\n    model=\"deepseek-v3\",\n    messages=[{\"role\": \"user\", \"content\": \"你好\"}]\n)\nprint(resp.choices[0].message.content)`,
@@ -905,16 +912,29 @@ async function loadWalletData() {
   if (!auth.isLoggedIn) return
   walletLoading.value = true
   try {
-    const [wallet, history, rewards] = await Promise.all([
+    const [wallet, history, rewards, verification, bankAccounts] = await Promise.all([
       WalletApi.balance(),
       WalletApi.history({ page: 1, pageSize: 12 }),
-      WalletApi.rewards({ role: 'received', page: 1, pageSize: 12 })
+      WalletApi.rewards({ role: 'received', page: 1, pageSize: 12 }),
+      WalletApi.verification(),
+      WalletApi.bankAccounts()
     ])
     balance.value = Number(wallet.cash || 0)
     frozenBalance.value = Number(wallet.frozen || 0)
     pointBalance.value = Number(wallet.points || 0)
     transactions.value = history.items.map(mapTransactionItem)
     rewardLedger.value = rewards.items
+    walletVerification.value = verification.item
+    walletBankAccounts.value = bankAccounts.items || []
+    if (!withdrawAccount.value) {
+      withdrawAccount.value = bankAccounts.items.find((item) => item.isDefault && item.status === 'active' && item.verified)?.id
+        || bankAccounts.items.find((item) => item.status === 'active' && item.verified)?.id
+        || ''
+    } else if (!bankAccounts.items.some((item) => item.id === withdrawAccount.value && item.status === 'active' && item.verified)) {
+      withdrawAccount.value = bankAccounts.items.find((item) => item.isDefault && item.status === 'active' && item.verified)?.id
+        || bankAccounts.items.find((item) => item.status === 'active' && item.verified)?.id
+        || ''
+    }
   } catch (error: any) {
     ui.toast(error?.message || '钱包数据加载失败', 'error')
   } finally {
@@ -940,14 +960,23 @@ async function confirmRecharge() {
 
 async function confirmWithdraw() {
   const amt = Number(withdrawAmt.value)
-  if (!amt || !withdrawAccount.value) {
-    ui.toast('请填写完整提现信息', 'error')
+  if (!amt) {
+    ui.toast('请输入提现金额', 'error')
+    return
+  }
+  if (!hasVerifiedIdentity.value) {
+    ui.toast('请先完成实名验证并通过审核', 'error')
+    return
+  }
+  if (!withdrawAccount.value) {
+    ui.toast('请选择已审核通过的银行卡', 'error')
     return
   }
   try {
     const result = await WalletApi.withdraw(amt, withdrawAccount.value)
     ui.toast(`提现申请已提交：${result.orderId}`, 'success')
     showWalletModal.value = false
+    withdrawAmt.value = ''
     await loadWalletData()
   } catch (error: any) {
     ui.toast(error?.message || '提现申请失败', 'error')
@@ -2319,8 +2348,22 @@ onMounted(() => {
           <div class="soft-card inline-wallet-card">可提现余额：<strong>{{ formatMoney(balance) }}</strong></div>
           <div class="fl">提现金额（元）</div>
           <input v-model="withdrawAmt" class="fi" type="number" placeholder="最低提现 ¥10" />
-          <div class="fl">收款账户（支付宝/微信）</div>
-          <input v-model="withdrawAccount" class="fi" placeholder="请输入收款账号" />
+          <div class="fl">提现银行卡</div>
+          <div v-if="!hasVerifiedIdentity" class="modal-hint" style="margin-bottom:10px">当前账号尚未完成实名审核，暂不能提现。</div>
+          <div v-else-if="!activeBankAccounts.length" class="modal-hint" style="margin-bottom:10px">当前没有已审核通过的银行卡，请先完成银行卡绑定与审核。</div>
+          <div v-else class="pay-grid" style="margin-bottom:8px">
+            <div
+              v-for="card in activeBankAccounts"
+              :key="card.id"
+              class="wm-pay"
+              :class="{ on: withdrawAccount === card.id }"
+              @click="withdrawAccount = card.id"
+            >
+              <div style="font-weight:600">{{ card.bankName }}</div>
+              <div style="font-size:11px; color:var(--tx3)">{{ card.cardMasked }}<span v-if="card.isDefault"> · 默认</span></div>
+            </div>
+          </div>
+          <div v-if="selectedBankAccount" class="modal-hint">当前到账银行卡：{{ selectedBankAccount.bankName }} {{ selectedBankAccount.cardMasked }}</div>
           <div class="modal-hint">提现申请提交后，预计 1-3 个工作日到账。</div>
           <button class="btn btn-p btn-sm modal-submit" @click="confirmWithdraw()">确认提现</button>
         </div>

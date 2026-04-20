@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { Prisma, type NotificationType, type OrderStatus } from '@prisma/client'
 import { z } from 'zod'
+import { settleCompletedServiceOrder } from '../services/service-settlement.js'
 
 const replyTypes: NotificationType[] = ['COMMENT', 'MENTION']
 const orderTypes: NotificationType[] = ['ORDER', 'SALE', 'REVIEW']
@@ -648,54 +649,15 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
     if (!order) throw app.httpErrors.notFound('订单不存在或当前状态不可确认收货')
 
     await app.prisma.$transaction(async (prismaTx) => {
-      await prismaTx.serviceOrder.update({
-        where: { id: orderId },
-        data: {
-          status: 'COMPLETED',
-          rating: body.rating,
-          review: body.review
-        }
-      })
-
-      await prismaTx.wallet.update({
-        where: { userId },
-        data: { frozenCny: { decrement: order.amount }, cashCny: { decrement: order.amount } }
-      })
-
-      const platformFee = Number(order.amount) * 0.1
-      const sellerAmount = Number(order.amount) - platformFee
-      await prismaTx.wallet.upsert({
-        where: { userId: order.sellerId },
-        create: { userId: order.sellerId, cashCny: sellerAmount },
-        update: { cashCny: { increment: sellerAmount } }
-      })
-
-      await prismaTx.transaction.create({
-        data: {
-          userId: order.sellerId,
-          kind: 'SELL',
-          amount: sellerAmount,
-          status: 'SUCCESS',
-          description: `服务收入：${order.service.title}（已扣除 10% 平台费）`,
-          reference: orderId
-        }
-      })
-
-      const allRatings = await prismaTx.serviceOrder.findMany({
-        where: { serviceId: order.serviceId, status: 'COMPLETED', rating: { not: null } },
-        select: { rating: true }
-      })
-      const avgRating = allRatings.length
-        ? allRatings.reduce((sum, item) => sum + (item.rating ?? 0), 0) / allRatings.length
-        : 0
-
-      await prismaTx.service.update({
-        where: { id: order.serviceId },
-        data: {
-          rating: Math.round(avgRating * 10) / 10,
-          reviewsCount: allRatings.length,
-          ordersCount: { increment: 1 }
-        }
+      await settleCompletedServiceOrder(prismaTx, {
+        orderId,
+        serviceId: order.serviceId,
+        serviceTitle: order.service.title,
+        buyerId: userId,
+        sellerId: order.sellerId,
+        amount: order.amount,
+        rating: body.rating,
+        review: body.review,
       })
     })
 
