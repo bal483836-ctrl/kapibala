@@ -52,6 +52,10 @@ function onLogout() {
   auth.logout()
   router.push({ name: 'home' })
 }
+function toggleTheme() {
+  const next = ui.toggleTheme()
+  ui.toast(next === 'dark' ? '已切换到夜间模式' : '已切换到日间模式', 'success')
+}
 function initials(text?: string) {
   if (!text) return 'K'
   return text.trim().slice(0, 1).toUpperCase()
@@ -88,6 +92,12 @@ function initials(text?: string) {
         <span>搜索…</span>
         <span style="margin-left:auto;font-size:10px;opacity:.5">⌘K</span>
       </div>
+
+      <!-- 主题切换 -->
+      <button class="ibt theme-switch" :title="ui.themeMode === 'dark' ? '切换到日间模式' : '切换到夜间模式'" @click="toggleTheme">
+        <span v-if="ui.themeMode === 'dark'">☀️</span>
+        <span v-else>🌙</span>
+      </button>
 
       <!-- 发布按钮 -->
       <div class="pub-wrap">

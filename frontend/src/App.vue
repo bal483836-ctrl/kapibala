@@ -98,6 +98,7 @@ function connectRealtime() {
 }
 
 onMounted(async () => {
+  ui.initTheme()
   await auth.restoreSession()
   await inbox.hydrate()
   if (auth.isLoggedIn) connectRealtime()
@@ -115,6 +116,10 @@ watch(() => auth.accessToken, async (token, previous) => {
     closeRealtime()
     inbox.reset()
   }
+})
+
+watch(() => ui.themeMode, (mode) => {
+  ui.applyTheme(mode)
 })
 
 onBeforeUnmount(() => {

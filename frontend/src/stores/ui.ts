@@ -2,6 +2,27 @@ import { defineStore } from 'pinia'
 
 export type DetailKind = 'model' | 'dataset' | 'skill' | 'mcp' | 'svc' | 'tool' | 'video' | 'post'
 
+export type ThemeMode = 'light' | 'dark'
+
+const THEME_STORAGE_KEY = 'kapibala.themeMode'
+
+function readStoredThemeMode(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark'
+  const stored = window.localStorage.getItem(THEME_STORAGE_KEY)
+  return stored === 'light' ? 'light' : 'dark'
+}
+
+function resolveSystemTheme(): ThemeMode {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'dark'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function applyThemeToDocument(mode: ThemeMode) {
+  if (typeof document === 'undefined') return
+  document.documentElement.dataset.theme = mode
+  document.documentElement.style.colorScheme = mode
+}
+
 interface UiState {
   loginOpen: boolean
   publishOpen: boolean
@@ -19,6 +40,7 @@ interface UiState {
   toastVisible: boolean
   toastType: 'info' | 'success' | 'error' | 'warning'
   preferDarkMode: boolean
+  themeMode: ThemeMode
   sidebarCollapsed: boolean
 }
 
@@ -40,6 +62,7 @@ export const useUiStore = defineStore('ui', {
     toastVisible: false,
     toastType: 'info',
     preferDarkMode: true,
+    themeMode: readStoredThemeMode(),
     sidebarCollapsed: false
   }),
   actions: {
@@ -89,6 +112,23 @@ export const useUiStore = defineStore('ui', {
           else if (this.detailOpen) this.closeDetail()
         }
       })
+    },
+    applyTheme(mode?: ThemeMode) {
+      const next = mode || this.themeMode || resolveSystemTheme()
+      this.themeMode = next
+      this.preferDarkMode = next === 'dark'
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next)
+      }
+      applyThemeToDocument(next)
+    },
+    toggleTheme() {
+      const next: ThemeMode = this.themeMode === 'dark' ? 'light' : 'dark'
+      this.applyTheme(next)
+      return next
+    },
+    initTheme() {
+      this.applyTheme(readStoredThemeMode())
     }
   }
 })
