@@ -94,9 +94,21 @@ function initials(text?: string) {
       </div>
 
       <!-- 主题切换 -->
-      <button class="ibt theme-switch" :title="ui.themeMode === 'dark' ? '切换到日间模式' : '切换到夜间模式'" @click="toggleTheme">
-        <span v-if="ui.themeMode === 'dark'">☀️</span>
-        <span v-else>🌙</span>
+      <button
+        class="theme-toggle"
+        :class="{ dark: ui.themeMode === 'dark' }"
+        :title="ui.themeMode === 'dark' ? '切换到日间模式' : '切换到夜间模式'"
+        :aria-label="ui.themeMode === 'dark' ? '切换到日间模式' : '切换到夜间模式'"
+        :aria-pressed="ui.themeMode === 'dark'"
+        @click="toggleTheme"
+      >
+        <span class="theme-toggle-track">
+          <span class="theme-toggle-icon theme-toggle-icon-sun">☀</span>
+          <span class="theme-toggle-icon theme-toggle-icon-moon">☾</span>
+          <span class="theme-toggle-thumb">
+            <span class="theme-toggle-thumb-core"></span>
+          </span>
+        </span>
       </button>
 
       <!-- 发布按钮 -->
