@@ -7,6 +7,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    CoinRewardModal: typeof import('./components/global/CoinRewardModal.vue')['default']
     DetailRouter: typeof import('./components/modals/DetailRouter.vue')['default']
     LoginModal: typeof import('./components/global/LoginModal.vue')['default']
     MessageDrawer: typeof import('./components/global/MessageDrawer.vue')['default']

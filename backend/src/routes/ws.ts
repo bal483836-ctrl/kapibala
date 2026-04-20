@@ -73,21 +73,26 @@ export function registerWsRoutes(app: FastifyInstance) {
     }
 
     const socket = (connection as any).socket ?? connection
-    const client: LiveClient = { userId, socket, joinedAt: Date.now() }
+    if (!userId) {
+      try {
+        socket.send(JSON.stringify({ type: 'error', code: 'UNAUTHORIZED', message: 'WebSocket authentication required' }))
+      } catch {
+        // noop
+      }
+      try {
+        socket.close(1008, 'Authentication required')
+      } catch {
+        // noop
+      }
+      return
+    }
 
-    if (userId) {
-      addClient(userId, client)
-      try {
-        socket.send(JSON.stringify({ type: 'hello', userId, ts: Date.now() }))
-      } catch {
-        // noop
-      }
-    } else {
-      try {
-        socket.send(JSON.stringify({ type: 'hello', anonymous: true, ts: Date.now() }))
-      } catch {
-        // noop
-      }
+    const client: LiveClient = { userId, socket, joinedAt: Date.now() }
+    addClient(userId, client)
+    try {
+      socket.send(JSON.stringify({ type: 'hello', userId, ts: Date.now() }))
+    } catch {
+      // noop
     }
 
     socket.on('message', async (raw: Buffer) => {
@@ -129,7 +134,7 @@ export function registerWsRoutes(app: FastifyInstance) {
     })
   })
 
-  app.get('/ws/stats', async () => {
+  app.get('/ws/stats', { preHandler: app.authenticate }, async () => {
     let sockets = 0
     for (const set of clients.values()) sockets += set.size
     return { users: clients.size, sockets }

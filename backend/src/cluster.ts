@@ -4,8 +4,8 @@
  * A single Node.js Fastify worker comfortably sustains ~5k req/s with the
  * typical routes in this repo. To reliably support 1000+ concurrent users
  * with long-lived WebSocket connections we fan out across all available
- * cores using Node's built-in cluster module, and rely on Redis pub/sub for
- * cross-process events (socket.io-redis, BullMQ queues).
+ * cores using Node's built-in cluster module, and rely on Redis pub/sub plus
+ * BullMQ queues for cross-process event fan-out and asynchronous work.
  */
 import cluster from 'node:cluster'
 import os from 'node:os'
