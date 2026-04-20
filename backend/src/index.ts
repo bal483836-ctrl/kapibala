@@ -33,6 +33,7 @@ import { registerInboxRoutes } from './routes/inbox.js'
 import { registerMessageCenterRoutes } from './routes/message-center.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
+import { registerAdminRoutes } from './routes/admin.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
@@ -51,8 +52,20 @@ export async function buildApp() {
   })
 
   await app.register(helmet, { contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } })
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  const manusPreviewOrigin = /^https:\/\/(\d+)-[a-z0-9-]+\.us1\.manus\.computer$/i
   await app.register(cors, {
-    origin: env.CORS_ORIGIN.split(',').map((s) => s.trim()),
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true)
+        return
+      }
+      if (allowedOrigins.includes(origin) || manusPreviewOrigin.test(origin)) {
+        callback(null, true)
+        return
+      }
+      callback(null, false)
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
   })
@@ -136,6 +149,7 @@ export async function buildApp() {
     registerMessageCenterRoutes(scoped)
     registerUploadRoutes(scoped)
     registerWsRoutes(scoped)
+    registerAdminRoutes(scoped)
   }, { prefix: '/api' })
 
   if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {

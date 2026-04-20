@@ -108,6 +108,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     }
 
     if (!user) return reply.code(401).send({ message: '登录失败' })
+    if (user.deletedAt) return reply.code(403).send({ message: '账号已被限制使用，请联系平台管理员' })
 
     await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
 
@@ -121,7 +122,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (!refresh) return reply.code(401).send({ message: 'No refresh token' })
     const r = await rotateSession(refresh)
-    if (!r) return reply.code(401).send({ message: 'Invalid refresh' })
+    if (!r || r.user.deletedAt) return reply.code(401).send({ message: 'Invalid refresh' })
     const accessToken = app.jwt.sign({ sub: r.user.id, role: r.user.role }, { expiresIn: env.JWT_EXPIRES_IN })
     reply.setCookie('kpbl_refresh', r.refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
     return { accessToken }
@@ -136,7 +137,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
 
   app.get('/auth/me', { preHandler: app.authenticate }, async (req) => {
     const user = await app.prisma.user.findUnique({ where: { id: req.user!.sub } })
-    if (!user) throw app.httpErrors.unauthorized()
+    if (!user || user.deletedAt) throw app.httpErrors.unauthorized()
     return publicUser(user)
   })
 
@@ -220,6 +221,9 @@ export function registerAuthRoutes(app: FastifyInstance) {
         })
       }
 
+      if (user.deletedAt) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=account_restricted`)
+      }
       await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
       const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
       const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
@@ -313,6 +317,9 @@ export function registerAuthRoutes(app: FastifyInstance) {
         })
       }
 
+      if (user.deletedAt) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=account_restricted`)
+      }
       await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
       const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
       const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)

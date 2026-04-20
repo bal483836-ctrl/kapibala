@@ -140,10 +140,17 @@ const EnvSchema = z.object({
   }
 })
 
+const safeJwtSecret = process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 24
+  ? process.env.JWT_SECRET
+  : 'kapibala-dev-jwt-secret-change-me-in-production-please'
+const safeJwtRefreshSecret = process.env.JWT_REFRESH_SECRET && process.env.JWT_REFRESH_SECRET.length >= 24
+  ? process.env.JWT_REFRESH_SECRET
+  : 'kapibala-dev-refresh-secret-change-me-in-production-please'
+
 const parsedEnv = EnvSchema.parse({
   ...process.env,
-  JWT_SECRET: process.env.JWT_SECRET || 'kapibala-dev-jwt-secret-change-me-in-production-please',
-  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'kapibala-dev-refresh-secret-change-me-in-production-please',
+  JWT_SECRET: safeJwtSecret,
+  JWT_REFRESH_SECRET: safeJwtRefreshSecret,
   DATABASE_URL: process.env.DATABASE_URL || 'postgresql://kapibala:kapibala@localhost:5432/kapibala?schema=public'
 })
 
