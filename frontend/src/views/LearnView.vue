@@ -415,38 +415,96 @@ const sidebarContinueCards = computed(() => {
 
 const svgViewBox = computed(() => '-520 40 1040 910')
 const svgTransform = computed(() => `translate(${treeOffset.value.x} ${treeOffset.value.y}) scale(${treeScale.value})`)
+const isLightTheme = computed(() => ui.themeMode === 'light')
+const treeStrokePalette = computed(() => ({
+  mainEdge: isLightTheme.value ? 'rgba(91,171,110,.58)' : 'rgba(105,193,127,.48)',
+  branchEdge: isLightTheme.value ? 'rgba(201,120,82,.52)' : 'rgba(240,198,113,.56)',
+  miniMainEdge: isLightTheme.value ? 'rgba(91,171,110,.46)' : 'rgba(109,193,128,.46)',
+  miniBranchEdge: isLightTheme.value ? 'rgba(201,120,82,.42)' : 'rgba(240,198,113,.48)',
+  miniTrunk: isLightTheme.value ? 'rgba(112,101,89,.18)' : 'rgba(255,255,255,.12)',
+  miniLabel: isLightTheme.value ? 'rgba(111,103,95,.78)' : 'rgba(255,240,228,.72)',
+  currentStroke: isLightTheme.value ? '#c97852' : '#f0b56d'
+}))
+
+function edgeStroke(type: 'main' | 'branch') {
+  return type === 'main' ? treeStrokePalette.value.mainEdge : treeStrokePalette.value.branchEdge
+}
+
+function miniEdgeStroke(type: 'main' | 'branch') {
+  return type === 'main' ? treeStrokePalette.value.miniMainEdge : treeStrokePalette.value.miniBranchEdge
+}
+
+function miniNodeFill(node: DisplayNode) {
+  if (node.type === 'branch') return isLightTheme.value ? 'rgba(255,241,228,.98)' : 'rgba(79,57,22,.9)'
+  return isLightTheme.value ? 'rgba(239,248,241,.98)' : 'rgba(42,69,48,.92)'
+}
+
+function miniNodeStroke(node: DisplayNode) {
+  if (node.id === currentStudyNode.value?.id) return treeStrokePalette.value.currentStroke
+  return node.type === 'branch'
+    ? (isLightTheme.value ? 'rgba(201,120,82,.58)' : 'rgba(240,198,113,.78)')
+    : (isLightTheme.value ? 'rgba(91,171,110,.62)' : 'rgba(118,214,138,.74)')
+}
 
 function nodePalette(node: DisplayNode) {
   if (node.type === 'branch') {
-    return {
-      fill: node.done ? 'rgba(103,72,24,.72)' : 'rgba(79,57,22,.72)',
-      stroke: 'rgba(240,198,113,.75)',
-      text: '#fff1d4',
-      sub: '#e9c98c'
-    }
+    return isLightTheme.value
+      ? {
+          fill: node.done ? 'rgba(255,233,212,.98)' : 'rgba(255,243,230,.98)',
+          stroke: 'rgba(201,120,82,.54)',
+          text: '#6d472b',
+          sub: '#a16c43'
+        }
+      : {
+          fill: node.done ? 'rgba(103,72,24,.72)' : 'rgba(79,57,22,.72)',
+          stroke: 'rgba(240,198,113,.75)',
+          text: '#fff1d4',
+          sub: '#e9c98c'
+        }
   }
   if (node.status === 'done') {
-    return {
-      fill: 'rgba(44,83,52,.72)',
-      stroke: 'rgba(118,214,138,.82)',
-      text: '#f3fff2',
-      sub: '#a2ddb0'
-    }
+    return isLightTheme.value
+      ? {
+          fill: 'rgba(228,245,232,.98)',
+          stroke: 'rgba(91,171,110,.62)',
+          text: '#2f5337',
+          sub: '#5f8b68'
+        }
+      : {
+          fill: 'rgba(44,83,52,.72)',
+          stroke: 'rgba(118,214,138,.82)',
+          text: '#f3fff2',
+          sub: '#a2ddb0'
+        }
   }
   if (node.status === 'active') {
-    return {
-      fill: 'rgba(40,78,49,.76)',
-      stroke: 'rgba(111,208,132,.9)',
-      text: '#f7fff7',
-      sub: '#9be3ad'
-    }
+    return isLightTheme.value
+      ? {
+          fill: 'rgba(234,248,237,.98)',
+          stroke: 'rgba(91,171,110,.72)',
+          text: '#305638',
+          sub: '#5a8f67'
+        }
+      : {
+          fill: 'rgba(40,78,49,.76)',
+          stroke: 'rgba(111,208,132,.9)',
+          text: '#f7fff7',
+          sub: '#9be3ad'
+        }
   }
-  return {
-    fill: 'rgba(31,59,37,.64)',
-    stroke: 'rgba(95,178,115,.76)',
-    text: '#f1fff1',
-    sub: '#8fd39e'
-  }
+  return isLightTheme.value
+    ? {
+        fill: 'rgba(236,247,238,.96)',
+        stroke: 'rgba(91,171,110,.54)',
+        text: '#31583a',
+        sub: '#68956f'
+      }
+    : {
+        fill: 'rgba(31,59,37,.64)',
+        stroke: 'rgba(95,178,115,.76)',
+        text: '#f1fff1',
+        sub: '#8fd39e'
+      }
 }
 
 function nodeSize(node: DisplayNode) {
@@ -858,12 +916,12 @@ onUnmounted(() => {
             <div class="learn-side-label">树状图</div>
             <div class="learn-mini-tree-wrap">
               <svg id="learnMiniSvg" viewBox="0 0 180 200">
-                <line x1="90" y1="28" x2="90" :y2="28 + (mainNodes.length - 1) * 28" stroke="rgba(255,255,255,.12)" stroke-width="1.6" stroke-linecap="round" />
+                <line x1="90" y1="28" x2="90" :y2="28 + (mainNodes.length - 1) * 28" :stroke="treeStrokePalette.miniTrunk" stroke-width="1.6" stroke-linecap="round" />
                 <template v-for="edge in edges" :key="`mini-${edge.from.id}-${edge.to.id}`">
                   <path
                     :d="`M ${miniNodePos(edge.from).x} ${miniNodePos(edge.from).y} C ${(miniNodePos(edge.from).x + miniNodePos(edge.to).x) / 2} ${miniNodePos(edge.from).y}, ${(miniNodePos(edge.from).x + miniNodePos(edge.to).x) / 2} ${miniNodePos(edge.to).y}, ${miniNodePos(edge.to).x} ${miniNodePos(edge.to).y}`"
                     fill="none"
-                    :stroke="edge.type === 'main' ? 'rgba(109,193,128,.46)' : 'rgba(240,198,113,.48)'"
+                    :stroke="miniEdgeStroke(edge.type)"
                     stroke-width="1.4"
                   />
                 </template>
@@ -877,11 +935,11 @@ onUnmounted(() => {
                     :cx="miniNodePos(node).x"
                     :cy="miniNodePos(node).y"
                     r="8"
-                    :fill="node.type === 'branch' ? 'rgba(79,57,22,.9)' : 'rgba(42,69,48,.92)'"
-                    :stroke="node.id === currentStudyNode?.id ? '#f0b56d' : (node.type === 'branch' ? 'rgba(240,198,113,.78)' : 'rgba(118,214,138,.74)')"
+                    :fill="miniNodeFill(node)"
+                    :stroke="miniNodeStroke(node)"
                     stroke-width="1.6"
                   />
-                  <text :x="miniNodePos(node).x" :y="miniNodePos(node).y + 17" text-anchor="middle" fill="rgba(255,240,228,.72)" font-size="8.5" font-weight="600">{{ node.title.slice(0, 4) }}</text>
+                  <text :x="miniNodePos(node).x" :y="miniNodePos(node).y + 17" text-anchor="middle" :fill="treeStrokePalette.miniLabel" font-size="8.5" font-weight="600">{{ node.title.slice(0, 4) }}</text>
                 </g>
               </svg>
             </div>
@@ -964,7 +1022,7 @@ onUnmounted(() => {
                     :key="`${edge.from.id}-${edge.to.id}`"
                     :d="edgePath(edge.from, edge.to)"
                     fill="none"
-                    :stroke="edge.type === 'main' ? 'rgba(105,193,127,.48)' : 'rgba(240,198,113,.56)'"
+                    :stroke="edgeStroke(edge.type)"
                     :stroke-width="edge.type === 'main' ? '2.4' : '2'"
                     stroke-linecap="round"
                     stroke-linejoin="round"
@@ -1663,6 +1721,100 @@ onUnmounted(() => {
 
 .input::placeholder { color: rgba(255, 233, 214, 0.3); }
 .input:focus { border-color: rgba(212,132,74,.48); box-shadow: 0 0 0 3px rgba(212,132,74,.08); }
+
+:global(:root[data-theme='light']) #page-learn {
+  --tx: #302b26;
+  --tx2: #6f675f;
+  --tx3: #9f978d;
+  --bd: rgba(112, 101, 89, 0.10);
+  --bd2: rgba(112, 101, 89, 0.15);
+  --s1: rgba(255, 255, 255, 0.88);
+  --s2: rgba(251, 248, 243, 0.96);
+  --ad: rgba(201, 120, 82, 0.12);
+  --al: #b96947;
+  background: linear-gradient(180deg, #f7f4ef 0%, #f3ede5 100%);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-sidebar,
+:global(:root[data-theme='light']) #page-learn .learn-ai-side {
+  background: linear-gradient(180deg, rgba(255, 252, 248, .98), rgba(247, 241, 233, .98));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.78);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-expand-strip,
+:global(:root[data-theme='light']) #page-learn .learn-ai-expand-strip {
+  background: linear-gradient(180deg, rgba(255, 252, 248, .98), rgba(244, 236, 226, .98));
+  border-color: rgba(201, 120, 82, .18);
+  color: var(--tx2);
+  box-shadow: 0 10px 24px rgba(112, 101, 89, .12);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-side-tree-card,
+:global(:root[data-theme='light']) #page-learn .learn-continue-panel,
+:global(:root[data-theme='light']) #page-learn .learn-path-card,
+:global(:root[data-theme='light']) #page-learn .learn-canvas-wrap,
+:global(:root[data-theme='light']) #page-learn .learn-preview,
+:global(:root[data-theme='light']) #page-learn .learn-context-menu,
+:global(:root[data-theme='light']) #page-learn .learn-inline-ai,
+:global(:root[data-theme='light']) #page-learn .learn-mini-tree-wrap,
+:global(:root[data-theme='light']) #page-learn .learn-continue-card,
+:global(:root[data-theme='light']) #page-learn .learn-resource-card,
+:global(:root[data-theme='light']) #page-learn .learn-study-kicker,
+:global(:root[data-theme='light']) #page-learn .learn-study-note,
+:global(:root[data-theme='light']) #page-learn .learn-resource-refresh,
+:global(:root[data-theme='light']) #page-learn .learn-ai-toggle-mini,
+:global(:root[data-theme='light']) #page-learn .learn-study-icon-btn {
+  background: rgba(255, 255, 255, .86);
+  border-color: rgba(112, 101, 89, .12);
+  box-shadow: 0 10px 30px rgba(112, 101, 89, .08);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-path-card.active {
+  background: linear-gradient(180deg, rgba(255, 240, 226, .98), rgba(249, 233, 217, .96));
+  border-color: rgba(201, 120, 82, .48);
+  box-shadow: 0 0 0 1px rgba(201, 120, 82, .10), 0 16px 32px rgba(112, 101, 89, .10);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-canvas-wrap,
+:global(:root[data-theme='light']) #page-learn #learnMiniSvg {
+  background: linear-gradient(180deg, rgba(255, 252, 248, .98), rgba(248, 242, 234, .98));
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-preview-section,
+:global(:root[data-theme='light']) #page-learn .learn-resource-tag,
+:global(:root[data-theme='light']) #page-learn .learn-inline-ai-sug button,
+:global(:root[data-theme='light']) #page-learn .ai-msg.bot {
+  background: rgba(245, 238, 230, .92);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-continue-card strong {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-continue-card p,
+:global(:root[data-theme='light']) #page-learn .learn-chat-hero p,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend,
+:global(:root[data-theme='light']) #page-learn .learn-resource-group-actions,
+:global(:root[data-theme='light']) #page-learn .learn-resource-card p,
+:global(:root[data-theme='light']) #page-learn .learn-study-subtitle,
+:global(:root[data-theme='light']) #page-learn .api-market-review--empty {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-heat-cell,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span {
+  background: #efe7dd;
+  border-color: rgba(112,101,89,.10);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-heat-cell.lv1,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span.lv1 { background: #dfeee2; border-color: rgba(91,171,110,.16); }
+:global(:root[data-theme='light']) #page-learn .learn-heat-cell.lv2,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span.lv2 { background: #c9e4cf; border-color: rgba(91,171,110,.20); }
+:global(:root[data-theme='light']) #page-learn .learn-heat-cell.lv3,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span.lv3 { background: #abd2b4; border-color: rgba(91,171,110,.24); }
+:global(:root[data-theme='light']) #page-learn .learn-heat-cell.lv4,
+:global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span.lv4 { background: #89bd95; border-color: rgba(91,171,110,.30); }
 
 @media (max-width: 1280px) {
   .learn-ai-side { width: 286px; }

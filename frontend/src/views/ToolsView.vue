@@ -1242,11 +1242,11 @@ watch(() => route.query.tool, (tool) => {
 .tools-sidebar-feature{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.22)}
 
 .dp-wrap{display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg)}
-.dp-header{flex-shrink:0;background:rgba(11,11,11,.96)}
+.dp-header{flex-shrink:0;background:var(--nav-bg)}
 .tl-dp-header{padding:12px 20px 0;transition:all .35s cubic-bezier(.4,0,.2,1);overflow:hidden;border-bottom:.5px solid transparent}
 .tl-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:300px;transform-origin:top center}
 .tl-header-mini{display:none;align-items:center;gap:10px;padding:6px 0;opacity:0;transition:all .35s cubic-bezier(.4,0,.2,1)}
-.tl-dp-header.collapsed{padding:6px 20px;border-bottom:.5px solid var(--bd);background:rgba(11,11,11,.97);backdrop-filter:blur(8px)}
+.tl-dp-header.collapsed{padding:6px 20px;border-bottom:.5px solid var(--bd);background:var(--nav-bg);backdrop-filter:blur(8px)}
 .tl-dp-header.collapsed .tl-header-full{opacity:0;max-height:0;pointer-events:none;margin:0;overflow:hidden}
 .tl-dp-header.collapsed .tl-header-mini{display:flex;opacity:1}
 .dp-back{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;font-size:11px;color:var(--tx3);cursor:pointer;margin-bottom:12px;padding:4px 8px;border-radius:6px;border:none;background:none;transition:all .2s;font-family:var(--fn)}

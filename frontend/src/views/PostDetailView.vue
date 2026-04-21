@@ -1197,7 +1197,7 @@ function authorColor(name: string): string {
   z-index: 50;
   display: flex;
   justify-content: center;
-  background: rgba(15,14,12,.97);
+  background: var(--nav-bg);
   border-top: .5px solid var(--bd);
   backdrop-filter: blur(10px);
 }

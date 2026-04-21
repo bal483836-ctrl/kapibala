@@ -658,6 +658,70 @@ function confirmReward() {
   100% { transform: translateY(72px) scale(1.05) rotate(18deg); opacity: 0; }
 }
 
+:global(:root[data-theme='light']) .coin-modal-box {
+  background: linear-gradient(180deg, rgba(255, 252, 247, .98), rgba(247, 241, 233, .98));
+  border-color: rgba(201, 120, 82, .18);
+  box-shadow: 0 28px 90px rgba(112, 101, 89, .18);
+}
+
+:global(:root[data-theme='light']) .coin-modal-close {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) .coin-modal-close:hover {
+  background: rgba(112, 101, 89, .08);
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) .coin-wallet-panel {
+  background: linear-gradient(135deg, rgba(255, 246, 236, .96), rgba(248, 238, 226, .98));
+  border-color: rgba(201, 120, 82, .18);
+}
+
+:global(:root[data-theme='light']) .coin-wallet-toggle,
+:global(:root[data-theme='light']) .coin-wallet-amount,
+:global(:root[data-theme='light']) .coin-total span {
+  color: var(--amber);
+}
+
+:global(:root[data-theme='light']) .coin-wallet-recharge,
+:global(:root[data-theme='light']) .coin-target-card,
+:global(:root[data-theme='light']) .coin-tier,
+:global(:root[data-theme='light']) .coin-more-box,
+:global(:root[data-theme='light']) .coin-more-input,
+:global(:root[data-theme='light']) .coin-message,
+:global(:root[data-theme='light']) .coin-foot-btn-ghost {
+  background: rgba(255, 255, 255, .84);
+  border-color: rgba(112, 101, 89, .12);
+}
+
+:global(:root[data-theme='light']) .coin-wallet-recharge:hover,
+:global(:root[data-theme='light']) .coin-tier:hover,
+:global(:root[data-theme='light']) .coin-foot-btn-ghost:hover {
+  background: rgba(245, 238, 230, .92);
+  border-color: rgba(201, 120, 82, .24);
+}
+
+:global(:root[data-theme='light']) .coin-tier.on {
+  background: linear-gradient(180deg, rgba(255, 239, 223, .98), rgba(249, 231, 214, .96));
+  border-color: rgba(201, 120, 82, .42);
+  box-shadow: inset 0 0 0 1px rgba(201, 120, 82, .12);
+}
+
+:global(:root[data-theme='light']) .coin-more-input,
+:global(:root[data-theme='light']) .coin-message {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) .coin-more-input:focus,
+:global(:root[data-theme='light']) .coin-message:focus {
+  background: #fffdfa;
+}
+
+:global(:root[data-theme='light']) .coin-modal-foot {
+  border-top-color: rgba(112, 101, 89, .10);
+}
+
 @media (max-width: 720px) {
   .coin-modal-box {
     padding: 22px 18px 16px;
