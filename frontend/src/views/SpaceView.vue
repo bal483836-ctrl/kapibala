@@ -1169,10 +1169,11 @@ onUnmounted(() => {
 
 .sp-todo-modal {
   position: absolute; bottom: 0; left: 0; right: 0;
-  background: rgba(18,16,14,.98); border: .5px solid var(--bd2);
+  background: var(--s1); border: .5px solid var(--bd2);
   border-radius: 0 0 14px 14px; padding: 14px 16px;
   backdrop-filter: blur(12px); z-index: 20;
   display: block !important;
+  box-shadow: 0 -4px 20px rgba(0,0,0,.15);
 }
 .sp-modal-enter-active { animation: spModalIn .2s ease; }
 .sp-modal-leave-active { animation: spModalOut .15s ease; }
