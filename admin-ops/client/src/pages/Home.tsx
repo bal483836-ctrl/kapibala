@@ -169,7 +169,7 @@ export default function Home() {
 
   /* ===== 已登录主界面 ===== */
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#f7f8fa' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#f7f8fa', overflow: 'hidden' }}>
       <div className="admin-topbar">
         <div className="admin-topbar-title">
           <div className="admin-logo">🛡</div>
@@ -186,7 +186,7 @@ export default function Home() {
         </div>
       </div>
 
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
         {/* 侧边栏 */}
         <aside className="admin-side">
           <div className="admin-brand">
