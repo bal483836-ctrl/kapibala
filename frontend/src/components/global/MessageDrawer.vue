@@ -510,25 +510,29 @@ async function confirmOrder() {
 </template>
 
 <style scoped>
+/* ── 抽屉容器 ── */
 .message-center-drawer{
-  width:min(1128px,calc(100vw - 24px));
-  right:-1200px;
-  background:#171412;
-  border-left:.5px solid rgba(255,255,255,.08);
+  width:min(840px,calc(100vw - 16px));
+  right:-900px;
+  background:var(--s1);
+  border-left:.5px solid var(--bd2);
   overflow:hidden;
 }
 .message-center-drawer.open,
 .message-center-drawer.expanded{right:0}
+
+/* ── 顶部标题栏 ── */
 .msg-panel-head{
   display:flex;
   align-items:center;
   justify-content:space-between;
-  padding:18px 18px 16px;
-  border-bottom:.5px solid rgba(255,255,255,.08);
-  background:rgba(255,255,255,.015);
+  padding:12px 14px 11px;
+  border-bottom:.5px solid var(--bd);
+  background:var(--s1);
+  flex-shrink:0;
 }
-.msg-panel-title{font-size:18px;font-weight:700;color:#f5f1eb}
-.msg-panel-head-actions{display:flex;align-items:center;gap:10px}
+.msg-panel-title{font-size:14px;font-weight:700;color:var(--tx)}
+.msg-panel-head-actions{display:flex;align-items:center;gap:8px}
 .msg-top-btn,
 .msg-close-btn,
 .msg-panel-tab,
@@ -537,131 +541,149 @@ async function confirmOrder() {
 .msg-primary-btn,
 .msg-secondary-btn{font-family:inherit}
 .msg-top-btn{
-  border:1px solid rgba(255,255,255,.08);
-  background:rgba(255,255,255,.04);
-  color:#d8d0c7;
-  border-radius:10px;
-  padding:8px 12px;
-  font-size:12px;
+  border:.5px solid var(--bd2);
+  background:var(--s2);
+  color:var(--tx2);
+  border-radius:6px;
+  padding:4px 10px;
+  font-size:11px;
   cursor:pointer;
+  transition:all .15s;
 }
+.msg-top-btn:hover{border-color:var(--bd3);color:var(--tx)}
 .msg-close-btn{
   border:none;
   background:transparent;
-  color:#8c8176;
-  font-size:18px;
+  color:var(--tx3);
+  font-size:15px;
   cursor:pointer;
+  line-height:1;
+  transition:color .15s;
 }
+.msg-close-btn:hover{color:var(--tx)}
+
+/* ── Tab 栏 ── */
 .msg-panel-tabs{
   display:flex;
-  gap:28px;
-  padding:0 22px;
-  border-bottom:.5px solid rgba(255,255,255,.06);
-  background:#171412;
+  gap:20px;
+  padding:0 16px;
+  border-bottom:.5px solid var(--bd);
+  background:var(--s1);
+  flex-shrink:0;
 }
 .msg-panel-tab{
   border:none;
   background:transparent;
-  color:#b3a89c;
-  padding:16px 0 14px;
-  font-size:14px;
+  color:var(--tx2);
+  padding:10px 0 9px;
+  font-size:12.5px;
   cursor:pointer;
   border-bottom:2px solid transparent;
+  transition:color .15s;
 }
-.msg-panel-tab.on{color:#e3a15f;border-bottom-color:#d98b48}
-.msg-center{display:flex;min-height:0;flex:1;height:calc(100vh - 122px)}
+.msg-panel-tab.on{color:var(--al);border-bottom-color:var(--amber)}
+
+/* ── 主体双列布局 ── */
+.msg-center{display:flex;min-height:0;flex:1;height:calc(100vh - 90px)}
 .msg-sidebar{
-  width:466px;
-  min-width:466px;
-  border-right:.5px solid rgba(255,255,255,.06);
-  background:#171412;
+  width:260px;
+  min-width:260px;
+  border-right:.5px solid var(--bd);
+  background:var(--s1);
   display:flex;
   flex-direction:column;
   min-height:0;
   transition:width .22s ease,min-width .22s ease;
 }
 .message-center-drawer[data-msg-tab="dm"] .msg-sidebar{
-  width:320px;
-  min-width:320px;
+  width:200px;
+  min-width:200px;
 }
+
+/* ── 侧边栏说明行 ── */
 .msg-drawer-caption{
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:12px;
-  font-size:12px;
-  line-height:1.6;
-  color:#867b71;
-  padding:14px 18px 10px;
+  gap:8px;
+  font-size:11px;
+  line-height:1.5;
+  color:var(--tx3);
+  padding:10px 12px 8px;
+  flex-shrink:0;
 }
-.msg-drawer-caption strong{font-size:14px;color:#cbbfb3}
-.msg-thread-list{flex:1;overflow-y:auto;padding:0 18px 18px}
+.msg-drawer-caption strong{font-size:12px;color:var(--tx2)}
+
+/* ── 消息线程列表 ── */
+.msg-thread-list{flex:1;overflow-y:auto;padding:0 10px 12px}
 .msg-thread{
   width:100%;
-  border-radius:20px;
-  border:1px solid transparent;
+  border-radius:10px;
+  border:.5px solid transparent;
   background:transparent;
-  color:#f3ede4;
-  padding:18px;
+  color:var(--tx);
+  padding:10px 12px;
   text-align:left;
   cursor:pointer;
-  transition:all .18s ease;
-  margin-bottom:14px;
+  transition:all .15s ease;
+  margin-bottom:6px;
 }
-.msg-thread:hover{background:rgba(217,139,72,.05);border-color:rgba(217,139,72,.18)}
+.msg-thread:hover{background:var(--s2);border-color:var(--bd)}
 .msg-thread.active{
-  background:linear-gradient(180deg,rgba(128,78,42,.32),rgba(84,52,31,.18));
-  border-color:rgba(217,139,72,.42);
-  box-shadow:0 18px 36px rgba(0,0,0,.18);
+  background:var(--ad);
+  border-color:var(--ad2);
+  box-shadow:0 4px 12px rgba(0,0,0,.06);
 }
 .msg-thread.unread{position:relative}
 .msg-thread.unread::after{
   content:'';
   position:absolute;
-  top:22px;
-  right:18px;
-  width:9px;
-  height:9px;
+  top:14px;
+  right:12px;
+  width:7px;
+  height:7px;
   border-radius:50%;
-  background:#e39a55;
-  box-shadow:0 0 0 4px rgba(227,154,85,.12);
+  background:var(--amber);
+  box-shadow:0 0 0 3px var(--ad);
 }
-.msg-thread-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.msg-thread-top{display:flex;align-items:center;gap:8px;margin-bottom:7px}
 .msg-thread-ava,
 .msg-chat-ava{
-  width:56px;
-  height:56px;
-  border-radius:18px;
+  width:36px;
+  height:36px;
+  border-radius:10px;
   display:flex;
   align-items:center;
   justify-content:center;
   font-weight:700;
-  color:#ffcf95;
+  color:#fff;
   background:linear-gradient(135deg,#4292dd,#2757a6);
   flex-shrink:0;
-  font-size:18px;
+  font-size:13px;
 }
 .msg-thread-copy{min-width:0;flex:1}
-.msg-thread-name{font-size:16px;font-weight:700;color:#f5efe7}
-.msg-thread-meta{font-size:12px;color:#8f8478;margin-top:4px}
-.msg-thread-title{font-size:18px;font-weight:700;line-height:1.45;margin-bottom:8px;color:#f6f1ea;padding-right:18px}
-.msg-thread-preview{font-size:14px;line-height:1.75;color:#b6ab9f}
+.msg-thread-name{font-size:12.5px;font-weight:600;color:var(--tx)}
+.msg-thread-meta{font-size:11px;color:var(--tx3);margin-top:2px}
+.msg-thread-title{font-size:12.5px;font-weight:600;line-height:1.4;margin-bottom:4px;color:var(--tx);padding-right:14px}
+.msg-thread-preview{font-size:11.5px;line-height:1.65;color:var(--tx2)}
+
+/* DM 模式下线程项精简 */
 .message-center-drawer[data-msg-tab="dm"] .msg-thread{
-  padding:12px 10px 12px 8px;
-  border-radius:16px;
-  margin-bottom:8px;
+  padding:8px 8px 8px 6px;
+  border-radius:8px;
+  margin-bottom:4px;
 }
-.message-center-drawer[data-msg-tab="dm"] .msg-thread-top{margin-bottom:0;gap:10px}
+.message-center-drawer[data-msg-tab="dm"] .msg-thread-top{margin-bottom:0;gap:8px}
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-ava{
-  width:40px;
-  height:40px;
-  border-radius:14px;
-  font-size:15px;
+  width:32px;
+  height:32px;
+  border-radius:8px;
+  font-size:12px;
 }
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-copy{display:flex;align-items:center;min-width:0}
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-name{
-  font-size:14px;
-  padding-right:10px;
+  font-size:12.5px;
+  padding-right:8px;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
@@ -669,70 +691,84 @@ async function confirmOrder() {
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-meta,
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-title,
 .message-center-drawer[data-msg-tab="dm"] .msg-thread-preview{display:none}
-.msg-main{flex:1;min-width:0;display:flex;background:#1b1815;min-height:0}
+
+/* ── 右侧详情区 ── */
+.msg-main{flex:1;min-width:0;display:flex;background:var(--s2);min-height:0}
 .msg-chat{display:flex;flex-direction:column;flex:1;min-height:0}
 .msg-chat-head{
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:14px;
-  padding:22px 28px;
-  border-bottom:.5px solid rgba(255,255,255,.06);
-  background:rgba(255,255,255,.02);
+  gap:10px;
+  padding:14px 18px;
+  border-bottom:.5px solid var(--bd);
+  background:var(--s1);
+  flex-shrink:0;
 }
-.msg-chat-profile{display:flex;align-items:center;gap:14px;min-width:0}
-.msg-chat-name{font-size:18px;font-weight:700;color:#f5efe7}
-.msg-chat-sub{margin-top:4px;font-size:13px;color:#8f8478}
-.msg-chat-sub.is-dm{display:flex;align-items:center;gap:8px}
+.msg-chat-profile{display:flex;align-items:center;gap:10px;min-width:0}
+.msg-chat-name{font-size:13.5px;font-weight:700;color:var(--tx)}
+.msg-chat-sub{margin-top:2px;font-size:11.5px;color:var(--tx2)}
+.msg-chat-sub.is-dm{display:flex;align-items:center;gap:6px}
 .msg-presence-badge{
   display:inline-flex;
   align-items:center;
-  gap:8px;
-  color:#95d8b2;
+  gap:6px;
+  color:var(--teal);
+  font-size:11.5px;
 }
-.msg-presence-badge.offline{color:#b6ab9f}
+.msg-presence-badge.offline{color:var(--tx2)}
 .msg-presence-dot{
-  width:8px;
-  height:8px;
+  width:6px;
+  height:6px;
   border-radius:999px;
-  background:#4fd38b;
-  box-shadow:0 0 0 4px rgba(79,211,139,.14);
+  background:var(--teal);
+  box-shadow:0 0 0 3px var(--td);
 }
 .msg-presence-badge.offline .msg-presence-dot{
-  background:#8f8478;
-  box-shadow:0 0 0 4px rgba(143,132,120,.14);
+  background:var(--tx3);
+  box-shadow:none;
 }
 .msg-chat-tag{
   border-radius:999px;
-  border:1px solid rgba(217,139,72,.24);
-  background:rgba(217,139,72,.1);
-  color:#e6a86c;
-  padding:8px 14px;
-  font-size:14px;
+  border:.5px solid var(--ad2);
+  background:var(--ad);
+  color:var(--al);
+  padding:4px 10px;
+  font-size:11px;
   white-space:nowrap;
 }
-.msg-chat-body{flex:1;overflow-y:auto;padding:28px;display:flex;flex-direction:column;gap:18px;background:#1b1815}
-.message-center-drawer[data-msg-tab="dm"] .msg-chat-body.is-chat{padding:22px 24px 18px}
+
+/* ── 聊天/详情主体 ── */
+.msg-chat-body{
+  flex:1;
+  overflow-y:auto;
+  padding:16px 18px;
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  background:var(--s2);
+}
+.message-center-drawer[data-msg-tab="dm"] .msg-chat-body.is-chat{padding:14px 16px 10px}
 .msg-detail-card{
-  border:1px solid rgba(255,255,255,.06);
-  border-radius:24px;
-  background:rgba(255,255,255,.03);
-  padding:24px;
+  border:.5px solid var(--bd2);
+  border-radius:10px;
+  background:var(--s1);
+  padding:14px 16px;
 }
-.msg-detail-card.compact{padding:20px}
-.msg-detail-title{font-size:18px;font-weight:700;color:#f5efe7;margin-bottom:14px}
-.msg-detail-copy{font-size:16px;line-height:1.8;color:#c0b4a8;white-space:pre-wrap}
-.msg-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.msg-detail-card.compact{padding:12px 14px}
+.msg-detail-title{font-size:13px;font-weight:700;color:var(--tx);margin-bottom:8px}
+.msg-detail-copy{font-size:12.5px;line-height:1.75;color:var(--tx2);white-space:pre-wrap}
+.msg-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .msg-kv-card{
-  border:1px solid rgba(255,255,255,.06);
-  border-radius:20px;
-  background:rgba(255,255,255,.025);
-  padding:20px 22px;
+  border:.5px solid var(--bd);
+  border-radius:8px;
+  background:var(--s3);
+  padding:10px 12px;
 }
-.msg-kv-card .k{font-size:13px;color:#867b71;margin-bottom:10px}
-.msg-kv-card .v{font-size:16px;color:#f5efe7;font-weight:600;line-height:1.6}
-.msg-order-editor{display:flex;flex-direction:column;gap:10px}
-.msg-order-editor label{font-size:14px;color:#c5b8aa}
+.msg-kv-card .k{font-size:11px;color:var(--tx3);margin-bottom:5px}
+.msg-kv-card .v{font-size:13px;color:var(--tx);font-weight:600;line-height:1.5}
+.msg-order-editor{display:flex;flex-direction:column;gap:8px}
+.msg-order-editor label{font-size:12px;color:var(--tx2)}
 .msg-order-editor textarea,
 .msg-compose-box textarea{
   width:100%;
@@ -740,102 +776,120 @@ async function confirmOrder() {
   border:none;
   outline:none;
   background:transparent;
-  color:#f5efe7;
-  font-size:15px;
-  line-height:1.75;
-  min-height:120px;
+  color:var(--tx);
+  font-size:13px;
+  line-height:1.7;
+  min-height:80px;
 }
 .msg-order-editor textarea{
-  border:1px solid rgba(255,255,255,.08);
-  border-radius:22px;
-  background:rgba(255,255,255,.025);
-  padding:18px 20px;
+  border:.5px solid var(--bd2);
+  border-radius:8px;
+  background:var(--s1);
+  padding:10px 12px;
 }
+
+/* ── 快捷操作 & 按钮 ── */
 .msg-order-actions,
 .msg-quick-actions{
   display:flex;
-  gap:10px;
+  gap:7px;
   flex-wrap:wrap;
-  padding:0 28px 22px;
+  padding:0 18px 14px;
+  flex-shrink:0;
 }
 .msg-quick-actions.standalone{padding-top:0}
 .msg-chip,
 .msg-secondary-btn,
 .msg-primary-btn,
 .msg-send-btn{
-  border-radius:12px;
-  padding:12px 16px;
-  font-size:15px;
+  border-radius:7px;
+  padding:6px 12px;
+  font-size:12px;
   cursor:pointer;
+  transition:all .15s;
 }
 .msg-chip,
 .msg-secondary-btn{
-  border:1px solid rgba(255,255,255,.08);
-  background:rgba(255,255,255,.03);
-  color:#c2b6aa;
+  border:.5px solid var(--bd2);
+  background:var(--s1);
+  color:var(--tx2);
 }
-.msg-secondary-btn.inline{margin-top:16px}
+.msg-chip:hover,
+.msg-secondary-btn:hover{border-color:var(--bd3);color:var(--tx)}
+.msg-secondary-btn.inline{margin-top:10px}
 .msg-primary-btn,
 .msg-send-btn{
   border:none;
-  background:#dc9152;
-  color:#28170b;
-  font-weight:700;
+  background:var(--amber);
+  color:var(--primary-contrast);
+  font-weight:600;
+  box-shadow:var(--primary-btn-shadow);
 }
+.msg-primary-btn:hover,
+.msg-send-btn:hover{background:var(--al)}
 .msg-primary-btn:disabled,
-.msg-send-btn:disabled{opacity:.6;cursor:not-allowed}
-.msg-bubble-wrap{display:flex;flex-direction:column;gap:16px}
+.msg-send-btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* ── 气泡 ── */
+.msg-bubble-wrap{display:flex;flex-direction:column;gap:10px}
 .msg-bubble{
   max-width:78%;
-  border-radius:24px;
-  padding:18px 20px;
-  border:1px solid rgba(255,255,255,.06);
-  background:rgba(255,255,255,.035);
+  border-radius:12px;
+  padding:10px 13px;
+  border:.5px solid var(--bd);
+  background:var(--s1);
 }
-.msg-bubble.mine{align-self:flex-end;background:rgba(217,139,72,.16);border-color:rgba(217,139,72,.2)}
+.msg-bubble.mine{align-self:flex-end;background:var(--ad);border-color:var(--ad2)}
 .msg-bubble.their{align-self:flex-start}
-.message-center-drawer[data-msg-tab="dm"] .msg-bubble{max-width:min(88%,760px)}
-.msg-bubble-text{font-size:16px;line-height:1.75;color:#f5efe7;white-space:pre-wrap}
-.msg-bubble-time{font-size:13px;color:#908478;margin-top:12px}
-.msg-chat-compose{padding:0 28px 24px}
+.message-center-drawer[data-msg-tab="dm"] .msg-bubble{max-width:min(88%,560px)}
+.msg-bubble-text{font-size:13px;line-height:1.7;color:var(--tx);white-space:pre-wrap}
+.msg-bubble-time{font-size:11px;color:var(--tx3);margin-top:6px}
+
+/* ── 输入框 ── */
+.msg-chat-compose{padding:0 18px 14px;flex-shrink:0}
 .msg-compose-box{
   display:flex;
   align-items:flex-end;
-  gap:14px;
-  border:1px solid rgba(255,255,255,.08);
-  background:rgba(255,255,255,.03);
-  border-radius:26px;
-  padding:16px 18px 16px 20px;
+  gap:10px;
+  border:.5px solid var(--bd2);
+  background:var(--s1);
+  border-radius:10px;
+  padding:10px 12px 10px 14px;
 }
-.msg-compose-box textarea{min-height:88px}
+.msg-compose-box:focus-within{border-color:var(--amber)}
+.msg-compose-box textarea{min-height:56px}
+
+/* ── 空状态 ── */
 .msg-main-empty,
-.msg-drawer-empty{display:flex;align-items:center;justify-content:center;flex:1;padding:32px}
+.msg-drawer-empty{display:flex;align-items:center;justify-content:center;flex:1;padding:24px}
 .msg-drawer-empty-card{
-  width:min(360px,100%);
-  border:1px solid rgba(255,255,255,.08);
-  border-radius:22px;
-  background:rgba(255,255,255,.025);
-  padding:28px 24px;
+  width:min(280px,100%);
+  border:.5px solid var(--bd);
+  border-radius:10px;
+  background:var(--s1);
+  padding:20px 18px;
   text-align:center;
 }
-.msg-drawer-empty-card strong{display:block;font-size:18px;color:#f5efe7;margin-bottom:10px}
-.msg-drawer-empty-card p{margin:0;font-size:14px;line-height:1.8;color:#a99d92}
-.msg-sidebar-empty{margin:18px 0 0}
-.msg-main-empty-card{background:rgba(255,255,255,.02)}
-@media (max-width: 1100px){
+.msg-drawer-empty-card strong{display:block;font-size:13px;color:var(--tx);margin-bottom:6px}
+.msg-drawer-empty-card p{margin:0;font-size:12px;line-height:1.7;color:var(--tx2)}
+.msg-sidebar-empty{margin:10px 0 0}
+.msg-main-empty-card{background:var(--s2)}
+
+/* ── 响应式 ── */
+@media (max-width: 900px){
   .message-center-drawer{width:100vw;right:-100vw}
-  .msg-center{flex-direction:column;height:calc(100vh - 122px)}
-  .msg-sidebar,.message-center-drawer[data-msg-tab="dm"] .msg-sidebar{width:100%;min-width:0;max-height:44vh}
+  .msg-center{flex-direction:column;height:calc(100vh - 90px)}
+  .msg-sidebar,.message-center-drawer[data-msg-tab="dm"] .msg-sidebar{width:100%;min-width:0;max-height:40vh}
   .msg-detail-grid{grid-template-columns:1fr}
 }
-@media (max-width: 720px){
-  .msg-panel-tabs{gap:20px;padding:0 14px;overflow-x:auto}
-  .msg-panel-head{padding:16px 14px}
-  .msg-sidebar,.msg-chat-head,.msg-chat-body,.msg-chat-compose,.msg-order-actions,.msg-quick-actions{padding-left:14px;padding-right:14px}
-  .msg-thread-list{padding:0 14px 14px}
-  .msg-thread-ava,.msg-chat-ava{width:48px;height:48px;border-radius:16px}
-  .msg-thread-title,.msg-detail-title,.msg-chat-name{font-size:16px}
-  .msg-thread-preview,.msg-detail-copy,.msg-bubble-text{font-size:14px}
-  .msg-bubble{max-width:88%}
+@media (max-width: 600px){
+  .msg-panel-tabs{gap:14px;padding:0 10px;overflow-x:auto}
+  .msg-panel-head{padding:10px 12px}
+  .msg-sidebar,.msg-chat-head,.msg-chat-body,.msg-chat-compose,.msg-order-actions,.msg-quick-actions{padding-left:10px;padding-right:10px}
+  .msg-thread-list{padding:0 10px 10px}
+  .msg-thread-ava,.msg-chat-ava{width:30px;height:30px;border-radius:8px}
+  .msg-thread-title,.msg-detail-title,.msg-chat-name{font-size:12.5px}
+  .msg-thread-preview,.msg-detail-copy,.msg-bubble-text{font-size:12px}
+  .msg-bubble{max-width:90%}
 }
 </style>
