@@ -3,8 +3,8 @@ import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { PostApi, UserApi, LearnApi, WalletApi } from '@/api/endpoints'
-import type { Post, LearnTrack, AiUsageOverview, ProfileCenterStats } from '@/types'
+import { NoteApi, UserApi, LearnApi, WalletApi } from '@/api/endpoints'
+import type { Note, LearnTrack, AiUsageOverview, ProfileCenterStats } from '@/types'
 
 
 const router = useRouter()
@@ -439,13 +439,12 @@ function removeQuickLink(index: number) {
   ui.toast('已移除', 'info')
 }
 
-// ── 最近文档（真实帖子数据） ──
+// ── 最近文档（用户笔记） ──
 interface RecentDoc {
   id: string
   icon: string
   title: string
   time: string
-  type: string
 }
 const recentDocs = ref<RecentDoc[]>([])
 const recentDocsLoading = ref(false)
@@ -465,26 +464,20 @@ function formatRelativeTime(value?: string) {
   return new Date(value).toLocaleDateString('zh-CN')
 }
 
-function postTypeIcon(type?: string) {
-  switch (type) {
-    case 'video': return '🎬'
-    case 'question': return '❓'
-    case 'announcement': return '📢'
-    default: return '📄'
-  }
-}
-
 async function loadRecentDocs() {
-  if (!auth.isLoggedIn || !auth.user?.id) return
+  if (!auth.isLoggedIn) return
   recentDocsLoading.value = true
   try {
-    const result = await PostApi.list({ page: 1, pageSize: 6, author: auth.user.id, sort: 'latest' } as any)
-    recentDocs.value = (result.items || []).map((post: Post) => ({
-      id: post.id,
-      icon: postTypeIcon(post.type),
-      title: post.title || '无标题',
-      time: formatRelativeTime(post.createdAt),
-      type: post.type
+    const notes = await NoteApi.list()
+    // 按更新时间降序排列，取前6条
+    const sorted = (notes || []).sort((a, b) =>
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    ).slice(0, 6)
+    recentDocs.value = sorted.map((note: Note) => ({
+      id: note.id,
+      icon: note.pinned ? '📌' : '🗒️',
+      title: note.title || '无标题笔记',
+      time: formatRelativeTime(note.updatedAt),
     }))
   } catch {
     // 静默失败，保持空列表
@@ -830,7 +823,7 @@ onUnmounted(() => {
 
           </div>
 
-          <!-- 卡片4：最近文档（真实帖子） -->
+          <!-- 卡片4：最近文档（用户笔记） -->
           <div class="dw dw-8" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
@@ -840,9 +833,9 @@ onUnmounted(() => {
             </div>
             <div>
               <div v-if="recentDocs.length === 0 && !recentDocsLoading" class="empty-hint">
-                {{ auth.isLoggedIn ? '暂无发布的文档' : '登录后查看你的文档' }}
+                {{ auth.isLoggedIn ? '暂无笔记，去笔记区创建一篇吧' : '登录后查看你的笔记' }}
               </div>
-              <div v-for="doc in recentDocs" :key="doc.id" class="drow" @click="router.push(`/post/${doc.id}`)">
+              <div v-for="doc in recentDocs" :key="doc.id" class="drow" @click="router.push(`/notes/${doc.id}`)">
                 <span>{{ doc.icon }}</span>
                 <span class="dr-t">{{ doc.title }}</span>
                 <span class="dr-m">{{ doc.time }}</span>
