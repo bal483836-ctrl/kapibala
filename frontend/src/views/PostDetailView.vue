@@ -1297,6 +1297,35 @@ function authorColor(name: string): string {
   padding: 80px 20px;
 }
 
+/* ── Light 主题覆盖 ── */
+:global(:root[data-theme='light']) .pdbar-wrapper {
+  background: rgba(247, 244, 239, .92);
+  border-top-color: rgba(112, 101, 89, .10);
+  box-shadow: 0 -4px 16px rgba(112, 101, 89, .06);
+}
+
+:global(:root[data-theme='light']) .pdact:hover {
+  background: rgba(245, 238, 230, .88);
+}
+
+:global(:root[data-theme='light']) .pdact-ico {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) .pdact-lbl {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) .pdact.on .pdact-ico,
+:global(:root[data-theme='light']) .pdact.on .pdact-lbl {
+  color: var(--amber);
+}
+
+:global(:root[data-theme='light']) .pdact.on .pdact-ico svg {
+  stroke: var(--amber);
+  fill: var(--amber);
+}
+
 /* ── 响应式 ── */
 @media (max-width: 1200px) {
   .pdtoc { display: none; }

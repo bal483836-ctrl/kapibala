@@ -722,6 +722,32 @@ function confirmReward() {
   border-top-color: rgba(112, 101, 89, .10);
 }
 
+:global(:root[data-theme='light']) .coin-modal-badge {
+  background: linear-gradient(135deg, rgba(201, 120, 82, .16), rgba(212, 160, 100, .12));
+}
+
+:global(:root[data-theme='light']) .coin-foot-btn-primary {
+  background: linear-gradient(180deg, #d08a4a, #c47a3e);
+  color: #fff;
+}
+
+:global(:root[data-theme='light']) .coin-target-icon {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.42);
+}
+
+:global(:root[data-theme='light']) .coin-disc {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 10px rgba(201, 120, 82, .14);
+}
+
+:global(:root[data-theme='light']) .coin-rain-drop {
+  color: rgba(201, 120, 82, .85);
+}
+
+:global(:root[data-theme='light']) .coin-more-sparkle {
+  color: #d08a4a;
+  filter: drop-shadow(0 2px 8px rgba(201, 120, 82, .22));
+}
+
 @media (max-width: 720px) {
   .coin-modal-box {
     padding: 22px 18px 16px;

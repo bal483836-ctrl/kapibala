@@ -1816,6 +1816,149 @@ onUnmounted(() => {
 :global(:root[data-theme='light']) #page-learn .learn-heat-cell.lv4,
 :global(:root[data-theme='light']) #page-learn .learn-heat-legend-scale span.lv4 { background: #89bd95; border-color: rgba(91,171,110,.30); }
 
+:global(:root[data-theme='light']) #page-learn #learnSvg {
+  background: radial-gradient(circle at 50% 0%, rgba(201, 120, 82, .06), transparent 40%);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-main {
+  background: radial-gradient(circle at top, rgba(201, 120, 82, .05), transparent 36%);
+}
+
+:global(:root[data-theme='light']) #page-learn .ai-input-wrap {
+  background: linear-gradient(180deg, rgba(255,252,248,0), rgba(255,252,248,.96) 28%);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-sb-hero-copy {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-sb-bottom {
+  background: linear-gradient(180deg, rgba(255,255,255,.60), rgba(251,248,243,.80));
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-richtext {
+  border-top-color: rgba(112, 101, 89, .10);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-richtext p {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-richtext h3 {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-bullets li,
+:global(:root[data-theme='light']) #page-learn .learn-study-steps li {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-note {
+  border-left-color: rgba(201, 120, 82, .45);
+  background: rgba(245, 238, 230, .72);
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-footer-nav {
+  border-top-color: rgba(112, 101, 89, .10);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-footer-copy strong {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-footer-copy span {
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-next-btn {
+  background: linear-gradient(135deg, #d08a4a, #c47a3e);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(201, 120, 82, .16);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-cover.video-alt-1 {
+  background: linear-gradient(135deg, #c8d6f0, #a8bce0);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-cover.video-alt-2 {
+  background: linear-gradient(135deg, #f0d8c8, #e0c0a8);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-cover.video-alt-3 {
+  background: linear-gradient(135deg, #c8e8e0, #a8d0c8);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-cover.video-alt-4 {
+  background: linear-gradient(135deg, #dcc8f0, #c0a8e0);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-cover {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-post-badge {
+  background: rgba(201, 120, 82, .12);
+  border-color: rgba(112, 101, 89, .10);
+  color: var(--amber);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-body strong {
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-resource-meta {
+  color: var(--tx3);
+}
+
+:global(:root[data-theme='light']) #page-learn .input {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .16);
+  color: var(--tx);
+}
+
+:global(:root[data-theme='light']) #page-learn .input::placeholder {
+  color: var(--tx3);
+}
+
+:global(:root[data-theme='light']) #page-learn .input:focus {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(201, 120, 82, .08);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-chat-msg {
+  background: rgba(245, 238, 230, .88);
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .ai-msg.user {
+  background: rgba(201, 120, 82, .12);
+  color: var(--amber);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-context-caption {
+  border-bottom-color: rgba(112, 101, 89, .08);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-kicker {
+  border-color: rgba(112, 101, 89, .10);
+  color: var(--tx2);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-continue-empty {
+  background: rgba(245, 238, 230, .60);
+  border-color: rgba(201, 120, 82, .14);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-study-resource-board {
+  border-top-color: rgba(112, 101, 89, .10);
+}
+
+:global(:root[data-theme='light']) #page-learn .learn-mini-tree-wrap {
+  background: linear-gradient(180deg, rgba(255, 252, 248, .98), rgba(248, 242, 234, .98));
+  border-color: rgba(201, 120, 82, .10);
+}
+
 @media (max-width: 1280px) {
   .learn-ai-side { width: 286px; }
   .learn-preview { width: 312px; }
