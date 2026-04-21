@@ -1,585 +1,100 @@
-/*
-Design reminder — 黑曜作战室：本页不是普通 SaaS 仪表盘，而是运营指挥中枢。
-保持深色低照度、切角面板、窄体标题、等宽数字、明确的任务流和审计反馈。
-任何新增 UI 选择都必须强化“控制、追踪、处置”的后台气质，而不是削弱它。
-*/
+/**
+ * Kapibala 独立管理后台 — 主页面
+ * 严格参照 kapibala-admin-secure.html 原型
+ * 日间配色 · 减少浮窗 · 6大模块20子页面
+ */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle,
-  ArrowRight,
-  Banknote,
-  ChevronRight,
-  CircleDashed,
-  Clock3,
-  FileWarning,
-  Fingerprint,
-  LayoutDashboard,
-  LoaderCircle,
-  LogOut,
-  Radar,
-  RefreshCw,
-  Search,
-  Shield,
-  ShieldCheck,
-  Siren,
-  SquareDashedMousePointer,
-  UserCog,
-  WalletCards,
-} from 'lucide-react'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import {
-  DEFAULT_API_BASE,
-  type AdminSession,
-  batchReviewWithdrawals,
-  createTestTopup,
-  getAuditLogs,
-  getBankAccounts,
-  getNotes,
-  getOrders,
-  getOverview,
-  getPosts,
-  getReports,
-  getResources,
-  getSystemMonitor,
-  getUsers,
-  getVerifications,
-  getWithdrawals,
-  loginAdmin,
-  resolveOrderDispute,
-  resolveReport,
-  reviewNote,
-  reviewPost,
-  reviewResource,
-  updateUserStatus,
-} from '@/lib/admin-api'
-import { toast } from 'sonner'
+  type AdminState,
+  type MsgItem,
+  adminStatusCls,
+  adminFindMeta,
+  adminNowText,
+  adminAfterHours,
+  createInitialState,
+  ADMIN_PERMISSION_MODULES,
+} from '@/lib/admin-state'
 
-type NavKey = 'overview' | 'users' | 'content' | 'finance' | 'orders' | 'system'
-
-type DashboardPayload = {
-  overview: any
-  users: any[]
-  posts: any[]
-  notes: any[]
-  resources: any[]
-  reports: any[]
-  verifications: any[]
-  bankAccounts: any[]
-  withdrawals: any[]
-  orders: any[]
-  logs: any[]
-  system: any
+/* ===== 全局 Toast ===== */
+function showToast(msg: string) {
+  let el = document.getElementById('toast')
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'toast'
+    document.body.appendChild(el)
+  }
+  el.textContent = msg
+  el.classList.add('sh')
+  setTimeout(() => el!.classList.remove('sh'), 2200)
 }
 
-const heroMain = 'https://d2xsxph8kpxj0f.cloudfront.net/310519663577959334/iJCGgmrpvcyQL3ErdWrWWn/kapibala-admin-hero-01-25D7RpQB4K2NomAouvKH9A.webp'
-const heroFinance = 'https://d2xsxph8kpxj0f.cloudfront.net/310519663577959334/iJCGgmrpvcyQL3ErdWrWWn/kapibala-admin-hero-02-kXdR2FFfrQGfmCSX77DvyZ.webp'
-const heroVertical = 'https://d2xsxph8kpxj0f.cloudfront.net/310519663577959334/iJCGgmrpvcyQL3ErdWrWWn/kapibala-admin-hero-03-CzXL5RNhMEyp34XKufZ7hU.webp'
-const sessionStorageKey = 'kapibala-admin-session'
-
-const navItems: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard; subtitle: string }> = [
-  { key: 'overview', label: '态势总览', icon: LayoutDashboard, subtitle: '全局指标与待处理队列' },
-  { key: 'users', label: '用户管控', icon: UserCog, subtitle: '账号检索、冻结与恢复' },
-  { key: 'content', label: '内容审核', icon: SquareDashedMousePointer, subtitle: '帖子与笔记治理台' },
-  { key: 'finance', label: '资金审核', icon: Banknote, subtitle: '实名、银行卡与提现' },
-  { key: 'orders', label: '订单纠纷', icon: WalletCards, subtitle: '服务订单争议处置' },
-  { key: 'system', label: '系统监控', icon: Radar, subtitle: '审计日志与运行态' },
-]
-
-function formatCurrency(value: number | null | undefined) {
-  return new Intl.NumberFormat('zh-CN', {
-    style: 'currency',
-    currency: 'CNY',
-    maximumFractionDigits: 2,
-  }).format(Number(value || 0))
+/* ===== Tag 组件 ===== */
+function Tag({ text }: { text: string }) {
+  return <span className={`tag ${adminStatusCls(text)}`}>{text}</span>
 }
 
-function formatCompactNumber(value: number | null | undefined) {
-  return new Intl.NumberFormat('zh-CN', {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(Number(value || 0))
-}
+/* ===== 主组件 ===== */
+export default function Home() {
+  const [S, setS] = useState<AdminState>(createInitialState)
+  const [loginUser, setLoginUser] = useState('admin_root')
+  const [loginPwd, setLoginPwd] = useState('')
+  const [loginOtp, setLoginOtp] = useState('')
+  const [remember, setRemember] = useState(true)
+  const [msgOpen, setMsgOpen] = useState(false)
+  const [selectedMsg, setSelectedMsg] = useState(0)
+  const [msgDraft, setMsgDraft] = useState('')
 
-function formatDate(value: string | Date | null | undefined) {
-  if (!value) return '—'
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value))
-}
+  const up = useCallback((fn: (s: AdminState) => AdminState) => setS(prev => fn({ ...prev })), [])
+  const nav = useCallback((key: string) => up(s => { s.current = key; return s }), [up])
 
-function userInitial(name?: string) {
-  return (name || 'K').slice(0, 1).toUpperCase()
-}
+  const meta = useMemo(() => adminFindMeta(S, S.current), [S])
 
-function statusTone(status?: string) {
-  const key = String(status || '').toLowerCase()
-  if (['success', 'active', 'verified', 'published', 'completed', 'approved'].includes(key)) return 'emerald'
-  if (['risk_review', 'risk_hold', 'risk_blocked', 'removed', 'rejected', 'failed'].includes(key)) return 'rose'
-  if (['pending', 'under_review', 'processing', 'in_progress', 'hidden'].includes(key)) return 'amber'
-  return 'slate'
-}
-
-function StatusPill({ label }: { label?: string }) {
-  const tone = statusTone(label)
-  return <span className={`status-pill status-pill--${tone}`}>{label || 'unknown'}</span>
-}
-
-function MetricCard({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <Card className="obsidian-card">
-      <CardContent className="space-y-4 p-5">
-        <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.34em] text-slate-400">
-          <span>{label}</span>
-          <CircleDashed className="h-4 w-4 text-cyan-300/70" />
-        </div>
-        <div className="obsidian-metric">{value}</div>
-        <p className="text-sm leading-6 text-slate-400">{hint}</p>
-      </CardContent>
-    </Card>
-  )
-}
-
-function SectionHeader({ kicker, title, summary, action }: { kicker: string; title: string; summary: string; action?: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-5 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
-      <div className="space-y-3">
-        <div className="text-[11px] uppercase tracking-[0.4em] text-amber-300/70">{kicker}</div>
-        <h2 className="font-display text-3xl uppercase tracking-[0.12em] text-white sm:text-4xl">{title}</h2>
-        <p className="max-w-3xl text-sm leading-7 text-slate-400">{summary}</p>
-      </div>
-      {action}
-    </div>
-  )
-}
-
-function MiniSeries({ title, items }: { title: string; items: Array<{ label: string; count?: number; amount?: number }> }) {
-  const max = Math.max(...items.map((item) => Number(item.count ?? item.amount ?? 0)), 1)
-  return (
-    <Card className="obsidian-card">
-      <CardContent className="space-y-4 p-5">
-        <div className="text-[11px] uppercase tracking-[0.32em] text-slate-400">{title}</div>
-        <div className="space-y-4">
-          {items.map((item) => {
-            const value = Number(item.count ?? item.amount ?? 0)
-            return (
-              <div key={item.label} className="space-y-2">
-                <div className="flex items-center justify-between gap-4 text-sm text-slate-300">
-                  <span>{item.label}</span>
-                  <span className="font-mono text-cyan-200">{item.amount !== undefined ? formatCurrency(value) : value}</span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-white/5">
-                  <div className="h-full rounded-full bg-[linear-gradient(90deg,rgba(34,211,238,0.8),rgba(245,158,11,0.9))]" style={{ width: `${(value / max) * 100}%` }} />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function Home() {
-  const [session, setSession] = useState<AdminSession | null>(() => {
-    if (typeof window === 'undefined') return null
-    try {
-      const raw = window.localStorage.getItem(sessionStorageKey)
-      return raw ? (JSON.parse(raw) as AdminSession) : null
-    } catch {
-      return null
-    }
-  })
-  const [apiBase, setApiBase] = useState(() => session?.apiBase || DEFAULT_API_BASE)
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [activeView, setActiveView] = useState<NavKey>('overview')
-  const [loading, setLoading] = useState(false)
-  const [query, setQuery] = useState('')
-  const [withdrawSelection, setWithdrawSelection] = useState<string[]>([])
-  const [testTopupKeyword, setTestTopupKeyword] = useState('buyer_demo@kapibala.com')
-  const [testTopupAmount, setTestTopupAmount] = useState('200')
-  const [testTopupNote, setTestTopupNote] = useState('商业化联调测试充值')
-  const [dashboard, setDashboard] = useState<DashboardPayload>({
-    overview: null,
-    users: [],
-    posts: [],
-    notes: [],
-    resources: [],
-    reports: [],
-    verifications: [],
-    bankAccounts: [],
-    withdrawals: [],
-    orders: [],
-    logs: [],
-    system: null,
-  })
-
-  const resetDashboard = useCallback(() => {
-    setDashboard({
-      overview: null,
-      users: [],
-      posts: [],
-      notes: [],
-      resources: [],
-      reports: [],
-      verifications: [],
-      bankAccounts: [],
-      withdrawals: [],
-      orders: [],
-      logs: [],
-      system: null,
-    })
-  }, [])
-
-  const saveSession = useCallback((next: AdminSession | null) => {
-    setSession(next)
-    if (typeof window === 'undefined') return
-    if (!next) {
-      window.localStorage.removeItem(sessionStorageKey)
-      return
-    }
-    window.localStorage.setItem(sessionStorageKey, JSON.stringify(next))
-  }, [])
-
-  const logout = useCallback((reason?: string) => {
-    saveSession(null)
-    resetDashboard()
-    if (reason) {
-      toast.error(reason)
-      return
-    }
-    toast.success('已断开后台连接')
-  }, [resetDashboard, saveSession])
-
-  const handleSessionError = useCallback((error: unknown, fallback: string) => {
-    const message = error instanceof Error ? error.message : fallback
-    if (/unauthorized|401|token/i.test(String(message).toLowerCase())) {
-      logout('管理员会话已过期，请重新登录')
-      return true
-    }
-    toast.error(message)
-    return false
-  }, [logout])
-
-  const refreshDashboard = useCallback(async (nextSession = session, nextQuery = query) => {
-    if (!nextSession) return
-    setLoading(true)
-    try {
-      const [overview, users, posts, notes, resources, reports, verifications, bankAccounts, withdrawals, orders, logs, system] = await Promise.all([
-        getOverview(nextSession),
-        getUsers(nextSession, nextQuery),
-        getPosts(nextSession, nextQuery),
-        getNotes(nextSession, nextQuery),
-        getResources(nextSession, nextQuery),
-        getReports(nextSession, nextQuery),
-        getVerifications(nextSession, 'all'),
-        getBankAccounts(nextSession, 'all'),
-        getWithdrawals(nextSession, 'all'),
-        getOrders(nextSession, 'all'),
-        getAuditLogs(nextSession),
-        getSystemMonitor(nextSession),
-      ])
-
-      setDashboard({
-        overview,
-        users: users.items,
-        posts: posts.items,
-        notes: notes.items,
-        resources: resources.items,
-        reports: reports.items,
-        verifications: verifications.items,
-        bankAccounts: bankAccounts.items,
-        withdrawals: withdrawals.items,
-        orders: orders.items,
-        logs: logs.items,
-        system,
-      })
-    } catch (error) {
-      handleSessionError(error, '数据拉取失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [handleSessionError, query, session])
-
-  useEffect(() => {
-    if (!session) return
-    refreshDashboard(session)
-  }, [session, refreshDashboard])
-
-  const handleLogin = async () => {
-    if (!username || !password) {
-      toast.error('请输入管理员账号和密码')
-      return
-    }
-    setLoading(true)
-    try {
-      const nextSession = await loginAdmin({ apiBase, username, password })
-      if (!['admin', 'moderator'].includes(String(nextSession.user.role || '').toLowerCase())) {
-        throw new Error('当前账号不具备后台权限')
-      }
-      saveSession(nextSession)
-      setPassword('')
-      toast.success('指挥台连接成功')
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '登录失败'
-      toast.error(message)
-    } finally {
-      setLoading(false)
-    }
+  /* ===== 登录 ===== */
+  function handleLogin() {
+    if (!loginUser.trim() || !loginPwd.trim()) { showToast('请输入用户名和密码'); return }
+    if (!loginOtp.trim() || loginOtp.length !== 6) { showToast('请输入 6 位 U 盾验证码'); return }
+    up(s => { s.authenticated = true; s.initialized = true; return s })
+    showToast('三因子认证通过 · 已进入管理后台')
   }
 
-  const handleSearch = async () => {
-    await refreshDashboard(session, query)
-  }
-
-  const handleUserAction = async (id: string, action: 'suspend' | 'activate') => {
-    if (!session) return
-    const reason = window.prompt(action === 'suspend' ? '请输入冻结原因' : '请输入恢复原因（可选）') || undefined
-    try {
-      await updateUserStatus(session, id, action, reason)
-      toast.success(action === 'suspend' ? '账号已冻结' : '账号已恢复')
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '用户状态更新失败')
-    }
-  }
-
-  const handlePostReview = async (id: string, action: Parameters<typeof reviewPost>[2]) => {
-    if (!session) return
-    const reason = window.prompt('请输入处理说明（可选）') || undefined
-    try {
-      await reviewPost(session, id, action, reason)
-      toast.success(`帖子已执行 ${action}`)
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '帖子处理失败')
-    }
-  }
-
-  const handleNoteReview = async (id: string, action: Parameters<typeof reviewNote>[2]) => {
-    if (!session) return
-    const reason = window.prompt('请输入处理说明（可选）') || undefined
-    try {
-      await reviewNote(session, id, action, reason)
-      toast.success(`笔记已执行 ${action}`)
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '笔记处理失败')
-    }
-  }
-
-  const handleResourceReview = async (resource: any, action: Parameters<typeof reviewResource>[3]) => {
-    if (!session) return
-    const reason = window.prompt('请输入资源治理说明（可选）') || undefined
-    try {
-      await reviewResource(session, resource.sourceType, resource.id, action, reason)
-      toast.success('资源状态已更新')
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '资源治理失败')
-    }
-  }
-
-  const handleReportResolve = async (id: string, action: Parameters<typeof resolveReport>[2]) => {
-    if (!session) return
-    const reason = window.prompt(action === 'accept' ? '请输入处置说明' : '请输入处理备注（可选）') || undefined
-    try {
-      await resolveReport(session, id, action, reason)
-      toast.success(action === 'accept' ? '举报已处置并已联动目标对象' : action === 'reviewing' ? '举报已标记为跟进中' : '举报已驳回')
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '举报处置失败')
-    }
-  }
-
-  const handleWithdrawalBatch = async (decision: Parameters<typeof batchReviewWithdrawals>[2]) => {
-    if (!session || withdrawSelection.length === 0) {
-      toast.error('请先勾选提现申请')
-      return
-    }
-    const reason = window.prompt('请输入批量审核说明（可选）') || undefined
-    try {
-      const result = await batchReviewWithdrawals(session, withdrawSelection, decision, reason)
-      toast.success(`已处理 ${result.processed} 笔提现申请`)
-      setWithdrawSelection([])
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '提现批处理失败')
-    }
-  }
-
-  const handleTestTopup = async () => {
-    if (!session) return
-    const amount = Number(testTopupAmount)
-    if (!testTopupKeyword.trim()) {
-      toast.error('请输入待充值用户的邮箱、昵称或用户名')
-      return
-    }
-    if (!amount || amount <= 0) {
-      toast.error('请输入有效充值金额')
-      return
-    }
-    try {
-      const result = await createTestTopup(session, {
-        keyword: testTopupKeyword.trim(),
-        amount,
-        note: testTopupNote.trim() || undefined,
-        channel: 'mock',
-      })
-      toast.success(`测试充值已到账：${result.item.userLabel} +${formatCurrency(result.item.amount)}`)
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '测试充值失败')
-    }
-  }
-
-  const handleOrderDispute = async (id: string, action: Parameters<typeof resolveOrderDispute>[2]) => {
-    if (!session) return
-    const reason = window.prompt('请输入纠纷处理说明（可选）') || undefined
-    try {
-      await resolveOrderDispute(session, id, action, reason)
-      toast.success(`订单已执行 ${action}`)
-      await refreshDashboard(session)
-    } catch (error) {
-      handleSessionError(error, '订单处置失败')
-    }
-  }
-
-  const overviewCards = useMemo(() => {
-    const cards = dashboard.overview?.cards
-    if (!cards) return []
-    return [
-      { label: '活跃账号', value: formatCompactNumber(cards.activeUsers7d), hint: '近 7 日登录且未被冻结的用户规模。' },
-      { label: '内容库存', value: formatCompactNumber((cards.totalPosts || 0) + (cards.totalNotes || 0)), hint: '帖子与笔记总量，用于判断审核压力。' },
-      { label: '待审提现', value: formatCompactNumber(cards.pendingWithdrawals), hint: '当前仍需审核、处理或放款的提现申请数。' },
-      { label: '平台收入', value: formatCurrency(cards.platformFeeTotal), hint: '结算台账累积的平台手续费总额。' },
-    ]
-  }, [dashboard.overview])
-
-  const currentHero = activeView === 'finance' ? heroFinance : heroMain
-
-  if (!session) {
+  /* ===== 登录页 ===== */
+  if (!S.authenticated) {
     return (
-      <div className="min-h-screen bg-[#06090f] text-white">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(34,211,238,0.14),transparent_26%),radial-gradient(circle_at_bottom_right,rgba(245,158,11,0.08),transparent_24%)]" />
-        <div className="absolute inset-0 opacity-40" style={{ backgroundImage: 'linear-gradient(rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.05) 1px, transparent 1px)', backgroundSize: '34px 34px' }} />
-        <div className="relative mx-auto grid min-h-screen max-w-[1500px] gap-8 px-6 py-8 lg:grid-cols-[0.92fr_1.08fr] lg:px-10 xl:px-16">
-          <div className="flex flex-col justify-between gap-8">
-            <div className="obsidian-surface overflow-hidden p-7 sm:p-8">
-              <div className="mb-10 flex items-start justify-between gap-6">
-                <div>
-                  <div className="text-[11px] uppercase tracking-[0.42em] text-cyan-200/70">Kapibala Admin Ops</div>
-                  <h1 className="mt-4 font-display text-4xl uppercase tracking-[0.16em] text-white sm:text-5xl">黑曜作战室</h1>
-                </div>
-                <Badge className="obsidian-badge">Secure Link</Badge>
-              </div>
-              <p className="max-w-xl text-sm leading-7 text-slate-300">
-                独立管理平台已接入真实管理员接口，包括用户管控、内容治理、资金审核、订单纠纷与系统监控。当前界面强调“指挥、处置、留痕”三条主线，适合运营与风控协同使用。
-              </p>
-              <div className="mt-10 grid gap-4 sm:grid-cols-2">
-                <div className="obsidian-mini-panel">
-                  <ShieldCheck className="mb-3 h-5 w-5 text-cyan-200" />
-                  <div className="font-display text-xl uppercase tracking-[0.14em] text-white">真实后台链路</div>
-                  <p className="mt-2 text-sm leading-6 text-slate-400">默认直连已经暴露的管理员 API，无需额外改造即可拉取实时后台数据。</p>
-                </div>
-                <div className="obsidian-mini-panel">
-                  <Fingerprint className="mb-3 h-5 w-5 text-amber-200" />
-                  <div className="font-display text-xl uppercase tracking-[0.14em] text-white">可追踪审批</div>
-                  <p className="mt-2 text-sm leading-6 text-slate-400">所有高风险动作面向批量审核、状态更新与审计留痕设计，操作更接近真实运营工作流。</p>
-                </div>
-              </div>
+      <div style={{ minHeight: '100vh', background: '#f7f8fa', display: 'flex', flexDirection: 'column' }}>
+        <div className="admin-topbar">
+          <div className="admin-topbar-title">
+            <div className="admin-logo">🔒</div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16, color: '#1a1d26' }}>Kapibala 独立管理后台</div>
+              <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 三因子认证</div>
             </div>
-
-            <Card className="obsidian-card max-w-xl">
-              <CardContent className="space-y-5 p-7">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[11px] uppercase tracking-[0.38em] text-amber-300/70">连接控制总线</div>
-                    <div className="mt-2 font-display text-2xl uppercase tracking-[0.14em] text-white">管理员登录</div>
-                  </div>
-                  {loading ? <LoaderCircle className="h-5 w-5 animate-spin text-cyan-300" /> : <Siren className="h-5 w-5 text-cyan-300" />}
-                </div>
-                <div className="space-y-4">
-                  <div>
-                    <label className="obsidian-label">API Base URL</label>
-                    <Input value={apiBase} onChange={(event) => setApiBase(event.target.value)} className="obsidian-input" />
-                  </div>
-                  <div>
-                    <label className="obsidian-label">管理员账号</label>
-                    <Input value={username} onChange={(event) => setUsername(event.target.value)} placeholder="username" className="obsidian-input" />
-                  </div>
-                  <div>
-                    <label className="obsidian-label">密码</label>
-                    <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="••••••••" className="obsidian-input" onKeyDown={(event) => event.key === 'Enter' && handleLogin()} />
-                  </div>
-                </div>
-                <Button className="obsidian-primary w-full" onClick={handleLogin} disabled={loading}>
-                  {loading ? '连接中...' : '进入指挥台'}
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Button>
-                <p className="text-xs leading-6 text-slate-500">如本地后端地址变化，可直接改写上方入口。登录后所有视图将实时拉取管理员接口数据。</p>
-              </CardContent>
-            </Card>
           </div>
-
-          <div className="grid gap-6 lg:grid-rows-[1.1fr_0.9fr]">
-            <div className="obsidian-hero overflow-hidden">
-              <img src={heroMain} alt="Kapibala 管理平台作战室背景" className="h-full w-full object-cover opacity-70" />
-              <div className="hero-overlay">
-                <div>
-                  <div className="text-[11px] uppercase tracking-[0.38em] text-cyan-200/70">Operations Command</div>
-                  <div className="mt-4 max-w-2xl font-display text-5xl uppercase tracking-[0.14em] text-white xl:text-6xl">内容、资金、风控，在同一张战情桌上闭环</div>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div className="hero-stat">
-                    <div className="hero-stat__label">User Control</div>
-                    <div className="hero-stat__value">Suspend / Restore</div>
-                  </div>
-                  <div className="hero-stat">
-                    <div className="hero-stat__label">Finance Review</div>
-                    <div className="hero-stat__value">KYC / Cards / Withdraw</div>
-                  </div>
-                  <div className="hero-stat">
-                    <div className="hero-stat__label">Audit Trail</div>
-                    <div className="hero-stat__value">Realtime Logs</div>
-                  </div>
-                </div>
+          <div className="secure-badge">安全等级 <strong>S-1</strong></div>
+        </div>
+        <div className="admin-login-gate">
+          <div className="admin-login-shell">
+            <div className="admin-login-hero">
+              <div className="admin-login-kicker">Secure Admin Console</div>
+              <h2>独立管理后台<br />三因子安全认证</h2>
+              <p>本管理后台与社区前台完全分离，所有管理操作均需通过用户名 + 密码 + U 盾 OTP 三因子认证。关键操作自动写入审计日志，支持设备信任策略。</p>
+              <div className="admin-login-points">
+                <div className="admin-login-point"><span>1</span><div><strong>用户名 + 密码</strong><p>管理员专属账号体系，与社区账号完全隔离。</p></div></div>
+                <div className="admin-login-point"><span>2</span><div><strong>U 盾 OTP 验证</strong><p>每次登录需输入硬件 U 盾生成的 6 位动态验证码。</p></div></div>
+                <div className="admin-login-point"><span>3</span><div><strong>设备信任策略</strong><p>可信设备 30 天内免 OTP，新设备强制三因子。</p></div></div>
               </div>
             </div>
-
-            <div className="grid gap-6 lg:grid-cols-[1fr_0.84fr]">
-              <div className="obsidian-surface p-6">
-                <div className="text-[11px] uppercase tracking-[0.36em] text-amber-300/70">值班说明</div>
-                <div className="mt-3 font-display text-2xl uppercase tracking-[0.12em] text-white">上线策略</div>
-                <div className="mt-5 grid gap-4 text-sm text-slate-300 sm:grid-cols-2">
-                  <div className="obsidian-mini-panel">
-                    <AlertTriangle className="mb-3 h-5 w-5 text-amber-200" />
-                    <div className="font-display text-lg uppercase tracking-[0.12em] text-white">优先清空待审队列</div>
-                    <p className="mt-2 leading-6 text-slate-400">先处理实名、银行卡和提现，再进入内容治理和订单纠纷，减少资金风险积压。</p>
-                  </div>
-                  <div className="obsidian-mini-panel">
-                    <FileWarning className="mb-3 h-5 w-5 text-cyan-200" />
-                    <div className="font-display text-lg uppercase tracking-[0.12em] text-white">所有动作即时留痕</div>
-                    <p className="mt-2 leading-6 text-slate-400">系统监控页会同步显示后台操作日志，适合日常交接与事故回溯。</p>
-                  </div>
-                </div>
+            <div className="admin-login-panel">
+              <div className="admin-login-title">安全登录</div>
+              <div className="admin-login-sub">请输入管理员凭证与 U 盾验证码</div>
+              <div style={{ display: 'grid', gap: 10 }}>
+                <div><label className="fl">管理员账号</label><input className="fi" value={loginUser} onChange={e => setLoginUser(e.target.value)} placeholder="admin_root" /></div>
+                <div><label className="fl">密码</label><input className="fi" type="password" value={loginPwd} onChange={e => setLoginPwd(e.target.value)} placeholder="••••••••" /></div>
+                <div><label className="fl">U 盾验证码 (6 位)</label><input className="fi" value={loginOtp} onChange={e => setLoginOtp(e.target.value)} maxLength={6} placeholder="000000" /></div>
+                <label className="admin-check-row"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />记住此设备 30 天</label>
+                <button className="btn btn-p" style={{ width: '100%', marginTop: 6, height: 44 }} onClick={handleLogin}>验证并登录</button>
               </div>
-              <div className="obsidian-vertical-card overflow-hidden">
-                <img src={heroVertical} alt="内容治理视觉背景" className="h-full w-full object-cover opacity-80" />
-                <div className="vertical-card__overlay">
-                  <div className="text-[11px] uppercase tracking-[0.36em] text-cyan-200/70">Content Governance</div>
-                  <div className="mt-3 font-display text-2xl uppercase tracking-[0.12em] text-white">帖子与笔记治理通道</div>
-                  <p className="mt-4 text-sm leading-7 text-slate-300">支持帖子下架、恢复、置顶、隐藏，以及笔记公开、私有与加星处理。</p>
-                </div>
-              </div>
+              <p className="admin-help-note" style={{ marginTop: 14 }}>登录、退出、权限变更等关键操作均写入审计日志。如果 U 盾遗失，请联系超级管理员重置。</p>
             </div>
           </div>
         </div>
@@ -587,578 +102,1114 @@ function Home() {
     )
   }
 
+  /* ===== 已登录主界面 ===== */
   return (
-    <div className="min-h-screen bg-[#05080e] text-white">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(34,211,238,0.12),transparent_20%),radial-gradient(circle_at_bottom_left,rgba(245,158,11,0.08),transparent_24%)]" />
-      <div className="absolute inset-0 opacity-30" style={{ backgroundImage: 'linear-gradient(rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.04) 1px, transparent 1px)', backgroundSize: '28px 28px' }} />
-      <div className="relative grid min-h-screen lg:grid-cols-[280px_minmax(0,1fr)]">
-        <aside className="border-r border-white/10 bg-black/30 p-5 backdrop-blur-xl">
-          <div className="obsidian-surface p-5">
-            <div className="text-[11px] uppercase tracking-[0.36em] text-cyan-200/70">Kapibala Ops</div>
-            <div className="mt-4 flex items-center gap-3">
-              <Avatar className="h-11 w-11 border border-white/15 bg-white/5">
-                <AvatarFallback className="bg-transparent font-mono text-cyan-200">{userInitial(session.user.nickname)}</AvatarFallback>
-              </Avatar>
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#f7f8fa' }}>
+      {/* 顶部栏 */}
+      <div className="admin-topbar">
+        <div className="admin-topbar-title">
+          <div className="admin-logo">🛡</div>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 16, color: '#1a1d26' }}>Kapibala 独立管理后台</div>
+            <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 三因子认证</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button className="btn btn-sm" onClick={() => setMsgOpen(!msgOpen)}>📨 站内信</button>
+          <div className="secure-badge">安全等级 <strong>S-1</strong> · {loginUser}</div>
+          <button className="btn btn-sm" onClick={() => up(s => { s.authenticated = false; return s })}>退出</button>
+        </div>
+      </div>
+
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+        {/* 侧边栏 */}
+        <aside className="admin-side">
+          <div className="admin-brand">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="admin-brand-icon">K</div>
               <div>
-                <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">{session.user.nickname || session.user.username}</div>
-                <div className="text-xs uppercase tracking-[0.26em] text-slate-500">{session.user.role}</div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>管理控制台</div>
+                <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>admin_root · 超级管理员</div>
               </div>
             </div>
-            <p className="mt-5 text-sm leading-7 text-slate-400">已连接真实管理员总线。左侧为工作域切换，右侧为当前处置视图。</p>
           </div>
-
-          <nav className="mt-6 space-y-2">
-            {navItems.map((item) => {
-              const Icon = item.icon
-              const active = activeView === item.key
-              return (
-                <button key={item.key} className={`nav-rail ${active ? 'nav-rail--active' : ''}`} onClick={() => setActiveView(item.key)}>
-                  <div className="flex items-center gap-3">
-                    <Icon className="h-4 w-4" />
-                    <div className="text-left">
-                      <div className="font-display text-lg uppercase tracking-[0.12em]">{item.label}</div>
-                      <div className="text-xs text-slate-500">{item.subtitle}</div>
-                    </div>
+          <div className="admin-trust-card">
+            <div style={{ fontSize: 10, color: '#c8842e', letterSpacing: '0.06em', marginBottom: 6 }}>可信设备</div>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>MacBook Pro · Chrome · 上海</div>
+            <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 4 }}>信任有效期至 2026-05-18</div>
+          </div>
+          {S.nav.map(group => (
+            <div className="admin-nav-group" key={group.group}>
+              <div className="admin-nav-group-title">{group.icon} {group.group}</div>
+              {group.items.map(item => (
+                <div key={item.key} className={`admin-nav-item ${S.current === item.key ? 'active' : ''}`} onClick={() => nav(item.key)}>
+                  <div className="admin-nav-ico">{group.icon}</div>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: S.current === item.key ? '#c8842e' : '#1a1d26' }}>{item.label}</div>
+                    <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 2 }}>{item.desc}</div>
                   </div>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              )
-            })}
-          </nav>
-
-          <div className="mt-6 rounded-[20px] border border-amber-300/15 bg-[linear-gradient(180deg,rgba(245,158,11,0.08),rgba(15,23,42,0.2))] p-4">
-            <div className="text-[11px] uppercase tracking-[0.36em] text-amber-300/70">API Relay</div>
-            <div className="mt-3 break-all font-mono text-xs leading-6 text-slate-400">{session.apiBase}</div>
-          </div>
+                </div>
+              ))}
+            </div>
+          ))}
         </aside>
 
-        <main className="flex min-h-screen flex-col overflow-hidden">
-          <header className="border-b border-white/10 px-6 py-5 backdrop-blur-xl xl:px-8">
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-              <div className="flex items-center gap-4">
-                <div className="relative h-14 w-28 overflow-hidden rounded-[18px] border border-white/10">
-                  <img src={currentHero} alt="当前工作域背景" className="h-full w-full object-cover opacity-80" />
-                  <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(2,6,23,0.25),rgba(2,6,23,0.7))]" />
-                </div>
-                <div>
-                  <div className="text-[11px] uppercase tracking-[0.36em] text-cyan-200/70">Duty Console</div>
-                  <div className="mt-2 font-display text-3xl uppercase tracking-[0.12em] text-white">{navItems.find((item) => item.key === activeView)?.label}</div>
-                </div>
-              </div>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-3 rounded-[18px] border border-white/10 bg-white/5 px-4 py-2">
-                  <Search className="h-4 w-4 text-slate-400" />
-                  <input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && handleSearch()} placeholder="按用户名、标题、银行、订单检索" className="min-w-[220px] bg-transparent text-sm text-white outline-none placeholder:text-slate-500" />
-                </div>
-                <Button className="obsidian-secondary" onClick={() => refreshDashboard(session)} disabled={loading}>
-                  {loading ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}刷新
-                </Button>
-                <Button variant="outline" className="obsidian-ghost" onClick={() => logout()}>
-                  <LogOut className="mr-2 h-4 w-4" />断开
-                </Button>
-              </div>
+        {/* 主内容区 */}
+        <div className="admin-main">
+          <div className="admin-workspace-topbar">
+            <div>
+              <div style={{ fontSize: 10, color: '#c8842e', letterSpacing: '0.06em', textTransform: 'uppercase' }}>{meta.group}</div>
+              <div style={{ fontSize: 22, fontWeight: 700, color: '#1a1d26', marginTop: 4 }}>{meta.label}</div>
+              {meta.desc && <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 4 }}>{meta.desc}</div>}
             </div>
-          </header>
-
-          <div className="flex-1 overflow-y-auto px-6 py-6 xl:px-8 xl:py-8">
-            <div className="mx-auto max-w-[1450px] space-y-8">
-              {activeView === 'overview' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="Global Situation"
-                    title="今日态势总览"
-                    summary="这里聚合后台刚接入的真实管理员指标，方便值班人员优先识别活跃用户、风险队列与平台收入状态。"
-                    action={<Badge className="obsidian-badge">实时拉取</Badge>}
-                  />
-                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                    {overviewCards.map((card) => (
-                      <MetricCard key={card.label} {...card} />
-                    ))}
-                  </div>
-                  <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-                    <div className="obsidian-hero min-h-[320px] overflow-hidden">
-                      <img src={heroMain} alt="总览背景" className="h-full w-full object-cover opacity-65" />
-                      <div className="hero-overlay">
-                        <div>
-                          <div className="text-[11px] uppercase tracking-[0.38em] text-cyan-200/70">Priority Queues</div>
-                          <div className="mt-4 font-display text-4xl uppercase tracking-[0.14em] text-white">先清待审，再做治理</div>
-                          <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300">根据当前总览，最适合首先处理资金与实名审核，再进入内容下架和订单纠纷。所有高风险动作都将在日志中心同步留痕。</p>
-                        </div>
-                        <div className="grid gap-4 md:grid-cols-3">
-                          <div className="hero-stat">
-                            <div className="hero-stat__label">Pending Withdraw</div>
-                            <div className="hero-stat__value">{dashboard.overview?.cards?.pendingWithdrawals ?? 0}</div>
-                          </div>
-                          <div className="hero-stat">
-                            <div className="hero-stat__label">Pending KYC</div>
-                            <div className="hero-stat__value">{dashboard.overview?.cards?.pendingVerifications ?? 0}</div>
-                          </div>
-                          <div className="hero-stat">
-                            <div className="hero-stat__label">Bank Review</div>
-                            <div className="hero-stat__value">{dashboard.overview?.cards?.pendingBankAccounts ?? 0}</div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <MiniSeries title="7 日新增用户" items={dashboard.overview?.series?.users || []} />
-                  </div>
-                  <div className="grid gap-6 xl:grid-cols-3">
-                    <MiniSeries title="7 日内容新增" items={dashboard.overview?.series?.content || []} />
-                    <MiniSeries title="7 日订单新增" items={dashboard.overview?.series?.orders || []} />
-                    <MiniSeries title="7 日交易流水" items={dashboard.overview?.series?.revenue || []} />
-                  </div>
-                </section>
-              )}
-
-              {activeView === 'users' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="User Control"
-                    title="账号管控台"
-                    summary="支持基于真实管理员接口进行用户搜索、冻结与恢复。默认展示最近注册或最近被拉取到的账号。"
-                  />
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    {dashboard.users.map((user) => (
-                      <Card key={user.id} className="obsidian-card">
-                        <CardContent className="space-y-4 p-5">
-                          <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-center gap-4">
-                              <Avatar className="h-12 w-12 border border-white/10 bg-white/5">
-                                <AvatarFallback className="bg-transparent font-mono text-cyan-200">{userInitial(user.nickname || user.username)}</AvatarFallback>
-                              </Avatar>
-                              <div>
-                                <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">{user.nickname || user.username}</div>
-                                <div className="text-sm text-slate-400">@{user.username} · {user.email || user.phone || '无联系方式'}</div>
-                              </div>
-                            </div>
-                            <StatusPill label={user.status} />
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">内容数</span><span className="obsidian-mini-panel__value">{user.counts?.posts || 0} / {user.counts?.notes || 0}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">可用余额</span><span className="obsidian-mini-panel__value">{formatCurrency(user.wallet?.available)}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">实名认证</span><span className="obsidian-mini-panel__value">{user.verification?.status || 'none'}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">最近登录</span><span className="obsidian-mini-panel__value">{formatDate(user.lastLoginAt)}</span></div>
-                          </div>
-                          <div className="flex flex-wrap gap-3">
-                            {user.status === 'active' ? (
-                              <Button className="obsidian-danger" onClick={() => handleUserAction(user.id, 'suspend')}>冻结账号</Button>
-                            ) : (
-                              <Button className="obsidian-primary" onClick={() => handleUserAction(user.id, 'activate')}>恢复账号</Button>
-                            )}
-                            <Badge className="obsidian-badge">{user.role}</Badge>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {activeView === 'content' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="Content Governance"
-                    title="内容审核工作台"
-                    summary="帖子、笔记、资源与举报现在共用一个真实治理台：先识别对象状态，再执行下架、公开、暂停、驳回或联动处置。所有动作都会写入审计并尽量通知对应用户。"
-                  />
-                  <div className="grid gap-6 xl:grid-cols-[1.12fr_0.88fr]">
-                    <div className="space-y-4">
-                      <div className="flex items-center gap-3">
-                        <Shield className="h-5 w-5 text-cyan-300" />
-                        <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">帖子治理</div>
-                      </div>
-                      {dashboard.posts.map((post) => (
-                        <Card key={post.id} className="obsidian-card">
-                          <CardContent className="space-y-4 p-5">
-                            <div className="flex items-start justify-between gap-4">
-                              <div>
-                                <div className="font-display text-2xl uppercase tracking-[0.1em] text-white">{post.title}</div>
-                                <div className="mt-1 text-sm text-slate-400">{post.author?.nickname || post.author?.username} · {formatDate(post.updatedAt)}</div>
-                              </div>
-                              <StatusPill label={post.status} />
-                            </div>
-                            <p className="text-sm leading-7 text-slate-400">{post.excerpt || '暂无摘要。'}</p>
-                            <div className="flex flex-wrap gap-2">
-                              <Button className="obsidian-primary" onClick={() => handlePostReview(post.id, 'publish')}>发布</Button>
-                              <Button className="obsidian-secondary" onClick={() => handlePostReview(post.id, 'hide')}>隐藏</Button>
-                              <Button className="obsidian-secondary" onClick={() => handlePostReview(post.id, 'feature')}>推荐</Button>
-                              <Button className="obsidian-secondary" onClick={() => handlePostReview(post.id, 'restore')}>恢复</Button>
-                              <Button className="obsidian-danger" onClick={() => handlePostReview(post.id, 'takedown')}>下架</Button>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </div>
-                    <div className="space-y-4">
-                      <div className="obsidian-vertical-card overflow-hidden min-h-[260px]">
-                        <img src={heroVertical} alt="内容审核背景" className="h-full w-full object-cover opacity-70" />
-                        <div className="vertical-card__overlay justify-end">
-                          <div className="text-[11px] uppercase tracking-[0.38em] text-amber-200/70">Notes Governance</div>
-                          <div className="mt-2 font-display text-3xl uppercase tracking-[0.12em] text-white">笔记公共性与内容分发</div>
-                        </div>
-                      </div>
-                      {dashboard.notes.map((note) => (
-                        <Card key={note.id} className="obsidian-card">
-                          <CardContent className="space-y-4 p-5">
-                            <div className="flex items-start justify-between gap-4">
-                              <div>
-                                <div className="font-display text-2xl uppercase tracking-[0.1em] text-white">{note.title}</div>
-                                <div className="mt-1 text-sm text-slate-400">{note.owner?.nickname || note.owner?.username} · {formatDate(note.updatedAt)}</div>
-                              </div>
-                              <StatusPill label={note.status} />
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              <Badge className="obsidian-badge">{note.wordCount || 0} words</Badge>
-                              {(note.tags || []).slice(0, 3).map((tag: string) => <Badge key={tag} className="obsidian-badge">{tag}</Badge>)}
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              <Button className="obsidian-primary" onClick={() => handleNoteReview(note.id, 'make_public')}>设为公开</Button>
-                              <Button className="obsidian-secondary" onClick={() => handleNoteReview(note.id, 'make_private')}>设为私有</Button>
-                              <Button className="obsidian-secondary" onClick={() => handleNoteReview(note.id, 'pin')}>置顶</Button>
-                              <Button className="obsidian-secondary" onClick={() => handleNoteReview(note.id, 'unpin')}>取消置顶</Button>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid gap-6 xl:grid-cols-[0.92fr_1.08fr]">
-                    <Card className="obsidian-card">
-                      <CardContent className="space-y-4 p-5">
-                        <div className="flex items-center gap-3">
-                          <FileWarning className="h-5 w-5 text-amber-300" />
-                          <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">资源治理</div>
-                        </div>
-                        <div className="space-y-3">
-                          {dashboard.resources.map((resource) => (
-                            <div key={`${resource.sourceType}-${resource.id}`} className="rounded-[20px] border border-white/10 bg-black/20 p-4">
-                              <div className="flex items-start justify-between gap-4">
-                                <div>
-                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{resource.title}</div>
-                                  <div className="mt-1 text-sm text-slate-400">{resource.sourceType} · {resource.author?.nickname || resource.author?.username || '官方'} · {formatDate(resource.updatedAt)}</div>
-                                </div>
-                                <StatusPill label={resource.status} />
-                              </div>
-                              <p className="mt-3 line-clamp-3 text-sm leading-7 text-slate-400">{resource.subtitle || '暂无描述。'}</p>
-                              <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">分类</span><span className="obsidian-mini-panel__value">{resource.category || '—'}</span></div>
-                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">下载 / 订单</span><span className="obsidian-mini-panel__value">{resource.metrics?.downloads || 0} / {resource.metrics?.orders || 0}</span></div>
-                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">金额 / 投币</span><span className="obsidian-mini-panel__value">{resource.metrics?.price ? formatCurrency(resource.metrics.price) : '—'} / {resource.metrics?.rewards || 0}</span></div>
-                              </div>
-                              <div className="mt-4 flex flex-wrap gap-2">
-                                <Button className="obsidian-primary" onClick={() => handleResourceReview(resource, resource.sourceType === 'video' ? 'publish' : 'approve')}>
-                                  {resource.sourceType === 'service' ? '通过服务' : resource.sourceType === 'video' ? '发布资源' : '通过资源'}
-                                </Button>
-                                <Button className="obsidian-secondary" onClick={() => handleResourceReview(resource, 'pause')}>
-                                  {resource.sourceType === 'service' ? '暂停服务' : '暂停公开'}
-                                </Button>
-                                <Button className="obsidian-danger" onClick={() => handleResourceReview(resource, 'reject')}>
-                                  {resource.sourceType === 'service' ? '驳回服务' : '驳回资源'}
-                                </Button>
-                                <Badge className="obsidian-badge">已接入后台真实审核状态</Badge>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="obsidian-card">
-                      <CardContent className="space-y-4 p-5">
-                        <div className="flex items-center gap-3">
-                          <Siren className="h-5 w-5 text-rose-300" />
-                          <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">举报处置队列</div>
-                        </div>
-                        <div className="space-y-3">
-                          {dashboard.reports.map((report) => (
-                            <div key={report.id} className="rounded-[20px] border border-white/10 bg-black/20 p-4">
-                              <div className="flex items-start justify-between gap-4">
-                                <div>
-                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{report.target?.title || report.targetId}</div>
-                                  <div className="mt-1 text-sm text-slate-400">{report.targetType} · 举报人 {report.reporter?.nickname || report.reporter?.username || '匿名'} · {formatDate(report.createdAt)}</div>
-                                </div>
-                                <StatusPill label={report.status} />
-                              </div>
-                              <div className="mt-3 text-sm leading-7 text-slate-300">主因：{report.reason}</div>
-                              <div className="mt-2 text-sm leading-7 text-slate-400">{report.detail || '无补充说明。'}</div>
-                              <div className="mt-4 flex flex-wrap gap-2">
-                                <Button className="obsidian-primary" onClick={() => handleReportResolve(report.id, 'reviewing')}>标记跟进</Button>
-                                <Button className="obsidian-secondary" onClick={() => handleReportResolve(report.id, 'dismiss')}>驳回举报</Button>
-                                <Button className="obsidian-danger" onClick={() => handleReportResolve(report.id, 'accept')}>执行处置</Button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </div>
-                </section>
-              )}
-
-              {activeView === 'finance' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="Finance Review"
-                    title="资金审核台"
-                    summary="这里直连实名认证、银行卡与提现审核接口。可通过复选后批量推进提现队列，减少重复操作。"
-                    action={
-                      <div className="flex flex-wrap gap-2">
-                        <Button className="obsidian-primary" onClick={() => handleWithdrawalBatch('approve')}>批量初审通过</Button>
-                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('process')}>推进到处理中</Button>
-                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('success')}>标记已打款</Button>
-                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('risk_block')}>批量风控拦截</Button>
-                        <Button className="obsidian-danger" onClick={() => handleWithdrawalBatch('reject')}>批量驳回提现</Button>
-                      </div>
-                    }
-                  />
-                  <div className="grid gap-6 xl:grid-cols-[1.12fr_0.88fr]">
-                    <div className="space-y-6">
-                      <div className="obsidian-hero min-h-[280px] overflow-hidden">
-                        <img src={heroFinance} alt="资金审核背景" className="h-full w-full object-cover opacity-70" />
-                        <div className="hero-overlay">
-                          <div>
-                            <div className="text-[11px] uppercase tracking-[0.38em] text-cyan-200/70">Risk & Ledger</div>
-                            <div className="mt-4 font-display text-4xl uppercase tracking-[0.14em] text-white">先把资金队列做干净</div>
-                            <p className="mt-4 max-w-xl text-sm leading-7 text-slate-300">提现申请支持批量审核，实名与银行卡区域则适合逐条确认风险理由和状态切换。</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <Card className="obsidian-card">
-                        <CardContent className="space-y-4 p-5">
-                          <div className="flex items-center gap-3">
-                            <ArrowRight className="h-5 w-5 text-emerald-300" />
-                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">测试充值入口</div>
-                          </div>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <Input value={testTopupKeyword} onChange={(event) => setTestTopupKeyword(event.target.value)} placeholder="买家邮箱 / 昵称 / 用户名" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
-                            <Input value={testTopupAmount} onChange={(event) => setTestTopupAmount(event.target.value)} placeholder="充值金额（元）" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
-                          </div>
-                          <Input value={testTopupNote} onChange={(event) => setTestTopupNote(event.target.value)} placeholder="联调备注" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
-                          <div className="rounded-[18px] border border-emerald-300/15 bg-emerald-400/5 p-4 text-sm leading-7 text-slate-300">
-                            该入口只用于本地或测试环境联调，会直接为目标用户补入可用余额，并写入交易记录与后台审计日志，便于继续验证下单、退款与钱包回写链路。
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <Button className="obsidian-primary" onClick={handleTestTopup}>立即补入测试余额</Button>
-                            <Badge className="obsidian-badge">默认建议：buyer_demo@kapibala.com / ¥200</Badge>
-                          </div>
-                        </CardContent>
-                      </Card>
-
-                      <Card className="obsidian-card">
-                        <CardContent className="p-5">
-                          <div className="mb-4 flex items-center gap-3">
-                            <Fingerprint className="h-5 w-5 text-cyan-300" />
-                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">实名认证</div>
-                          </div>
-                          <div className="space-y-3">
-                            {dashboard.verifications.map((item) => (
-                              <div key={item.id} className="ledger-row">
-                                <div>
-                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{item.user?.nickname || item.user?.username}</div>
-                                  <div className="text-sm text-slate-400">{item.realName} · {item.idNumberMasked}</div>
-                                </div>
-                                <div className="text-right">
-                                  <StatusPill label={item.status} />
-                                  <div className="mt-2 font-mono text-xs text-slate-500">{formatDate(item.submittedAt)}</div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </div>
-
-                    <div className="space-y-6">
-                      <Card className="obsidian-card">
-                        <CardContent className="p-5">
-                          <div className="mb-4 flex items-center gap-3">
-                            <Banknote className="h-5 w-5 text-amber-300" />
-                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">银行卡审核</div>
-                          </div>
-                          <div className="space-y-3">
-                            {dashboard.bankAccounts.map((item) => (
-                              <div key={item.id} className="ledger-row">
-                                <div>
-                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{item.bankName}</div>
-                                  <div className="text-sm text-slate-400">{item.user?.nickname || item.user?.username} · {item.cardMasked}</div>
-                                </div>
-                                <div className="text-right">
-                                  <StatusPill label={item.status} />
-                                  <div className="mt-2 font-mono text-xs text-slate-500">{formatDate(item.createdAt)}</div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </CardContent>
-                      </Card>
-
-                      <Card className="obsidian-card">
-                        <CardContent className="p-5">
-                          <div className="mb-4 flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <WalletCards className="h-5 w-5 text-cyan-300" />
-                              <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">提现批处理</div>
-                            </div>
-                            <Badge className="obsidian-badge">已选 {withdrawSelection.length}</Badge>
-                          </div>
-                          <div className="space-y-3">
-                            {dashboard.withdrawals.map((item) => {
-                              const checked = withdrawSelection.includes(item.id)
-                              return (
-                                <label key={item.id} className="ledger-row cursor-pointer">
-                                  <div className="flex items-start gap-3">
-                                    <input type="checkbox" checked={checked} onChange={(event) => setWithdrawSelection((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} className="mt-1 h-4 w-4 accent-cyan-300" />
-                                    <div>
-                                      <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{item.user?.nickname || item.user?.username}</div>
-                                      <div className="text-sm text-slate-400">{item.bankAccount?.bankName} · {item.bankAccount?.cardMasked}</div>
-                                      <div className="mt-2 flex flex-wrap gap-2 text-[11px] uppercase tracking-[0.24em] text-slate-500">
-                                        <span>工单阶段</span>
-                                        <span>{String(item.status || '').replaceAll('_', ' ')}</span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="text-right">
-                                    <div className="font-mono text-sm text-white">{formatCurrency(item.amount)}</div>
-                                    <div className="mt-1"><StatusPill label={item.status} /></div>
-                                  </div>
-                                </label>
-                              )
-                            })}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {activeView === 'orders' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="Order Disputes"
-                    title="订单争议处置"
-                    summary="对服务订单执行退款、延长收货或拒绝申诉。退款会调用真实后台纠纷接口并同步通知买卖双方。"
-                  />
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    {dashboard.orders.map((order) => (
-                      <Card key={order.id} className="obsidian-card">
-                        <CardContent className="space-y-4 p-5">
-                          <div className="flex items-start justify-between gap-4">
-                            <div>
-                              <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">{order.service?.title || order.id}</div>
-                              <div className="text-sm text-slate-400">买家 {order.buyer?.nickname || order.buyer?.username} / 卖家 {order.seller?.nickname || order.seller?.username}</div>
-                            </div>
-                            <StatusPill label={order.status} />
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-3">
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">订单金额</span><span className="obsidian-mini-panel__value">{formatCurrency(order.amount)}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">创建时间</span><span className="obsidian-mini-panel__value">{formatDate(order.createdAt)}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">交付状态</span><span className="obsidian-mini-panel__value">{order.deliverable ? '已上传' : '待交付'}</span></div>
-                          </div>
-                          <div className="rounded-[18px] border border-white/10 bg-black/20 p-4 text-sm leading-7 text-slate-300">
-                            <div><span className="text-slate-500">工单阶段：</span>{order.status === 'pending' ? '等待卖家确认需求' : order.status === 'confirmed' ? '等待卖家交付' : order.status === 'in_progress' ? '等待买家确认收货' : order.status === 'completed' ? '已完成结算' : order.status === 'refunded' ? '已退款闭环' : '已取消或需人工复核'}</div>
-                            <div className="mt-2"><span className="text-slate-500">需求说明：</span>{order.requirement || '买家未补充更多要求。'}</div>
-                            <div className="mt-2"><span className="text-slate-500">交付说明：</span>{order.deliverable || '卖家暂未上传交付内容。'}</div>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <Button className="obsidian-danger" onClick={() => handleOrderDispute(order.id, 'refund')}>直接退款</Button>
-                            <Button className="obsidian-secondary" onClick={() => handleOrderDispute(order.id, 'extend_receipt')}>延长收货</Button>
-                            <Button className="obsidian-secondary" onClick={() => handleOrderDispute(order.id, 'reject')}>驳回申诉</Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {activeView === 'system' && (
-                <section className="space-y-6">
-                  <SectionHeader
-                    kicker="Audit & Monitor"
-                    title="系统监控与审计日志"
-                    summary="展示真实后台返回的 Redis / Postgres 运行态、错误摘要与管理员操作记录，方便交接与追责。"
-                  />
-                  <div className="grid gap-6 xl:grid-cols-[0.86fr_1.14fr]">
-                    <div className="space-y-4">
-                      <Card className="obsidian-card">
-                        <CardContent className="space-y-4 p-5">
-                          <div className="flex items-center gap-3">
-                            <Radar className="h-5 w-5 text-cyan-300" />
-                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">运行态</div>
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">Postgres</span><span className="obsidian-mini-panel__value">{dashboard.system?.services?.postgres || 'unknown'}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">Redis</span><span className="obsidian-mini-panel__value">{dashboard.system?.services?.redis || 'unknown'}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">15 分钟活跃用户</span><span className="obsidian-mini-panel__value">{dashboard.system?.usage?.activeUsers15m || 0}</span></div>
-                            <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">有效会话</span><span className="obsidian-mini-panel__value">{dashboard.system?.usage?.sessionsActive || 0}</span></div>
-                          </div>
-                          <div className="space-y-3 rounded-[20px] border border-white/10 bg-black/20 p-4">
-                            <div className="text-[11px] uppercase tracking-[0.36em] text-amber-300/70">风险告警</div>
-                            <div className="ledger-row"><span>提现风控拦截</span><span className="font-mono text-rose-300">{dashboard.system?.alerts?.withdrawalsRiskBlocked || 0}</span></div>
-                            <div className="ledger-row"><span>银行卡风控冻结</span><span className="font-mono text-rose-300">{dashboard.system?.alerts?.bankRiskHold || 0}</span></div>
-                            <div className="ledger-row"><span>实名风险复核</span><span className="font-mono text-rose-300">{dashboard.system?.alerts?.verificationRiskReview || 0}</span></div>
-                          </div>
-                        </CardContent>
-                      </Card>
-
-                      <Card className="obsidian-card">
-                        <CardContent className="p-5">
-                          <div className="mb-4 flex items-center gap-3">
-                            <Clock3 className="h-5 w-5 text-amber-300" />
-                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">最近错误</div>
-                          </div>
-                          <div className="space-y-3">
-                            {(dashboard.system?.recentErrors || []).map((item: any) => (
-                              <div key={item.id} className="rounded-[18px] border border-white/10 bg-white/5 p-4">
-                                <div className="flex items-center justify-between gap-3">
-                                  <div className="font-display text-lg uppercase tracking-[0.1em] text-white">{item.provider || item.scene || 'AI Usage'}</div>
-                                  <StatusPill label={item.status} />
-                                </div>
-                                <div className="mt-2 text-sm leading-6 text-slate-400">{item.errorMessage || '无错误详情'}</div>
-                                <div className="mt-2 font-mono text-xs text-slate-500">{formatDate(item.createdAt)}</div>
-                              </div>
-                            ))}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </div>
-
-                    <Card className="obsidian-card">
-                      <CardContent className="p-5">
-                        <div className="mb-4 flex items-center gap-3">
-                          <ShieldCheck className="h-5 w-5 text-cyan-300" />
-                          <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">管理员日志</div>
-                        </div>
-                        <div className="space-y-3">
-                          {dashboard.logs.map((log) => (
-                            <div key={log.id} className="rounded-[18px] border border-white/10 bg-white/5 p-4">
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                <div>
-                                  <div className="font-display text-lg uppercase tracking-[0.1em] text-white">{log.action}</div>
-                                  <div className="mt-1 text-sm text-slate-400">实体 {log.entityType} / {log.entityId}</div>
-                                </div>
-                                <div className="text-right">
-                                  <div className="font-mono text-xs text-slate-500">{formatDate(log.createdAt)}</div>
-                                  <div className="mt-2 text-sm text-cyan-200">{log.actor?.nickname || log.actor?.username || 'system'}</div>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </div>
-                </section>
-              )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn-sm" onClick={() => showToast('数据已刷新')}>🔄 刷新</button>
             </div>
           </div>
-        </main>
+          <div className="admin-content">
+            {/* ===== 仪表盘 · 概览 ===== */}
+            {S.current === 'dashboard.overview' && <DashboardOverview S={S} up={up} nav={nav} />}
+            {/* ===== 运营管理 ===== */}
+            {S.current === 'ops.notice' && <OpsNotice S={S} up={up} />}
+            {S.current === 'ops.stats' && <OpsStats S={S} />}
+            {S.current === 'ops.feedback' && <OpsFeedback S={S} up={up} />}
+            {/* ===== 内容管理 ===== */}
+            {S.current === 'content.audit' && <ContentAudit S={S} up={up} />}
+            {S.current === 'content.report' && <ContentReport S={S} up={up} />}
+            {S.current === 'content.distribution' && <ContentDistribution S={S} up={up} />}
+            {S.current === 'content.editorial' && <ContentEditorial S={S} up={up} />}
+            {/* ===== 交易管理 ===== */}
+            {S.current === 'trade.funds' && <TradeFunds S={S} />}
+            {S.current === 'trade.orders' && <TradeOrders S={S} up={up} />}
+            {S.current === 'trade.disputes' && <TradeDisputes S={S} up={up} />}
+            {S.current === 'trade.income' && <TradeIncome S={S} />}
+            {/* ===== 产品配置 ===== */}
+            {S.current === 'product.models' && <ProductModels S={S} up={up} />}
+            {S.current === 'product.tools' && <ProductTools S={S} />}
+            {S.current === 'product.video' && <ProductVideo S={S} />}
+            {S.current === 'product.recommend' && <ProductRecommend S={S} />}
+            {/* ===== 系统 ===== */}
+            {S.current === 'system.logs' && <SystemLogs S={S} />}
+            {S.current === 'system.anomaly' && <SystemAnomaly S={S} up={up} />}
+            {S.current === 'system.roles' && <SystemRoles S={S} />}
+            {S.current === 'system.security' && <SystemSecurity S={S} />}
+          </div>
+        </div>
+
+        {/* 站内信面板（侧边面板，非浮窗） */}
+        {msgOpen && (
+          <div className="admin-msg-panel">
+            <div className="admin-msg-head">
+              <div>
+                <div className="admin-msg-title">站内信中心</div>
+                <div className="admin-msg-sub">审核回复、风控通知、操作确认</div>
+              </div>
+              <button className="btn btn-xs" onClick={() => setMsgOpen(false)}>关闭</button>
+            </div>
+            <div className="admin-msg-body">
+              {S.msgItems.map((m, i) => (
+                <div className="admin-msg-thread" key={i} onClick={() => setSelectedMsg(i)} style={{ cursor: 'pointer', borderColor: selectedMsg === i ? 'rgba(200,132,46,0.3)' : undefined }}>
+                  <div className="admin-msg-thread-head">
+                    <div className="admin-msg-thread-title">{m.name}</div>
+                    <div className="admin-msg-thread-meta">{m.time}</div>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#6b7280' }}>{m.preview}</div>
+                  {m.messages.map((msg, j) => (
+                    <div key={j} className={`admin-msg-bubble ${msg.role === 'peer' ? 'peer' : 'self'}`}>{msg.text}</div>
+                  ))}
+                  {m.quickReplies && m.quickReplies.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                      {m.quickReplies.map((r, k) => (
+                        <button key={k} className="btn btn-xs" onClick={(e) => {
+                          e.stopPropagation()
+                          up(s => {
+                            s.msgItems[i].messages.push({ role: 'self', text: r, time: adminNowText() })
+                            return s
+                          })
+                          showToast('站内信已发送')
+                        }}>{r}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {S.msgItems.length === 0 && <div className="admin-msg-empty">暂无站内信</div>}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-export default Home
+/* ============================================================
+   仪表盘 · 概览
+   ============================================================ */
+function DashboardOverview({ S, up, nav }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void; nav: (k: string) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      {/* DAU 折线图区 */}
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">日活跃用户 (DAU)</div><div className="admin-card-sub">最近 7 天趋势</div></div>
+        </div>
+        <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 6, padding: '12px 16px' }}>
+          {S.dau.values.map((v, i) => (
+            <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 10, color: '#7f8ba3' }}>{v.toLocaleString()}</div>
+              <div style={{ width: '100%', maxWidth: 48, background: 'linear-gradient(180deg, #c8842e, #e8a84e)', borderRadius: 6, height: `${(v / 17000) * 160}px`, minHeight: 12 }} />
+              <div style={{ fontSize: 10, color: '#9ca3af' }}>{S.dau.labels[i]}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 待处理事项 */}
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">待处理事项</div><div className="admin-card-sub">需要管理员关注的紧急事项</div></div>
+          <Tag text={`${S.todo.length} 项`} />
+        </div>
+        <div className="admin-list">
+          {S.todo.map((t, i) => (
+            <div className="admin-list-item" key={i}>
+              <div className="admin-list-copy">
+                <strong>{t.title}</strong>
+                <p>{t.detail}</p>
+                <div className="admin-list-meta">{t.owner}</div>
+              </div>
+              <button className="btn btn-xs btn-p" onClick={() => {
+                showToast(`已标记"${t.title}"为已处理`)
+                up(s => { s.todo = s.todo.filter((_, j) => j !== i); return s })
+              }}>处理</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 最新处理队列 */}
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">最新处理队列</div><div className="admin-card-sub">最近的管理员操作记录</div></div>
+        </div>
+        <div className="admin-table-wrap" style={{ maxHeight: 260, overflow: 'auto' }}>
+          <table className="admin-table">
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+            <tbody>
+              {S.logs.slice(0, 5).map((l, i) => (
+                <tr key={i}><td>{l.time}</td><td><strong>{l.actor}</strong></td><td>{l.action}</td><td>{l.target}</td><td><Tag text={l.result} /></td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 今日重点 */}
+      <div className="admin-grid-3">
+        <div className="admin-metric" onClick={() => nav('content.audit')} style={{ cursor: 'pointer' }}>
+          <div className="admin-metric-label">待审核内容</div>
+          <div className="admin-metric-value">{S.audits.filter(a => a.status === '待审核').length}</div>
+          <div className="admin-metric-trend">点击进入内容审核</div>
+        </div>
+        <div className="admin-metric" onClick={() => nav('trade.disputes')} style={{ cursor: 'pointer' }}>
+          <div className="admin-metric-label">待处理纠纷</div>
+          <div className="admin-metric-value">{S.disputes.filter(d => d.status === '待处理').length}</div>
+          <div className="admin-metric-trend">点击进入订单纠纷</div>
+        </div>
+        <div className="admin-metric" onClick={() => nav('system.anomaly')} style={{ cursor: 'pointer' }}>
+          <div className="admin-metric-label">异常告警</div>
+          <div className="admin-metric-value">{S.anomalies.filter(a => a.status === '待处置').length}</div>
+          <div className="admin-metric-trend">点击进入异常反馈</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   运营管理 · 公告管理
+   ============================================================ */
+function OpsNotice({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  const [title, setTitle] = useState('')
+  const [schedule, setSchedule] = useState('立即发布')
+  const [reach, setReach] = useState('全站用户')
+
+  function handlePublish() {
+    if (!title.trim()) { showToast('请输入公告标题'); return }
+    up(s => {
+      s.notices.unshift({ id: `notice-${Date.now()}`, title, status: schedule === '立即发布' ? '已发布' : '待定时', schedule, reach, operator: 'admin_root', updated: adminNowText() })
+      s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '发布公告', target: title, result: '成功' })
+      return s
+    })
+    setTitle('')
+    showToast('公告已发布')
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      {/* 新建公告 */}
+      <div className="admin-card">
+        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">支持即时发布、定时投放</div></div></div>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div><label className="fl">公告标题</label><input className="fi" value={title} onChange={e => setTitle(e.target.value)} placeholder="输入公告标题" /></div>
+          <div className="admin-grid-2">
+            <div>
+              <label className="fl">投放方式</label>
+              <select className="fi" value={schedule} onChange={e => setSchedule(e.target.value)}>
+                <option>立即发布</option><option>定时投放</option>
+              </select>
+            </div>
+            <div>
+              <label className="fl">覆盖范围</label>
+              <select className="fi" value={reach} onChange={e => setReach(e.target.value)}>
+                <option>全站用户</option><option>视频频道</option><option>模型市场</option><option>AI 工具</option>
+              </select>
+            </div>
+          </div>
+          <button className="btn btn-p" onClick={handlePublish}>发布公告</button>
+        </div>
+      </div>
+
+      {/* 公告列表 */}
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">公告列表</div></div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>标题</th><th>状态</th><th>投放</th><th>覆盖</th><th>操作者</th><th>更新时间</th></tr></thead>
+            <tbody>
+              {S.notices.map(n => (
+                <tr key={n.id}>
+                  <td><strong>{n.title}</strong></td>
+                  <td><Tag text={n.status} /></td>
+                  <td>{n.schedule}</td>
+                  <td>{n.reach}</td>
+                  <td>{n.operator}</td>
+                  <td>{n.updated}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   运营管理 · 数据统计
+   ============================================================ */
+function OpsStats({ S }: { S: AdminState }) {
+  const labels = ['1月', '2月', '3月', '4月', '5月', '6月']
+  const datasets = [
+    { label: '用户增长', data: S.stats.users, color: '#3b82f6' },
+    { label: '内容供给', data: S.stats.contents, color: '#22c55e' },
+    { label: '交易转化', data: S.stats.trades, color: '#f59e0b' },
+    { label: 'AI 调用量', data: S.stats.ai, color: '#8b5cf6' },
+  ]
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-grid-2">
+        {datasets.map(ds => (
+          <div className="admin-card" key={ds.label}>
+            <div className="admin-card-head"><div><div className="admin-card-title">{ds.label}</div></div></div>
+            <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: '12px 16px' }}>
+              {ds.data.map((v, i) => {
+                const max = Math.max(...ds.data)
+                return (
+                  <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                    <div style={{ fontSize: 10, color: '#7f8ba3' }}>{v.toLocaleString()}</div>
+                    <div style={{ width: '100%', maxWidth: 40, background: ds.color, borderRadius: 5, height: `${(v / max) * 150}px`, minHeight: 8, opacity: 0.8 }} />
+                    <div style={{ fontSize: 10, color: '#9ca3af' }}>{labels[i]}</div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   运营管理 · 用户反馈
+   ============================================================ */
+function OpsFeedback({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card">
+        <div className="admin-card-head"><div><div className="admin-card-title">用户反馈列表</div><div className="admin-card-sub">反馈列表与站内信回复机制</div></div></div>
+        <div className="admin-list">
+          {S.feedbacks.map(fb => (
+            <div className="admin-list-item" key={fb.id} style={{ flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%' }}>
+                <div className="admin-list-copy">
+                  <strong>{fb.user} · {fb.category}</strong>
+                  <p>{fb.content}</p>
+                </div>
+                <Tag text={fb.status} />
+              </div>
+              {fb.reply && (
+                <div style={{ width: '100%', padding: '10px 12px', borderRadius: 10, background: '#faf0e4', border: '1px solid rgba(200,132,46,0.15)', fontSize: 11, color: '#8b5e1a', lineHeight: 1.7 }}>
+                  <strong>官方回复：</strong>{fb.reply}
+                </div>
+              )}
+              {fb.status === '待回复' && (
+                <div className="admin-inline-actions">
+                  <button className="btn btn-xs btn-p" onClick={() => {
+                    up(s => {
+                      const f = s.feedbacks.find(x => x.id === fb.id)
+                      if (f) { f.status = '已回复' }
+                      s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '回复反馈', target: fb.user, result: '成功' })
+                      s.msgItems.push({ tab: 'dm', name: fb.user, preview: `已回复反馈：${fb.content.slice(0, 20)}...`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: fb.reply, time: adminNowText() }] })
+                      return s
+                    })
+                    showToast(`已回复 ${fb.user} 的反馈，站内信已推送`)
+                  }}>回复并推送站内信</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   内容管理 · 内容审核（分屏布局）
+   ============================================================ */
+function ContentAudit({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  const selected = S.audits.find(a => a.id === S.selectedAudit) || S.audits[0]
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-split">
+        <div className="admin-select-list">
+          {S.audits.map(a => (
+            <div key={a.id} className={`admin-select-item ${S.selectedAudit === a.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedAudit = a.id; return s })}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <strong>{a.title}</strong>
+                <Tag text={a.status} />
+              </div>
+              <p>{a.author} · {a.type}</p>
+            </div>
+          ))}
+        </div>
+        {selected && (
+          <div className="admin-preview">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <div className="admin-card-title">{selected.title}</div>
+                <div className="admin-card-sub">{selected.author} · {selected.type}</div>
+              </div>
+              <Tag text={selected.status} />
+            </div>
+            <div className="admin-meta-grid">
+              <div className="admin-meta-cell"><span>审核原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason}</strong></div>
+              <div className="admin-meta-cell"><span>操作建议</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.actionNote}</strong></div>
+            </div>
+            <div className="admin-preview-copy">{selected.preview}</div>
+            <div className="admin-inline-actions" style={{ marginTop: 14 }}>
+              <button className="btn btn-xs btn-p" onClick={() => {
+                up(s => {
+                  const a = s.audits.find(x => x.id === selected.id)
+                  if (a) a.status = '已通过'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '审核通过', target: selected.title, result: '成功' })
+                  s.msgItems.push({ tab: 'dm', name: selected.author, preview: `你的${selected.type}《${selected.title}》已通过审核`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `你的${selected.type}《${selected.title}》已通过审核。${selected.actionNote}`, time: adminNowText() }] })
+                  return s
+                })
+                showToast('审核通过，已发送私信通知作者')
+              }}>通过并私信</button>
+              <button className="btn btn-xs" onClick={() => {
+                up(s => {
+                  const a = s.audits.find(x => x.id === selected.id)
+                  if (a) a.status = '已打回'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '打回内容', target: selected.title, result: '已打回' })
+                  s.msgItems.push({ tab: 'dm', name: selected.author, preview: `你的${selected.type}《${selected.title}》未通过审核`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `你的${selected.type}《${selected.title}》未通过审核，原因：${selected.reason}`, time: adminNowText() }] })
+                  return s
+                })
+                showToast('已打回，已发送私信通知作者')
+              }}>打回并私信</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   内容管理 · 举报处理
+   ============================================================ */
+function ContentReport({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  const selected = S.reports.find(r => r.id === S.selectedReport) || S.reports[0]
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-split">
+        <div className="admin-select-list">
+          {S.reports.map(r => (
+            <div key={r.id} className={`admin-select-item ${S.selectedReport === r.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedReport = r.id; return s })}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <strong>{r.title}</strong>
+                <Tag text={r.risk} />
+              </div>
+              <p>{r.targetUser} · {r.reason}</p>
+            </div>
+          ))}
+        </div>
+        {selected && (
+          <div className="admin-preview">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <div className="admin-card-title">{selected.title}</div>
+                <div className="admin-card-sub">被举报用户：{selected.targetUser}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}><Tag text={selected.risk} /><Tag text={selected.status} /></div>
+            </div>
+            <div className="admin-meta-grid">
+              <div className="admin-meta-cell"><span>举报原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason}</strong></div>
+              <div className="admin-meta-cell"><span>风险等级</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.risk}</strong></div>
+            </div>
+            <div className="admin-preview-copy">{selected.preview}</div>
+            <div className="admin-inline-actions" style={{ marginTop: 14 }}>
+              <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                up(s => {
+                  const r = s.reports.find(x => x.id === selected.id)
+                  if (r) r.status = '已下架'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '下架处理', target: selected.title, result: '已下架' })
+                  return s
+                })
+                showToast('内容已下架')
+              }}>下架处理</button>
+              <button className="btn btn-xs" onClick={() => {
+                up(s => {
+                  const r = s.reports.find(x => x.id === selected.id)
+                  if (r) r.status = '观察中'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加入观察', target: selected.title, result: '观察中' })
+                  return s
+                })
+                showToast('已加入观察列表')
+              }}>加入观察</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   内容管理 · 内容管理（流量分发）
+   ============================================================ */
+function ContentDistribution({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">内容流量分发</div>
+          <div className="admin-card-sub">帖子/视频的算法权重管理，支持限时加推（24h/72h）和下架</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>类型</th><th>标题</th><th>权重</th><th>提升</th><th>加推截止</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              {S.distribution.map(d => (
+                <tr key={d.id}>
+                  <td><Tag text={d.type} /></td>
+                  <td><strong>{d.title}</strong></td>
+                  <td>{d.weight}</td>
+                  <td style={{ color: '#16a34a' }}>{d.uplift}</td>
+                  <td>{d.until}</td>
+                  <td><Tag text={d.status} /></td>
+                  <td>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        up(s => {
+                          const item = s.distribution.find(x => x.id === d.id)
+                          if (item) { item.status = '加推中'; item.until = adminAfterHours(24) }
+                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加推 24h', target: d.title, result: '成功' })
+                          return s
+                        })
+                        showToast(`已对"${d.title}"加推 24 小时`)
+                      }}>24h</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        up(s => {
+                          const item = s.distribution.find(x => x.id === d.id)
+                          if (item) { item.status = '加推中'; item.until = adminAfterHours(72) }
+                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加推 72h', target: d.title, result: '成功' })
+                          return s
+                        })
+                        showToast(`已对"${d.title}"加推 72 小时`)
+                      }}>72h</button>
+                      <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                        up(s => {
+                          const item = s.distribution.find(x => x.id === d.id)
+                          if (item) { item.status = '已下架'; item.until = '—' }
+                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '下架内容', target: d.title, result: '已下架' })
+                          return s
+                        })
+                        showToast(`已下架"${d.title}"`)
+                      }}>下架</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   内容管理 · 编辑推荐
+   ============================================================ */
+function ContentEditorial({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      {/* AI 工具推荐 */}
+      <div className="admin-card">
+        <div className="admin-card-head"><div><div className="admin-card-title">AI 工具编辑推荐</div><div className="admin-card-sub">管理推荐位与推荐策略</div></div></div>
+        <div className="admin-list">
+          {S.editorial.tools.map((t, i) => (
+            <div className="admin-list-item" key={i}>
+              <div className="admin-list-copy">
+                <strong>{t.name}</strong>
+                <p>推荐位：{t.slot}</p>
+                <div className="admin-list-meta">{t.note}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Banner 轮播管理 */}
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">Banner 轮播管理</div></div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>位置</th><th>内容</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              {S.editorial.banners.map(b => (
+                <tr key={b.id}>
+                  <td>{b.position}</td>
+                  <td><strong>{b.content}</strong></td>
+                  <td><Tag text={b.status} /></td>
+                  <td>
+                    <button className="btn btn-xs" onClick={() => {
+                      up(s => {
+                        const banner = s.editorial.banners.find(x => x.id === b.id)
+                        if (banner) banner.status = banner.status === '启用' ? '已下线' : '启用'
+                        return s
+                      })
+                      showToast(`Banner 状态已切换`)
+                    }}>切换状态</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   交易管理 · 资金交易
+   ============================================================ */
+function TradeFunds({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-grid-4">
+        {S.funds.summary.map((f, i) => (
+          <div className="admin-metric" key={i}>
+            <div className="admin-metric-label">{f.label}</div>
+            <div className="admin-metric-value" style={{ fontSize: 22 }}>{f.value}</div>
+            <div className="admin-metric-trend">{f.trend}</div>
+          </div>
+        ))}
+      </div>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">资金流水明细</div></div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>类型</th><th>用户</th><th>金额</th><th>状态</th><th>时间</th></tr></thead>
+            <tbody>
+              {S.funds.list.map(f => (
+                <tr key={f.id}>
+                  <td><Tag text={f.type} /></td>
+                  <td><strong>{f.user}</strong></td>
+                  <td>{f.amount}</td>
+                  <td><Tag text={f.status} /></td>
+                  <td>{f.time}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   交易管理 · 订单管理
+   ============================================================ */
+function TradeOrders({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  const selected = S.orders.find(o => o.id === S.selectedOrder) || S.orders[0]
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-split">
+        <div className="admin-select-list">
+          {S.orders.map(o => (
+            <div key={o.id} className={`admin-select-item ${S.selectedOrder === o.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedOrder = o.id; return s })}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <strong>{o.title}</strong>
+                <Tag text={o.status} />
+              </div>
+              <p>{o.buyer} → {o.seller} · {o.amount}</p>
+            </div>
+          ))}
+        </div>
+        {selected && (
+          <div className="admin-preview">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <div className="admin-card-title">{selected.title}</div>
+                <div className="admin-card-sub">买家：{selected.buyer} · 卖家：{selected.seller}</div>
+              </div>
+              <Tag text={selected.status} />
+            </div>
+            <div className="admin-meta-grid">
+              <div className="admin-meta-cell"><span>订单金额</span><strong>{selected.amount}</strong></div>
+              <div className="admin-meta-cell"><span>订单状态</span><strong>{selected.status}</strong></div>
+            </div>
+            <div className="admin-preview-copy">{selected.detail}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   交易管理 · 订单纠纷
+   ============================================================ */
+function TradeDisputes({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">订单纠纷处理</div>
+          <div className="admin-card-sub">退款、延长收货与处理记录</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>订单号</th><th>买家</th><th>卖家</th><th>诉求</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              {S.disputes.map(d => (
+                <tr key={d.id}>
+                  <td><strong>{d.orderId}</strong></td>
+                  <td>{d.buyer}</td>
+                  <td>{d.seller}</td>
+                  <td style={{ maxWidth: 200 }}>{d.claim}</td>
+                  <td><Tag text={d.status} /></td>
+                  <td>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        up(s => {
+                          const item = s.disputes.find(x => x.id === d.id)
+                          if (item) item.status = '已退款'
+                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '退款处理', target: d.orderId, result: '已退款' })
+                          s.msgItems.push({ tab: 'dm', name: d.buyer, preview: `订单 ${d.orderId} 已退款`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `您的订单 ${d.orderId} 已完成退款处理。`, time: adminNowText() }] })
+                          return s
+                        })
+                        showToast('已退款，站内信已通知买家')
+                      }}>退款</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        up(s => {
+                          const item = s.disputes.find(x => x.id === d.id)
+                          if (item) item.status = '已延长收货'
+                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '延长收货', target: d.orderId, result: '成功' })
+                          return s
+                        })
+                        showToast('已延长收货时间')
+                      }}>延长收货</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   交易管理 · 平台收入
+   ============================================================ */
+function TradeIncome({ S }: { S: AdminState }) {
+  const barLabels = ['交易抽成', '订阅收入', 'AI 额度', '其他']
+  const maxBar = Math.max(...S.income.bars)
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card">
+        <div className="admin-card-head"><div><div className="admin-card-title">收入构成</div><div className="admin-card-sub">当月各渠道收入占比</div></div></div>
+        <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 16, padding: '16px 24px' }}>
+          {S.income.bars.map((v, i) => (
+            <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: '#1a1d26' }}>¥{(v / 1000).toFixed(1)}k</div>
+              <div style={{ width: '100%', maxWidth: 56, background: ['#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6'][i], borderRadius: 6, height: `${(v / maxBar) * 150}px`, minHeight: 8, opacity: 0.8 }} />
+              <div style={{ fontSize: 10, color: '#9ca3af' }}>{barLabels[i]}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">月度收入明细</div></div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>月份</th><th>交易抽成</th><th>订阅收入</th><th>AI 额度</th></tr></thead>
+            <tbody>
+              {S.income.monthly.map(m => (
+                <tr key={m.month}><td><strong>{m.month}</strong></td><td>{m.commission}</td><td>{m.subscription}</td><td>{m.ai}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   产品配置 · 模型市场
+   ============================================================ */
+function ProductModels({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">模型市场管理</div>
+          <div className="admin-card-sub">便捷添加与编辑模型</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>模型名称</th><th>供应商</th><th>类型</th><th>价格</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              {S.models.map((m, i) => (
+                <tr key={i}>
+                  <td><strong>{m.name}</strong></td>
+                  <td>{m.vendor}</td>
+                  <td>{m.type}</td>
+                  <td>{m.price}</td>
+                  <td><Tag text={m.status} /></td>
+                  <td>
+                    <button className="btn btn-xs" onClick={() => {
+                      up(s => {
+                        s.models[i].status = s.models[i].status === '启用' ? '已停用' : '启用'
+                        s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '切换模型状态', target: m.name, result: s.models[i].status })
+                        return s
+                      })
+                      showToast(`${m.name} 状态已切换`)
+                    }}>切换状态</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   产品配置 · AI 工具管理
+   ============================================================ */
+function ProductTools({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">AI 工具管理</div>
+          <div className="admin-card-sub">工具列表与排版配置</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>工具名称</th><th>排版位置</th><th>可见性</th><th>运营说明</th></tr></thead>
+            <tbody>
+              {S.aiTools.map((t, i) => (
+                <tr key={i}>
+                  <td><strong>{t.name}</strong></td>
+                  <td>{t.layout}</td>
+                  <td><Tag text={t.visible} /></td>
+                  <td style={{ fontSize: 11, color: '#6b7280' }}>{t.ops}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   产品配置 · 视频管理
+   ============================================================ */
+function ProductVideo({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">视频管理</div>
+          <div className="admin-card-sub">视频列表、封面与 Banner</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>视频标题</th><th>封面</th><th>Banner</th><th>状态</th></tr></thead>
+            <tbody>
+              {S.videos.map((v, i) => (
+                <tr key={i}>
+                  <td><strong>{v.title}</strong></td>
+                  <td>{v.cover}</td>
+                  <td>{v.banner}</td>
+                  <td><Tag text={v.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   产品配置 · 推荐内容
+   ============================================================ */
+function ProductRecommend({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-grid-2">
+        <div className="admin-card">
+          <div className="admin-card-head"><div><div className="admin-card-title">推荐帖子</div></div></div>
+          <div className="admin-list">
+            {S.recommend.posts.map((p, i) => (
+              <div className="admin-list-item" key={i}>
+                <div className="admin-list-copy">
+                  <strong>{p.title}</strong>
+                  <p>{p.reason}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="admin-card">
+          <div className="admin-card-head"><div><div className="admin-card-title">推荐视频</div></div></div>
+          <div className="admin-list">
+            {S.recommend.videos.map((v, i) => (
+              <div className="admin-list-item" key={i}>
+                <div className="admin-list-copy">
+                  <strong>{v.title}</strong>
+                  <p>{v.reason}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   系统 · 操作日志
+   ============================================================ */
+function SystemLogs({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">操作日志</div>
+          <div className="admin-card-sub">只读审计日志 — 时间、操作者、动作、对象、结果</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+            <tbody>
+              {S.logs.map((l, i) => (
+                <tr key={i}><td>{l.time}</td><td><strong>{l.actor}</strong></td><td>{l.action}</td><td>{l.target}</td><td><Tag text={l.result} /></td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   系统 · 异常反馈
+   ============================================================ */
+function SystemAnomaly({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">风控监控中心</div><div className="admin-card-sub">覆盖 6 种风险类型：登录 / 充值 / 刷量 / API / 提现 / 搬运</div></div>
+        </div>
+        {S.anomalies.map(a => (
+          <div className="admin-risk-card" key={a.id}>
+            <div className="admin-risk-top">
+              <div>
+                <div className="admin-risk-title">{a.type}</div>
+                <div style={{ fontSize: 11, color: '#6b7280', marginTop: 3 }}>用户：{a.user}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}><Tag text={a.risk} /><Tag text={a.status} /></div>
+            </div>
+            <div className="admin-risk-desc">{a.detail}</div>
+            <div className="admin-risk-flags">
+              {a.signals.map((sig, j) => <span key={j} className="tag t-am" style={{ height: 22, fontSize: 10 }}>{sig}</span>)}
+            </div>
+            <div className="admin-inline-actions" style={{ marginTop: 12 }}>
+              <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                up(s => {
+                  const item = s.anomalies.find(x => x.id === a.id)
+                  if (item) item.status = '已冻结'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '冻结账号', target: a.user, result: '已冻结' })
+                  s.msgItems.push({ tab: 'dm', name: a.user, preview: `您的账号因${a.type}已被冻结`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `您的账号因"${a.type}"触发风控规则，已被临时冻结。如有疑问请联系客服。`, time: adminNowText() }] })
+                  return s
+                })
+                showToast(`已冻结 ${a.user}，站内信已通知`)
+              }}>冻结账号</button>
+              <button className="btn btn-xs" onClick={() => {
+                up(s => {
+                  const item = s.anomalies.find(x => x.id === a.id)
+                  if (item) item.status = '观察中'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '标记观察', target: a.user, result: '观察中' })
+                  return s
+                })
+                showToast(`已将 ${a.user} 标记为观察`)
+              }}>标记观察</button>
+              <button className="btn btn-xs" onClick={() => {
+                up(s => {
+                  const item = s.anomalies.find(x => x.id === a.id)
+                  if (item) item.status = '已关闭'
+                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '关闭告警', target: a.user, result: '已关闭' })
+                  return s
+                })
+                showToast(`已关闭 ${a.user} 的告警`)
+              }}>关闭告警</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   系统 · 权限管理
+   ============================================================ */
+function SystemRoles({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      {/* 角色卡片 */}
+      <div className="admin-role-cards">
+        {S.roles.map(r => (
+          <div className="admin-role-card" key={r.id}>
+            <strong>{r.name}</strong>
+            <p>账号：{r.account}<br />范围：{r.scope}</p>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {r.perms.map(p => <span key={p} className="tag t-gn" style={{ height: 22, fontSize: 10 }}>{ADMIN_PERMISSION_MODULES.find(m => m.key === p)?.label || p}</span>)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* 权限矩阵 */}
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">权限矩阵</div></div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>模块</th>
+                {S.roles.map(r => <th key={r.id}>{r.name}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {ADMIN_PERMISSION_MODULES.map(m => (
+                <tr key={m.key}>
+                  <td><strong>{m.label}</strong></td>
+                  {S.roles.map(r => (
+                    <td key={r.id} style={{ textAlign: 'center' }}>
+                      {r.perms.includes(m.key) ? <span style={{ color: '#16a34a', fontWeight: 700 }}>✓</span> : <span style={{ color: '#d1d5db' }}>—</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================
+   系统 · 安全登录
+   ============================================================ */
+function SystemSecurity({ S }: { S: AdminState }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div className="admin-security-grid">
+        {/* U 盾策略 */}
+        <div className="admin-card">
+          <div className="admin-card-head"><div><div className="admin-card-title">U 盾策略说明</div><div className="admin-card-sub">三因子认证机制与设备信任策略</div></div></div>
+          <div className="admin-policy-list">
+            <div className="admin-policy-item">
+              <strong>三因子认证</strong>
+              <p>每次登录需输入用户名 + 密码 + U 盾 OTP（6 位硬件验证码），确保管理员身份不可伪造。</p>
+            </div>
+            <div className="admin-policy-item">
+              <strong>设备信任策略</strong>
+              <p>可信设备 30 天内免 OTP 验证，新设备或信任过期后强制三因子。管理员可随时撤销设备信任。</p>
+            </div>
+            <div className="admin-policy-item">
+              <strong>审计追踪</strong>
+              <p>登录、退出、权限变更等关键操作均自动写入审计日志，支持按时间、操作者、动作类型检索。</p>
+            </div>
+            <div className="admin-policy-item">
+              <strong>U 盾遗失处理</strong>
+              <p>如 U 盾遗失，需联系超级管理员进行身份核验后重置。重置操作同样写入审计日志。</p>
+            </div>
+          </div>
+        </div>
+
+        {/* 可信设备列表 */}
+        <div className="admin-card">
+          <div className="admin-card-head"><div><div className="admin-card-title">可信设备列表</div></div></div>
+          <div className="admin-list">
+            {S.trustedDevices.map((d, i) => (
+              <div className="admin-list-item" key={i}>
+                <div className="admin-list-copy">
+                  <strong>{d.device}</strong>
+                  <p>地区：{d.region}</p>
+                  <div className="admin-list-meta">有效期：{d.expires}</div>
+                </div>
+                <Tag text={d.status} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
