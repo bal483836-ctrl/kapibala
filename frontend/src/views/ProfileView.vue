@@ -24,7 +24,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
-type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api'
+type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'security' | 'privacy'
 type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns'
 type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
 type FollowTab = 'following' | 'followers' | 'subscriptions'
@@ -155,6 +155,76 @@ const codeTab = ref<'python' | 'js' | 'curl'>('python')
 const activeBankAccounts = computed(() => walletBankAccounts.value.filter((item) => item.status === 'active' && item.verified))
 const selectedBankAccount = computed(() => activeBankAccounts.value.find((item) => item.id === withdrawAccount.value) || null)
 const hasVerifiedIdentity = computed(() => walletVerification.value?.status === 'verified' && walletVerification.value?.reviewStatus === 'approved')
+
+// ── 账号安全 ──
+const securityForm = ref({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+  twoFactor: false,
+  loginAlert: true,
+})
+const securitySaving = ref(false)
+const bindings = ref({
+  wechat: false,
+  qq: false,
+  github: true,
+  google: false,
+})
+
+const passwordStrength = computed(() => {
+  const len = securityForm.value.newPassword.length
+  if (!len) return { level: '', label: '', width: '0%' }
+  if (len < 8) return { level: 'weak', label: '弱', width: `${Math.min(len * 8, 100)}%` }
+  if (len < 12) return { level: 'medium', label: '中等', width: `${Math.min(len * 8, 100)}%` }
+  return { level: 'strong', label: '强', width: '100%' }
+})
+
+async function changePassword() {
+  if (!securityForm.value.oldPassword || !securityForm.value.newPassword) {
+    ui.toast('请填写完整密码信息', 'error'); return
+  }
+  if (securityForm.value.newPassword !== securityForm.value.confirmPassword) {
+    ui.toast('两次密码不一致', 'error'); return
+  }
+  if (securityForm.value.newPassword.length < 8) {
+    ui.toast('密码长度不能少于8位', 'error'); return
+  }
+  securitySaving.value = true
+  try {
+    await new Promise(r => setTimeout(r, 600))
+    securityForm.value.oldPassword = ''
+    securityForm.value.newPassword = ''
+    securityForm.value.confirmPassword = ''
+    ui.toast('密码修改成功', 'success')
+  } finally {
+    securitySaving.value = false
+  }
+}
+
+function toggleBinding(platform: keyof typeof bindings.value) {
+  if (bindings.value[platform]) {
+    bindings.value[platform] = false
+    ui.toast(`已解绑 ${platform}`)
+  } else {
+    setTimeout(() => {
+      bindings.value[platform] = true
+      ui.toast(`${platform} 绑定成功`, 'success')
+    }, 800)
+    ui.toast(`正在跳转 ${platform} 授权...`)
+  }
+}
+
+// ── 隐私设置 ──
+const privacySettings = ref({
+  profilePublic: true,
+  showEmail: false,
+  showFollowing: true,
+  allowMessage: 'all' as 'all' | 'following' | 'none',
+  allowComment: 'all' as 'all' | 'following' | 'none',
+  searchable: true,
+  dataAnalytics: true,
+})
 
 const codeSamples = {
   python: `from openai import OpenAI\nclient = OpenAI(\n    base_url=\"https://api.kapibala.ai/v1\",\n    api_key=\"YOUR_KAPIBALA_KEY\"\n)\nresp = client.chat.completions.create(\n    model=\"deepseek-v3\",\n    messages=[{\"role\": \"user\", \"content\": \"你好\"}]\n)\nprint(resp.choices[0].message.content)`,
@@ -1401,7 +1471,9 @@ onMounted(() => {
           { id: 'history', icon: '🕐', label: '历史记录' },
           { id: 'follows', icon: '👥', label: '关注/粉丝' },
           { id: 'create', icon: '✏️', label: '创作中心' },
-          { id: 'api', icon: '🔑', label: 'API 管理' }
+          { id: 'api', icon: '🔑', label: 'API 管理' },
+          { id: 'security', icon: '🔒', label: '账号安全' },
+          { id: 'privacy', icon: '🛡️', label: '隐私设置' }
         ]"
         :key="item.id"
         class="pnavi"
@@ -2382,6 +2454,233 @@ onMounted(() => {
             </div>
           </div>
         </template>
+      </section>
+
+      <!-- 账号安全面板 -->
+      <section v-if="activePanel === 'security'" class="ppanel">
+        <div class="panel-scroll">
+          <div class="panel-header">
+            <div class="ppanel-title">账号安全</div>
+          </div>
+
+          <!-- 修改密码 -->
+          <div class="soft-card">
+            <div class="sec-card-title">修改密码</div>
+            <div class="sec-form-row">
+              <label class="sec-label">当前密码</label>
+              <input class="fi" type="password" v-model="securityForm.oldPassword" placeholder="请输入当前密码" />
+            </div>
+            <div class="sec-form-row">
+              <label class="sec-label">新密码</label>
+              <input class="fi" type="password" v-model="securityForm.newPassword" placeholder="至少 8 位，包含字母和数字" />
+            </div>
+            <div class="sec-form-row">
+              <label class="sec-label">确认新密码</label>
+              <input class="fi" type="password" v-model="securityForm.confirmPassword" placeholder="再次输入新密码" />
+            </div>
+            <div v-if="securityForm.newPassword" class="sec-strength-row">
+              <span class="sec-strength-label">密码强度</span>
+              <div class="sec-strength-bar">
+                <div class="sec-strength-fill" :class="'strength-' + passwordStrength.level" :style="{ width: passwordStrength.width }"></div>
+              </div>
+              <span class="sec-strength-text" :class="'text-' + passwordStrength.level">{{ passwordStrength.label }}</span>
+            </div>
+            <button class="btn btn-p btn-sm" style="margin-top:12px" :disabled="securitySaving" @click="changePassword">
+              {{ securitySaving ? '修改中...' : '确认修改' }}
+            </button>
+          </div>
+
+          <!-- 两步验证 -->
+          <div class="soft-card">
+            <div class="sec-card-title">安全验证</div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">启用两步验证</div>
+                <div class="sec-toggle-sub">登录时需要额外验证，大幅提升账号安全性</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: securityForm.twoFactor }" @click="securityForm.twoFactor = !securityForm.twoFactor; ui.toast(securityForm.twoFactor ? '两步验证已开启' : '两步验证已关闭')">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">异地登录提醒</div>
+                <div class="sec-toggle-sub">检测到异地登录时发送邮件提醒</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: securityForm.loginAlert }" @click="securityForm.loginAlert = !securityForm.loginAlert">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 登录设备 -->
+          <div class="soft-card">
+            <div class="sec-card-title">登录设备</div>
+            <div class="sec-device-item">
+              <div class="sec-device-icon">💻</div>
+              <div class="sec-device-info">
+                <div class="sec-device-name">Chrome · macOS</div>
+                <div class="sec-device-meta">当前设备 · 上海 · 刚刚</div>
+              </div>
+              <span class="sec-badge sec-badge-current">当前</span>
+            </div>
+            <div class="sec-device-item">
+              <div class="sec-device-icon">📱</div>
+              <div class="sec-device-info">
+                <div class="sec-device-name">Safari · iOS 17</div>
+                <div class="sec-device-meta">北京 · 2天前</div>
+              </div>
+              <button class="btn btn-rd btn-xs" @click="ui.toast('已强制下线该设备')">下线</button>
+            </div>
+            <button class="btn btn-rd btn-sm" style="margin-top:10px" @click="ui.toast('已退出所有其他设备')">退出所有其他设备</button>
+          </div>
+
+          <!-- 第三方绑定 -->
+          <div class="soft-card">
+            <div class="sec-card-title">第三方账号绑定</div>
+            <div class="sec-binding-item">
+              <div class="sec-binding-icon" style="background:#07c160">💬</div>
+              <div class="sec-binding-info">
+                <div class="sec-binding-name">微信</div>
+                <div class="sec-binding-desc">{{ bindings.wechat ? '已绑定' : '未绑定，绑定后可使用微信快速登录' }}</div>
+              </div>
+              <button class="btn btn-sm" :class="bindings.wechat ? 'btn-rd' : 'btn-g'" @click="toggleBinding('wechat')">{{ bindings.wechat ? '解绑' : '绑定' }}</button>
+            </div>
+            <div class="sec-binding-sep"></div>
+            <div class="sec-binding-item">
+              <div class="sec-binding-icon" style="background:#12b7f5">🐧</div>
+              <div class="sec-binding-info">
+                <div class="sec-binding-name">QQ</div>
+                <div class="sec-binding-desc">{{ bindings.qq ? '已绑定' : '未绑定，绑定后可使用 QQ 快速登录' }}</div>
+              </div>
+              <button class="btn btn-sm" :class="bindings.qq ? 'btn-rd' : 'btn-g'" @click="toggleBinding('qq')">{{ bindings.qq ? '解绑' : '绑定' }}</button>
+            </div>
+            <div class="sec-binding-sep"></div>
+            <div class="sec-binding-item">
+              <div class="sec-binding-icon" style="background:#24292e">🐙</div>
+              <div class="sec-binding-info">
+                <div class="sec-binding-name">GitHub</div>
+                <div class="sec-binding-desc">{{ bindings.github ? '已绑定 · @kapibala_dev' : '未绑定，绑定后可使用 GitHub 快速登录' }}</div>
+              </div>
+              <button class="btn btn-sm" :class="bindings.github ? 'btn-rd' : 'btn-g'" @click="toggleBinding('github')">{{ bindings.github ? '解绑' : '绑定' }}</button>
+            </div>
+            <div class="sec-binding-sep"></div>
+            <div class="sec-binding-item">
+              <div class="sec-binding-icon" style="background:#4285f4">🔍</div>
+              <div class="sec-binding-info">
+                <div class="sec-binding-name">Google</div>
+                <div class="sec-binding-desc">{{ bindings.google ? '已绑定' : '未绑定，绑定后可使用 Google 快速登录' }}</div>
+              </div>
+              <button class="btn btn-sm" :class="bindings.google ? 'btn-rd' : 'btn-g'" @click="toggleBinding('google')">{{ bindings.google ? '解绑' : '绑定' }}</button>
+            </div>
+            <div class="sec-binding-note">
+              <p>• 绑定第三方账号后，可以使用该账号直接登录</p>
+              <p>• 解绑后，如果你没有设置密码，将无法通过该方式登录</p>
+              <p>• 每个第三方账号只能绑定一个 kapibala 账号</p>
+            </div>
+          </div>
+
+          <!-- 危险操作 -->
+          <div class="soft-card sec-danger-card">
+            <div class="sec-card-title" style="color:var(--red)">危险操作</div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">注销账号</div>
+                <div class="sec-toggle-sub">永久删除你的账号和所有数据，此操作不可撤销</div>
+              </div>
+              <button class="btn btn-rd btn-sm" @click="ui.toast('请联系客服进行账号注销')">注销账号</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 隐私设置面板 -->
+      <section v-if="activePanel === 'privacy'" class="ppanel">
+        <div class="panel-scroll">
+          <div class="panel-header">
+            <div class="ppanel-title">隐私设置</div>
+          </div>
+
+          <!-- 个人资料可见性 -->
+          <div class="soft-card">
+            <div class="sec-card-title">个人资料可见性</div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">公开个人主页</div>
+                <div class="sec-toggle-sub">允许所有人查看你的个人主页</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: privacySettings.profilePublic }" @click="privacySettings.profilePublic = !privacySettings.profilePublic">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">显示邮箱</div>
+                <div class="sec-toggle-sub">在个人主页上显示你的邮箱地址</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: privacySettings.showEmail }" @click="privacySettings.showEmail = !privacySettings.showEmail">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">显示关注列表</div>
+                <div class="sec-toggle-sub">允许他人查看你的关注和粉丝列表</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: privacySettings.showFollowing }" @click="privacySettings.showFollowing = !privacySettings.showFollowing">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">搜索可见</div>
+                <div class="sec-toggle-sub">允许通过搜索找到你的账号</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: privacySettings.searchable }" @click="privacySettings.searchable = !privacySettings.searchable">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 互动权限 -->
+          <div class="soft-card">
+            <div class="sec-card-title">互动权限</div>
+            <div class="sec-form-row">
+              <label class="sec-label">谁可以给我发私信</label>
+              <div class="sec-radio-group">
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowMessage" value="all" /><span>所有人</span></label>
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowMessage" value="following" /><span>仅关注的人</span></label>
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowMessage" value="none" /><span>关闭私信</span></label>
+              </div>
+            </div>
+            <div class="sec-form-row" style="margin-top:12px">
+              <label class="sec-label">谁可以评论我的内容</label>
+              <div class="sec-radio-group">
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowComment" value="all" /><span>所有人</span></label>
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowComment" value="following" /><span>仅关注的人</span></label>
+                <label class="sec-radio-item"><input type="radio" v-model="privacySettings.allowComment" value="none" /><span>关闭评论</span></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 数据与分析 -->
+          <div class="soft-card">
+            <div class="sec-card-title">数据与分析</div>
+            <div class="sec-toggle-row">
+              <div>
+                <div class="sec-toggle-main">允许数据分析</div>
+                <div class="sec-toggle-sub">帮助我们改善产品体验（匿名数据）</div>
+              </div>
+              <div class="kv-toggle" :class="{ on: privacySettings.dataAnalytics }" @click="privacySettings.dataAnalytics = !privacySettings.dataAnalytics">
+                <div class="kv-toggle-knob"></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;margin-top:4px">
+            <button class="btn btn-p btn-sm" @click="ui.toast('隐私设置已保存', 'success')">保存设置</button>
+          </div>
+        </div>
       </section>
 
 
@@ -3980,6 +4279,72 @@ onMounted(() => {
 .api-access-modal-box{width:min(860px,calc(100vw - 40px));background:#171311;border:1px solid rgba(255,168,89,.18)}.api-endpoint-box--modal{margin:0 0 14px}.api-code-tabs{margin-bottom:12px}.api-code-box{margin-top:0}
 @media (max-width: 1180px){.api-metric-grid,.api-market-metric-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.api-table__head,.api-table__row{grid-template-columns:2fr 1fr 1.4fr 1.2fr 1.3fr}.api-form-grid--four{grid-template-columns:repeat(2,minmax(0,1fr))}.api-market-layout{grid-template-columns:1fr}.api-market-sidebar{order:2}.api-market-main{order:1}}
 @media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-balance-row,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-row{grid-template-columns:1fr;align-items:flex-start}.api-market-model-price,.api-market-model-rating{text-align:left}}
+
+/* ══ 账号安全 & 隐私设置面板样式 ══ */
+.sec-card-title {
+  font-size: 12px; font-weight: 600; color: var(--tx);
+  margin-bottom: 12px; text-transform: uppercase; letter-spacing: .04em;
+}
+.sec-form-row { margin-bottom: 12px; }
+.sec-label { display: block; font-size: 11.5px; color: var(--tx2); margin-bottom: 5px; }
+.sec-strength-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.sec-strength-label { font-size: 10.5px; color: var(--tx3); white-space: nowrap; }
+.sec-strength-bar { flex: 1; height: 4px; background: var(--s3); border-radius: 2px; overflow: hidden; }
+.sec-strength-fill { height: 100%; border-radius: 2px; transition: width .3s, background .3s; }
+.strength-weak { background: var(--red); }
+.strength-medium { background: #f59e0b; }
+.strength-strong { background: #22c55e; }
+.sec-strength-text { font-size: 10.5px; white-space: nowrap; }
+.text-weak { color: var(--red); }
+.text-medium { color: #f59e0b; }
+.text-strong { color: #22c55e; }
+
+.sec-toggle-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 8px 0;
+}
+.sec-toggle-row + .sec-toggle-row { border-top: .5px solid var(--bd); margin-top: 2px; padding-top: 10px; }
+.sec-toggle-main { font-size: 12.5px; color: var(--tx); margin-bottom: 3px; }
+.sec-toggle-sub { font-size: 11px; color: var(--tx3); }
+
+.sec-device-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0;
+}
+.sec-device-item + .sec-device-item { border-top: .5px solid var(--bd); }
+.sec-device-icon { font-size: 20px; width: 32px; text-align: center; }
+.sec-device-info { flex: 1; }
+.sec-device-name { font-size: 12.5px; color: var(--tx); }
+.sec-device-meta { font-size: 11px; color: var(--tx3); }
+.sec-badge {
+  font-size: 10px; padding: 2px 7px; border-radius: 10px; white-space: nowrap; flex-shrink: 0;
+}
+.sec-badge-current {
+  background: rgba(34,197,94,.15); color: #22c55e; border: .5px solid rgba(34,197,94,.3);
+}
+
+.sec-binding-item {
+  display: flex; align-items: center; gap: 12px; padding: 8px 0;
+}
+.sec-binding-icon {
+  width: 36px; height: 36px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px; flex-shrink: 0;
+}
+.sec-binding-info { flex: 1; }
+.sec-binding-name { font-size: 12.5px; color: var(--tx); font-weight: 500; }
+.sec-binding-desc { font-size: 11px; color: var(--tx3); }
+.sec-binding-sep { height: .5px; background: var(--bd); margin: 2px 0; }
+.sec-binding-note {
+  margin-top: 14px; font-size: 11.5px; color: var(--tx3); line-height: 1.8;
+}
+.sec-danger-card { border-color: rgba(239,68,68,.25); }
+
+.sec-radio-group { display: flex; gap: 16px; flex-wrap: wrap; }
+.sec-radio-item {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--tx2); cursor: pointer;
+}
+.sec-radio-item input[type="radio"] { accent-color: var(--amber); }
 
 </style>
 

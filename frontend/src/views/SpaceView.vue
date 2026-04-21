@@ -354,8 +354,8 @@ const quickLinks = ref<QuickLink[]>([
   { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', url: 'https://chat.deepseek.com' },
   { icon: '💻', label: 'Cursor', bg: 'rgba(30,30,46,.9)', url: 'https://cursor.sh' },
   { icon: '📝', label: '笔记', bg: 'var(--ad)', route: '/notes' },
-  { icon: '🔑', label: 'API管理', bg: 'var(--gd)', route: '/settings/api' },
-  { icon: '💰', label: '钱包', bg: 'var(--pld)', route: '/settings/wallet' },
+  { icon: '🔑', label: 'API管理', bg: 'var(--gd)', route: '/profile?tab=api' },
+  { icon: '💰', label: '钱包', bg: 'var(--pld)', route: '/profile?tab=wallet' },
 ])
 
 function handleQuickLink(ql: QuickLink) {
@@ -915,7 +915,7 @@ onUnmounted(() => {
               <span class="wi">⚡</span>
               <span class="wt">Token 消耗趋势（近7天）</span>
               <span v-if="tokenDataLoading" class="wt-loading">加载中...</span>
-              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings/api')">查看详情</button>
+
             </div>
             <div v-if="tokenData.length === 0 && !tokenDataLoading" class="empty-hint" style="padding:20px 0">
               {{ auth.isLoggedIn ? '暂无 Token 消耗记录' : '登录后查看消耗数据' }}
