@@ -420,9 +420,15 @@ function confirmAddQuickLink() {
     url: fullUrl,
     favicon: addIconMode.value === 'online' ? addFaviconUrl.value : undefined,
   }
-  quickLinks.value.push(newLink)
+  if (editingQlIndex.value !== null) {
+    // 编辑模式：替换原有项
+    quickLinks.value[editingQlIndex.value] = newLink
+    ui.toast('快捷入口已更新', 'success')
+  } else {
+    quickLinks.value.push(newLink)
+    ui.toast('快捷入口已添加', 'success')
+  }
   resetAddPanel()
-  ui.toast('快捷入口已添加', 'success')
 }
 
 function resetAddPanel() {
@@ -432,12 +438,49 @@ function resetAddPanel() {
   addFaviconUrl.value = ''
   addOnlineIcons.value = []
   addIconMode.value = 'online'
+  editingQlIndex.value = null
 }
 
 function removeQuickLink(index: number) {
   quickLinks.value.splice(index, 1)
   ui.toast('已移除', 'info')
 }
+
+// ── 快捷入口右键菜单 ──
+const qlCtxMenu = ref<{ show: boolean; x: number; y: number; index: number }>({ show: false, x: 0, y: 0, index: -1 })
+
+function showQlContextMenu(index: number, event: MouseEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+  qlCtxMenu.value = { show: true, x: event.clientX, y: event.clientY, index }
+  // 点击其他地方关闭菜单
+  const close = () => { qlCtxMenu.value.show = false; document.removeEventListener('click', close) }
+  setTimeout(() => document.addEventListener('click', close), 0)
+}
+
+function qlCtxEdit() {
+  const idx = qlCtxMenu.value.index
+  const ql = quickLinks.value[idx]
+  if (!ql) return
+  qlCtxMenu.value.show = false
+  // 用添加面板来编辑，预填数据
+  addUrl.value = ql.url || ql.route || ''
+  addName.value = ql.label
+  addFaviconUrl.value = ql.favicon || ''
+  addIconMode.value = ql.favicon ? 'online' : 'color'
+  if (!ql.favicon && ql.bg && ql.bg.startsWith('#')) addSelectedColor.value = ql.bg
+  editingQlIndex.value = idx
+  showAddPanel.value = true
+  if (ql.url) fetchSiteInfo()
+}
+
+function qlCtxDelete() {
+  removeQuickLink(qlCtxMenu.value.index)
+  qlCtxMenu.value.show = false
+}
+
+// ── 编辑模式下的快捷入口索引 ──
+const editingQlIndex = ref<number | null>(null)
 
 // ── 最近文档（用户笔记） ──
 interface RecentDoc {
@@ -741,7 +784,7 @@ onUnmounted(() => {
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
             <div class="ql-grid">
-              <div v-for="(ql, idx) in quickLinks" :key="ql.label + idx" class="ql" @click="handleQuickLink(ql)" @contextmenu.prevent="removeQuickLink(idx)">
+              <div v-for="(ql, idx) in quickLinks" :key="ql.label + idx" class="ql" @click="handleQuickLink(ql)" @contextmenu.prevent="showQlContextMenu(idx, $event)">
                 <div class="ql-ico" :style="{ background: ql.bg }">
                   <img v-if="ql.favicon" :src="ql.favicon" class="ql-favicon" @error="($event.target as HTMLImageElement).style.display='none'" />
                   <span v-else>{{ ql.icon }}</span>
@@ -908,13 +951,29 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 快捷入口右键菜单 -->
+    <Teleport to="body">
+      <Transition name="ql-ctx">
+        <div v-if="qlCtxMenu.show" class="ql-ctx-menu"
+          :style="{ left: qlCtxMenu.x + 'px', top: qlCtxMenu.y + 'px' }">
+          <div class="ql-ctx-item" @click="qlCtxEdit()">
+            <span class="ql-ctx-icon">✏️</span>编辑
+          </div>
+          <div class="ql-ctx-divider"></div>
+          <div class="ql-ctx-item ql-ctx-danger" @click="qlCtxDelete()">
+            <span class="ql-ctx-icon">🗑️</span>删除
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+
     <!-- 自定义添加快捷入口面板 -->
     <Transition name="add-panel">
       <div v-if="showAddPanel" class="add-panel-overlay" @click.self="resetAddPanel">
         <div class="add-panel">
           <div class="add-panel-hd">
             <span class="add-panel-back" @click="resetAddPanel">‹</span>
-            <span class="add-panel-title">自定义添加</span>
+            <span class="add-panel-title">{{ editingQlIndex !== null ? '编辑快捷入口' : '自定义添加' }}</span>
             <button class="add-panel-done" @click="confirmAddQuickLink">完成</button>
           </div>
 
@@ -1319,6 +1378,29 @@ onUnmounted(() => {
 .add-panel-leave-active { animation: panelOut .2s ease; }
 @keyframes panelIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
 @keyframes panelOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.95); } }
+
+/* ── 快捷入口右键菜单 ── */
+.ql-ctx-menu {
+  position: fixed; z-index: 10000;
+  background: var(--s1); border: .5px solid var(--bd2);
+  border-radius: 10px; padding: 4px; min-width: 130px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.35);
+  backdrop-filter: blur(16px);
+}
+.ql-ctx-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: 7px;
+  font-size: 12px; color: var(--tx2); cursor: pointer;
+  transition: all .12s;
+}
+.ql-ctx-item:hover { background: var(--s2); color: var(--tx); }
+.ql-ctx-danger:hover { background: var(--redd); color: var(--red); }
+.ql-ctx-icon { font-size: 13px; flex-shrink: 0; }
+.ql-ctx-divider { height: .5px; background: var(--bd); margin: 2px 8px; }
+.ql-ctx-enter-active { animation: qlCtxIn .15s ease; }
+.ql-ctx-leave-active { animation: qlCtxOut .1s ease; }
+@keyframes qlCtxIn { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: scale(1); } }
+@keyframes qlCtxOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.95); } }
 
 /* ── 响应式 ── */
 @media (max-width: 1200px) {
