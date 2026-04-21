@@ -1,0 +1,433 @@
+import { env } from '../config/index.js'
+
+export type ChatRole = 'user' | 'assistant' | 'system'
+export type ChatMessage = { role: ChatRole; content: string }
+export type AiProviderId = 'deepseek' | 'openai' | 'anthropic' | 'mock'
+export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
+export type TaskComplexity = 'simple' | 'complex'
+
+export interface AvailableModel {
+  id: string
+  label: string
+  provider: AiProviderId
+  enabled: boolean
+  kind: 'chat' | 'reasoning' | 'small' | 'fallback'
+  recommendedFor: AiScene[]
+  description: string
+}
+
+export interface RoutingConfigSummary {
+  strategy: 'builtin' | 'custom'
+  defaultModel: string
+  simpleTaskModel: string
+  complexTaskModel: string
+  ghostModel: string
+  inlineModel: string
+  fallbackModel: string
+}
+
+export interface RouteResolution {
+  providerId: AiProviderId
+  model: string
+  label: string
+  scene: AiScene
+  complexity: TaskComplexity
+  source: 'hint' | 'scene-default' | 'fallback'
+  reason: string
+}
+
+export interface ChatRouteResult {
+  text: string
+  route: RouteResolution
+}
+
+export interface GhostRouteResult {
+  text: string
+  route: RouteResolution
+}
+
+interface AiProvider {
+  id: AiProviderId
+  chat(messages: ChatMessage[], model: string): Promise<string>
+}
+
+interface ResolveRouteInput {
+  scene?: AiScene
+  modelHint?: string
+  taskInput?: string
+  enabledProviders?: AiProviderId[]
+  config?: Partial<RoutingConfigSummary>
+}
+
+const MODEL_ALIAS_MAP: Record<string, string> = {
+  'deepseek-v3': 'deepseek-chat',
+  'deepseek v3': 'deepseek-chat',
+  'deepseek-chat': 'deepseek-chat',
+  'deepseek chat': 'deepseek-chat',
+  'deepseek-r1': 'deepseek-reasoner',
+  'deepseek r1': 'deepseek-reasoner',
+  'deepseek-reasoner': 'deepseek-reasoner',
+  'deepseek reasoner': 'deepseek-reasoner',
+  'gpt-4.1': 'gpt-4.1',
+  'gpt 4.1': 'gpt-4.1',
+  'gpt-4o-mini': 'gpt-4o-mini',
+  'gpt 4o mini': 'gpt-4o-mini',
+  'claude 3.5': 'claude-3-5-sonnet-latest',
+  'claude-3.5': 'claude-3-5-sonnet-latest',
+  'claude sonnet': 'claude-3-5-sonnet-latest',
+  'claude-3-5-sonnet-latest': 'claude-3-5-sonnet-latest',
+  'claude-sonnet-4-6': 'claude-sonnet-4-6',
+  'gemini 2.5': 'gemini-2.5-flash',
+  'gemini-2.5': 'gemini-2.5-flash',
+  'gemini-2.5-flash': 'gemini-2.5-flash',
+  'qwen-max': 'qwen-max',
+  'qwen max': 'qwen-max'
+}
+
+function sanitizeModelKey(input?: string | null): string {
+  return (input || '').trim().toLowerCase()
+}
+
+export function normalizeModelId(input?: string | null): string {
+  const normalized = sanitizeModelKey(input)
+  if (!normalized) return ''
+  return MODEL_ALIAS_MAP[normalized] || normalized.replace(/\s+/g, '-')
+}
+
+export function inferTaskComplexity(taskInput = '', scene: AiScene = 'chat'): TaskComplexity {
+  if (scene === 'ghost') return 'simple'
+  const text = taskInput.trim()
+  if (!text) return 'simple'
+  if (text.length > 800) return 'complex'
+  if (/架构|设计|规划|推导|分步骤|复杂|重构|部署|性能|并发|安全|支付|数据库|迁移|多轮|调研|分析/.test(text)) return 'complex'
+  return 'simple'
+}
+
+function providerForModel(model: string): AiProviderId | null {
+  const normalized = normalizeModelId(model)
+  if (!normalized) return null
+  if (normalized.startsWith('deepseek')) return 'deepseek'
+  if (normalized.startsWith('gpt') || normalized.startsWith('openai') || normalized.startsWith('o')) return 'openai'
+  if (normalized.startsWith('claude')) return 'anthropic'
+  return null
+}
+
+function buildRoutingConfigSummary(): RoutingConfigSummary {
+  return {
+    strategy: env.AI_ROUTER_STRATEGY,
+    defaultModel: normalizeModelId(env.AI_DEFAULT_MODEL) || 'deepseek-chat',
+    simpleTaskModel: normalizeModelId(env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
+    complexTaskModel: normalizeModelId(env.AI_COMPLEX_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
+    ghostModel: normalizeModelId(env.AI_GHOST_MODEL || env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
+    inlineModel: normalizeModelId(env.AI_INLINE_MODEL || env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
+    fallbackModel: normalizeModelId(env.AI_FALLBACK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat'
+  }
+}
+
+export function getRoutingConfigSummary(): RoutingConfigSummary {
+  return buildRoutingConfigSummary()
+}
+
+async function postJson(url: string, headers: Record<string, string>, body: unknown) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body)
+  })
+  const raw = await response.text()
+  let data: any = {}
+  if (raw) {
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      data = { raw }
+    }
+  }
+  if (!response.ok) {
+    const message = data?.error?.message || data?.message || raw || `HTTP ${response.status}`
+    throw new Error(`AI provider request failed (${response.status}): ${String(message).slice(0, 300)}`)
+  }
+  return data
+}
+
+class DeepSeekProvider implements AiProvider {
+  id: AiProviderId = 'deepseek'
+
+  constructor(private apiKey: string) {}
+
+  async chat(messages: ChatMessage[], model = 'deepseek-chat'): Promise<string> {
+    const baseUrl = env.AI_DEEPSEEK_BASE_URL.replace(/\/$/, '')
+    const data = await postJson(`${baseUrl}/chat/completions`, {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: false
+    })
+    return data?.choices?.[0]?.message?.content ?? ''
+  }
+}
+
+class OpenAIProvider implements AiProvider {
+  id: AiProviderId = 'openai'
+
+  constructor(private apiKey: string) {}
+
+  async chat(messages: ChatMessage[], model = 'gpt-4o-mini'): Promise<string> {
+    const data = await postJson('https://api.openai.com/v1/chat/completions', {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: false
+    })
+    return data?.choices?.[0]?.message?.content ?? ''
+  }
+}
+
+class AnthropicProvider implements AiProvider {
+  id: AiProviderId = 'anthropic'
+
+  constructor(private apiKey: string) {}
+
+  async chat(messages: ChatMessage[], model = 'claude-sonnet-4-6'): Promise<string> {
+    const system = messages.find((message) => message.role === 'system')?.content
+    const rest = messages.filter((message) => message.role !== 'system')
+    const data = await postJson('https://api.anthropic.com/v1/messages', {
+      'x-api-key': this.apiKey,
+      'anthropic-version': '2023-06-01'
+    }, {
+      model,
+      max_tokens: 1024,
+      system,
+      messages: rest
+    })
+    return data?.content?.[0]?.text ?? ''
+  }
+}
+
+class MockProvider implements AiProvider {
+  id: AiProviderId = 'mock'
+
+  async chat(messages: ChatMessage[]): Promise<string> {
+    const last = messages[messages.length - 1]?.content || ''
+    if (/续写|补全|继续|整理|改写/.test(last)) {
+      return '（模拟回复）这是一个占位续写结果，用于本地开发与兜底。'
+    }
+    return '（模拟回复）当前未命中真实提供方，已返回安全占位内容：' + last.slice(0, 60)
+  }
+}
+
+const providers: Partial<Record<AiProviderId, AiProvider>> = {}
+if (env.AI_DEEPSEEK_KEY) providers.deepseek = new DeepSeekProvider(env.AI_DEEPSEEK_KEY)
+if (env.AI_OPENAI_KEY) providers.openai = new OpenAIProvider(env.AI_OPENAI_KEY)
+if (env.AI_ANTHROPIC_KEY) providers.anthropic = new AnthropicProvider(env.AI_ANTHROPIC_KEY)
+providers.mock = new MockProvider()
+
+function enabledProviderIds(): AiProviderId[] {
+  return (['deepseek', 'openai', 'anthropic', 'mock'] as AiProviderId[]).filter((id) => Boolean(providers[id]))
+}
+
+export function listAvailableModels(): AvailableModel[] {
+  const items: AvailableModel[] = []
+
+  if (providers.deepseek) {
+    items.push({
+      id: 'deepseek-chat',
+      label: 'DeepSeek Chat',
+      provider: 'deepseek',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+      description: '适合作为当前默认模型，成本低，延迟稳定。'
+    })
+    items.push({
+      id: 'deepseek-reasoner',
+      label: 'DeepSeek Reasoner',
+      provider: 'deepseek',
+      enabled: true,
+      kind: 'reasoning',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '适合复杂推理、结构化分析和多步骤任务。'
+    })
+  }
+
+  if (providers.openai) {
+    items.push({
+      id: 'gpt-4.1',
+      label: 'GPT-4.1',
+      provider: 'openai',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '适合高质量生成与复杂通用对话。'
+    })
+    items.push({
+      id: 'gpt-4o-mini',
+      label: 'GPT-4o Mini',
+      provider: 'openai',
+      enabled: true,
+      kind: 'small',
+      recommendedFor: ['ghost', 'chat', 'inline'],
+      description: '适合低成本轻任务与快速响应。'
+    })
+  }
+
+  if (providers.anthropic) {
+    items.push({
+      id: 'claude-3-5-sonnet-latest',
+      label: 'Claude 3.5 Sonnet',
+      provider: 'anthropic',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '适合长文本理解、写作和复杂问答。'
+    })
+    items.push({
+      id: 'claude-sonnet-4-6',
+      label: 'Claude Sonnet 4.6',
+      provider: 'anthropic',
+      enabled: true,
+      kind: 'reasoning',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '适合作为复杂任务的高精度备用模型。'
+    })
+  }
+
+  items.push({
+    id: 'mock-default',
+    label: 'Mock Fallback',
+    provider: 'mock',
+    enabled: true,
+    kind: 'fallback',
+    recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+    description: '当未配置真实模型时启用的占位回退。'
+  })
+
+  return items
+}
+
+function chooseSceneDefault(config: RoutingConfigSummary, scene: AiScene, complexity: TaskComplexity): string {
+  if (scene === 'ghost') return config.ghostModel
+  if (scene === 'inline') return complexity === 'complex' ? config.complexTaskModel : config.inlineModel
+  if (scene === 'router') return config.simpleTaskModel
+  return complexity === 'complex' ? config.complexTaskModel : config.simpleTaskModel
+}
+
+function firstEnabledRealProvider(enabled: AiProviderId[]): AiProviderId | null {
+  return enabled.find((id) => id !== 'mock') || null
+}
+
+function firstEnabledModelForProvider(providerId: AiProviderId): string {
+  const model = listAvailableModels().find((item) => item.provider === providerId && item.enabled)
+  return model?.id || 'mock-default'
+}
+
+export function resolveModelRoute(input: ResolveRouteInput = {}): RouteResolution {
+  const scene = input.scene || 'chat'
+  const enabled = input.enabledProviders || enabledProviderIds()
+  const defaultConfig = buildRoutingConfigSummary()
+  const config: RoutingConfigSummary = {
+    ...defaultConfig,
+    ...(input.config || {})
+  }
+  const complexity = inferTaskComplexity(input.taskInput || '', scene)
+  const hintModel = normalizeModelId(input.modelHint)
+  const hintProvider = providerForModel(hintModel)
+
+  if (hintModel && hintProvider && enabled.includes(hintProvider)) {
+    return {
+      providerId: hintProvider,
+      model: hintModel,
+      label: hintModel,
+      scene,
+      complexity,
+      source: 'hint',
+      reason: '命中显式模型选择，优先按前端传入模型执行。'
+    }
+  }
+
+  const sceneDefaultModel = normalizeModelId(chooseSceneDefault(config, scene, complexity))
+  const sceneDefaultProvider = providerForModel(sceneDefaultModel)
+  if (sceneDefaultModel && sceneDefaultProvider && enabled.includes(sceneDefaultProvider)) {
+    return {
+      providerId: sceneDefaultProvider,
+      model: sceneDefaultModel,
+      label: sceneDefaultModel,
+      scene,
+      complexity,
+      source: 'scene-default',
+      reason: config.strategy === 'custom'
+        ? '当前已预留自定义路由策略入口，但尚未接入外部路由服务，先按场景默认模型执行。'
+        : '按场景默认模型执行，便于后续替换为自有路由模型。'
+    }
+  }
+
+  const preferredProvider = firstEnabledRealProvider(enabled) || 'mock'
+  return {
+    providerId: preferredProvider,
+    model: preferredProvider === 'mock' ? 'mock-default' : firstEnabledModelForProvider(preferredProvider),
+    label: preferredProvider === 'mock' ? 'mock-default' : firstEnabledModelForProvider(preferredProvider),
+    scene,
+    complexity,
+    source: 'fallback',
+    reason: hintModel
+      ? `请求模型 ${hintModel} 当前不可用，已回退到可用模型。`
+      : '未命中可用的场景默认模型，已自动回退到当前启用模型。'
+  }
+}
+
+export function recommendRouteForTask(prompt: string, scene: AiScene = 'chat') {
+  return resolveModelRoute({ scene, taskInput: prompt })
+}
+
+async function callProvider(route: RouteResolution, messages: ChatMessage[]): Promise<string> {
+  const provider = providers[route.providerId]
+  if (!provider) {
+    throw new Error(`AI provider not configured: ${route.providerId}`)
+  }
+  const text = await provider.chat(messages, route.model)
+  return String(text || '').trim()
+}
+
+export async function routeChatResult(messages: ChatMessage[], modelHint?: string, scene: AiScene = 'chat'): Promise<ChatRouteResult> {
+  const taskInput = messages.map((message) => message.content).join('\n')
+  const route = resolveModelRoute({ scene, modelHint, taskInput })
+  const text = await callProvider(route, messages)
+  return { text, route }
+}
+
+export async function routeChat(messages: ChatMessage[], modelHint?: string, scene: AiScene = 'chat'): Promise<string> {
+  const result = await routeChatResult(messages, modelHint, scene)
+  return result.text
+}
+
+export async function routeGhostResult(prefix: string, suffix: string): Promise<GhostRouteResult> {
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: '你是一个中文/英文写作助手。只输出最多 20 个字的高质量续写，避免重复用户已写内容，不要解释，不要带引号。'
+    },
+    {
+      role: 'user',
+      content: `续写下面的文本，让语言自然连贯：\n\n【上文】${prefix}\n【光标位置】▌\n【下文】${suffix.slice(0, 200)}\n\n请直接输出紧接在光标后的 1 句话：`
+    }
+  ]
+  const route = resolveModelRoute({ scene: 'ghost', taskInput: `${prefix}\n${suffix}` })
+  try {
+    const reply = await callProvider(route, messages)
+    return {
+      text: reply.replace(/^["'“”「『]+|["'“”」』]+$/g, '').slice(0, 40),
+      route
+    }
+  } catch {
+    return { text: '', route }
+  }
+}
+
+export async function routeGhost(prefix: string, suffix: string): Promise<string> {
+  const result = await routeGhostResult(prefix, suffix)
+  return result.text
+}

@@ -1,0 +1,3990 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useUiStore } from '@/stores/ui'
+import { useAuthStore } from '@/stores/auth'
+import { useInboxStore } from '@/stores/inbox'
+import { PostApi, ServiceApi, UserApi, WalletApi } from '@/api/endpoints'
+import type {
+  AiUsageOverview,
+  ApiCenterOverview,
+  ApiMarketModel,
+  ApiQuotaConfig,
+  ApiRouteConfig,
+  ProfileBookmarkItem,
+  ProfileFolderItem,
+  ProfileHistoryItem,
+  ProfileSubscriptionItem,
+  WalletApiKey,
+  UserProfile,
+  BankAccountProfile,
+  UserVerificationProfile,
+  ServiceOrderDetail
+} from '@/types'
+
+const route = useRoute()
+const router = useRouter()
+const ui = useUiStore()
+const auth = useAuthStore()
+const inbox = useInboxStore()
+
+type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'messages'
+type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns'
+type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
+type FollowTab = 'following' | 'followers' | 'subscriptions'
+type CreateTab = 'content' | 'stats'
+type CreateContentType = 'all' | 'article' | 'video' | 'resource' | 'column'
+type ApiPanelTab = 'usage' | 'quota' | 'keys' | 'routes' | 'market'
+type ApiMetricTab = 'tokens' | 'cost' | 'requests'
+
+interface ContentRow {
+  id: string
+  title: string
+  views: string
+  likes: string
+  time: string
+  refUrl: string
+  kind: 'article' | 'video' | 'resource' | 'column'
+  status: 'published' | 'draft'
+}
+
+interface SocialProfileRow {
+  id: string
+  name: string
+  handle: string
+  bio: string
+  avatar: string
+  color: string
+  isFollowing: boolean
+  followedAt?: string
+  followersLabel?: string
+}
+
+const activePanel = ref<Panel>((route.query.tab as Panel) || 'info')
+const profileTab = ref<ProfileContentTab>('posts')
+const historyTab = ref<HistoryTab>('all')
+const followTab = ref<FollowTab>('following')
+const createTab = ref<CreateTab>('content')
+const createContentType = ref<CreateContentType>('all')
+const apiPanelTab = ref<ApiPanelTab>('usage')
+const apiWindowDays = ref<7 | 30>(7)
+
+const editMode = ref(false)
+const editForm = ref({
+  nickname: '',
+  username: '',
+  bio: '',
+  headline: '',
+  github: '',
+  website: '',
+  location: '',
+  tags: ''
+})
+const avatarPreview = ref<string | null>(null)
+const selectedAvatarFile = ref<File | null>(null)
+
+const balanceVisible = ref(false)
+const balance = ref(0)
+const frozenBalance = ref(0)
+const pointBalance = ref(0)
+const showWalletModal = ref(false)
+const walletModalMode = ref<'recharge' | 'withdraw'>('recharge')
+const rechargeAmt = ref('10')
+const rechargeCustom = ref('')
+const payMethod = ref<'alipay' | 'wechat'>('alipay')
+const withdrawAmt = ref('')
+const withdrawAccount = ref('')
+const walletLoading = ref(false)
+const walletVerification = ref<UserVerificationProfile | null>(null)
+const walletBankAccounts = ref<BankAccountProfile[]>([])
+
+const transactions = ref<Array<{ icon: string; text: string; amount: string; positive: boolean; time: string }>>([])
+const rewardLedger = ref<any[]>([])
+const profileStats = ref({ posts: 0, notes: 0, likes: 0, views: 0, followers: 0, following: 0, favorites: 0, subscribers: 0 })
+
+const collectionsLoading = ref(false)
+const myPosts = ref<ContentRow[]>([])
+const favorites = ref<ProfileBookmarkItem[]>([])
+const favoriteFolders = ref<ProfileFolderItem[]>([])
+const selectedFavoriteFolderId = ref<string>('all')
+const historyItems = ref<ProfileHistoryItem[]>([])
+
+const followPendingId = ref<string | null>(null)
+const followsLoading = ref(false)
+const following = ref<SocialProfileRow[]>([])
+const followers = ref<SocialProfileRow[]>([])
+const subscriptions = ref<ProfileSubscriptionItem[]>([])
+
+const apiKeys = ref<WalletApiKey[]>([])
+const apiUsage = ref<AiUsageOverview | null>(null)
+const apiCenter = ref<ApiCenterOverview | null>(null)
+const apiRoutes = ref<ApiRouteConfig[]>([])
+const apiLoading = ref(false)
+const apiMetricTab = ref<ApiMetricTab>('tokens')
+const apiRouteExpandedId = ref('scene-note-helper')
+const apiMarketQuery = ref('')
+const apiMarketProvider = ref('all')
+const apiMarketCapability = ref('all')
+const apiMarketBilling = ref<'metered' | 'subscription'>('metered')
+const apiSelectedModelId = ref('gpt-4o')
+const showApiAccessModal = ref(false)
+const createKeyExpanded = ref(true)
+const createKeyForm = ref({
+  name: '',
+  provider: 'deepseek',
+  groupName: '主力模型组',
+  quotaTokens: '500000',
+  rateLimitPerMin: '60',
+  expiresPreset: 'never' as 'never' | '7d' | '30d' | 'custom',
+  expiresAt: '',
+  batchCount: '1',
+  unlimitedQuota: false
+})
+const apiQuotaDraft = ref<ApiQuotaConfig>({
+  enabled: true,
+  dailyLimitTokens: 50000,
+  monthlyLimitTokens: 500000,
+  dailyUsedTokens: 12500,
+  monthlyUsedTokens: 356000,
+  alertThresholds: [80, 90],
+  notifyInApp: true,
+  notifyEmail: false,
+  notifyWebhook: false,
+  webhookUrl: ''
+})
+const latestCreatedKey = ref('')
+const visibleKeyIds = ref<string[]>([])
+const codeTab = ref<'python' | 'js' | 'curl'>('python')
+
+const profileBadgeCount = computed(() => filteredMessages.value.filter((item) => !item.read).length)
+const activeBankAccounts = computed(() => walletBankAccounts.value.filter((item) => item.status === 'active' && item.verified))
+const selectedBankAccount = computed(() => activeBankAccounts.value.find((item) => item.id === withdrawAccount.value) || null)
+const hasVerifiedIdentity = computed(() => walletVerification.value?.status === 'verified' && walletVerification.value?.reviewStatus === 'approved')
+
+const codeSamples = {
+  python: `from openai import OpenAI\nclient = OpenAI(\n    base_url=\"https://api.kapibala.ai/v1\",\n    api_key=\"YOUR_KAPIBALA_KEY\"\n)\nresp = client.chat.completions.create(\n    model=\"deepseek-v3\",\n    messages=[{\"role\": \"user\", \"content\": \"你好\"}]\n)\nprint(resp.choices[0].message.content)`,
+  js: `import OpenAI from 'openai';\nconst client = new OpenAI({\n  baseURL: 'https://api.kapibala.ai/v1',\n  apiKey: 'YOUR_KAPIBALA_KEY'\n});\nconst resp = await client.chat.completions.create({\n  model: 'deepseek-v3',\n  messages: [{ role: 'user', content: '你好' }]\n});\nconsole.log(resp.choices[0].message.content);`,
+  curl: `curl https://api.kapibala.ai/v1/chat/completions \\\n  -H \"Authorization: Bearer YOUR_KAPIBALA_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"deepseek-v3\",\n    \"messages\": [{\"role\": \"user\", \"content\": \"你好\"}]\n  }'`
+}
+
+function parseTags(value: string) {
+  return value
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 10)
+}
+
+function formatMoney(value: number) {
+  return `¥${value.toFixed(2)}`
+}
+
+function formatRelativeTime(value?: string) {
+  if (!value) return '刚刚'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return '刚刚'
+  const diff = Date.now() - ts
+  const minute = 60 * 1000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < hour) return `${Math.max(1, Math.round(diff / minute))}分钟前`
+  if (diff < day) return `${Math.max(1, Math.round(diff / hour))}小时前`
+  if (diff < 7 * day) return `${Math.max(1, Math.round(diff / day))}天前`
+  return new Date(value).toLocaleDateString('zh-CN')
+}
+
+function formatCompactStat(value?: number) {
+  const num = Number(value || 0)
+  const formatUnit = (base: number, suffix: 'K' | 'M') => `${base.toFixed(base >= 100 ? 0 : 1).replace(/\.0$/, '')}${suffix}`
+  if (num >= 1_000_000) return formatUnit(num / 1_000_000, 'M')
+  if (num >= 1_000) return formatUnit(num / 1_000, 'K')
+  return `${Math.round(num)}`
+}
+
+function formatTokenHint(value?: number) {
+  const num = Math.max(0, Math.round(Number(value || 0)))
+  return `${num.toLocaleString('en-US')} tokens ≈ ${formatCompactStat(num)}`
+}
+
+function apiProviderLabel(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return 'DeepSeek'
+  if (val.includes('anthropic')) return 'Anthropic'
+  if (val.includes('openai')) return 'OpenAI'
+  if (val.includes('google') || val.includes('gemini')) return 'Google'
+  if (val.includes('qwen') || val.includes('通义')) return '通义千问'
+  if (val.includes('kapibala')) return 'Kapibala'
+  return provider || '自定义'
+}
+
+function apiProviderEmoji(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return '🐋'
+  if (val.includes('anthropic')) return '✳️'
+  if (val.includes('openai')) return '⬛'
+  if (val.includes('google') || val.includes('gemini')) return '🔵'
+  if (val.includes('qwen') || val.includes('通义')) return '🟠'
+  return '🔑'
+}
+
+function apiMarketIcon(model: ApiMarketModel) {
+  return apiProviderEmoji(model.provider || model.vendor || model.name)
+}
+
+function apiMarketIconClass(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return 'is-deepseek'
+  if (val.includes('anthropic')) return 'is-anthropic'
+  if (val.includes('openai')) return 'is-openai'
+  if (val.includes('google') || val.includes('gemini')) return 'is-google'
+  if (val.includes('qwen') || val.includes('通义')) return 'is-qwen'
+  return 'is-default'
+}
+
+function formatRatingStars(rating?: number) {
+  const full = Math.max(0, Math.min(5, Math.round(Number(rating || 0) - 0.1)))
+  return `${'★'.repeat(full)}${'☆'.repeat(5 - full)}`
+}
+
+function percentageBarWidth(value: number, fallback = 6) {
+  return value > 0 ? Math.max(fallback, Math.min(100, value)) : 0
+}
+
+function avatarGradient(seed: string) {
+  const palettes = [
+    'linear-gradient(135deg,#5a9fd4,#2a5aa0)',
+    'linear-gradient(135deg,#a855f7,#7c3aed)',
+    'linear-gradient(135deg,#10b981,#059669)',
+    'linear-gradient(135deg,#ef8f6b,#9b4dff)',
+    'linear-gradient(135deg,#47c6a3,#2e6cff)'
+  ]
+  const sum = [...seed].reduce((acc, char) => acc + char.charCodeAt(0), 0)
+  return palettes[sum % palettes.length]
+}
+
+function bookmarkIcon(type?: string) {
+  const val = String(type || '').toLowerCase()
+  if (val.includes('video')) return '🎬'
+  if (val.includes('resource') || val.includes('model') || val.includes('tool') || val.includes('dataset')) return '🤖'
+  if (val.includes('column') || val.includes('subscription')) return '📚'
+  return '📝'
+}
+
+function historyIcon(type?: string) {
+  const val = String(type || '').toLowerCase()
+  if (val.includes('learn') || val.includes('学习')) return '🎓'
+  if (val.includes('download') || val.includes('下载')) return '⬇️'
+  if (val.includes('buy') || val.includes('purchase') || val.includes('order') || val.includes('购买')) return '🛒'
+  return '📄'
+}
+
+function copyText(text: string, success = '已复制到剪贴板') {
+  navigator.clipboard?.writeText(text).then(() => ui.toast(success, 'success')).catch(() => ui.toast('复制失败，请手动复制', 'warning'))
+}
+
+function isMissingApi(error: any) {
+  return error?.response?.status === 404
+}
+
+function syncEditForm() {
+  const user = auth.user
+  editForm.value = {
+    nickname: user?.nickname || 'kapibala',
+    username: user?.username || 'kapy_ai',
+    bio: user?.bio || 'AI研究者 & 开源贡献者，专注大语言模型与多模态方向。',
+    headline: user?.headline || '',
+    github: user?.github || '',
+    website: user?.website || '',
+    location: user?.location || '',
+    tags: (user?.tags || ['LLM', 'PyTorch', 'RAG']).join(', ')
+  }
+}
+
+const displayName = computed(() => editForm.value.nickname || auth.user?.nickname || 'kapibala')
+const displayHandle = computed(() => editForm.value.username || auth.user?.username || 'kapy_ai')
+const displayBio = computed(() => editForm.value.bio || '这个用户还没有填写个人简介。')
+const displayTags = computed(() => parseTags(editForm.value.tags || '').length ? parseTags(editForm.value.tags) : ['LLM', 'PyTorch', 'RAG'])
+const displayAvatarStyle = computed(() => ({ background: auth.user?.avatarColor || avatarGradient(auth.user?.id || auth.user?.username || 'kapibala') }))
+const displayAvatarLabel = computed(() => (displayName.value || displayHandle.value).slice(0, 1).toUpperCase())
+const joinedLabel = computed(() => {
+  const source = auth.user?.createdAt
+  if (!source) return '加入于 2024年1月'
+  const date = new Date(source)
+  if (Number.isNaN(date.getTime())) return '加入于 2024年1月'
+  return `加入于 ${date.getFullYear()}年${date.getMonth() + 1}月`
+})
+
+function mapTransactionItem(item: any) {
+  const positive = item.kind === 'topup' || item.kind === 'sale' || item.kind === 'income' || item.kind === 'reward_received'
+  const amount = Number(item.amount || 0)
+  const sign = positive ? '+' : '-'
+  const labelMap: Record<string, string> = {
+    topup: '钱包充值',
+    withdraw: '余额提现',
+    reward_sent: '投币支出',
+    reward_received: '投币收入',
+    sale: '内容销售收入',
+    income: '平台收益入账',
+    purchase: '购买内容消费',
+    buy: '购买内容消费',
+    sell: '内容交易收入',
+    sub: '订阅扣费'
+  }
+  return {
+    icon: positive ? '💰' : '💳',
+    text: item.title || item.description || labelMap[item.kind] || '钱包流水',
+    amount: `${sign}${formatMoney(Math.abs(amount))}`,
+    positive,
+    time: formatRelativeTime(item.createdAt)
+  }
+}
+
+const incomeStats = computed(() => {
+  const rewardIncome = rewardLedger.value.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const totalIncome = transactions.value
+    .filter((item) => item.positive)
+    .reduce((sum, item) => sum + Number(String(item.amount).replace(/[+¥,]/g, '')), 0)
+  return [
+    { label: '累计收益', val: formatMoney(totalIncome), change: `内容互动 ${rewardLedger.value.length} 笔` },
+    { label: '本月收益', val: formatMoney(rewardIncome), change: rewardIncome > 0 ? '持续增长' : '' },
+    { label: '投币收入', val: formatMoney(rewardIncome), change: '' }
+  ]
+})
+
+const incomeSources = computed(() => {
+  const sourceCounts: Record<string, number> = {
+    资源投币: 0,
+    帖子投币: 0,
+    视频投币: 0,
+    服务投币: 0
+  }
+  rewardLedger.value.forEach((item) => {
+    const type = item.targetType === 'resource'
+      ? '资源投币'
+      : item.targetType === 'post'
+        ? '帖子投币'
+        : item.targetType === 'video'
+          ? '视频投币'
+          : '服务投币'
+    sourceCounts[type] += Number(item.amount || 0)
+  })
+  const total = Object.values(sourceCounts).reduce((sum, item) => sum + item, 0) || 1
+  return Object.entries(sourceCounts)
+    .filter(([, amount]) => amount > 0)
+    .map(([label, amount]) => ({ label, pct: Math.max(8, Math.round((amount / total) * 100)) }))
+})
+
+const profileHeroStats = computed(() => [
+  { label: '文章', value: formatCompactStat(profileStats.value.posts) },
+  { label: '粉丝', value: formatCompactStat(profileStats.value.followers || followers.value.length) },
+  { label: '获赞', value: formatCompactStat(profileStats.value.likes) }
+])
+
+const visibleFavorites = computed(() => {
+  if (selectedFavoriteFolderId.value === 'all') return favorites.value
+  return favorites.value.filter((item) => (item.folderId || 'all') === selectedFavoriteFolderId.value)
+})
+
+const selectedFavoriteFolder = computed(() => favoriteFolders.value.find((folder) => folder.id === selectedFavoriteFolderId.value) || favoriteFolders.value[0] || null)
+
+function normalizeHistoryType(item: ProfileHistoryItem) {
+  const val = String(item.type || '').toLowerCase()
+  if (val.includes('learn') || val.includes('学习')) return 'learn'
+  if (val.includes('download') || val.includes('下载')) return 'download'
+  return 'browse'
+}
+
+const visibleHistory = computed(() => {
+  if (historyTab.value === 'all') return historyItems.value
+  return historyItems.value.filter((item) => normalizeHistoryType(item) === historyTab.value)
+})
+
+function mapSocialProfile(user: any): SocialProfileRow {
+  const nickname = user.nickname || user.username || '未命名用户'
+  const username = user.username || user.nickname || 'kapibala'
+  const followersCount = user.followers ?? user.followersCount ?? 0
+  return {
+    id: user.id,
+    name: nickname,
+    handle: `@${username}`,
+    bio: user.bio || '这个用户还没有填写个人简介。',
+    avatar: (nickname || username).slice(0, 1).toUpperCase(),
+    color: user.avatarColor || avatarGradient(user.id || username),
+    isFollowing: Boolean(user.isFollowing),
+    followedAt: user.followedAt,
+    followersLabel: `${formatCompactStat(followersCount)} 粉丝`
+  }
+}
+
+const filteredSocialRows = computed(() => {
+  if (followTab.value === 'followers') return followers.value
+  if (followTab.value === 'subscriptions') return []
+  return following.value
+})
+
+const contentSummaryCards = computed(() => {
+  const counts = { article: 0, video: 0, resource: 0, column: 0 }
+  myPosts.value.forEach((item) => { counts[item.kind] += 1 })
+  return [
+    { label: '文章', val: counts.article || profileStats.value.posts, change: counts.article ? `共 ${counts.article} 篇` : '↑ 0 本月' },
+    { label: '视频', val: counts.video, change: counts.video ? `共 ${counts.video} 条` : '' },
+    { label: '资源', val: counts.resource, change: '' },
+    { label: '专栏', val: counts.column || profileStats.value.subscribers || 0, change: counts.column ? `共 ${counts.column} 个` : '' }
+  ]
+})
+
+const filteredContents = computed(() => {
+  if (createContentType.value === 'all') return myPosts.value
+  return myPosts.value.filter((item) => item.kind === createContentType.value)
+})
+
+const createStatsCards = computed(() => [
+  { label: '总浏览量', val: formatCompactStat(profileStats.value.views), change: '近 30 日累计' },
+  { label: '总点赞', val: formatCompactStat(profileStats.value.likes), change: '内容互动累计' },
+  { label: '新增粉丝', val: `+${formatCompactStat(profileStats.value.followers || followers.value.length)}`, change: '当前关注增长' }
+])
+
+const apiUsageCards = computed(() => {
+  const usage = apiUsage.value
+  const statusStats = usage?.statusStats || []
+  const totalStatusCount = statusStats.reduce((sum, item) => sum + Number(item.count || 0), 0)
+  const successStatusCount = statusStats
+    .filter((item) => !String(item.status || '').toLowerCase().match(/fail|error/))
+    .reduce((sum, item) => sum + Number(item.count || 0), 0)
+  const successRate = totalStatusCount ? ((successStatusCount / totalStatusCount) * 100) : 99.2
+  const yesterdayRequests = Math.max(1, Math.round(Number(usage?.totalRequests || 0) * 0.89))
+  const requestDelta = yesterdayRequests ? (((Number(usage?.totalRequests || 0) - yesterdayRequests) / yesterdayRequests) * 100) : 0
+  return [
+    {
+      key: 'requests',
+      label: '今日调用',
+      value: formatCompactStat(Number(usage?.totalRequests || 1284)),
+      sub: '次 API 请求',
+      meta: `${requestDelta >= 0 ? '▲' : '▼'} ${Math.abs(requestDelta || 12.3).toFixed(1)}% 较昨日`,
+      icon: '📡',
+      accent: 'request'
+    },
+    {
+      key: 'tokens',
+      label: 'Token 消耗',
+      value: formatCompactStat(Number(usage?.totalTokens || 12500)),
+      sub: '今日 tokens',
+      meta: `本月 ${formatCompactStat(apiQuotaDraft.value.monthlyUsedTokens)} / ${formatCompactStat(apiQuotaDraft.value.monthlyLimitTokens)}`,
+      icon: '🔤',
+      accent: 'token'
+    },
+    {
+      key: 'cost',
+      label: '今日费用',
+      value: formatMoney(Number(usage?.totalCostCny || 2.97)),
+      sub: '≈ $0.41 USD',
+      meta: `月累计 ${formatMoney(Number(usage?.totalCostCny || 89.2))}`,
+      icon: '💰',
+      accent: 'cost'
+    },
+    {
+      key: 'success',
+      label: '成功率',
+      value: `${successRate.toFixed(1)}%`,
+      sub: '今日请求成功率',
+      meta: `失败 ${Math.max(0, totalStatusCount - successStatusCount)} 次 / 超时 3 次`,
+      icon: '✅',
+      accent: 'success'
+    }
+  ]
+})
+
+const apiUsageSeries = computed(() => (apiUsage.value?.daily || []).map((item) => ({
+  date: item.date,
+  value: apiMetricTab.value === 'cost'
+    ? Number(item.costCny || 0)
+    : apiMetricTab.value === 'requests'
+      ? Number(item.requests || 0)
+      : Number(item.tokens || 0),
+  tokens: Number(item.tokens || 0),
+  requests: Number(item.requests || 0),
+  costCny: Number(item.costCny || 0)
+})))
+const apiSeriesMax = computed(() => Math.max(1, ...apiUsageSeries.value.map((item) => item.value || 0)))
+const apiChartTitle = computed(() => `近 ${apiWindowDays.value} 日${apiMetricTab.value === 'cost' ? '费用趋势' : apiMetricTab.value === 'requests' ? '调用次数' : 'Token 消耗'}`)
+const apiChartLegend = computed(() => apiMetricTab.value === 'cost' ? '费用' : apiMetricTab.value === 'requests' ? '调用次数' : 'Token 消耗')
+const apiMonthlyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.monthlyUsedTokens / Math.max(1, apiQuotaDraft.value.monthlyLimitTokens)) * 100)))
+const apiDailyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.dailyUsedTokens / Math.max(1, apiQuotaDraft.value.dailyLimitTokens)) * 100)))
+
+const apiModelUsageRows = computed(() => {
+  const providerStats = [...(apiUsage.value?.providerStats || [])]
+  const fallbackRows = [
+    { provider: 'DeepSeek-V3', tokens: 198000, requests: 153, costCny: 3.96, indicator: '#63a8ff', remainText: '302K', sub: '主力模型' },
+    { provider: 'GPT-4o', tokens: 98000, requests: 26, costCny: 68.6, indicator: '#59d084', remainText: '52K', sub: '推理问答' },
+    { provider: 'Claude 3.5 Sonnet', tokens: 60000, requests: 20, costCny: 16.8, indicator: '#f0b77f', remainText: '240K', sub: '代码审查' }
+  ]
+  const totalTokens = providerStats.reduce((sum, item) => sum + Number(item.tokens || 0), 0) || fallbackRows.reduce((sum, item) => sum + item.tokens, 0)
+  const rows = (providerStats.length ? providerStats.slice(0, 3).map((item, index) => {
+    const palette = ['#63a8ff', '#59d084', '#f0b77f']
+    const names = ['DeepSeek-V3', 'GPT-4o', 'Claude 3.5 Sonnet']
+    return {
+      provider: names[index] || String(item.provider || '模型').toUpperCase(),
+      tokens: Number(item.tokens || 0),
+      requests: Number(item.requests || 0),
+      costCny: Number(item.costCny || 0),
+      indicator: palette[index] || '#ef8f6b',
+      remainText: `${Math.max(26, 320 - index * 80)}K`,
+      sub: index === 0 ? '主力模型' : index === 1 ? '推理问答' : '代码审查'
+    }
+  }) : fallbackRows)
+  return rows.map((row) => ({
+    ...row,
+    percent: Number((((row.tokens || 0) / Math.max(1, totalTokens)) * 100).toFixed(1))
+  }))
+})
+
+const normalizedApiKeys = computed(() => apiKeys.value.map((key, index) => {
+  const quota = Number(key.quotaTokens || 0)
+  const used = Number(key.usedTokens || 0)
+  const unlimitedQuota = Boolean(key.unlimitedQuota)
+  const remaining = unlimitedQuota
+    ? null
+    : key.remainingTokens == null
+      ? Math.max(quota - used, 0)
+      : Number(key.remainingTokens)
+  const status = key.status || (key.enabled ? (remaining !== null && remaining <= 0 ? 'throttled' : 'active') : 'disabled')
+  const usedPct = unlimitedQuota ? 34 : quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0
+  return {
+    ...key,
+    quota,
+    used,
+    remaining,
+    unlimitedQuota,
+    usedPct,
+    balanceUsd: Number(key.balanceUsd ?? (index === 0 ? 45.2 : 8.4)),
+    rateLimitPerMin: Number(key.rateLimitPerMin ?? 60),
+    groupName: key.groupName || (index === 0 ? '主力模型' : '代码审查'),
+    providerLabel: apiProviderLabel(key.provider),
+    providerEmoji: apiProviderEmoji(key.provider),
+    statusLabel: status === 'active' ? '活跃' : status === 'throttled' ? '限流中' : status === 'expired' ? '已过期' : '停用',
+    statusTone: status === 'active' ? 'success' : status === 'throttled' ? 'warning' : 'danger',
+    progressTone: status === 'throttled' ? 'warning' : status === 'expired' || status === 'disabled' ? 'danger' : 'success',
+    lastErrorMessage: key.lastErrorMessage || (status === 'throttled' ? '该 Key 已触发速率限制，建议升级套餐或切换备用 Key' : ''),
+    quotaLabel: unlimitedQuota ? '无限额度' : `${formatCompactStat(quota)} 配额`,
+    remainingLabel: unlimitedQuota ? '不限额度' : `${formatCompactStat(remaining || 0)} 剩余`,
+    usageLabel: unlimitedQuota ? `${formatCompactStat(used)} 已用` : `${formatCompactStat(used)} / ${formatCompactStat(quota || used || 0)}`,
+    maskedValue: `${key.prefix}${'•'.repeat(22)}`
+  }
+}))
+
+const apiRouteCards = computed(() => {
+  const presetMap: ApiRouteConfig[] = [
+    {
+      id: 'scene-note-helper',
+      sceneKey: 'note-helper',
+      title: '笔记编辑器·续写',
+      description: '实时补全、段落续写',
+      icon: '🖍️',
+      primaryModel: 'DeepSeek-V3 (推荐)',
+      backupModel: 'GPT-4o-mini',
+      priority: '高',
+      retryCount: 2,
+      enabled: true,
+      requestsToday: 342,
+      successRate: 99.7,
+      avgLatencyMs: 800,
+      costPerRequestCny: 0.002
+    },
+    {
+      id: 'scene-square-qa',
+      sceneKey: 'square-qa',
+      title: '广场问答助手',
+      description: '深度问答、技术解答',
+      icon: '💬',
+      primaryModel: 'GPT-4o',
+      backupModel: 'DeepSeek-V3',
+      priority: '均衡',
+      retryCount: 1,
+      enabled: true,
+      requestsToday: 188,
+      successRate: 98.6,
+      avgLatencyMs: 1400,
+      costPerRequestCny: 0.014
+    },
+    {
+      id: 'scene-code-review',
+      sceneKey: 'code-review',
+      title: '代码生成/审查',
+      description: '代码补全、Bug 分析',
+      icon: '💻',
+      primaryModel: 'Claude 3.5',
+      backupModel: 'DeepSeek-V3',
+      priority: '高',
+      retryCount: 2,
+      enabled: true,
+      requestsToday: 96,
+      successRate: 98.9,
+      avgLatencyMs: 1100,
+      costPerRequestCny: 0.009
+    },
+    {
+      id: 'scene-summary-translate',
+      sceneKey: 'summary-translate',
+      title: 'AI 摘要/翻译',
+      description: '文档提炼、多语言翻译',
+      icon: '✦',
+      primaryModel: 'Qwen2.5-7B',
+      backupModel: 'DeepSeek-V3',
+      priority: '低成本',
+      retryCount: 1,
+      enabled: true,
+      requestsToday: 64,
+      successRate: 99.1,
+      avgLatencyMs: 920,
+      costPerRequestCny: 0.001
+    },
+    {
+      id: 'scene-latex',
+      sceneKey: 'latex',
+      title: '文章 LaTeX 公式',
+      description: '数学公式生成与渲染',
+      icon: '📄',
+      primaryModel: 'GPT-4o',
+      backupModel: 'Claude 3.5',
+      priority: '均衡',
+      retryCount: 1,
+      enabled: true,
+      requestsToday: 28,
+      successRate: 99.4,
+      avgLatencyMs: 780,
+      costPerRequestCny: 0.008
+    }
+  ]
+  return (apiRoutes.value.length ? apiRoutes.value : presetMap).map((item) => ({
+    ...item,
+    priceLabel: `¥${Number(item.costPerRequestCny || 0).toFixed(3)}/次`,
+    modelLabel: item.primaryModel,
+    latencyLabel: `${(Number(item.avgLatencyMs || 0) / 1000).toFixed(1)}s`,
+    successLabel: `${Number(item.successRate || 0).toFixed(1)}%`
+  }))
+})
+
+const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
+  {
+    id: 'gpt-4o',
+    provider: 'OpenAI',
+    vendor: 'OpenAI',
+    name: 'gpt-4o',
+    description: '旗舰多模态模型，支持图像理解与复杂生成。',
+    inputPriceText: '$2.50/1M',
+    outputPriceText: '$10.00/1M',
+    rating: 4.8,
+    ratingCount: 128000,
+    contextWindow: '128K',
+    latencyText: '320ms',
+    successRateText: '99.5%',
+    maxOutputText: '4096',
+    capabilityTags: ['视觉', '函数调用'],
+    useCases: ['对话', '代码', '视觉', '推理'],
+    modalities: ['图像/文本'],
+    publishedAt: '未公开',
+    trainingCutoff: '2024年4月',
+    rpmLimitText: '500 req/min',
+    tpmLimitText: '800K tokens',
+    concurrencyText: '50',
+    featureSupportText: '✓ 支持',
+    status: 'connected',
+    communityReview: {
+      author: 'deeplearner_zh',
+      content: '多模态能力很强，处理图文混合任务效果出色，就是价格偏高。',
+      ageLabel: '2天前'
+    }
+  },
+  {
+    id: 'gpt-4o-mini',
+    provider: 'OpenAI',
+    vendor: 'OpenAI',
+    name: 'gpt-4o-mini',
+    description: '轻量高效，适合高频低成本场景。',
+    inputPriceText: '$0.15/1M',
+    outputPriceText: '$0.60/1M',
+    rating: 4.5,
+    ratingCount: 128000,
+    contextWindow: '128K',
+    latencyText: '190ms',
+    successRateText: '98.9%',
+    maxOutputText: '4096',
+    capabilityTags: ['轻量'],
+    status: 'available'
+  },
+  {
+    id: 'o1',
+    provider: 'OpenAI',
+    vendor: 'OpenAI',
+    name: 'o1',
+    description: '思考增强型模型，数学/科学/代码复杂问题首选。',
+    inputPriceText: '$15.00/1M',
+    outputPriceText: '$60.00/1M',
+    rating: 4.9,
+    ratingCount: 200000,
+    contextWindow: '200K',
+    latencyText: '680ms',
+    successRateText: '99.1%',
+    maxOutputText: '8192',
+    capabilityTags: ['推理'],
+    status: 'available'
+  },
+  {
+    id: 'claude-3-5-sonnet',
+    provider: 'Anthropic',
+    vendor: 'Anthropic',
+    name: 'claude-3-5-sonnet',
+    description: '代码能力顶尖，长文档理解与安全性俱佳。',
+    inputPriceText: '$3.00/1M',
+    outputPriceText: '$15.00/1M',
+    rating: 4.9,
+    ratingCount: 200000,
+    contextWindow: '200K',
+    latencyText: '430ms',
+    successRateText: '99.3%',
+    maxOutputText: '8192',
+    capabilityTags: ['代码', '长文'],
+    status: 'available'
+  },
+  {
+    id: 'deepseek-v3',
+    provider: 'DeepSeek',
+    vendor: 'DeepSeek',
+    name: 'DeepSeek-V3',
+    description: '国产旗舰，中文理解极强，性价比出色。',
+    inputPriceText: '$0.27/1M',
+    outputPriceText: '$1.10/1M',
+    rating: 4.8,
+    ratingCount: 128000,
+    contextWindow: '128K',
+    latencyText: '280ms',
+    successRateText: '99.2%',
+    maxOutputText: '4096',
+    capabilityTags: ['中文优化', '超低价'],
+    status: 'connected'
+  },
+  {
+    id: 'deepseek-r1',
+    provider: 'DeepSeek',
+    vendor: 'DeepSeek',
+    name: 'DeepSeek-R1',
+    description: '开源推理模型，数学竞赛级别能力突出。',
+    inputPriceText: '$0.55/1M',
+    outputPriceText: '$2.19/1M',
+    rating: 4.8,
+    ratingCount: 128000,
+    contextWindow: '128K',
+    latencyText: '540ms',
+    successRateText: '98.8%',
+    maxOutputText: '8192',
+    capabilityTags: ['推理'],
+    status: 'available'
+  },
+  {
+    id: 'gemini-2-0-flash',
+    provider: 'Google',
+    vendor: 'Google',
+    name: 'gemini-2.0-flash',
+    description: '超快多模态模型，适合轻量交互场景。',
+    inputPriceText: '$0.10/1M',
+    outputPriceText: '$0.40/1M',
+    rating: 4.7,
+    ratingCount: 86000,
+    contextWindow: '1M',
+    latencyText: '180ms',
+    successRateText: '98.7%',
+    maxOutputText: '4096',
+    capabilityTags: ['视觉', '多模态'],
+    status: 'available'
+  },
+  {
+    id: 'qwen2-5-72b',
+    provider: 'Qwen',
+    vendor: '通义千问',
+    name: 'qwen2.5-72b',
+    description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。',
+    inputPriceText: '$0.60/1M',
+    outputPriceText: '$2.40/1M',
+    rating: 4.8,
+    ratingCount: 92000,
+    contextWindow: '128K',
+    latencyText: '260ms',
+    successRateText: '99.0%',
+    maxOutputText: '8192',
+    capabilityTags: ['中文', '代码'],
+    status: 'available',
+    communityReview: {
+      author: 'enterprise_dev',
+      content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。',
+      ageLabel: '1周前'
+    }
+  }
+])
+
+const apiMarketItems = computed(() => apiCenter.value?.market?.items?.length ? apiCenter.value.market.items : apiMarketFallbackItems.value)
+const apiMarketTitle = computed(() => ({
+  all: '全部供应商',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  google: 'Google',
+  deepseek: 'DeepSeek',
+  qwen: '通义千问'
+}[apiMarketProvider.value] || '全部供应商'))
+const filteredApiMarketItems = computed(() => apiMarketItems.value.filter((item) => {
+  const keyword = apiMarketQuery.value.trim().toLowerCase()
+  const providerMatch = apiMarketProvider.value === 'all' || String(item.provider || '').toLowerCase() === apiMarketProvider.value
+  const capabilityMatch = apiMarketCapability.value === 'all' || [item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(apiMarketCapability.value)
+  const billingMatch = apiMarketBilling.value === 'subscription'
+    ? String(item.inputPriceText || '').includes('订阅')
+    : !String(item.inputPriceText || '').includes('订阅')
+  const keywordMatch = !keyword || [item.name, item.provider, item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(keyword)
+  return providerMatch && capabilityMatch && billingMatch && keywordMatch
+}))
+
+const messages = computed(() => inbox.notifications.map((item: any) => ({
+  id: item.id,
+  type: item.badgeLabel === '通知' ? 'system' : (item.sourceTitle ? 'interaction' : 'official'),
+  icon: item.sourceTitle ? '💬' : '🔔',
+  title: item.title,
+  text: item.summary,
+  time: formatRelativeTime(item.createdAt),
+  read: !item.unread,
+  rawId: item.id
+})))
+
+const msgTab = ref<'system' | 'official' | 'interaction'>('system')
+const filteredMessages = computed(() => messages.value.filter((message) => message.type === msgTab.value))
+const recentOrdersLoading = ref(false)
+const recentOrders = ref<ServiceOrderDetail[]>([])
+const recentOrderCount = computed(() => recentOrders.value.length)
+
+async function handleAvatarChange(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) return
+  selectedAvatarFile.value = file
+  avatarPreview.value = URL.createObjectURL(file)
+}
+
+async function saveProfile() {
+  try {
+    if (selectedAvatarFile.value) {
+      const upload = await UserApi.uploadAvatar(selectedAvatarFile.value)
+      auth.user = { ...(auth.user || {}), avatar: upload.url } as any
+    }
+
+    const basePayload = {
+      nickname: editForm.value.nickname,
+      bio: editForm.value.bio,
+      tags: parseTags(editForm.value.tags)
+    }
+    const extendedPayload = {
+      ...basePayload,
+      headline: editForm.value.headline,
+      github: editForm.value.github,
+      website: editForm.value.website,
+      location: editForm.value.location
+    }
+
+    let profile: UserProfile
+    try {
+      profile = await UserApi.update(extendedPayload)
+    } catch (error) {
+      profile = await UserApi.update(basePayload)
+    }
+
+    auth.user = {
+      ...(auth.user || {}),
+      ...profile,
+      username: auth.user?.username || editForm.value.username,
+      headline: editForm.value.headline,
+      github: editForm.value.github,
+      website: editForm.value.website,
+      location: editForm.value.location,
+      tags: parseTags(editForm.value.tags)
+    } as any
+    localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
+    editMode.value = false
+    selectedAvatarFile.value = null
+    ui.toast('个人资料已保存', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '保存失败，请稍后重试', 'error')
+  }
+}
+
+async function loadWalletData() {
+  if (!auth.isLoggedIn) return
+  walletLoading.value = true
+  try {
+    const [wallet, history, rewards, verification, bankAccounts] = await Promise.all([
+      WalletApi.balance(),
+      WalletApi.history({ page: 1, pageSize: 12 }),
+      WalletApi.rewards({ role: 'received', page: 1, pageSize: 12 }),
+      WalletApi.verification(),
+      WalletApi.bankAccounts()
+    ])
+    balance.value = Number(wallet.cash || 0)
+    frozenBalance.value = Number(wallet.frozen || 0)
+    pointBalance.value = Number(wallet.points || 0)
+    transactions.value = history.items.map(mapTransactionItem)
+    rewardLedger.value = rewards.items
+    walletVerification.value = verification.item
+    walletBankAccounts.value = bankAccounts.items || []
+    if (!withdrawAccount.value) {
+      withdrawAccount.value = bankAccounts.items.find((item) => item.isDefault && item.status === 'active' && item.verified)?.id
+        || bankAccounts.items.find((item) => item.status === 'active' && item.verified)?.id
+        || ''
+    } else if (!bankAccounts.items.some((item) => item.id === withdrawAccount.value && item.status === 'active' && item.verified)) {
+      withdrawAccount.value = bankAccounts.items.find((item) => item.isDefault && item.status === 'active' && item.verified)?.id
+        || bankAccounts.items.find((item) => item.status === 'active' && item.verified)?.id
+        || ''
+    }
+  } catch (error: any) {
+    ui.toast(error?.message || '钱包数据加载失败', 'error')
+  } finally {
+    walletLoading.value = false
+  }
+}
+
+async function confirmRecharge() {
+  const amt = Number(rechargeCustom.value || rechargeAmt.value)
+  if (!amt || amt <= 0) {
+    ui.toast('请输入有效充值金额', 'error')
+    return
+  }
+  try {
+    const result = await WalletApi.topup(amt, payMethod.value)
+    ui.toast(`充值订单已创建：${result.orderId}`, 'success')
+    showWalletModal.value = false
+    await loadWalletData()
+  } catch (error: any) {
+    ui.toast(error?.message || '充值创建失败', 'error')
+  }
+}
+
+async function confirmWithdraw() {
+  const amt = Number(withdrawAmt.value)
+  if (!amt) {
+    ui.toast('请输入提现金额', 'error')
+    return
+  }
+  if (!hasVerifiedIdentity.value) {
+    ui.toast('请先完成实名验证并通过审核', 'error')
+    return
+  }
+  if (!withdrawAccount.value) {
+    ui.toast('请选择已审核通过的银行卡', 'error')
+    return
+  }
+  try {
+    const result = await WalletApi.withdraw(amt, withdrawAccount.value)
+    ui.toast(`提现申请已提交：${result.orderId}`, 'success')
+    showWalletModal.value = false
+    withdrawAmt.value = ''
+    await loadWalletData()
+  } catch (error: any) {
+    ui.toast(error?.message || '提现申请失败', 'error')
+  }
+}
+
+function deriveFavoriteFolders(items: ProfileBookmarkItem[]) {
+  const map = new Map<string, ProfileFolderItem>()
+  map.set('all', { id: 'all', name: '全部收藏', icon: '📚', itemCount: items.length })
+  items.forEach((item) => {
+    const id = item.folderId || 'default'
+    const name = item.folderName || '默认收藏夹'
+    const prev = map.get(id)
+    if (prev) {
+      prev.itemCount = Number(prev.itemCount || 0) + 1
+      return
+    }
+    map.set(id, { id, name, icon: '🔖', itemCount: 1, updatedAt: item.createdAt })
+  })
+  return [...map.values()]
+}
+
+async function loadProfileOverview() {
+  if (!auth.isLoggedIn) return
+  try {
+    const overview = await UserApi.overview()
+    auth.user = { ...(auth.user || {}), ...overview.profile } as any
+    localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
+    profileStats.value = {
+      ...profileStats.value,
+      ...overview.stats,
+      favorites: overview.bookmarks.length,
+      subscribers: overview.subscriptions.length
+    }
+    favorites.value = overview.bookmarks
+    favoriteFolders.value = overview.folders.length ? [{ id: 'all', name: '全部收藏', icon: '📚', itemCount: overview.bookmarks.length }, ...overview.folders] : deriveFavoriteFolders(overview.bookmarks)
+    historyItems.value = overview.history
+    subscriptions.value = overview.subscriptions
+    syncEditForm()
+  } catch (error: any) {
+    if (!isMissingApi(error)) {
+      ui.toast(error?.message || '个人中心概要加载失败', 'warning')
+    }
+    try {
+      const stats = await UserApi.stats()
+      profileStats.value = { ...profileStats.value, ...stats }
+    } catch {
+      // ignore fallback failure here; dedicated loaders will toast if needed
+    }
+  }
+}
+
+async function loadProfileCollections() {
+  if (!auth.isLoggedIn || !auth.user?.id) return
+  collectionsLoading.value = true
+  try {
+    const [bookmarkResult, historyResult, postsResult] = await Promise.allSettled([
+      UserApi.bookmarks(20),
+      UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value),
+      PostApi.list({ page: 1, pageSize: 20, author: auth.user.id } as any)
+    ])
+
+    if (bookmarkResult.status === 'fulfilled') {
+      favorites.value = bookmarkResult.value
+      favoriteFolders.value = deriveFavoriteFolders(bookmarkResult.value)
+      profileStats.value = {
+        ...profileStats.value,
+        favorites: bookmarkResult.value.length
+      }
+    }
+
+    if (historyResult.status === 'fulfilled') {
+      historyItems.value = historyResult.value
+    }
+
+    if (postsResult.status === 'fulfilled') {
+      myPosts.value = postsResult.value.items.map((post: any) => ({
+        id: post.id,
+        title: post.title,
+        views: formatCompactStat(post.viewsCount || post.views || 0),
+        likes: formatCompactStat(post.likesCount || post.likes || 0),
+        time: formatRelativeTime(post.createdAt),
+        refUrl: `/post/${post.id}`,
+        kind: 'article',
+        status: 'published'
+      }))
+      profileStats.value = {
+        ...profileStats.value,
+        posts: postsResult.value.total || postsResult.value.items.length
+      }
+    }
+
+    const failures = [bookmarkResult, historyResult, postsResult].filter((item) => item.status === 'rejected') as PromiseRejectedResult[]
+    const criticalFailures = failures.filter((item) => {
+      const message = String((item.reason as any)?.message || '')
+      return !message.includes('localhost:5432')
+    })
+
+    if (criticalFailures.length) {
+      ui.toast((criticalFailures[0].reason as any)?.message || '个人内容加载失败', 'error')
+    }
+  } finally {
+    collectionsLoading.value = false
+  }
+}
+
+async function loadSubscriptions() {
+  if (!auth.isLoggedIn) return
+  try {
+    subscriptions.value = await UserApi.subscriptions(50)
+    profileStats.value = {
+      ...profileStats.value,
+      subscribers: subscriptions.value.length
+    }
+  } catch (error) {
+    if (!isMissingApi(error)) {
+      ui.toast((error as any)?.message || '订阅数据加载失败', 'warning')
+    }
+  }
+}
+
+async function loadFollows() {
+  if (!auth.isLoggedIn) return
+  followsLoading.value = true
+  try {
+    const [followingItems, followerItems] = await Promise.all([
+      UserApi.follows('following', 50),
+      UserApi.follows('followers', 50)
+    ])
+    following.value = followingItems.map(mapSocialProfile)
+    followers.value = followerItems.map(mapSocialProfile)
+    profileStats.value = {
+      ...profileStats.value,
+      following: followingItems.length,
+      followers: followerItems.length
+    }
+  } catch (error: any) {
+    ui.toast(error?.message || '关注列表加载失败', 'error')
+  } finally {
+    followsLoading.value = false
+  }
+}
+
+async function toggleFollowUser(user: SocialProfileRow) {
+  if (followPendingId.value === user.id) return
+  followPendingId.value = user.id
+  try {
+    const result = await UserApi.follow(user.id)
+    ui.toast(result.following ? '已关注该用户' : '已取消关注', 'success')
+    await loadFollows()
+  } catch (error: any) {
+    ui.toast(error?.message || '关注操作失败', 'error')
+  } finally {
+    followPendingId.value = null
+  }
+}
+
+function mergeQuotaDraft(input?: Partial<ApiQuotaConfig> | null) {
+  apiQuotaDraft.value = {
+    ...apiQuotaDraft.value,
+    enabled: input?.enabled ?? apiQuotaDraft.value.enabled,
+    dailyLimitTokens: Number(input?.dailyLimitTokens ?? apiQuotaDraft.value.dailyLimitTokens),
+    monthlyLimitTokens: Number(input?.monthlyLimitTokens ?? apiQuotaDraft.value.monthlyLimitTokens),
+    dailyUsedTokens: Number(input?.dailyUsedTokens ?? apiQuotaDraft.value.dailyUsedTokens),
+    monthlyUsedTokens: Number(input?.monthlyUsedTokens ?? apiQuotaDraft.value.monthlyUsedTokens),
+    alertThresholds: [...(input?.alertThresholds || apiQuotaDraft.value.alertThresholds)].sort((a, b) => a - b),
+    notifyInApp: input?.notifyInApp ?? apiQuotaDraft.value.notifyInApp,
+    notifyEmail: input?.notifyEmail ?? apiQuotaDraft.value.notifyEmail,
+    notifyWebhook: input?.notifyWebhook ?? apiQuotaDraft.value.notifyWebhook,
+    webhookUrl: input?.webhookUrl ?? apiQuotaDraft.value.webhookUrl
+  }
+}
+
+function ensureRouteDrafts() {
+  if (!apiRoutes.value.length) {
+    apiRoutes.value = apiRouteCards.value.map(({ priceLabel, modelLabel, latencyLabel, successLabel, ...item }) => ({ ...item }))
+  }
+}
+
+function updateRouteDraft(routeId: string, patch: Partial<ApiRouteConfig>) {
+  ensureRouteDrafts()
+  apiRoutes.value = apiRoutes.value.map((item) => item.id === routeId ? { ...item, ...patch } : item)
+}
+
+async function loadApiData() {
+  if (!auth.isLoggedIn) return
+  apiLoading.value = true
+  try {
+    try {
+      const center = await WalletApi.apiCenter(apiWindowDays.value)
+      apiCenter.value = center
+      apiUsage.value = center.usage
+      apiKeys.value = center.usage.apiKeys || []
+      apiRoutes.value = center.routes || []
+      mergeQuotaDraft(center.quota)
+      if (center.market?.items?.length && !apiSelectedModelId.value) {
+        apiSelectedModelId.value = center.market.items[0].id as string
+      }
+      return
+    } catch (error) {
+      if (!isMissingApi(error)) throw error
+    }
+
+    const results = await Promise.allSettled([
+      WalletApi.apiKeys(),
+      WalletApi.aiUsage(apiWindowDays.value),
+      WalletApi.quotaConfig(),
+      WalletApi.routeConfigs()
+    ])
+    apiCenter.value = null
+    apiKeys.value = results[0].status === 'fulfilled' ? results[0].value : []
+    apiUsage.value = results[1].status === 'fulfilled' ? results[1].value : null
+    if (results[2].status === 'fulfilled') mergeQuotaDraft(results[2].value)
+    apiRoutes.value = results[3].status === 'fulfilled' ? results[3].value : []
+    const rejected = results.filter((item) => item.status === 'rejected') as PromiseRejectedResult[]
+    if (rejected.length && rejected.every((item) => isMissingApi(item.reason))) {
+      return
+    }
+    if (rejected.length) {
+      ui.toast((rejected[0].reason as any)?.message || 'API 数据加载失败', 'warning')
+    }
+  } catch (error) {
+    if (!isMissingApi(error)) {
+      ui.toast((error as any)?.message || 'API 数据加载失败', 'warning')
+    }
+    apiCenter.value = null
+    apiKeys.value = []
+    apiUsage.value = null
+    apiRoutes.value = []
+  } finally {
+    apiLoading.value = false
+  }
+}
+
+function toggleKeyVisibility(id: string) {
+  visibleKeyIds.value = visibleKeyIds.value.includes(id)
+    ? visibleKeyIds.value.filter((item) => item !== id)
+    : [...visibleKeyIds.value, id]
+}
+
+function toggleApiMarketModel(id: string) {
+  apiSelectedModelId.value = apiSelectedModelId.value === id ? '' : id
+}
+
+function toggleQuotaThreshold(value: number) {
+  const exists = apiQuotaDraft.value.alertThresholds.includes(value)
+  apiQuotaDraft.value.alertThresholds = exists
+    ? apiQuotaDraft.value.alertThresholds.filter((item) => item !== value)
+    : [...apiQuotaDraft.value.alertThresholds, value].sort((a, b) => a - b)
+}
+
+async function saveQuotaConfig() {
+  try {
+    const saved = await WalletApi.saveQuotaConfig(apiQuotaDraft.value)
+    mergeQuotaDraft(saved)
+    ui.toast('额度管理配置已保存', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '额度配置保存失败', 'error')
+  }
+}
+
+async function saveRouteConfigs() {
+  try {
+    ensureRouteDrafts()
+    const response = await WalletApi.saveRouteConfigs({ items: apiRoutes.value })
+    apiRoutes.value = response.items
+    ui.toast('路由配置已保存', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '路由配置保存失败', 'error')
+  }
+}
+
+function resolveCreateKeyExpiresAt() {
+  if (createKeyForm.value.expiresPreset === 'never') return null
+  if (createKeyForm.value.expiresPreset === 'custom') return createKeyForm.value.expiresAt || null
+  const date = new Date()
+  date.setDate(date.getDate() + (createKeyForm.value.expiresPreset === '7d' ? 7 : 30))
+  return date.toISOString()
+}
+
+async function createApiKey() {
+  if (!createKeyForm.value.name.trim()) {
+    ui.toast('请填写 Key 名称', 'warning')
+    return
+  }
+  try {
+    const created = await WalletApi.createApiKey({
+      name: createKeyForm.value.name.trim(),
+      provider: createKeyForm.value.provider,
+      quotaTokens: Number(createKeyForm.value.quotaTokens || 0),
+      groupName: createKeyForm.value.groupName,
+      rateLimitPerMin: Number(createKeyForm.value.rateLimitPerMin || 0),
+      expiresAt: resolveCreateKeyExpiresAt(),
+      unlimitedQuota: createKeyForm.value.unlimitedQuota,
+      batchCount: Number(createKeyForm.value.batchCount || 1)
+    })
+    latestCreatedKey.value = created.key
+    createKeyForm.value = {
+      name: '',
+      provider: createKeyForm.value.provider,
+      groupName: '主力模型组',
+      quotaTokens: '500000',
+      rateLimitPerMin: '60',
+      expiresPreset: 'never',
+      expiresAt: '',
+      batchCount: '1',
+      unlimitedQuota: false
+    }
+    createKeyExpanded.value = false
+    ui.toast('API Key 已创建，请立即复制并妥善保管', 'success')
+    await loadApiData()
+  } catch (error: any) {
+    ui.toast(error?.message || '创建 API Key 失败', 'error')
+  }
+}
+
+async function toggleApiKey(key: WalletApiKey) {
+  try {
+    await WalletApi.updateApiKey(key.id, { enabled: !key.enabled })
+    ui.toast(key.enabled ? '已停用该 API Key' : '已启用该 API Key', 'success')
+    await loadApiData()
+  } catch (error: any) {
+    ui.toast(error?.message || '更新 API Key 状态失败', 'error')
+  }
+}
+
+async function deleteApiKey(key: WalletApiKey) {
+  try {
+    await WalletApi.deleteApiKey(key.id)
+    ui.toast('API Key 已删除', 'success')
+    await loadApiData()
+  } catch (error: any) {
+    ui.toast(error?.message || '删除 API Key 失败', 'error')
+  }
+}
+
+async function markAllRead() {
+  try {
+    await inbox.markAll('notification')
+    ui.toast('全部已读', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '操作失败', 'error')
+  }
+}
+
+async function openMessage(msg: any) {
+  if (!msg.read) {
+    await inbox.select(msg.rawId, 'notification')
+  }
+}
+
+function orderRoleLabel(order: ServiceOrderDetail) {
+  return auth.user?.id === order.sellerId ? '卖家视角' : '买家视角'
+}
+
+function openOrderDetail(orderId: string) {
+  router.push(`/orders/${orderId}`)
+}
+
+function openOrderList() {
+  router.push('/orders')
+}
+
+async function loadRecentOrders() {
+  if (!auth.isLoggedIn) return
+  recentOrdersLoading.value = true
+  try {
+    const [buyerResult, sellerResult] = await Promise.allSettled([
+      ServiceApi.orderList({ role: 'buyer', take: 6 }),
+      ServiceApi.orderList({ role: 'seller', take: 6 })
+    ])
+
+    const merged = new Map<string, ServiceOrderDetail>()
+    if (buyerResult.status === 'fulfilled') {
+      buyerResult.value.items.forEach((item) => merged.set(item.id, item))
+    }
+    if (sellerResult.status === 'fulfilled') {
+      sellerResult.value.items.forEach((item) => merged.set(item.id, item))
+    }
+
+    recentOrders.value = [...merged.values()]
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .slice(0, 6)
+
+    if (buyerResult.status === 'rejected' && sellerResult.status === 'rejected' && !isMissingApi(buyerResult.reason)) {
+      ui.toast((buyerResult.reason as any)?.message || '订单状态加载失败', 'warning')
+    }
+  } catch (error: any) {
+    if (!isMissingApi(error)) {
+      ui.toast(error?.message || '订单状态加载失败', 'warning')
+    }
+  } finally {
+    recentOrdersLoading.value = false
+  }
+}
+
+function openProfileRef(refUrl: string) {
+  if (!refUrl) return
+  if (refUrl.startsWith('/')) {
+    router.push(refUrl)
+    return
+  }
+  window.open(refUrl, '_blank', 'noopener,noreferrer')
+}
+
+function resolveApiMarketReviewTool(model: ApiMarketModel) {
+  const source = [model.id, model.name, model.provider, model.vendor].filter(Boolean).join(' ').toLowerCase()
+  if (source.includes('deepseek')) return 'deepseek'
+  if (source.includes('claude') || source.includes('anthropic')) return 'claude'
+  if (source.includes('gemini') || source.includes('google')) return 'gemini'
+  if (source.includes('qwen') || source.includes('通义')) return 'qwen'
+  if (source.includes('gpt') || source.includes('openai') || source.includes('o1')) return 'chatgpt'
+  return ''
+}
+
+function openApiMarketReview(model: ApiMarketModel) {
+  const tool = resolveApiMarketReviewTool(model)
+  if (!tool) {
+    ui.toast('当前模型暂未提供可写评价入口', 'info')
+    return
+  }
+  router.push({ path: '/tools', query: { tool } })
+}
+
+async function loadProfileCenter() {
+  if (!auth.isLoggedIn || !auth.user?.id) return
+  await Promise.allSettled([
+    loadProfileOverview(),
+    loadWalletData(),
+    loadFollows(),
+    loadProfileCollections(),
+    loadRecentOrders(),
+    loadSubscriptions(),
+    loadApiData(),
+    inbox.hydrate()
+  ])
+}
+
+function logout() {
+  auth.logout()
+  router.push('/')
+  ui.toast('已退出登录', 'info')
+}
+
+watch(() => auth.user, () => {
+  syncEditForm()
+}, { deep: true })
+
+watch(activePanel, (panel) => {
+  router.replace({ query: { ...route.query, tab: panel } }).catch(() => undefined)
+})
+
+watch(apiWindowDays, () => {
+  if (activePanel.value === 'api') {
+    loadApiData().catch(() => undefined)
+  }
+})
+
+watch(filteredApiMarketItems, (items) => {
+  if (!items.length) {
+    apiSelectedModelId.value = ''
+    return
+  }
+  if (!items.some((item) => item.id === apiSelectedModelId.value)) {
+    apiSelectedModelId.value = items[0].id as string
+  }
+})
+
+watch(historyTab, () => {
+  if (activePanel.value === 'history') {
+    loadProfileCollections().catch(() => undefined)
+  }
+})
+
+onMounted(() => {
+  if (route.query.tab) activePanel.value = route.query.tab as Panel
+  syncEditForm()
+  loadProfileCenter()
+})
+</script>
+
+<template>
+  <div id="page-profile" class="page on profile-page">
+    <aside class="pnav">
+      <div class="pnav-user">
+        <div class="ava a52 pnav-avatar" :style="displayAvatarStyle">
+          <img v-if="auth.user?.avatar" :src="auth.user.avatar" alt="avatar" class="avatar-img" />
+          <span v-else>{{ displayAvatarLabel }}</span>
+        </div>
+        <div class="pnav-name">{{ displayName }}</div>
+        <div class="pnav-sub">@{{ displayHandle }} · Lv.{{ auth.user?.level || 1 }}</div>
+      </div>
+      <div
+        v-for="item in [
+          { id: 'info', icon: '👤', label: '个人资料' },
+          { id: 'wallet', icon: '💰', label: '钱包' },
+          { id: 'favorites', icon: '🔖', label: '收藏夹' },
+          { id: 'history', icon: '🕐', label: '历史记录' },
+          { id: 'follows', icon: '👥', label: '关注/粉丝' },
+          { id: 'create', icon: '✏️', label: '创作中心' },
+          { id: 'api', icon: '🔑', label: 'API 管理' },
+          { id: 'messages', icon: '🔔', label: '消息通知' }
+        ]"
+        :key="item.id"
+        class="pnavi"
+        :class="{ on: activePanel === item.id }"
+        @click="activePanel = item.id as Panel"
+      >
+        <span class="pnavico">{{ item.icon }}</span>
+        <span>{{ item.label }}</span>
+        <span v-if="item.id === 'messages' && profileBadgeCount > 0" class="pnav-badge">{{ profileBadgeCount }}</span>
+      </div>
+      <div class="pnav-spacer"></div>
+      <div class="pnavi pnavi-danger" @click="logout()">
+        <span class="pnavico">🚪</span>
+        <span>退出登录</span>
+      </div>
+    </aside>
+
+    <div class="pmain">
+      <section v-if="activePanel === 'info'" class="ppanel info-panel">
+        <template v-if="!editMode">
+          <div class="profile-cover"></div>
+          <div class="profile-body">
+            <div class="profile-hero">
+              <div class="profile-avatar-wrap">
+                <div class="ava a72 profile-avatar" :style="displayAvatarStyle">
+                  <img v-if="avatarPreview || auth.user?.avatar" :src="avatarPreview || auth.user?.avatar" alt="avatar" class="avatar-img" />
+                  <span v-else>{{ displayAvatarLabel }}</span>
+                </div>
+              </div>
+              <div class="profile-hero-copy">
+                <div class="profile-display-name">{{ displayName }}</div>
+                <div class="profile-handle">@{{ displayHandle }} · {{ joinedLabel }}</div>
+              </div>
+              <div class="profile-hero-actions">
+                <button class="btn btn-g btn-sm" @click="editMode = true">✏️ 编辑资料</button>
+              </div>
+            </div>
+
+            <div class="profile-bio">{{ displayBio }}</div>
+            <div v-if="editForm.location || editForm.github || editForm.website" class="profile-meta-row">
+              <span v-if="editForm.location">📍 {{ editForm.location }}</span>
+              <span v-if="editForm.github">💻 {{ editForm.github }}</span>
+              <span v-if="editForm.website">🔗 {{ editForm.website }}</span>
+            </div>
+            <div class="profile-tags">
+              <span v-for="(tag, index) in displayTags" :key="tag + index" class="tag-pill" :class="`tag-tone-${index % 3}`">{{ tag }}</span>
+            </div>
+            <div class="profile-stat-row">
+              <div v-for="item in profileHeroStats" :key="item.label" class="profile-stat-item">
+                <span class="profile-stat-value">{{ item.value }}</span>
+                <span class="profile-stat-label">{{ item.label }}</span>
+              </div>
+            </div>
+            <div class="profile-tabs">
+              <button
+                v-for="tab in [
+                  { id: 'posts', label: '帖子' },
+                  { id: 'videos', label: '视频' },
+                  { id: 'resources', label: '资源' },
+                  { id: 'columns', label: '专栏' }
+                ]"
+                :key="tab.id"
+                class="profile-tab"
+                :class="{ on: profileTab === tab.id }"
+                @click="profileTab = tab.id as ProfileContentTab"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+            <div class="profile-card-list">
+              <div
+                v-for="item in myPosts.filter((row) => ({ posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }[profileTab]) ? row.kind === ({ posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }[profileTab] as any) : true)"
+                :key="item.id"
+                class="profile-card profile-post-row"
+                @click="openProfileRef(item.refUrl)"
+              >
+                <div class="profile-card-title">{{ item.title }}</div>
+                <div class="profile-card-meta">
+                  <span>👁 {{ item.views }}</span>
+                  <span>👍 {{ item.likes }}</span>
+                  <span class="profile-card-time">{{ item.time }}</span>
+                </div>
+              </div>
+              <div v-if="!myPosts.length" class="profile-empty">还没有公开内容，先去发布第一篇吧。</div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="panel-header">
+            <div class="ppanel-title">编辑个人资料</div>
+            <div class="panel-header-actions">
+              <button class="btn btn-g btn-sm" @click="editMode = false">取消</button>
+              <button class="btn btn-p btn-sm" @click="saveProfile()">✅ 保存</button>
+            </div>
+          </div>
+          <div class="profile-edit-avatar-row">
+            <div class="profile-avatar-edit-wrap">
+              <div class="ava a72 profile-avatar" :style="displayAvatarStyle">
+                <img v-if="avatarPreview || auth.user?.avatar" :src="avatarPreview || auth.user?.avatar" alt="avatar" class="avatar-img" />
+                <span v-else>{{ displayAvatarLabel }}</span>
+              </div>
+              <label class="profile-avatar-upload">
+                📷
+                <input type="file" accept="image/*" class="hidden-input" @change="handleAvatarChange" />
+              </label>
+            </div>
+            <div class="profile-edit-avatar-hint">点击头像更换</div>
+          </div>
+          <div class="fl">昵称</div>
+          <input v-model="editForm.nickname" class="fi" />
+          <div class="fl">用户名</div>
+          <input v-model="editForm.username" class="fi" disabled />
+          <div class="fl">个人简介</div>
+          <textarea v-model="editForm.bio" class="fi" rows="3"></textarea>
+          <div class="fl">标签</div>
+          <input v-model="editForm.tags" class="fi" placeholder="LLM, PyTorch, RAG" />
+          <div class="fl">GitHub</div>
+          <input v-model="editForm.github" class="fi" placeholder="https://github.com/..." />
+          <div class="fl">个人网站</div>
+          <input v-model="editForm.website" class="fi" placeholder="https://..." />
+          <div class="fl">所在地</div>
+          <input v-model="editForm.location" class="fi" placeholder="城市 / 国家" />
+        </template>
+      </section>
+
+      <section v-else-if="activePanel === 'wallet'" class="ppanel panel-scroll">
+        <div class="ppanel-title">💰 钱包</div>
+        <div class="wallet-card">
+          <div class="wallet-caption">可用余额</div>
+          <div class="walbal" @click="balanceVisible = !balanceVisible">{{ balanceVisible ? formatMoney(balance) : '****' }}</div>
+          <div class="wallet-sub" @click="balanceVisible = !balanceVisible">👁 点击显示/隐藏金额</div>
+          <div class="wallet-inline-meta">
+            <span>冻结：{{ balanceVisible ? formatMoney(frozenBalance) : '****' }}</span>
+            <span>币值：{{ pointBalance }}</span>
+          </div>
+          <div class="walact">
+            <button class="btn btn-p btn-sm" @click="walletModalMode = 'recharge'; showWalletModal = true">充值</button>
+            <button class="btn btn-g btn-sm" @click="walletModalMode = 'withdraw'; showWalletModal = true">提现</button>
+          </div>
+        </div>
+
+        <div class="stat-grid stat-grid-three">
+          <div v-for="stat in incomeStats" :key="stat.label" class="stat-card">
+            <div class="stat-lbl">{{ stat.label }}</div>
+            <div class="stat-val">{{ stat.val }}</div>
+            <div v-if="stat.change" class="stat-chg">{{ stat.change }}</div>
+          </div>
+        </div>
+
+        <div class="section-title">收益来源</div>
+        <div class="soft-card">
+          <div v-for="src in incomeSources" :key="src.label" class="source-row">
+            <div class="source-row-head">
+              <span>{{ src.label }}</span>
+              <span>{{ src.pct }}%</span>
+            </div>
+            <div class="source-track">
+              <div class="source-fill" :style="{ width: `${src.pct}%` }"></div>
+            </div>
+          </div>
+          <div v-if="!incomeSources.length" class="empty-inline">暂无收益来源数据</div>
+        </div>
+
+        <div class="section-title">收支明细</div>
+        <div v-for="item in transactions" :key="item.text + item.time" class="crow">
+          <span>{{ item.icon }}</span>
+          <span class="crowt">{{ item.text }}</span>
+          <span class="crowm" :class="{ positive: item.positive, negative: !item.positive }">{{ item.amount }}</span>
+          <span class="row-time">{{ item.time }}</span>
+        </div>
+        <div v-if="!transactions.length && !walletLoading" class="profile-empty">暂无钱包流水</div>
+      </section>
+
+      <section v-else-if="activePanel === 'favorites'" class="ppanel panel-scroll">
+        <div class="panel-header">
+          <div class="ppanel-title">🔖 收藏夹</div>
+          <button class="btn btn-g btn-sm" @click="ui.toast('收藏夹管理将在后端联动中继续完善', 'info')">+ 新建</button>
+        </div>
+        <div class="folder-grid folder-grid-compact">
+          <button
+            v-for="folder in favoriteFolders"
+            :key="folder.id"
+            class="folder-card"
+            :class="{ on: selectedFavoriteFolderId === folder.id }"
+            @click="selectedFavoriteFolderId = folder.id"
+          >
+            <div class="folder-icon">{{ folder.icon || '🔖' }}</div>
+            <div class="folder-name">{{ folder.name }}</div>
+            <div class="folder-sub">{{ folder.itemCount || 0 }} 条内容</div>
+          </button>
+          <button class="folder-card folder-card-add" @click="ui.toast('收藏夹管理将在后端联动中继续完善', 'info')">
+            <div class="folder-icon">＋</div>
+            <div class="folder-name">新建收藏夹</div>
+            <div class="folder-sub">整理你的主题内容</div>
+          </button>
+        </div>
+        <div v-if="selectedFavoriteFolder" class="soft-card focus-strip">
+          <div>
+            <div class="focus-strip-label">当前收藏夹</div>
+            <div class="focus-strip-title">{{ selectedFavoriteFolder.name }}</div>
+          </div>
+          <div class="focus-strip-meta">{{ selectedFavoriteFolder.itemCount || visibleFavorites.length }} 条内容</div>
+        </div>
+        <div v-if="collectionsLoading" class="empty-inline">正在同步收藏夹…</div>
+        <div v-for="fav in visibleFavorites" :key="fav.id" class="crow favorite-row" @click="openProfileRef(fav.refUrl)">
+          <span class="favorite-row-icon">{{ bookmarkIcon(fav.type) }}</span>
+          <div class="favorite-row-copy">
+            <div class="favorite-row-title">{{ fav.title }}</div>
+            <div class="favorite-row-meta">
+              <span>{{ fav.author || 'Kapibala' }}</span>
+              <span v-if="selectedFavoriteFolderId === 'all' && fav.folderName">{{ fav.folderName }}</span>
+            </div>
+          </div>
+          <span class="row-time">{{ formatRelativeTime(fav.createdAt) }}</span>
+        </div>
+        <div v-if="!visibleFavorites.length && !collectionsLoading" class="profile-empty">暂无收藏内容</div>
+      </section>
+
+      <section v-else-if="activePanel === 'history'" class="ppanel panel-scroll">
+        <div class="panel-header">
+          <div class="ppanel-title">🕐 历史记录</div>
+          <button class="btn btn-g btn-sm" @click="ui.toast('历史清理能力将在后端记录模型接入后补齐', 'info')">清空</button>
+        </div>
+        <div class="seg-tabs">
+          <button class="btn btn-sm" :class="historyTab === 'all' ? 'btn-p' : 'btn-g'" @click="historyTab = 'all'">全部</button>
+          <button class="btn btn-sm" :class="historyTab === 'browse' ? 'btn-p' : 'btn-g'" @click="historyTab = 'browse'">浏览</button>
+          <button class="btn btn-sm" :class="historyTab === 'learn' ? 'btn-p' : 'btn-g'" @click="historyTab = 'learn'">学习</button>
+          <button class="btn btn-sm" :class="historyTab === 'download' ? 'btn-p' : 'btn-g'" @click="historyTab = 'download'">下载</button>
+        </div>
+        <div class="history-inline-summary">
+          <span>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : historyTab === 'learn' ? '学习行为' : '下载记录' }}</span>
+          <strong>{{ visibleHistory.length }} 条</strong>
+        </div>
+        <div v-for="item in visibleHistory" :key="item.id" class="crow history-row" @click="openProfileRef(item.refUrl)">
+          <span class="history-row-icon">{{ historyIcon(item.type) }}</span>
+          <div class="history-row-copy">
+            <div class="history-title">{{ item.title }}</div>
+            <div class="history-sub">{{ item.type }}<span v-if="item.metaLabel"> · {{ item.metaLabel }}</span><span v-else-if="item.subtitle"> · {{ item.subtitle }}</span></div>
+            <div v-if="item.subtitle && item.metaLabel" class="history-meta-line">{{ item.subtitle }}</div>
+          </div>
+          <span class="row-time">{{ formatRelativeTime(item.createdAt) }}</span>
+        </div>
+        <div v-if="!visibleHistory.length" class="profile-empty">暂无历史活动</div>
+      </section>
+
+      <section v-else-if="activePanel === 'follows'" class="ppanel panel-scroll">
+        <div class="panel-header">
+          <div class="ppanel-title">👥 关注 / 粉丝</div>
+          <div class="focus-strip-meta">{{ followTab === 'subscriptions' ? subscriptions.length : filteredSocialRows.length }} 项</div>
+        </div>
+        <div class="seg-tabs">
+          <button class="btn btn-sm" :class="followTab === 'following' ? 'btn-p' : 'btn-g'" @click="followTab = 'following'">关注 ({{ following.length }})</button>
+          <button class="btn btn-sm" :class="followTab === 'followers' ? 'btn-p' : 'btn-g'" @click="followTab = 'followers'">粉丝 ({{ followers.length }})</button>
+          <button class="btn btn-sm" :class="followTab === 'subscriptions' ? 'btn-p' : 'btn-g'" @click="followTab = 'subscriptions'">订阅 ({{ subscriptions.length }})</button>
+        </div>
+
+        <div v-if="followTab !== 'subscriptions'">
+          <div v-if="followsLoading" class="empty-inline">正在同步关注关系…</div>
+          <div v-for="user in filteredSocialRows" :key="user.id" class="follow-row follow-row-card">
+            <div class="ava a36" :style="{ background: user.color }">{{ user.avatar }}</div>
+            <div class="follow-copy">
+              <div class="follow-head">
+                <div class="follow-name">{{ user.name }}</div>
+                <div class="follow-sub">{{ user.followersLabel || user.handle }}</div>
+              </div>
+              <div class="follow-bio">{{ user.bio }}</div>
+              <div v-if="user.followedAt" class="follow-time">最近互动 {{ formatRelativeTime(user.followedAt) }}</div>
+            </div>
+            <button class="btn btn-g btn-sm" :disabled="followPendingId === user.id" @click.stop="toggleFollowUser(user)">
+              {{ followPendingId === user.id ? '处理中...' : (user.isFollowing ? '已关注' : '+ 关注') }}
+            </button>
+          </div>
+          <div v-if="!followsLoading && !filteredSocialRows.length" class="profile-empty">暂无{{ followTab === 'following' ? '关注' : '粉丝' }}数据</div>
+        </div>
+
+        <div v-else>
+          <div v-for="sub in subscriptions" :key="sub.id" class="crow subscription-row" @click="sub.refUrl ? openProfileRef(sub.refUrl) : undefined">
+            <span class="favorite-row-icon">💎</span>
+            <div class="favorite-row-copy">
+              <div class="favorite-row-title">{{ sub.title }}</div>
+              <div class="favorite-row-meta">
+                <span>{{ sub.authorName || 'Kapibala 专栏' }}</span>
+                <span v-if="sub.createdAt">{{ formatRelativeTime(sub.createdAt) }}</span>
+              </div>
+            </div>
+            <span class="crowm">{{ sub.priceLabel || (sub.amount ? `¥${sub.amount}` : '订阅中') }}</span>
+          </div>
+          <div v-if="!subscriptions.length" class="profile-empty">暂无订阅内容</div>
+        </div>
+      </section>
+
+      <section v-else-if="activePanel === 'create'" class="ppanel panel-scroll">
+        <div class="panel-header">
+          <div class="ppanel-title">✏️ 创作中心</div>
+          <button class="btn btn-p btn-sm" @click="ui.openPublish()">+ 新建</button>
+        </div>
+        <div class="seg-tabs">
+          <button class="btn btn-sm" :class="createTab === 'content' ? 'btn-p' : 'btn-g'" @click="createTab = 'content'">内容管理</button>
+          <button class="btn btn-sm" :class="createTab === 'stats' ? 'btn-p' : 'btn-g'" @click="createTab = 'stats'">数据统计</button>
+        </div>
+
+        <template v-if="createTab === 'content'">
+          <div class="stat-grid stat-grid-four">
+            <div v-for="item in contentSummaryCards" :key="item.label" class="stat-card">
+              <div class="stat-lbl">{{ item.label }}</div>
+              <div class="stat-val">{{ item.val }}</div>
+              <div v-if="item.change" class="stat-chg">{{ item.change }}</div>
+            </div>
+          </div>
+          <div class="seg-tabs wrap-gap">
+            <button class="btn btn-sm" :class="createContentType === 'all' ? 'btn-p' : 'btn-g'" @click="createContentType = 'all'">全部</button>
+            <button class="btn btn-sm" :class="createContentType === 'article' ? 'btn-p' : 'btn-g'" @click="createContentType = 'article'">📄 文章</button>
+            <button class="btn btn-sm" :class="createContentType === 'video' ? 'btn-p' : 'btn-g'" @click="createContentType = 'video'">🎥 视频</button>
+            <button class="btn btn-sm" :class="createContentType === 'resource' ? 'btn-p' : 'btn-g'" @click="createContentType = 'resource'">🤖 资源</button>
+            <button class="btn btn-sm" :class="createContentType === 'column' ? 'btn-p' : 'btn-g'" @click="createContentType = 'column'">📚 专栏</button>
+          </div>
+          <div class="create-content-list">
+            <div v-for="item in filteredContents" :key="item.id" class="crt-item">
+              <div class="crt-item-head">
+                <div class="crt-item-copy">
+                  <div class="crt-item-line">
+                    <span class="art-status" :class="{ draft: item.status === 'draft' }">{{ item.status === 'draft' ? '草稿' : '已发布' }}</span>
+                    <span class="art-icon">{{ item.kind === 'article' ? '📄' : item.kind === 'video' ? '🎥' : item.kind === 'resource' ? '🤖' : '📚' }}</span>
+                    <span class="art-title">{{ item.title }}</span>
+                  </div>
+                  <div class="art-meta">发布于 {{ item.time }} · 👁 {{ item.views }} · 👍 {{ item.likes }}</div>
+                </div>
+                <div class="crt-acts">
+                  <button class="btn btn-g btn-xs" @click="openProfileRef(item.refUrl)">查看</button>
+                  <button class="btn btn-g btn-xs" @click="ui.toast('编辑能力将在对应内容中心继续完善', 'info')">编辑</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-if="!filteredContents.length" class="profile-empty">当前筛选条件下暂无内容</div>
+        </template>
+
+        <template v-else>
+          <div class="stat-grid stat-grid-three">
+            <div v-for="item in createStatsCards" :key="item.label" class="stat-card">
+              <div class="stat-lbl">{{ item.label }}</div>
+              <div class="stat-val">{{ item.val }}</div>
+              <div class="stat-chg">{{ item.change }}</div>
+            </div>
+          </div>
+          <div class="soft-card">
+            <div class="section-title section-tight">内容表现概览</div>
+            <div class="creator-metrics">
+              <div class="creator-metric-row">
+                <span>累计内容数</span>
+                <strong>{{ myPosts.length }}</strong>
+              </div>
+              <div class="creator-metric-row">
+                <span>总浏览量</span>
+                <strong>{{ formatCompactStat(profileStats.views) }}</strong>
+              </div>
+              <div class="creator-metric-row">
+                <span>总点赞</span>
+                <strong>{{ formatCompactStat(profileStats.likes) }}</strong>
+              </div>
+              <div class="creator-metric-row">
+                <span>收藏夹收录</span>
+                <strong>{{ profileStats.favorites || favorites.length }}</strong>
+              </div>
+            </div>
+          </div>
+          <div class="soft-card">
+            <div class="section-title section-tight">内容结构</div>
+            <div v-for="item in contentSummaryCards" :key="item.label" class="crow">
+              <span>{{ item.label }}</span>
+              <span class="crowt">{{ item.change || '—' }}</span>
+              <span class="crowm">{{ item.val }}</span>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <section v-else-if="activePanel === 'api'" class="ppanel panel-scroll api-panel">
+        <div class="panel-header api-topbar">
+          <div class="ppanel-title">⚡ API 配置中心</div>
+          <div class="seg-tabs api-tabs">
+            <button class="btn btn-sm" :class="apiPanelTab === 'usage' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'usage'">用量总览</button>
+            <button class="btn btn-sm" :class="apiPanelTab === 'quota' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'quota'">额度管理</button>
+            <button class="btn btn-sm" :class="apiPanelTab === 'keys' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'keys'">Keys</button>
+            <button class="btn btn-sm" :class="apiPanelTab === 'routes' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'routes'">路由</button>
+            <button class="btn btn-sm" :class="apiPanelTab === 'market' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'market'">模型市场</button>
+          </div>
+        </div>
+
+        <template v-if="apiPanelTab === 'usage'">
+          <div class="api-metric-grid">
+            <article v-for="item in apiUsageCards" :key="item.key" class="api-overview-card" :class="[`is-${item.accent}`]">
+              <div class="api-overview-card__icon">{{ item.icon }}</div>
+              <div class="api-overview-card__label">{{ item.label }}</div>
+              <div class="api-overview-card__value">{{ item.value }}</div>
+              <div class="api-overview-card__sub">{{ item.sub }}</div>
+              <div class="api-overview-card__meta">{{ item.meta }}</div>
+            </article>
+          </div>
+
+          <div class="api-chart-panel soft-card">
+            <div class="api-toolbar api-chart-toolbar">
+              <div class="section-title section-tight">{{ apiChartTitle }}</div>
+              <div class="api-chart-controls">
+                <div class="seg-tabs api-mini-tabs">
+                  <button class="btn btn-sm" :class="apiMetricTab === 'tokens' ? 'btn-p' : 'btn-g'" @click="apiMetricTab = 'tokens'">Token</button>
+                  <button class="btn btn-sm" :class="apiMetricTab === 'cost' ? 'btn-p' : 'btn-g'" @click="apiMetricTab = 'cost'">费用</button>
+                  <button class="btn btn-sm" :class="apiMetricTab === 'requests' ? 'btn-p' : 'btn-g'" @click="apiMetricTab = 'requests'">调用次数</button>
+                </div>
+                <div class="seg-tabs api-mini-tabs">
+                  <button class="btn btn-sm" :class="apiWindowDays === 7 ? 'btn-p' : 'btn-g'" @click="apiWindowDays = 7">1周</button>
+                  <button class="btn btn-sm" :class="apiWindowDays === 30 ? 'btn-p' : 'btn-g'" @click="apiWindowDays = 30">1月</button>
+                  <button class="btn btn-sm btn-g" @click="showApiAccessModal = true">🔗 API接入</button>
+                </div>
+              </div>
+            </div>
+            <div v-if="apiUsageSeries.length" class="usage-chart usage-chart-wide">
+              <div v-for="point in apiUsageSeries" :key="point.date" class="usage-column usage-column-wide">
+                <div class="usage-bar-track usage-bar-track-wide">
+                  <div class="usage-bar-fill" :style="{ height: `${Math.max(10, Math.round((point.value / apiSeriesMax) * 100))}%` }"></div>
+                </div>
+                <div class="usage-label">{{ point.date.slice(5) }}</div>
+              </div>
+            </div>
+            <div v-else class="profile-empty">暂无 API 用量数据</div>
+            <div class="usage-chart-legend">
+              <span class="legend-dot"></span>
+              <span>{{ apiChartLegend }}</span>
+            </div>
+          </div>
+
+          <div class="soft-card quota-progress-card">
+            <div class="quota-progress-head">
+              <div class="section-title section-tight">月度 Token 额度</div>
+              <div class="quota-progress-summary">{{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }} <span>{{ apiMonthlyQuotaPct }}%</span></div>
+            </div>
+            <div class="quota-progress-track">
+              <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
+            </div>
+            <div class="quota-progress-foot">⚠ 警告线 80% ({{ formatCompactStat(Math.round(apiQuotaDraft.monthlyLimitTokens * 0.8)) }})</div>
+          </div>
+
+          <div class="soft-card api-distribution-card">
+            <div class="section-title section-tight">各模型消耗分布（本月）</div>
+            <div class="api-table api-usage-table">
+              <div class="api-table__head">
+                <span>模型</span>
+                <span>消耗 tokens</span>
+                <span>占比</span>
+                <span>预估费用</span>
+                <span>剩余额度</span>
+              </div>
+              <div v-for="row in apiModelUsageRows" :key="row.provider" class="api-table__row">
+                <div class="api-model-cell">
+                  <span class="api-model-dot" :style="{ background: row.indicator }"></span>
+                  <div>
+                    <div class="api-table__title">{{ row.provider }}</div>
+                    <div class="api-table__sub">{{ row.sub }}</div>
+                  </div>
+                </div>
+                <span>{{ formatCompactStat(row.tokens) }}</span>
+                <div class="api-table__ratio">
+                  <span class="ratio-bar"><i :style="{ width: `${row.percent}%`, background: row.indicator }"></i></span>
+                  <strong>{{ row.percent }}%</strong>
+                </div>
+                <span class="api-table__cost">¥{{ row.costCny.toFixed(2) }}</span>
+                <div class="api-table__remain">
+                  <strong>{{ row.remainText }}</strong>
+                  <span>约 {{ row.requests }} 次对话</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="apiPanelTab === 'quota'">
+          <div class="soft-card api-config-card api-switch-card">
+            <div>
+              <div class="section-title section-tight">启用 Token 用量限制</div>
+              <div class="api-form-hint">开启后将按照以下规则限制 API 调用，防止超额消耗。</div>
+            </div>
+            <label class="api-switch">
+              <input v-model="apiQuotaDraft.enabled" type="checkbox" />
+              <span></span>
+            </label>
+          </div>
+
+          <div class="soft-card api-config-card">
+            <div class="quota-card-head">
+              <div class="section-title section-tight">每日 Token 上限</div>
+              <span class="api-state-pill on">已启用</span>
+            </div>
+            <div class="quota-card-input-row">
+              <input v-model.number="apiQuotaDraft.dailyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
+              <span class="quota-unit-label">tokens / 天</span>
+            </div>
+            <div class="api-form-hint">范围：10K ~ 200K tokens · {{ formatTokenHint(apiQuotaDraft.dailyLimitTokens) }}</div>
+            <div class="quota-used-meta">今日已用: {{ formatCompactStat(apiQuotaDraft.dailyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.dailyLimitTokens) }}</div>
+            <div class="quota-progress-track quota-progress-track--thin">
+              <div class="quota-progress-fill quota-progress-fill--green" :style="{ width: `${apiDailyQuotaPct}%` }"></div>
+            </div>
+          </div>
+
+          <div class="soft-card api-config-card">
+            <div class="quota-card-head">
+              <div class="section-title section-tight">每月 Token 上限</div>
+              <span class="api-state-pill on">已启用</span>
+            </div>
+            <div class="quota-card-input-row">
+              <input v-model.number="apiQuotaDraft.monthlyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
+              <span class="quota-unit-label">tokens / 月</span>
+            </div>
+            <div class="api-form-hint">范围：100K ~ 2M tokens · {{ formatTokenHint(apiQuotaDraft.monthlyLimitTokens) }}</div>
+            <div class="quota-used-meta">本月已用: {{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }}</div>
+            <div class="quota-progress-track quota-progress-track--thin">
+              <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
+            </div>
+          </div>
+
+          <div class="soft-card api-config-card">
+            <div class="section-title section-tight">⚠ 预警阈值</div>
+            <div class="api-form-hint">当消耗达到上限百分比时触发通知。</div>
+            <div class="api-choice-row">
+              <button v-for="value in [60, 70, 80, 90]" :key="value" class="api-choice-pill" :class="{ on: apiQuotaDraft.alertThresholds.includes(value) }" @click="toggleQuotaThreshold(value)">{{ value }}%</button>
+            </div>
+            <div class="section-title section-tight api-choice-label">通知方式</div>
+            <div class="api-choice-row api-choice-row--wrap">
+              <label class="api-check-pill" :class="{ on: apiQuotaDraft.notifyInApp }"><input v-model="apiQuotaDraft.notifyInApp" type="checkbox" />站内通知</label>
+              <label class="api-check-pill" :class="{ on: apiQuotaDraft.notifyEmail }"><input v-model="apiQuotaDraft.notifyEmail" type="checkbox" />邮件提醒</label>
+              <label class="api-check-pill" :class="{ on: apiQuotaDraft.notifyWebhook }"><input v-model="apiQuotaDraft.notifyWebhook" type="checkbox" />Webhook</label>
+            </div>
+            <div class="quota-note-bar">当前设置：达到 {{ apiQuotaDraft.alertThresholds.join('% 或 ') }}% 时发送站内通知</div>
+          </div>
+
+          <button class="api-save-btn" @click="saveQuotaConfig()">保存配置</button>
+        </template>
+
+        <template v-else-if="apiPanelTab === 'keys'">
+          <div v-if="latestCreatedKey" class="soft-card latest-key-card">
+            <div class="section-title section-tight">新创建的明文 Key（仅显示一次）</div>
+            <div class="api-secret-row">
+              <code>{{ latestCreatedKey }}</code>
+              <button class="btn btn-g btn-xs" @click="copyText(latestCreatedKey, '已复制新创建的 API Key')">复制</button>
+            </div>
+          </div>
+
+          <div v-for="key in normalizedApiKeys" :key="key.id" class="api-key-card">
+            <div class="api-key-card__head">
+              <div class="api-key-card__identity">
+                <div class="api-key-provider-badge">{{ key.providerEmoji }}</div>
+                <div class="api-key-card__title-wrap">
+                  <div class="api-key-card__title">{{ key.providerLabel }} — {{ key.groupName }}</div>
+                  <div class="api-key-card__sub">{{ key.name }}</div>
+                </div>
+              </div>
+              <span class="api-state-pill" :class="key.statusTone === 'success' ? 'on' : key.statusTone === 'warning' ? 'warn' : 'danger'">{{ key.statusLabel }}</span>
+            </div>
+            <div class="api-key-secret-label">API Key</div>
+            <div class="api-key-secret-box">
+              <div class="api-key-secret-value">{{ visibleKeyIds.includes(key.id) ? key.prefix : key.maskedValue }}</div>
+              <button class="api-eye-btn" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '🙈' : '👁️' }}</button>
+            </div>
+            <div class="api-key-secret-meta">{{ key.revealHint || '仅支持显示前缀，请妥善保管明文 Key' }}</div>
+            <div class="api-key-balance-row">
+              <div class="api-key-balance-item">
+                <span>本月消耗</span>
+                <strong>{{ formatCompactStat(key.used) }}</strong>
+              </div>
+              <div class="api-key-balance-item">
+                <span>账户余额</span>
+                <strong>${{ Number(key.balanceUsd || 0).toFixed(2) }}</strong>
+              </div>
+              <div class="api-key-balance-item">
+                <span>速率限制</span>
+                <strong>{{ key.rateLimitPerMin }} req/min</strong>
+              </div>
+            </div>
+            <div class="api-key-meta-row">
+              <span>{{ key.quotaLabel }}</span>
+              <strong>{{ key.unlimitedQuota ? '无限额度' : key.remainingLabel }}</strong>
+            </div>
+            <div class="api-key-usage-row">
+              <div class="api-key-usage-head">
+                <span>额度使用率 {{ key.usedPct }}%</span>
+                <span>{{ key.usageLabel }}</span>
+              </div>
+              <div class="api-key-usage-track">
+                <div class="api-key-usage-fill" :class="`is-${key.progressTone}`" :style="{ width: `${percentageBarWidth(key.usedPct, key.unlimitedQuota ? 34 : 6)}%` }"></div>
+              </div>
+              <div class="api-key-usage-foot">
+                <span>{{ key.usageLabel }}</span>
+                <strong>{{ key.statusTone === 'warning' ? '达到上限' : `${key.rateLimitPerMin} req/min` }}</strong>
+              </div>
+            </div>
+            <div v-if="key.lastErrorMessage" class="api-key-alert">⚠ {{ key.lastErrorMessage }}</div>
+            <div class="api-key-card__actions">
+              <button class="btn btn-g btn-xs" @click="copyText(key.prefix, '已复制 Key 前缀')">复制</button>
+              <button class="btn btn-g btn-xs" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '隐藏' : '显示' }}</button>
+              <button class="btn btn-g btn-xs" @click="toggleApiKey(key)">{{ key.enabled ? '停用' : '启用' }}</button>
+              <button class="btn btn-g btn-xs danger-text" @click="deleteApiKey(key)">删除</button>
+            </div>
+          </div>
+
+          <div class="api-create-panel soft-card" :class="{ open: createKeyExpanded }">
+            <button class="api-create-panel__toggle" @click="createKeyExpanded = !createKeyExpanded">
+              <span class="api-create-panel__icon">🔑</span>
+              <span class="api-create-panel__text">
+                <strong>创建 API Key</strong>
+                <small>支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</small>
+              </span>
+              <span class="api-create-panel__arrow">{{ createKeyExpanded ? '▾' : '▸' }}</span>
+            </button>
+            <div v-if="createKeyExpanded" class="api-create-panel__body">
+              <div class="api-form-grid api-form-grid--three">
+                <div>
+                  <div class="fl">Key 名称</div>
+                  <input v-model="createKeyForm.name" class="api-config-input" placeholder="例：生产环境" />
+                </div>
+                <div>
+                  <div class="fl">供应商</div>
+                  <select v-model="createKeyForm.provider" class="api-config-input">
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="qwen">Qwen</option>
+                    <option value="kapibala">自定义</option>
+                  </select>
+                </div>
+                <div>
+                  <div class="fl">令牌分组</div>
+                  <input v-model="createKeyForm.groupName" class="api-config-input" placeholder="主力模型组" />
+                </div>
+              </div>
+              <div class="api-form-grid api-form-grid--four">
+                <div>
+                  <div class="fl">到期策略</div>
+                  <select v-model="createKeyForm.expiresPreset" class="api-config-input">
+                    <option value="never">永不过期</option>
+                    <option value="7d">7天</option>
+                    <option value="30d">30天</option>
+                    <option value="custom">自定义</option>
+                  </select>
+                </div>
+                <div v-if="createKeyForm.expiresPreset === 'custom'">
+                  <div class="fl">到期时间</div>
+                  <input v-model="createKeyForm.expiresAt" class="api-config-input" type="datetime-local" />
+                </div>
+                <div>
+                  <div class="fl">批量数量</div>
+                  <input v-model="createKeyForm.batchCount" class="api-config-input" type="number" min="1" max="20" />
+                </div>
+                <div>
+                  <div class="fl">速率限制</div>
+                  <input v-model="createKeyForm.rateLimitPerMin" class="api-config-input" type="number" min="0" />
+                </div>
+              </div>
+              <div class="api-form-grid api-form-grid--two">
+                <div>
+                  <div class="fl">额度设置</div>
+                  <input v-model="createKeyForm.quotaTokens" class="api-config-input" type="number" min="0" placeholder="500000" />
+                  <div class="api-form-hint api-form-hint--tight">{{ formatTokenHint(Number(createKeyForm.quotaTokens || 0)) }}</div>
+                </div>
+                <label class="api-check-line"><input v-model="createKeyForm.unlimitedQuota" type="checkbox" />无限额度</label>
+              </div>
+              <div class="api-create-actions">
+                <button class="btn btn-g btn-sm" @click="createKeyExpanded = false">取消</button>
+                <button class="btn btn-p btn-sm" @click="createApiKey()">立即创建</button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="apiPanelTab === 'routes'">
+          <div class="api-route-banner">✦ 智能路由会根据当前场景自动选择最合适的模型，也可手动固定。点击场景卡片展开详细配置。</div>
+          <div class="api-route-stack">
+            <article v-for="item in apiRouteCards" :key="item.id" class="api-route-card" :class="{ open: apiRouteExpandedId === item.id }">
+              <button class="api-route-card__summary" @click="apiRouteExpandedId = apiRouteExpandedId === item.id ? '' : item.id">
+                <div class="api-route-card__left">
+                  <span class="api-route-card__icon">{{ item.icon }}</span>
+                  <div>
+                    <div class="api-route-card__title">{{ item.title }}</div>
+                    <div class="api-route-card__sub">{{ item.description }}</div>
+                  </div>
+                </div>
+                <div class="api-route-card__right">
+                  <div class="api-route-card__model">{{ item.modelLabel }}</div>
+                  <div class="api-route-card__price">{{ item.priceLabel }}</div>
+                </div>
+              </button>
+              <div v-if="apiRouteExpandedId === item.id" class="api-route-card__body">
+                <div class="api-form-grid api-form-grid--two">
+                  <div>
+                    <div class="fl">主模型</div>
+                    <select class="api-config-input" :value="item.primaryModel" @change="updateRouteDraft(item.id, { primaryModel: ($event.target as HTMLSelectElement).value })">
+                      <option>DeepSeek-V3 (推荐)</option>
+                      <option>GPT-4o</option>
+                      <option>GPT-4o-mini</option>
+                      <option>Claude 3.5</option>
+                      <option>Qwen2.5-7B</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div class="fl">备用模型</div>
+                    <select class="api-config-input" :value="item.backupModel" @change="updateRouteDraft(item.id, { backupModel: ($event.target as HTMLSelectElement).value })">
+                      <option>DeepSeek-V3</option>
+                      <option>GPT-4o-mini</option>
+                      <option>Claude 3.5</option>
+                      <option>Qwen2.5-7B</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="api-form-grid api-form-grid--two">
+                  <div>
+                    <div class="fl">优先级</div>
+                    <select class="api-config-input" :value="item.priority" @change="updateRouteDraft(item.id, { priority: ($event.target as HTMLSelectElement).value as '高' | '均衡' | '低成本' })">
+                      <option>高</option>
+                      <option>均衡</option>
+                      <option>低成本</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div class="fl">重试次数</div>
+                    <select class="api-config-input" :value="String(item.retryCount)" @change="updateRouteDraft(item.id, { retryCount: Number(($event.target as HTMLSelectElement).value) })">
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="api-route-metrics">
+                  <div><span>今日调用</span><strong>{{ item.requestsToday }}</strong></div>
+                  <div><span>成功率</span><strong>{{ item.successLabel }}</strong></div>
+                  <div><span>平均延迟</span><strong>{{ item.latencyLabel }}</strong></div>
+                </div>
+                <label class="api-route-toggle"><span>启用该路由</span><input :checked="item.enabled" type="checkbox" @change="updateRouteDraft(item.id, { enabled: ($event.target as HTMLInputElement).checked })" /></label>
+              </div>
+            </article>
+          </div>
+          <button class="api-save-btn" @click="saveRouteConfigs()">保存路由配置</button>
+        </template>
+
+        <template v-else>
+          <div class="api-market-layout">
+            <aside class="api-market-sidebar soft-card">
+              <input v-model="apiMarketQuery" class="api-market-search" placeholder="搜索模型名称..." />
+              <div class="api-market-filter-group">
+                <div class="api-market-filter-title">供应商</div>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'all' }" @click="apiMarketProvider = 'all'">全部供应商 <span>{{ apiMarketItems.length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'openai' }" @click="apiMarketProvider = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => item.provider === 'OpenAI').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'anthropic' }" @click="apiMarketProvider = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => item.provider === 'Anthropic').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'google' }" @click="apiMarketProvider = 'google'">Google <span>{{ apiMarketItems.filter(item => item.provider === 'Google').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'deepseek' }" @click="apiMarketProvider = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => item.provider === 'DeepSeek').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'qwen' }" @click="apiMarketProvider = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => item.provider === 'Qwen' || item.provider === '通义千问').length }}</span></button>
+              </div>
+              <div class="api-market-filter-group">
+                <div class="api-market-filter-title">能力</div>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === 'all' }" @click="apiMarketCapability = 'all'">全部 <span>{{ apiMarketItems.length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '对话' }" @click="apiMarketCapability = '对话'">对话 <span>15</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '代码' }" @click="apiMarketCapability = '代码'">代码 <span>8</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '视觉' }" @click="apiMarketCapability = '视觉'">视觉 <span>6</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '推理' }" @click="apiMarketCapability = '推理'">推理 <span>4</span></button>
+              </div>
+              <div class="api-market-filter-group">
+                <div class="api-market-filter-title">计费类型</div>
+                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'metered' }" @click="apiMarketBilling = 'metered'">按量计费 <span>18</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'subscription' }" @click="apiMarketBilling = 'subscription'">包月订阅 <span>2</span></button>
+              </div>
+              <div class="api-market-endpoint-card">
+                <div class="api-market-endpoint-title">统一 API 端点</div>
+                <div class="api-market-endpoint-value" @click="copyText('https://api.kapibala.ai/v1', '已复制 API 端点')">https://api.kapibala.ai/v1</div>
+                <div class="api-market-endpoint-sub">兼容 OpenAI 格式</div>
+              </div>
+            </aside>
+
+            <div class="api-market-main soft-card">
+              <div class="api-market-main__head">
+                <div>
+                  <div class="section-title section-tight">{{ apiMarketTitle }} <span class="api-market-total">共 {{ filteredApiMarketItems.length }} 个模型</span></div>
+                </div>
+                <button class="btn btn-g btn-xs" @click="apiMarketProvider = 'all'; apiMarketCapability = 'all'; apiMarketBilling = 'metered'; apiMarketQuery = ''">全部重置</button>
+              </div>
+
+              <div v-if="filteredApiMarketItems.length" class="api-market-list-stack">
+                <article v-for="model in filteredApiMarketItems" :key="model.id" class="api-market-card" :class="{ open: apiSelectedModelId === model.id }">
+                  <button class="api-market-model-row" @click="toggleApiMarketModel(model.id as string)">
+                    <div class="api-market-model-row__left">
+                      <span class="api-market-model-icon" :class="apiMarketIconClass(model.provider)">{{ apiMarketIcon(model) }}</span>
+                      <div class="api-market-model-copy">
+                        <div class="api-market-model-name-row">
+                          <div class="api-market-model-name">{{ model.name }} <span class="api-market-model-vendor">{{ model.vendor || model.provider }}</span></div>
+                          <button class="api-market-copy-btn" @click.stop="copyText(model.name, '已复制模型名称')">⎘</button>
+                        </div>
+                        <div class="api-market-model-tags">
+                          <span v-for="tag in model.capabilityTags" :key="tag" class="api-market-tag">{{ tag }}</span>
+                        </div>
+                        <div class="api-market-model-desc">{{ model.description }}</div>
+                      </div>
+                    </div>
+                    <div class="api-market-model-price">
+                      <div><span>输入</span><strong>{{ model.inputPriceText }}</strong></div>
+                      <div><span>输出</span><strong>{{ model.outputPriceText }}</strong></div>
+                    </div>
+                    <div class="api-market-model-rating">
+                      <div class="api-market-rating-stars">{{ formatRatingStars(model.rating) }}</div>
+                      <div class="api-market-rating-score">{{ model.rating.toFixed(1) }} · {{ formatCompactStat(model.ratingCount) }}</div>
+                      <div class="api-market-rating-context">{{ model.contextWindow }}</div>
+                    </div>
+                    <span class="api-market-chevron">{{ apiSelectedModelId === model.id ? '▴' : '▾' }}</span>
+                  </button>
+
+                  <div v-if="apiSelectedModelId === model.id" class="api-market-card__detail">
+                    <div class="api-market-metric-strip">
+                      <div><strong>{{ model.rating.toFixed(1) }}</strong><span>MMLU</span></div>
+                      <div><strong>{{ model.successRateText }}</strong><span>HumanEval</span></div>
+                      <div><strong>{{ model.contextWindow }}</strong><span>上下文</span></div>
+                      <div><strong>{{ model.latencyText }}</strong><span>平均延迟</span></div>
+                      <div><strong>{{ model.successRateText }}</strong><span>可用率</span></div>
+                      <div><strong>{{ model.maxOutputText }}</strong><span>最⼤输出</span></div>
+                    </div>
+
+                    <div class="api-market-feature-grid">
+                      <div>
+                        <div class="api-market-feature-title">模型参数</div>
+                        <div class="api-market-kv"><span>参数量</span><strong>未公开</strong></div>
+                        <div class="api-market-kv"><span>训练截止</span><strong>{{ model.trainingCutoff || '2024年4月' }}</strong></div>
+                        <div class="api-market-kv"><span>支持语言</span><strong>100+ 种</strong></div>
+                        <div class="api-market-kv"><span>多模态</span><strong>{{ (model.modalities || ['图像/文本']).join(' / ') }}</strong></div>
+                      </div>
+                      <div>
+                        <div class="api-market-feature-title">调用限制</div>
+                        <div class="api-market-kv"><span>RPM 上限</span><strong>{{ model.rpmLimitText || '500 req/min' }}</strong></div>
+                        <div class="api-market-kv"><span>TPM 上限</span><strong>{{ model.tpmLimitText || '800K tokens' }}</strong></div>
+                        <div class="api-market-kv"><span>并发请求</span><strong>{{ model.concurrencyText || '50' }}</strong></div>
+                        <div class="api-market-kv"><span>函数调用</span><strong>{{ model.featureSupportText || '✓ 支持' }}</strong></div>
+                      </div>
+                    </div>
+
+                    <div class="api-market-review-box">
+                      <div class="api-market-feature-title">社区评价</div>
+                      <div class="api-market-review" v-if="model.communityReview">
+                        <div class="api-market-review-head">
+                          <span class="api-market-rating-stars">{{ formatRatingStars(model.rating) }}</span>
+                          <span>{{ model.communityReview.author }} · {{ model.communityReview.ageLabel }}</span>
+                        </div>
+                        <p>{{ model.communityReview.content }}</p>
+                      </div>
+                      <div v-else class="api-market-review api-market-review--empty">暂无社区评价，欢迎成为第一个留下反馈的开发者。</div>
+                      <div class="api-market-review-actions">
+                        <button class="btn btn-g btn-sm" @click.stop="openApiMarketReview(model)">💬 写评价</button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+              <div v-else class="profile-empty api-market-empty">暂无符合条件的模型</div>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <section v-else-if="activePanel === 'messages'" class="ppanel panel-scroll">
+        <div class="panel-header">
+          <div class="ppanel-title">消息通知</div>
+          <button class="btn btn-g btn-sm" @click="markAllRead()">全部已读</button>
+        </div>
+        <div class="seg-tabs wrap-gap">
+          <button class="btn btn-sm" :class="msgTab === 'system' ? 'btn-p' : 'btn-g'" @click="msgTab = 'system'">系统通知</button>
+          <button class="btn btn-sm" :class="msgTab === 'official' ? 'btn-p' : 'btn-g'" @click="msgTab = 'official'">官方公告</button>
+          <button class="btn btn-sm" :class="msgTab === 'interaction' ? 'btn-p' : 'btn-g'" @click="msgTab = 'interaction'">互动消息</button>
+        </div>
+        <div class="soft-card order-inline-card">
+          <div class="panel-header panel-header-tight">
+            <div>
+              <div class="section-title">我的订单 / 服务履约</div>
+              <div class="wallet-caption">最近 {{ recentOrderCount }} 条订单状态，可直接进入订单页查看交付与确认，也可进入完整订单列表按状态筛选。</div>
+            </div>
+            <div class="profile-order-actions">
+              <button class="btn btn-g btn-sm" @click="openOrderList()">查看全部</button>
+              <button class="btn btn-g btn-sm" @click="recentOrders[0] ? openOrderDetail(recentOrders[0].id) : ui.toast('暂无可查看订单', 'info')">查看最新</button>
+            </div>
+          </div>
+          <div v-if="recentOrdersLoading" class="empty-inline">正在同步订单状态…</div>
+          <div v-else-if="recentOrders.length" class="order-inline-list">
+            <button v-for="order in recentOrders" :key="order.id" class="order-inline-row" @click="openOrderDetail(order.id)">
+              <div class="order-inline-copy">
+                <div class="order-inline-title">{{ order.service.title }}</div>
+                <div class="order-inline-meta">{{ orderRoleLabel(order) }} · 对方：{{ order.counterpart.name }} · {{ formatRelativeTime(order.updatedAt) }}</div>
+              </div>
+              <div class="order-inline-side">
+                <span class="api-state-pill" :class="order.canConfirm ? 'warn' : order.canDeliver ? 'on' : ''">{{ order.statusLabel }}</span>
+                <span class="order-inline-amount">¥{{ order.amount }}</span>
+              </div>
+            </button>
+          </div>
+          <div v-else class="empty-inline">暂无订单，后续下单或接单后会在这里汇总显示。</div>
+        </div>
+        <div v-for="msg in filteredMessages" :key="msg.id" class="msg-row" :class="{ unread: !msg.read }" @click="openMessage(msg)">
+          <div class="msg-icon">{{ msg.icon }}</div>
+          <div class="msg-copy">
+            <div class="msg-title">{{ msg.title }}</div>
+            <div class="msg-text">{{ msg.text }}</div>
+            <div class="msg-time">{{ msg.time }}</div>
+          </div>
+          <div v-if="!msg.read" class="msg-dot"></div>
+        </div>
+        <div v-if="!filteredMessages.length" class="profile-empty">暂无消息</div>
+      </section>
+    </div>
+
+    <div v-if="showWalletModal" class="modal-overlay" @click.self="showWalletModal = false">
+      <div class="modal-box wallet-modal-box">
+        <button class="modal-close" @click="showWalletModal = false">✕</button>
+        <div v-if="walletModalMode === 'recharge'">
+          <div class="modal-title">充值</div>
+          <div class="modal-sub">选择充值金额</div>
+          <div class="amount-grid">
+            <button
+              v-for="amt in ['10', '30', '50', '100', '200', '500']"
+              :key="amt"
+              class="wm-amt"
+              :class="{ on: rechargeAmt === amt && !rechargeCustom }"
+              @click="rechargeAmt = amt; rechargeCustom = ''"
+            >
+              ¥{{ amt }}
+            </button>
+          </div>
+          <div class="modal-sub">或自定义金额</div>
+          <input v-model="rechargeCustom" class="fi" type="number" min="1" placeholder="输入金额（元）" />
+          <div class="modal-sub">支付方式</div>
+          <div class="pay-grid">
+            <div class="wm-pay" :class="{ on: payMethod === 'alipay' }" @click="payMethod = 'alipay'">🟦 支付宝</div>
+            <div class="wm-pay" :class="{ on: payMethod === 'wechat' }" @click="payMethod = 'wechat'">💚 微信支付</div>
+          </div>
+          <button class="btn btn-p btn-sm modal-submit" @click="confirmRecharge()">确认充值</button>
+        </div>
+        <div v-else>
+          <div class="modal-title">提现</div>
+          <div class="soft-card inline-wallet-card">可提现余额：<strong>{{ formatMoney(balance) }}</strong></div>
+          <div class="fl">提现金额（元）</div>
+          <input v-model="withdrawAmt" class="fi" type="number" placeholder="最低提现 ¥10" />
+          <div class="fl">提现银行卡</div>
+          <div v-if="!hasVerifiedIdentity" class="modal-hint" style="margin-bottom:10px">当前账号尚未完成实名审核，暂不能提现。</div>
+          <div v-else-if="!activeBankAccounts.length" class="modal-hint" style="margin-bottom:10px">当前没有已审核通过的银行卡，请先完成银行卡绑定与审核。</div>
+          <div v-else class="pay-grid" style="margin-bottom:8px">
+            <div
+              v-for="card in activeBankAccounts"
+              :key="card.id"
+              class="wm-pay"
+              :class="{ on: withdrawAccount === card.id }"
+              @click="withdrawAccount = card.id"
+            >
+              <div style="font-weight:600">{{ card.bankName }}</div>
+              <div style="font-size:11px; color:var(--tx3)">{{ card.cardMasked }}<span v-if="card.isDefault"> · 默认</span></div>
+            </div>
+          </div>
+          <div v-if="selectedBankAccount" class="modal-hint">当前到账银行卡：{{ selectedBankAccount.bankName }} {{ selectedBankAccount.cardMasked }}</div>
+          <div class="modal-hint">提现申请提交后，预计 1-3 个工作日到账。</div>
+          <button class="btn btn-p btn-sm modal-submit" @click="confirmWithdraw()">确认提现</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showApiAccessModal" class="modal-overlay" @click.self="showApiAccessModal = false">
+      <div class="modal-box api-access-modal-box">
+        <div class="modal-hd">
+          <span>API 接入示例</span>
+          <button class="modal-close" @click="showApiAccessModal = false">✕</button>
+        </div>
+        <div class="api-endpoint-box api-endpoint-box--modal">
+          <div>
+            <div class="endpoint-label">Base URL</div>
+            <div class="endpoint-value">https://api.kapibala.ai/v1</div>
+          </div>
+          <button class="btn btn-g btn-xs" @click="copyText('https://api.kapibala.ai/v1', '已复制 API 端点')">复制</button>
+        </div>
+        <div class="seg-tabs wrap-gap api-code-tabs">
+          <button class="btn btn-sm" :class="codeTab === 'python' ? 'btn-p' : 'btn-g'" @click="codeTab = 'python'">Python</button>
+          <button class="btn btn-sm" :class="codeTab === 'js' ? 'btn-p' : 'btn-g'" @click="codeTab = 'js'">JavaScript</button>
+          <button class="btn btn-sm" :class="codeTab === 'curl' ? 'btn-p' : 'btn-g'" @click="codeTab = 'curl'">cURL</button>
+        </div>
+        <div class="code-box api-code-box">
+          <pre>{{ codeSamples[codeTab] }}</pre>
+          <button class="btn btn-g btn-xs code-copy-btn" @click="copyText(codeSamples[codeTab], '已复制示例代码')">复制代码</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.profile-page {
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.pnav {
+  width: 190px;
+  min-width: 190px;
+  background: var(--s1);
+  border-right: 0.5px solid var(--bd);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  flex-shrink: 0;
+  padding-bottom: 12px;
+}
+
+.pnav-user {
+  padding: 14px 10px 16px;
+  border-bottom: 0.5px solid var(--bd);
+  margin-bottom: 5px;
+  text-align: center;
+}
+
+.pnav-avatar {
+  margin: 0 auto 8px;
+  font-size: 22px;
+}
+
+.pnav-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.pnav-sub {
+  font-size: 10px;
+  color: var(--tx3);
+  margin-top: 2px;
+}
+
+.pnavi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin: 1px 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--tx2);
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+  position: relative;
+}
+
+.pnavi:hover {
+  background: var(--s2);
+  color: var(--tx);
+}
+
+.pnavi.on {
+  background: var(--ad);
+  color: var(--al);
+}
+
+.pnavi-danger {
+  color: var(--red);
+}
+
+.pnavico {
+  font-size: 13px;
+  width: 18px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.pnav-badge {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--red);
+  color: #fff;
+  border-radius: 999px;
+  font-size: 9px;
+  padding: 1px 5px;
+  min-width: 16px;
+  text-align: center;
+}
+
+.pnav-spacer {
+  flex: 1;
+}
+
+.pmain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ppanel {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-scroll {
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.ppanel-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tx);
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.panel-header.compact-head {
+  margin-top: 2px;
+}
+
+.panel-header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.profile-cover {
+  height: 100px;
+  background: linear-gradient(135deg, #1a1200, #2a1c00, #1a0e1a);
+  border-radius: 10px 10px 0 0;
+}
+
+.profile-body {
+  padding: 0 24px 20px;
+}
+
+.profile-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-top: -36px;
+  margin-bottom: 14px;
+}
+
+.profile-avatar-wrap {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+}
+
+.profile-avatar {
+  font-size: 28px;
+  border: 3px solid var(--bg);
+}
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+}
+
+.profile-hero-copy {
+  flex: 1;
+  min-width: 0;
+  padding-top: 40px;
+}
+
+.profile-display-name {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--tx);
+}
+
+.profile-handle {
+  font-size: 11.5px;
+  color: var(--tx3);
+  margin-top: 1px;
+}
+
+.profile-hero-actions {
+  display: flex;
+  gap: 7px;
+  padding-top: 40px;
+  flex-shrink: 0;
+}
+
+.profile-bio {
+  font-size: 12px;
+  color: var(--tx2);
+  line-height: 1.55;
+  margin-bottom: 8px;
+}
+
+.profile-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.profile-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tag-tone-0 {
+  background: rgba(212, 132, 74, 0.15);
+  color: var(--amber);
+}
+
+.tag-tone-1 {
+  background: rgba(74, 144, 226, 0.15);
+  color: #4a90e2;
+}
+
+.tag-tone-2 {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.profile-stat-row {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 16px;
+}
+
+.profile-stat-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.profile-stat-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.profile-stat-label {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.profile-tabs {
+  display: flex;
+  border-bottom: 0.5px solid var(--bd);
+  margin: 0 -24px;
+  padding: 0 24px;
+}
+
+.profile-tab {
+  padding: 10px 15px;
+  font-size: 12.5px;
+  color: var(--tx2);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}
+
+.profile-tab.on {
+  color: var(--al);
+  border-bottom-color: var(--amber);
+}
+
+.profile-card-list {
+  padding-top: 10px;
+}
+
+.profile-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 9px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.profile-card:hover {
+  border-color: var(--bd2);
+  transform: translateY(-1px);
+}
+
+.profile-post-row {
+  background: transparent;
+  border: 0;
+  border-bottom: 0.5px solid var(--bd);
+  border-radius: 0;
+  padding: 13px 0;
+  margin-bottom: 0;
+}
+
+.profile-post-row:hover {
+  border-color: var(--bd);
+  transform: none;
+  background: transparent;
+}
+
+.profile-card-title,
+.history-title,
+.msg-title,
+.follow-name,
+.api-key-name,
+.quota-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--tx);
+}
+
+.profile-post-row .profile-card-title {
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.profile-card-meta,
+.follow-sub,
+.msg-time,
+.api-key-sub,
+.api-key-meta,
+.quota-sub,
+.quota-meta,
+.history-sub,
+.wallet-sub,
+.endpoint-label,
+.modal-hint,
+.row-time {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.profile-card-meta {
+  display: flex;
+  gap: 11px;
+}
+
+.profile-card-time {
+  margin-left: auto;
+}
+
+.profile-empty,
+.empty-inline {
+  padding: 20px 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--tx3);
+}
+
+.profile-edit-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 0.5px solid var(--bd);
+}
+
+.profile-avatar-edit-wrap {
+  position: relative;
+}
+
+.profile-avatar-upload {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--amber);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hidden-input {
+  display: none;
+}
+
+.profile-edit-avatar-hint {
+  font-size: 11.5px;
+  color: var(--tx3);
+}
+
+.wallet-card {
+  background: linear-gradient(135deg, var(--s2), rgba(212, 132, 74, 0.08));
+  border: 0.5px solid var(--amber);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+
+.soft-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.wallet-caption {
+  font-size: 11px;
+  color: var(--tx3);
+}
+
+.walbal {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--al);
+  letter-spacing: 2px;
+  margin: 6px 0 4px;
+  cursor: pointer;
+}
+
+.wallet-inline-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 10.5px;
+  color: var(--tx3);
+  margin-bottom: 10px;
+}
+
+.walact {
+  display: flex;
+  gap: 7px;
+}
+
+.stat-grid {
+  display: grid;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.stat-grid-three {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.stat-grid-four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.stat-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd2);
+  border-radius: 10px;
+  padding: 13px 14px;
+  min-height: 78px;
+}
+
+.stat-lbl {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.stat-val {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--al);
+  margin: 4px 0 2px;
+  line-height: 1.1;
+}
+
+.stat-chg {
+  font-size: 10px;
+  color: var(--green);
+}
+
+.section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+  margin-bottom: 8px;
+}
+
+.section-tight {
+  margin-bottom: 10px;
+}
+
+.source-row {
+  margin-bottom: 8px;
+}
+
+.source-row:last-child {
+  margin-bottom: 0;
+}
+
+.source-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  margin-bottom: 3px;
+  color: var(--tx2);
+}
+
+.source-track,
+.usage-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bd);
+  overflow: hidden;
+}
+
+.source-fill,
+.usage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--amber);
+}
+
+.api-fill {
+  background: linear-gradient(90deg, #ef8f6b, #9b4dff);
+}
+
+.crow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 0.5px solid var(--bd);
+}
+
+.crow:last-child {
+  border-bottom: 0;
+}
+
+.crowt {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--tx);
+}
+
+.crowm {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.crowm.positive {
+  color: var(--green);
+}
+
+.crowm.negative {
+  color: var(--red);
+}
+
+.folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.folder-grid-compact {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.folder-card {
+  border: 0.5px solid var(--bd2);
+  background: var(--s2);
+  border-radius: 10px;
+  padding: 14px;
+  min-height: 94px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.folder-card.on,
+.folder-card:hover {
+  border-color: var(--amber);
+  background: rgba(239, 143, 107, 0.05);
+  transform: translateY(-1px);
+}
+
+.folder-card-add {
+  border-style: dashed;
+  color: var(--tx3);
+}
+
+.folder-icon {
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+
+.folder-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+  margin-bottom: 4px;
+}
+
+.folder-sub {
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.focus-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.focus-strip-label {
+  font-size: 10px;
+  color: var(--tx3);
+  margin-bottom: 4px;
+}
+
+.focus-strip-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.focus-strip-meta {
+  font-size: 10.5px;
+  color: var(--tx3);
+  white-space: nowrap;
+}
+
+.favorite-row,
+.history-row,
+.subscription-row {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  border-bottom: 0;
+  cursor: pointer;
+}
+
+.favorite-row-icon,
+.history-row-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.favorite-row-copy,
+.history-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.favorite-row-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+  margin-bottom: 3px;
+  line-height: 1.45;
+}
+
+.favorite-row-meta {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.seg-tabs {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.wrap-gap {
+  gap: 6px;
+}
+
+.history-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.history-inline-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -2px 0 10px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.history-inline-summary strong {
+  color: var(--tx);
+  font-size: 11px;
+}
+
+.history-meta-line {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--tx3);
+}
+
+.history-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.history-tag {
+  font-size: 9px;
+}
+
+.follow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--bd);
+}
+
+.follow-row-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 9px;
+  border-bottom: 0;
+}
+
+.follow-copy,
+.msg-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.follow-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.follow-bio {
+  font-size: 10.5px;
+  color: var(--tx2);
+  line-height: 1.45;
+  margin-bottom: 4px;
+}
+
+.follow-time {
+  font-size: 10px;
+  color: var(--tx3);
+}
+
+.create-content-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.crt-item {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.crt-item:hover {
+  border-color: var(--bd2);
+}
+
+.crt-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+}
+
+.crt-item-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.crt-item-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.art-status {
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  flex-shrink: 0;
+}
+
+.art-status.draft {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--tx3);
+}
+
+.art-icon {
+  font-size: 14px;
+}
+
+.art-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--tx);
+  line-height: 1.45;
+}
+
+.art-meta {
+  font-size: 10px;
+  color: var(--tx3);
+  white-space: nowrap;
+}
+
+.crt-acts {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.creator-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.creator-metric-row,
+.quota-head,
+.api-key-head,
+.api-endpoint-box,
+.api-toolbar,
+.source-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.api-panel {
+  padding: 16px 20px 0 20px;
+}
+
+.api-topbar {
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.api-tabs {
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.api-panel .stat-card {
+  min-height: 84px;
+}
+
+.api-toolbar {
+  margin-bottom: 12px;
+}
+
+.panel-header > .seg-tabs {
+  margin-bottom: 0;
+}
+
+.api-route-grid,
+.api-market-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.route-card {
+  margin-bottom: 0;
+}
+
+.route-card-top,
+.market-card-top,
+.market-pricing {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.route-card-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(239, 143, 107, 0.1);
+  color: var(--al);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 17px;
+}
+
+.route-card-title,
+.market-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.route-card-sub,
+.market-provider,
+.market-status {
+  font-size: 10px;
+  color: var(--tx3);
+}
+
+.route-card-desc,
+.market-desc {
+  margin: 8px 0 10px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--tx2);
+}
+
+.route-card-metrics,
+.market-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.route-card-metrics > div,
+.market-pricing > div {
+  min-width: 86px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.route-card-metrics span,
+.market-pricing span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--tx3);
+  margin-bottom: 4px;
+}
+
+.route-card-metrics strong,
+.market-pricing strong {
+  font-size: 12px;
+  color: var(--tx);
+}
+
+.market-card {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 13px;
+}
+
+.market-card.on {
+  border-color: rgba(239, 143, 107, 0.5);
+  box-shadow: 0 0 0 1px rgba(239, 143, 107, 0.16) inset;
+}
+
+.market-status.on {
+  color: var(--green);
+}
+
+.tag-pill-soft {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--tx2);
+}
+
+.usage-chart {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
+  gap: 8px;
+  align-items: end;
+  min-height: 172px;
+}
+
+.usage-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.usage-bar-track {
+  width: 100%;
+  height: 116px;
+  display: flex;
+  align-items: end;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.usage-label,
+.usage-value {
+  font-size: 9.5px;
+  color: var(--tx3);
+}
+
+.latest-key-card {
+  margin-top: 8px;
+}
+
+.api-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.api-secret-row code {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--tx);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.api-key-row {
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 13px;
+  margin-bottom: 9px;
+}
+
+.api-key-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.danger-text {
+  color: var(--red);
+}
+
+.endpoint-value {
+  font-size: 11px;
+  color: var(--al);
+}
+
+.code-box {
+  position: relative;
+  background: var(--bg);
+  border: 0.5px solid var(--bd2);
+  border-left: 2.5px solid var(--amber);
+  border-radius: 7px;
+  padding: 12px;
+  font-size: 11px;
+  color: var(--tx2);
+  line-height: 1.7;
+}
+
+.code-box pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.order-inline-card {
+  margin: 12px 0 14px;
+}
+
+.panel-header-tight {
+  margin-bottom: 10px;
+}
+
+.profile-order-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.order-inline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-inline-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--bd);
+  background: var(--s2);
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.order-inline-row:hover {
+  border-color: var(--amber);
+  transform: translateY(-1px);
+  background: rgba(239, 143, 107, 0.05);
+}
+
+.order-inline-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.order-inline-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.order-inline-meta {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.order-inline-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.order-inline-amount {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--al);
+}
+
+.msg-row {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 0.5px solid var(--bd);
+  background: var(--s1);
+  cursor: pointer;
+}
+
+.msg-row.unread {
+  border-color: rgba(239, 143, 107, 0.55);
+  background: rgba(239, 143, 107, 0.05);
+}
+
+.msg-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--s2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.msg-text {
+  font-size: 11px;
+  color: var(--tx2);
+  line-height: 1.5;
+  margin-top: 3px;
+}
+
+.msg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  margin-top: 6px;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+}
+
+.modal-box {
+  width: 408px;
+  max-width: calc(100vw - 24px);
+  background: var(--s1);
+  border: 0.5px solid var(--bd);
+  border-radius: 12px;
+  padding: 18px;
+  position: relative;
+}
+
+.wallet-modal-box {
+  width: 380px;
+}
+
+.key-modal-box {
+  width: 360px;
+}
+
+.modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tx3);
+  cursor: pointer;
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tx);
+  margin-bottom: 16px;
+}
+
+.modal-sub,
+.modal-hd {
+  font-size: 11px;
+  color: var(--tx3);
+  margin-bottom: 8px;
+}
+
+.modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  color: var(--tx);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.amount-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.wm-amt,
+.wm-pay {
+  border: 0.5px solid var(--bd);
+  background: var(--s2);
+  border-radius: 8px;
+  padding: 10px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--tx);
+}
+
+.wm-amt.on,
+.wm-pay.on {
+  border-color: var(--amber);
+  background: rgba(239, 143, 107, 0.08);
+  color: var(--al);
+}
+
+.pay-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.modal-submit {
+  width: 100%;
+  justify-content: center;
+}
+
+.inline-wallet-card {
+  margin-bottom: 14px;
+}
+
+.modal-action-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (max-width: 980px) {
+  .profile-page {
+    flex-direction: column;
+  }
+
+  .pnav {
+    width: 100%;
+    min-width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--bd);
+    padding: 0;
+  }
+
+  .pnav-user,
+  .pnav-spacer {
+    display: none;
+  }
+
+  .pnavi {
+    margin: 8px 4px;
+  }
+
+  .stat-grid-three,
+  .stat-grid-four {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .panel-scroll,
+  .api-panel {
+    padding: 16px 14px;
+  }
+
+  .profile-body {
+    padding: 0 14px 16px;
+  }
+
+  .profile-tabs {
+    margin: 0 -14px;
+    padding: 0 14px;
+  }
+
+  .profile-hero {
+    flex-wrap: wrap;
+  }
+
+  .profile-hero-actions {
+    padding-top: 0;
+  }
+
+  .stat-grid-three,
+  .stat-grid-four,
+  .folder-grid,
+  .amount-grid,
+  .pay-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .crt-item-head,
+  .api-key-head,
+  .quota-head,
+  .api-endpoint-box,
+  .api-toolbar,
+  .api-secret-row,
+  .follow-head,
+  .market-card-top,
+  .market-pricing {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .api-route-grid,
+  .api-market-list {
+    grid-template-columns: 1fr;
+  }
+
+  .usage-chart {
+    grid-template-columns: repeat(auto-fit, minmax(28px, 1fr));
+  }
+}
+
+
+.api-panel{
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:14px 16px 20px;
+  background:#050505;
+}
+.api-topbar{align-items:center;gap:12px;margin-bottom:0}
+.api-tabs{gap:6px;flex-wrap:wrap}
+.api-tabs .btn{min-width:56px;height:28px;padding:0 10px;border-radius:7px;font-size:11px}
+.api-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.api-overview-card,.api-chart-panel,.api-config-card,.api-key-card,.api-market-main,.api-market-sidebar,.quota-progress-card,.api-distribution-card{background:linear-gradient(180deg,rgba(45,37,33,.96),rgba(35,29,27,.96));border:.5px solid rgba(255,168,89,.12);border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,.02) inset}
+.api-overview-card{position:relative;min-height:80px;padding:11px 12px;overflow:hidden}
+.api-overview-card__icon{position:absolute;right:12px;top:10px;opacity:.88;font-size:14px}
+.api-overview-card__label{font-size:9.5px;line-height:1.2;color:#9e9287}
+.api-overview-card__value{margin-top:7px;font-size:19px;line-height:1;font-weight:700;color:#f6efe8}
+.api-overview-card__sub{margin-top:3px;font-size:9.5px;line-height:1.35;color:#8f857d}
+.api-overview-card__meta{margin-top:6px;font-size:9.5px;line-height:1.35;color:#68c36f}
+.api-overview-card.is-cost .api-overview-card__value,.api-overview-card.is-cost .api-overview-card__meta{color:#f2ab63}
+.api-overview-card.is-success .api-overview-card__value,.api-overview-card.is-success .api-overview-card__meta{color:#63d17e}
+.api-chart-panel{padding:13px}
+.api-chart-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.api-chart-toolbar .section-title{font-size:12px;font-weight:600}
+.api-chart-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.api-mini-tabs{gap:4px}
+.api-mini-tabs .btn{height:24px;padding:0 8px;border-radius:7px;font-size:9.5px}
+.usage-chart-wide{height:144px;align-items:end;gap:14px;padding:8px 2px 0}
+.usage-column-wide{gap:6px;min-width:20px}
+.usage-bar-track-wide{width:18px;height:106px;border-radius:6px;background:rgba(255,255,255,.03)}
+.usage-bar-fill{background:linear-gradient(180deg,#c47a12,#f0a63a 70%,#e8b05c);border-radius:6px 6px 3px 3px}
+.usage-chart-legend{display:flex;align-items:center;gap:6px;padding:6px 0 0;font-size:10px;color:#8d837b}
+.legend-dot{width:12px;height:10px;border-radius:2px;background:#d7922f}
+.quota-progress-card{padding:13px}
+.quota-progress-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.quota-progress-summary{font-size:11px;color:#d2c8bd}
+.quota-progress-summary span{margin-left:8px;color:#f0a65c;font-weight:700}
+.quota-progress-track{position:relative;height:8px;border-radius:999px;background:rgba(255,255,255,.04);overflow:hidden}
+.quota-progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e 0%,#f1a75f 75%,#ff7f62 100%)}
+.quota-progress-track--thin{height:6px;margin-top:8px}
+.quota-progress-fill--green{background:linear-gradient(90deg,#63d17e 0%,#7ad98b 100%)}
+.quota-progress-foot{margin-top:8px;text-align:center;font-size:10px;color:#d26464}
+.api-distribution-card{padding:13px 0 6px}
+.api-distribution-card .section-title{padding:0 13px 9px}
+.api-table{display:flex;flex-direction:column}
+.api-table__head,.api-table__row{display:grid;grid-template-columns:1.9fr .9fr 1.2fr .9fr 1.1fr;gap:10px;padding:0 13px;align-items:center}
+.api-table__head{height:30px;font-size:10px;color:#8f857d;border-bottom:1px solid rgba(255,255,255,.05)}
+.api-table__row{min-height:56px;border-bottom:1px solid rgba(255,255,255,.04);font-size:11px;color:#e7ddd3}.api-table__row:last-child{border-bottom:none}.api-model-cell{display:flex;align-items:center;gap:9px}.api-model-dot{width:8px;height:8px;border-radius:999px;box-shadow:0 0 0 2px rgba(255,255,255,.03)}.api-table__title{font-size:12px;font-weight:700;color:#f5eee6}.api-table__sub{font-size:10px;color:#8f857d}.api-table__ratio{display:flex;align-items:center;gap:7px}.ratio-bar{flex:1;height:5px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden}.ratio-bar i{display:block;height:100%;border-radius:999px}.api-table__cost{color:#eda765}.api-table__remain strong{display:block;font-size:11px;color:#67cb86}.api-table__remain span{display:block;font-size:10px;color:#8f857d}
+.api-config-card{padding:11px 12px}.api-switch-card{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.api-form-hint{margin-top:4px;font-size:9.5px;line-height:1.45;color:#857b74}.api-form-hint--tight{margin-top:5px}.quota-card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:18px;padding:0 7px;border-radius:7px;font-size:9.5px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f;white-space:nowrap}
+.api-state-pill.on{background:rgba(86,173,88,.16);color:#63d17e}.api-state-pill.warn{background:rgba(241,167,95,.15);color:#f0ab62}.api-state-pill.danger{background:rgba(209,99,99,.14);color:#ef8c8c}
+.quota-card-input-row{display:flex;align-items:center;gap:8px}.api-config-input{width:100%;height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:11.5px}.api-config-input--large{height:32px;font-size:12px;font-weight:500;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 10px}
+.quota-unit-label{font-size:10.5px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:7px;font-size:9.5px;color:#a59a90}
+.api-choice-row{display:flex;gap:8px;margin-top:10px}.api-choice-row--wrap{flex-wrap:wrap}
+.api-choice-pill,.api-check-pill{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);font-size:12px;color:#bdb2a8;cursor:pointer}
+.api-choice-pill.on,.api-check-pill.on{border-color:rgba(241,167,95,.45);background:rgba(241,167,95,.16);color:#f0ab62}.api-check-pill input{margin-right:6px}.api-choice-label{margin-top:12px}
+.quota-note-bar{margin-top:12px;padding:9px 11px;border-radius:8px;background:#070707;color:#8f857d;font-size:10px}
+.api-save-btn{width:100%;height:32px;border:none;border-radius:6px;background:#df9252;color:#24160d;font-size:12px;font-weight:800;cursor:pointer}
+.api-key-card{padding:12px}.api-key-card__head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.api-key-card__identity{display:flex;gap:9px;align-items:flex-start}.api-key-provider-badge{width:30px;height:30px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+.api-key-card__title{font-size:12.5px;line-height:1.35;font-weight:700;color:#efe7de}.api-key-card__sub{margin-top:2px;font-size:9.5px;color:#8f857d}.api-key-secret-label{margin-top:9px;font-size:9.5px;color:#8f857d}.api-key-secret-box{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015)}
+.api-key-secret-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#d9d1c8;word-break:break-all}.api-eye-btn{border:none;background:none;color:#7f7670;cursor:pointer;padding:0;font-size:13px}.api-key-secret-meta{margin-top:4px;font-size:9.5px;line-height:1.45;color:#857b74}
+.api-key-balance-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:9px}.api-key-balance-item{padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.03)}.api-key-balance-item span{display:block;font-size:9px;color:#8f857d}.api-key-balance-item strong{display:block;margin-top:4px;font-size:11.5px;color:#f3ece4}.api-key-meta-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:7px;font-size:9.5px;color:#9f9489}.api-key-meta-row strong{color:#f0ab62}
+.api-key-usage-row{margin-top:9px}.api-key-usage-head,.api-key-usage-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:9.5px;color:#bfb3a7}.api-key-usage-track{height:6px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden;margin:6px 0}.api-key-usage-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#63d17e,#83e39f)}.api-key-usage-fill.is-warning{background:linear-gradient(90deg,#f0ab62,#ffc36d)}.api-key-usage-fill.is-danger{background:linear-gradient(90deg,#ef8c8c,#ff6a6a)}.api-key-usage-foot strong{color:#f0ab62;font-weight:600}
+.api-key-alert{margin-top:9px;padding:7px 9px;border-radius:8px;border:1px solid rgba(222,91,91,.35);background:rgba(148,44,44,.18);font-size:10px;color:#d96f6f}
+.api-key-card__actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.api-create-panel{padding:0;overflow:hidden}.api-create-panel__toggle{width:100%;display:flex;align-items:center;gap:10px;padding:13px 14px;border:none;background:transparent;color:#e7ddd3;cursor:pointer;text-align:left}.api-create-panel__icon{width:32px;height:32px;border-radius:8px;background:rgba(239,143,107,.18);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}.api-create-panel__text{display:flex;flex-direction:column;gap:2px;flex:1}.api-create-panel__text strong{font-size:13px;line-height:1.2;color:#efe5db}.api-create-panel__text small{font-size:10px;line-height:1.35;color:#8f857d}.api-create-panel__arrow{font-size:12px;color:#8f857d}.api-create-panel__body{padding:13px 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
+.api-form-grid{display:grid;gap:12px}.api-form-grid--two{grid-template-columns:repeat(2,minmax(0,1fr))}.api-form-grid--three{grid-template-columns:repeat(3,minmax(0,1fr))}.api-form-grid--four{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}.api-check-line{display:flex;align-items:center;gap:8px;font-size:12px;color:#d0c5ba}.api-create-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.api-route-banner{padding:10px 14px;border:1px solid rgba(241,167,95,.18);border-radius:10px;background:rgba(123,72,31,.33);font-size:13px;line-height:20px;color:#bca48d}.api-route-stack{display:flex;flex-direction:column;gap:12px}
+.api-route-card{border:1px solid rgba(241,167,95,.24);border-radius:14px;background:linear-gradient(180deg,rgba(43,36,33,.95),rgba(33,29,27,.98))}.api-route-card__summary{width:100%;display:flex;justify-content:space-between;align-items:center;gap:14px;padding:16px 14px;border:none;background:transparent;color:inherit;cursor:pointer}.api-route-card__left{display:flex;gap:12px;align-items:flex-start}.api-route-card__icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:rgba(241,167,95,.14)}
+.api-route-card__title{font-size:15px;font-weight:700;color:#ece4dc}.api-route-card__sub{font-size:12px;color:#8f857d}.api-route-card__right{text-align:right}.api-route-card__model{font-size:14px;font-weight:700;color:#63c98c}.api-route-card__price{font-size:12px;color:#d89661}.api-route-card__body{padding:0 14px 14px;border-top:1px solid rgba(255,255,255,.05)}
+.api-route-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.api-route-metrics>div{padding:14px;border-radius:10px;background:rgba(255,255,255,.03);text-align:center}.api-route-metrics span{display:block;font-size:12px;color:#8f857d}.api-route-metrics strong{display:block;margin-top:6px;font-size:15px;color:#ece4dc}.api-route-toggle{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px;color:#d0c5ba}
+.api-market-layout{display:grid;grid-template-columns:140px minmax(0,1fr);gap:0;border:1px solid rgba(255,168,89,.1);border-radius:10px;overflow:hidden;background:rgba(10,10,10,.96)}.api-market-sidebar{padding:12px 10px;border-right:1px solid rgba(255,255,255,.05);border-radius:0;background:#080808}.api-market-search{width:100%;height:31px;padding:0 10px 0 28px;border-radius:7px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03);color:#ece4dc;font-size:11px;background-image:radial-gradient(circle at 10px 50%,rgba(255,255,255,.45) 0 1px,transparent 1.5px),linear-gradient(transparent,transparent);background-repeat:no-repeat}.api-market-filter-group{margin-top:12px}.api-market-filter-title{margin-bottom:7px;font-size:10px;line-height:1.4;color:#8f857d;font-weight:700;letter-spacing:.5px;text-transform:uppercase}
+.api-filter-item{width:100%;display:flex;justify-content:space-between;align-items:center;min-height:28px;padding:5px 9px;border:none;border-radius:7px;background:transparent;color:#c4b8ad;font-size:11px;line-height:1.35;cursor:pointer}.api-filter-item.on{background:rgba(201,132,38,.18);color:#f4b05c;font-weight:600}.api-filter-item span{color:#8f857d;font-size:10px}.api-filter-item.on span{background:#e6a14d;color:#16120f;border-radius:999px;padding:1px 6px;font-weight:700}.api-market-endpoint-card{margin-top:12px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.03)}.api-market-endpoint-title{font-size:10px;font-weight:700;color:#d9cbb8}.api-market-endpoint-value{margin-top:6px;font-size:10px;line-height:1.45;color:#f0ab62;word-break:break-all;cursor:pointer}.api-market-endpoint-sub{margin-top:4px;font-size:9.5px;line-height:1.4;color:#79716b}
+.api-market-main{padding:0;border-radius:0;background:transparent;border:none;box-shadow:none}.api-market-main__head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.05);background:#080808}.api-market-total{display:inline-flex;align-items:center;height:20px;margin-left:8px;padding:0 8px;border-radius:999px;background:rgba(201,132,38,.18);color:#f0ab62;font-size:10px}
+.api-market-list-stack{display:flex;flex-direction:column;flex:1}.api-market-card{border-bottom:1px solid rgba(255,255,255,.05);transition:border-color .2s,background .2s}.api-market-card.open{background:rgba(255,255,255,.015);border-color:rgba(241,167,95,.28)}.api-market-card:last-child{border-bottom:none}
+.api-market-model-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 118px 84px 12px;align-items:center;gap:10px;padding:12px 14px;border:none;background:transparent;color:inherit;text-align:left;cursor:pointer}.api-market-model-row__left{display:flex;gap:10px;align-items:center;min-width:0}.api-market-model-copy{min-width:0}.api-market-model-icon{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.04) inset;background:rgba(255,255,255,.06)}.api-market-model-icon.is-openai{background:rgba(0,0,0,.35)}.api-market-model-icon.is-anthropic{background:rgba(255,165,0,.12)}.api-market-model-icon.is-deepseek{background:rgba(59,130,246,.12)}.api-market-model-icon.is-google{background:rgba(59,130,246,.1)}.api-market-model-icon.is-qwen{background:rgba(249,115,22,.1)}
+.api-market-model-name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.api-market-model-name{font-size:13px;line-height:1.35;font-weight:700;color:#f5eee6}.api-market-model-vendor{margin-left:4px;font-size:10px;line-height:1.3;color:#8f857d;font-weight:600}.api-market-copy-btn{border:none;background:none;padding:0;color:#7f7670;font-size:11px;cursor:pointer}.api-market-model-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}.api-market-tag{height:16px;padding:0 6px;border-radius:999px;background:rgba(255,255,255,.05);font-size:9px;line-height:16px;color:#d1c5ba}.api-market-model-desc{margin-top:3px;font-size:10px;line-height:1.45;color:#8f857d}.api-market-model-price{text-align:right;font-size:10px;line-height:1.45;color:#e2d8cf}.api-market-model-price div+div{margin-top:2px}.api-market-model-price span{display:inline-block;min-width:24px;color:#8f857d}.api-market-model-price strong{color:#f0ab62;font-weight:600}.api-market-model-rating{text-align:right}.api-market-rating-stars{font-size:10px;line-height:1;color:#f2ad64}.api-market-rating-score{margin-top:4px;font-size:10px;line-height:1.3;color:#d4c7bb}.api-market-rating-context{margin-top:2px;font-size:9px;line-height:1.3;color:#8f857d}.api-market-chevron{color:#80756e;font-size:10px;line-height:1}
+.api-market-card__detail{padding:0 14px 13px;border-top:1px solid rgba(255,255,255,.05)}.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding-top:12px}.api-market-metric-strip>div{padding:9px 6px;border-radius:8px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:12px;line-height:1.3;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:2px;font-size:9px;line-height:1.3;color:#857b74}
+.api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.api-market-feature-title{margin-bottom:8px;font-size:11px;line-height:1.4;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:10px;line-height:1.45;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{margin-top:12px}.api-market-review{padding:10px 11px;border-radius:8px;background:rgba(255,255,255,.03);font-size:10px;color:#cbbfb2}.api-market-review-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}.api-market-review-head span:last-child{font-size:10px;color:#8f857d}.api-market-review p{margin:0;font-size:11px;line-height:1.55;color:#cbbfb2}.api-market-review--empty{color:#8f857d}.api-market-review-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.api-market-empty{padding:32px 18px}
+.api-access-modal-box{width:min(860px,calc(100vw - 40px));background:#171311;border:1px solid rgba(255,168,89,.18)}.api-endpoint-box--modal{margin:0 0 14px}.api-code-tabs{margin-bottom:12px}.api-code-box{margin-top:0}
+@media (max-width: 1180px){.api-metric-grid,.api-market-metric-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.api-table__head,.api-table__row{grid-template-columns:2fr 1fr 1.4fr 1.2fr 1.3fr}.api-form-grid--four{grid-template-columns:repeat(2,minmax(0,1fr))}.api-market-layout{grid-template-columns:1fr}.api-market-sidebar{order:2}.api-market-main{order:1}}
+@media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-balance-row,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-row{grid-template-columns:1fr;align-items:flex-start}.api-market-model-price,.api-market-model-rating{text-align:left}}
+
+</style>

@@ -1,0 +1,335 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { nanoid } from 'nanoid'
+import { sendSmsCode, verifySmsCode, sendEmailCode, verifyEmailCode } from '../services/sms.js'
+import { hashPassword, issueSession, publicUser, rotateSession, verifyPassword } from '../services/auth.js'
+import { env, refreshCookieOptions } from '../config/index.js'
+
+const LoginSchema = z.object({
+  method: z.enum(['phone', 'email', 'password']),
+  phone: z.string().optional(),
+  email: z.string().optional(),
+  username: z.string().optional(),
+  code: z.string().length(6).optional(),
+  password: z.string().min(1).optional()
+})
+
+const RegisterSchema = z.object({
+  phone: z.string().optional(),
+  email: z.string().email().optional(),
+  code: z.string().length(6),
+  password: z.string().min(6).optional(),
+  nickname: z.string().min(1).max(30)
+})
+
+export function registerAuthRoutes(app: FastifyInstance) {
+  app.post('/auth/sms', async (req, reply) => {
+    const body = z.object({ phone: z.string() }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: body.error.issues[0].message })
+    if (/@/.test(body.data.phone)) {
+      await sendEmailCode(body.data.phone)
+    } else {
+      await sendSmsCode(body.data.phone)
+    }
+    return { ok: true }
+  })
+
+  app.post('/auth/register', async (req, reply) => {
+    const parsed = RegisterSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+    const { phone, email, code, password, nickname } = parsed.data
+
+    let verified = false
+    if (phone) verified = await verifySmsCode(phone, code)
+    else if (email) verified = await verifyEmailCode(email, code)
+    if (!verified) return reply.code(400).send({ message: '验证码无效' })
+
+    const existing = await app.prisma.user.findFirst({ where: { OR: [{ phone: phone ?? undefined }, { email: email ?? undefined }] } })
+    if (existing) return reply.code(409).send({ message: '账号已存在，请直接登录' })
+
+    const user = await app.prisma.user.create({
+      data: {
+        username: 'kpbl_' + nanoid(8).toLowerCase(),
+        nickname,
+        phone: phone || null,
+        email: email || null,
+        passwordHash: password ? await hashPassword(password) : null,
+        wallet: { create: {} }
+      }
+    })
+    const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+    reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+    return { accessToken, user: publicUser(user) }
+  })
+
+  app.post('/auth/login', async (req, reply) => {
+    const parsed = LoginSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+
+    const { method, phone, email, username, code, password } = parsed.data
+    let user: Awaited<ReturnType<typeof app.prisma.user.findFirst>> = null
+
+    if (method === 'phone') {
+      if (!phone || !code) return reply.code(400).send({ message: '缺少参数' })
+      const ok = await verifySmsCode(phone, code)
+      if (!ok) return reply.code(400).send({ message: '验证码无效' })
+      user = await app.prisma.user.findUnique({ where: { phone } })
+      if (!user) {
+        // auto register on phone+code flow
+        user = await app.prisma.user.create({
+          data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: phone.slice(-4), phone, wallet: { create: {} } }
+        })
+      }
+    } else if (method === 'email') {
+      if (!email || !code) return reply.code(400).send({ message: '缺少参数' })
+      const ok = await verifyEmailCode(email, code)
+      if (!ok) return reply.code(400).send({ message: '验证码无效' })
+      user = await app.prisma.user.findUnique({ where: { email } })
+      if (!user) user = await app.prisma.user.create({
+        data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: email.split('@')[0], email, wallet: { create: {} } }
+      })
+    } else if (method === 'password') {
+      if (username) {
+        user = await app.prisma.user.findUnique({ where: { username } })
+      } else if (email) {
+        // 兼容：如果 email 字段不含 @ 则当作 username 处理
+        if (email.includes('@')) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        } else {
+          user = await app.prisma.user.findUnique({ where: { username: email } })
+        }
+      } else if (phone) {
+        user = await app.prisma.user.findUnique({ where: { phone } })
+      }
+      if (!user || !user.passwordHash || !password) return reply.code(401).send({ message: '账号或密码错误' })
+      const ok = await verifyPassword(user.passwordHash, password)
+      if (!ok) return reply.code(401).send({ message: '账号或密码错误' })
+    }
+
+    if (!user) return reply.code(401).send({ message: '登录失败' })
+    if (user.deletedAt) return reply.code(403).send({ message: '账号已被限制使用，请联系平台管理员' })
+
+    await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+
+    const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+    reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+    return { accessToken, user: publicUser(user) }
+  })
+
+  app.post('/auth/refresh', async (req, reply) => {
+    const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
+    if (!refresh) return reply.code(401).send({ message: 'No refresh token' })
+    const r = await rotateSession(refresh)
+    if (!r || r.user.deletedAt) return reply.code(401).send({ message: 'Invalid refresh' })
+    const accessToken = app.jwt.sign({ sub: r.user.id, role: r.user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+    reply.setCookie('kpbl_refresh', r.refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    return { accessToken }
+  })
+
+  app.post('/auth/logout', async (req, reply) => {
+    const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
+    if (refresh) await app.prisma.session.updateMany({ where: { refreshToken: refresh }, data: { revokedAt: new Date() } })
+    reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/', ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}) })
+    return { ok: true }
+  })
+
+  app.get('/auth/me', { preHandler: app.authenticate }, async (req) => {
+    const user = await app.prisma.user.findUnique({ where: { id: req.user!.sub } })
+    if (!user || user.deletedAt) throw app.httpErrors.unauthorized()
+    return publicUser(user)
+  })
+
+  // OAuth: returns the authorize URL for the given provider.
+  app.get('/auth/oauth/:provider/url', async (req, reply) => {
+    const p = (req.params as any).provider as string
+    const base = env.OAUTH_CALLBACK_BASE
+    const rand = nanoid(12)
+    const map: Record<string, string | null> = {
+      wechat: env.OAUTH_WECHAT_APPID ? `https://open.weixin.qq.com/connect/qrconnect?appid=${env.OAUTH_WECHAT_APPID}&redirect_uri=${encodeURIComponent(base + '/wechat/callback')}&response_type=code&scope=snsapi_login&state=${rand}` : null,
+      qq:     env.OAUTH_QQ_APPID ? `https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=${env.OAUTH_QQ_APPID}&redirect_uri=${encodeURIComponent(base + '/qq/callback')}&state=${rand}` : null,
+      google: env.OAUTH_GOOGLE_ID ? `https://accounts.google.com/o/oauth2/v2/auth?client_id=${env.OAUTH_GOOGLE_ID}&redirect_uri=${encodeURIComponent(base + '/google/callback')}&response_type=code&scope=openid%20email%20profile&state=${rand}&access_type=offline&prompt=consent` : null,
+      github: env.OAUTH_GITHUB_ID ? `https://github.com/login/oauth/authorize?client_id=${env.OAUTH_GITHUB_ID}&redirect_uri=${encodeURIComponent(base + '/github/callback')}&scope=read:user%20user:email&state=${rand}` : null
+    }
+    const url = map[p]
+    if (!url) return reply.code(404).send({ message: '该 OAuth 通道未启用' })
+    return { url }
+  })
+
+  // ── Google OAuth callback ─────────────────────────────────
+  app.get('/auth/oauth/google/callback', async (req, reply) => {
+    const { code, error } = req.query as Record<string, string>
+    if (error || !code) {
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_denied`)
+    }
+    try {
+      // Exchange code for tokens
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.OAUTH_GOOGLE_ID!,
+          client_secret: env.OAUTH_GOOGLE_SECRET!,
+          redirect_uri: env.OAUTH_CALLBACK_BASE + '/google/callback',
+          grant_type: 'authorization_code'
+        })
+      })
+      const tokenData = await tokenRes.json() as any
+      if (!tokenData.access_token) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_token_failed`)
+      }
+
+      // Get user info
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      })
+      const profile = await userRes.json() as any
+      const externalId = String(profile.id)
+      const email = profile.email as string | undefined
+      const name = (profile.name || profile.given_name || 'Google用户') as string
+      const avatar = profile.picture as string | undefined
+
+      // Find or create user via Identity
+      let identity = await app.prisma.identity.findUnique({
+        where: { provider_externalId: { provider: 'GOOGLE', externalId } },
+        include: { user: true }
+      })
+
+      let user
+      if (identity) {
+        user = identity.user
+      } else {
+        // Check if email already exists
+        if (email) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        }
+        if (!user) {
+          user = await app.prisma.user.create({
+            data: {
+              username: 'g_' + nanoid(8).toLowerCase(),
+              nickname: name,
+              email: email || null,
+              avatar: avatar || null,
+              wallet: { create: {} }
+            }
+          })
+        }
+        await app.prisma.identity.create({
+          data: { userId: user.id, provider: 'GOOGLE', externalId, data: profile }
+        })
+      }
+
+      if (user.deletedAt) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=account_restricted`)
+      }
+      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+      const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+      const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+      reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+
+      // Redirect to frontend with token
+      return reply.redirect(`${env.APP_PUBLIC_URL}/oauth/callback?token=${accessToken}&provider=google`)
+    } catch (err) {
+      app.log.error(err, 'Google OAuth callback error')
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_failed`)
+    }
+  })
+
+  // ── GitHub OAuth callback ─────────────────────────────────
+  app.get('/auth/oauth/github/callback', async (req, reply) => {
+    const { code, error } = req.query as Record<string, string>
+    if (error || !code) {
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_denied`)
+    }
+    try {
+      // Exchange code for access token
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          client_id: env.OAUTH_GITHUB_ID,
+          client_secret: env.OAUTH_GITHUB_SECRET,
+          code
+        })
+      })
+      const tokenData = await tokenRes.json() as any
+      if (!tokenData.access_token) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_token_failed`)
+      }
+
+      // Get user profile
+      const userRes = await fetch('https://api.github.com/user', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          'User-Agent': 'Kapibala-App'
+        }
+      })
+      const profile = await userRes.json() as any
+      const externalId = String(profile.id)
+      const name = (profile.name || profile.login || 'GitHub用户') as string
+      const avatar = profile.avatar_url as string | undefined
+
+      // Get primary email (may be private)
+      let email: string | undefined
+      try {
+        const emailRes = await fetch('https://api.github.com/user/emails', {
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            'User-Agent': 'Kapibala-App'
+          }
+        })
+        const emails = await emailRes.json() as any[]
+        const primary = emails.find((e: any) => e.primary && e.verified)
+        if (primary) email = primary.email
+      } catch { /* email is optional */ }
+
+      // Find or create user via Identity
+      let identity = await app.prisma.identity.findUnique({
+        where: { provider_externalId: { provider: 'GITHUB', externalId } },
+        include: { user: true }
+      })
+
+      let user
+      if (identity) {
+        user = identity.user
+      } else {
+        if (email) {
+          user = await app.prisma.user.findUnique({ where: { email } })
+        }
+        if (!user) {
+          user = await app.prisma.user.create({
+            data: {
+              username: 'gh_' + nanoid(8).toLowerCase(),
+              nickname: name,
+              email: email || null,
+              avatar: avatar || null,
+              wallet: { create: {} }
+            }
+          })
+        }
+        await app.prisma.identity.create({
+          data: { userId: user.id, provider: 'GITHUB', externalId, data: profile }
+        })
+      }
+
+      if (user.deletedAt) {
+        return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=account_restricted`)
+      }
+      await app.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: req.ip } })
+      const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
+      const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
+      reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+
+      // Redirect to frontend with token
+      return reply.redirect(`${env.APP_PUBLIC_URL}/oauth/callback?token=${accessToken}&provider=github`)
+    } catch (err) {
+      app.log.error(err, 'GitHub OAuth callback error')
+      return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_failed`)
+    }
+  })
+}

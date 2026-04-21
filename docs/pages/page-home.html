@@ -1,0 +1,93 @@
+<div class="page on" id="page-home">
+<div class="hfeed">
+<div class="ftabs">
+<div class="ftab on" onclick="ftab(this)">推荐</div>
+<div class="ftab" onclick="ftab(this)">关注</div>
+<div class="ftab" onclick="ftab(this)">最新</div>
+<div class="ftab" onclick="ftab(this)">热门</div>
+<div class="ftab" onclick="ftab(this)">视频</div>
+</div>
+<div class="flist">
+<div class="pcard" onclick="gp('postdetail')">
+<div class="pmeta">
+<div class="ava a20" style="
+                      background: linear-gradient(135deg, #5a9fd4, #2a5aa0);
+                    ">
+                    D
+                  </div>
+<span style="font-size: 11px; color: var(--tx2)">deeplearner_zh</span>
+<div class="dot"></div>
+<span style="font-size: 10.5px; color: var(--tx3)">2小时前</span>
+</div>
+<div class="ptitle">从零实现 LLaMA3 架构：GQA 深度解析</div>
+<div class="pexc">本文从数学推导出发，逐步实现 GQA 机制...</div>
+<div class="ptags">
+<span class="tag">LLM</span><span class="tag">Attention</span>
+</div>
+<div class="pstats">
+<span>👁 2.4k</span><span>👍 891</span><span>💬 128</span>
+</div>
+</div>
+<div class="pcard" onclick="gp('video')">
+<div class="pmeta">
+<div class="ava a20" style="background: var(--td)">L</div>
+<span style="font-size: 11px; color: var(--tx2)">llmlab_cn</span>
+<div class="dot"></div>
+<span style="font-size: 10.5px; color: var(--tx3)">5小时前</span><span class="tag t-bl" style="margin-left: auto">🎬 视频</span>
+</div>
+<div class="ptitle">【实战】用 LoRA 微调 Qwen2.5</div>
+<div class="pstats">
+<span>▶ 5.2k</span><span>💰 342</span><span>⭐ 521</span>
+</div>
+</div>
+</div>
+</div>
+<div class="hside scr">
+<div style="margin-bottom:18px"><div class="sec-lbl">热门话题</div><div class="tc"><span class="tci" onclick="this.classList.toggle('on')">LLM</span><span class="tci" onclick="this.classList.toggle('on')">RAG</span><span class="tci" onclick="this.classList.toggle('on')">微调</span><span class="tci" onclick="this.classList.toggle('on')">Agent</span><span class="tci" onclick="this.classList.toggle('on')">多模态</span><span class="tci" onclick="this.classList.toggle('on')">RLHF</span><span class="tci" onclick="this.classList.toggle('on')">Diffusion</span><span class="tci" onclick="this.classList.toggle('on')">MCP</span><span class="tci" onclick="this.classList.toggle('on')">DeepSeek</span></div></div>
+<div style="margin-bottom:18px">
+<div class="sec-lbl">热门帖子 Top 7</div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">01</span><span class="hot-t">从MoE架构看Mixtral的工程取舍</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">02</span><span class="hot-t">RLHF vs DPO：哪种对齐方法更实用</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">03</span><span class="hot-t">2025 AI工程师必学技能图谱</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">04</span><span class="hot-t">Sora技术解密：视频生成核心挑战</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">05</span><span class="hot-t">向量数据库选型：Milvus vs Qdrant</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">06</span><span class="hot-t">DeepSeek蒸馏技术全面剖析</span></div>
+<div class="hot-row" onclick="gp('postdetail')"><span class="hot-n">07</span><span class="hot-t">AI Agent工具调用最佳实践</span></div>
+</div>
+<div><div class="sec-lbl">平台公告</div><div style="background:var(--ad);border:.5px solid var(--amber);border-radius:8px;padding:10px"><div style="font-size:10.5px;color:var(--al);font-weight:500;margin-bottom:3px">🎉 笔记 AI 助手全面升级</div><div style="font-size:10.5px;color:var(--tx2);line-height:1.6">支持收起展开 · 幽灵文本预测 · 场景路由</div></div></div>
+<!-- Feedback widget -->
+<div class="feedback-box">
+<div style="
+                  font-size: 12px;
+                  font-weight: 500;
+                  color: var(--al);
+                  margin-bottom: 6px;
+                ">
+                💡 社区共建
+              </div>
+<div style="
+                  font-size: 11px;
+                  color: var(--tx2);
+                  line-height: 1.6;
+                  margin-bottom: 8px;
+                ">
+                你的建议将推动社区进步！被采纳的建议将投入开发
+              </div>
+<textarea class="fi" id="feedbackInput" placeholder="描述你的建议或发现的问题..." style="height: 48px; font-size: 11px"></textarea>
+<div style="display: flex; gap: 5px; margin-top: 6px">
+<select class="fi" style="width: auto; font-size: 10px; padding: 3px 6px">
+<option>功能建议</option>
+<option>Bug 反馈</option>
+<option>体验优化</option>
+<option>内容举报</option>
+</select>
+<button class="btn btn-p btn-xs" onclick="
+                    toast('🎉 反馈已提交，感谢你的参与！');
+                    document.getElementById('feedbackInput').value = '';
+                  " style="margin-left: auto">
+                  提交反馈
+                </button>
+</div>
+</div>
+</div>
+</div>

@@ -1,0 +1,237 @@
+/**
+ * useDeepSeekAi — 统一 AI 服务层
+ *
+ * 默认仅通过后端 API 调用，避免在前端暴露真实模型密钥。
+ * 如需临时启用浏览器端直连回退，必须显式配置环境变量。
+ */
+
+import { AiApi, NoteApi } from '@/api/endpoints'
+import type { AiMessage, AiScene } from '@/types'
+
+/* ── 模型配置（预留多模型扩展） ── */
+export interface ModelConfig {
+  id: string
+  label: string
+  provider: string
+  enabled: boolean
+}
+
+const DEEPSEEK_DIRECT_FALLBACK_ENABLED = import.meta.env.VITE_ENABLE_AI_DIRECT_FALLBACK === 'true'
+const DEEPSEEK_DIRECT_KEY = String(import.meta.env.VITE_DEEPSEEK_WEB_FALLBACK_KEY || '').trim()
+const DEEPSEEK_API_BASE = String(import.meta.env.VITE_DEEPSEEK_WEB_FALLBACK_BASE || 'https://api.deepseek.com').replace(/\/$/, '')
+
+/* ── 预留模型列表 ── */
+export const MODEL_PRESETS: ModelConfig[] = [
+  { id: 'deepseek-chat', label: 'DeepSeek Chat', provider: 'deepseek', enabled: true },
+  { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', provider: 'deepseek', enabled: true },
+  { id: 'gpt-4.1', label: 'GPT-4.1', provider: 'openai', enabled: false },
+  { id: 'gpt-4o-mini', label: 'GPT-4o Mini', provider: 'openai', enabled: false },
+  { id: 'claude-3-5-sonnet-latest', label: 'Claude 3.5 Sonnet', provider: 'anthropic', enabled: false },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'google', enabled: false },
+  { id: 'qwen-max', label: 'Qwen-Max', provider: 'alibaba', enabled: false }
+]
+
+/* ── 消息类型 ── */
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatResult {
+  text: string
+  model: string
+  provider: string
+  tokensUsed?: number
+}
+
+function canUseDirectFallback() {
+  return DEEPSEEK_DIRECT_FALLBACK_ENABLED && Boolean(DEEPSEEK_DIRECT_KEY)
+}
+
+function throwBackendUnavailable(error: unknown): never {
+  const reason = error instanceof Error ? error.message : 'unknown error'
+  throw new Error(`AI 服务暂时不可用，请检查后端 DeepSeek 配置。原始错误：${reason}`)
+}
+
+/* ── DeepSeek 浏览器端直连 fallback（仅显式启用时可用） ── */
+async function deepseekDirect(messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number } = {}): Promise<ChatResult> {
+  if (!canUseDirectFallback()) {
+    throw new Error('浏览器端 AI 直连回退未启用')
+  }
+
+  const { maxTokens = 1024, temperature = 0.7 } = opts
+  const response = await fetch(`${DEEPSEEK_API_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${DEEPSEEK_DIRECT_KEY}` },
+    body: JSON.stringify({ model: 'deepseek-chat', messages, max_tokens: maxTokens, temperature, stream: false })
+  })
+  if (!response.ok) throw new Error(`DeepSeek API error: ${response.status}`)
+  const data = await response.json()
+  return {
+    text: data.choices?.[0]?.message?.content?.trim() || '',
+    model: 'deepseek-chat',
+    provider: 'deepseek',
+    tokensUsed: data.usage?.total_tokens
+  }
+}
+
+/* ── 后端 API 调用 ── */
+async function backendChat(messages: ChatMessage[], model?: string, scene: AiScene = 'chat'): Promise<ChatResult> {
+  const aiMessages: AiMessage[] = messages.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
+  const result = await AiApi.chat(aiMessages, model || 'deepseek-chat', scene)
+  return {
+    text: result.text,
+    model: result.route?.model || model || 'deepseek-chat',
+    provider: result.route?.providerId || 'deepseek'
+  }
+}
+
+/* ── 公开 API ── */
+
+/** AI 助手对话（默认仅走后端） */
+export async function aiChat(messages: ChatMessage[], modelId?: string): Promise<ChatResult> {
+  try {
+    return await backendChat(messages, modelId, 'chat')
+  } catch (error) {
+    if (canUseDirectFallback()) {
+      return await deepseekDirect(messages, { maxTokens: 2048, temperature: 0.7 })
+    }
+    throwBackendUnavailable(error)
+  }
+}
+
+/** 幽灵续写（默认仅走后端） */
+export async function aiGhost(prefix: string, suffix: string, noteTitle?: string, _modelId?: string): Promise<ChatResult> {
+  try {
+    const result = await AiApi.completeGhost(prefix, suffix, noteTitle)
+    return {
+      text: result.text,
+      model: result.route?.model || 'deepseek-chat',
+      provider: result.route?.providerId || 'deepseek'
+    }
+  } catch (error) {
+    if (!canUseDirectFallback()) {
+      throwBackendUnavailable(error)
+    }
+    const messages: ChatMessage[] = [
+      { role: 'system', content: '你是写作助手。只输出最多 20 个字的高质量续写，不要解释。' },
+      { role: 'user', content: `续写：\n【上文】${prefix.slice(-300)}\n【光标】▌\n【下文】${suffix.slice(0, 200)}\n请直接输出：` }
+    ]
+    return await deepseekDirect(messages, { maxTokens: 60, temperature: 0.8 })
+  }
+}
+
+/** 内联 AI 处理（默认仅走后端） */
+export async function aiInline(
+  selection: string,
+  instruction: string,
+  noteContext?: string,
+  modelId?: string
+): Promise<ChatResult> {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: '你是编辑助手。对选中文本执行指定操作。简单任务（润色/格式化/翻译）只修改选区内容，不要篡改未选中的内容。直接输出结果。' },
+    { role: 'user', content: [
+      noteContext ? `笔记上下文：${noteContext.slice(0, 500)}` : '',
+      `选中文本：${selection || '（无选中，全局模式）'}`,
+      `操作指令：${instruction}`
+    ].filter(Boolean).join('\n') }
+  ]
+  try {
+    return await backendChat(messages, modelId, 'inline')
+  } catch (error) {
+    if (canUseDirectFallback()) {
+      return await deepseekDirect(messages, { maxTokens: 1500, temperature: 0.6 })
+    }
+    throwBackendUnavailable(error)
+  }
+}
+
+/** SSE 流式 AI 对话 */
+export function aiChatStream(
+  messages: ChatMessage[],
+  onDelta: (text: string) => void,
+  onDone: (fullText: string) => void,
+  onError: (err: string) => void,
+  model?: string,
+  scene: AiScene = 'chat'
+): AbortController {
+  const controller = new AbortController()
+  const streamUrl = AiApi.streamUrl()
+  const aiMessages: AiMessage[] = messages.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
+
+  fetch(streamUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages: aiMessages, model: model || 'deepseek-chat', scene }),
+    signal: controller.signal
+  }).then(async (response) => {
+    if (!response.ok || !response.body) {
+      onError(`Stream error: ${response.status}`)
+      return
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let fullText = ''
+    let buffer = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        const payload = line.slice(6).trim()
+        if (payload === '[DONE]') {
+          onDone(fullText)
+          return
+        }
+        try {
+          const parsed = JSON.parse(payload)
+          if (parsed.delta) {
+            fullText += parsed.delta
+            onDelta(parsed.delta)
+          }
+          if (parsed.error) {
+            onError(parsed.error)
+            return
+          }
+        } catch {
+          // skip malformed payload
+        }
+      }
+    }
+    if (fullText) onDone(fullText)
+  }).catch((err) => {
+    if (err.name !== 'AbortError') onError(err.message || 'Stream failed')
+  })
+
+  return controller
+}
+
+/** 幽灵续写流式版本 */
+export function aiGhostStream(
+  prefix: string,
+  suffix: string,
+  noteTitle: string,
+  onDelta: (text: string) => void,
+  onDone: (fullText: string) => void,
+  onError: (err: string) => void
+): AbortController {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: '你是写作助手。只输出高质量续写（1-2句话），不要解释，不要带引号。' },
+    { role: 'user', content: `${noteTitle ? `笔记：${noteTitle}\n` : ''}续写：\n【上文】${prefix.slice(-400)}\n【光标】▌\n【下文】${suffix.slice(0, 200)}\n请直接输出：` }
+  ]
+  return aiChatStream(messages, onDelta, onDone, onError, undefined, 'ghost')
+}
+
+/** 上传文件到后端 */
+export async function uploadFile(file: File): Promise<{ id: string; url: string; size: number }> {
+  return await NoteApi.uploadAttachmentFile(file)
+}
+
+/** 获取模型列表 */
+export function getAllModels(): ModelConfig[] { return MODEL_PRESETS }
+export function getAvailableModels(): ModelConfig[] { return MODEL_PRESETS.filter((m) => m.enabled) }

@@ -1,0 +1,101 @@
+<div class="page" id="page-skill-detail">
+<div class="dp-wrap">
+<div class="dp-header">
+<button class="dp-back" onclick="gp('plaza')">← 返回广场</button>
+<div class="dp-breadcrumb"><div class="term-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></div><span class="term-path">$ pwd: ~/ skills / <span id="skp-path">langchain-rag-builder</span></span></div>
+<div class="dp-title-row">
+<div class="dp-title-info">
+<div class="dp-name" style="font-family:var(--fm)"><span id="skp-name">langchain-rag-builder</span><button class="copy-btn" onclick="copyText(this.previousElementSibling.textContent)" title="复制名称">⎘</button></div>
+<div id="skp-desc" style="font-size:12px;color:var(--tx2);line-height:1.6;margin-top:6px">// 一键搭建生产级 RAG 流水线，包含多路召回、重排序、Embedding 选型。支持 LangChain 和 LlamaIndex。</div>
+<div class="dp-meta-line" style="margin-top:8px"><span>⭐ 4,120</span><span>🍴 forks: 89</span><span>📅 Updated: April 1, 2026</span></div>
+</div>
+<div class="dp-actions">
+<button class="btn btn-p btn-sm" onclick="toast('⬇ 开始下载')">⬇ Download</button>
+<button class="btn btn-sm coin-btn" onclick="showCoinTip('skill','langchain-rag-builder')">💰 投币</button>
+<button class="btn btn-g btn-sm" onclick="toast('⭐ 已收藏')">☆ Star</button>
+</div>
+</div>
+</div>
+<div class="dp-tabs">
+<button class="dp-tab on" onclick="dpTab(this,'skp-doc')">SKILL.md</button>
+<button class="dp-tab" onclick="dpTab(this,'skp-files')">文件浏览</button>
+<button class="dp-tab" onclick="dpTab(this,'skp-community')">评价<span class="tab-count">12</span></button>
+</div>
+<div class="dp-body">
+<div class="dp-tab-content" id="skp-doc" style="display:flex;gap:24px;width:100%">
+<div class="dp-main">
+<div class="term-doc">
+<div class="term-doc-header"><div class="term-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></div><span style="font-size:11px;color:var(--teal);margin-left:8px">SKILL.md</span><span class="readonly">readonly</span></div>
+<div class="dp-markdown">
+<table><tr><th>字段</th><th>值</th></tr><tr><td>name</td><td>langchain-rag-builder</td></tr><tr><td>description</td><td>生产级 RAG 流水线搭建工具</td></tr><tr><td>version</td><td>2.1.0</td></tr><tr><td>author</td><td>rag_master</td></tr></table>
+<h2>概述</h2>
+<p>本 Skill 提供一键搭建生产级 RAG（Retrieval-Augmented Generation）流水线的能力。支持多路召回策略、重排序模型选型、Embedding 模型对比评估。</p>
+<h2>核心功能</h2>
+<ul>
+<li><strong>多路召回</strong>：支持 BM25 + Dense + Sparse 混合检索</li>
+<li><strong>重排序</strong>：集成 BGE-Reranker、Cohere Rerank 等模型</li>
+<li><strong>Embedding 选型</strong>：自动评估 20+ 种 Embedding 模型</li>
+<li><strong>向量数据库</strong>：支持 Milvus、Qdrant、Chroma、Weaviate</li>
+<li><strong>文档处理</strong>：PDF/Word/HTML 自动解析和分块</li>
+</ul>
+<h2>快速开始</h2>
+<p>安装并初始化 RAG 流水线：</p>
+</div>
+<div class="dp-code" style="margin:0 -16px;border-radius:0">from langchain_rag_builder import RAGPipeline
+
+pipeline = RAGPipeline(
+    retriever="hybrid",      # bm25 + dense
+    reranker="bge-reranker",
+    embedding="bge-large-zh",
+    vector_db="milvus"
+)
+
+# 索引文档
+pipeline.index("./documents/")
+
+# 查询
+result = pipeline.query("什么是注意力机制？")
+print(result.answer)<button class="copy-code" onclick="toast('✅ 已复制代码')">复制</button></div>
+</div>
+</div>
+<div class="dp-sidebar">
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">📦</span>package.json</div>
+<div class="dp-stat-row"><span class="label">author</span><span class="value">rag_master</span></div>
+<div class="dp-stat-row"><span class="label">repository</span><span class="value" style="color:var(--teal);cursor:pointer">github.com/...</span></div>
+<div class="dp-stat-row"><span class="label">license</span><span class="value" style="color:var(--green)">MIT</span></div>
+<div class="dp-stat-row"><span class="label">version</span><span class="value">2.1.0</span></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">💻</span>$ install --global</div>
+<div style="display:flex;gap:4px;margin-bottom:8px"><span class="pso on" onclick="psort(this)" style="font-size:10px">npx</span><span class="pso" onclick="psort(this)" style="font-size:10px">bunx</span><span class="pso" onclick="psort(this)" style="font-size:10px">pnpm</span></div>
+<div class="dp-install"><code>npx skills add langchain/rag-builder</code><button class="copy-btn" onclick="toast('✅ 已复制安装命令')">📋</button></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">🔗</span>// related-imports.ts</div>
+<div class="dp-file-row" onclick="toast('查看 embedding-selector')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">embedding-selector</span><span class="f-size" style="color:var(--amber)">⭐ 2.3k</span></div>
+<div class="dp-file-row" onclick="toast('查看 vector-db-setup')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">vector-db-setup</span><span class="f-size" style="color:var(--amber)">⭐ 1.8k</span></div>
+<div class="dp-file-row" onclick="toast('查看 doc-chunker')" style="cursor:pointer"><span class="f-icon">📦</span><span class="f-name">doc-chunker</span><span class="f-size" style="color:var(--amber)">⭐ 1.2k</span></div>
+</div>
+</div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="skp-files" style="display:none;flex-direction:column;width:100%">
+<div class="dp-file-row"><span class="f-icon">📁</span><span class="f-name">references/</span><span class="f-size"></span></div>
+<div class="dp-file-row"><span class="f-icon">📁</span><span class="f-name">rules/</span><span class="f-size"></span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name" style="color:var(--teal)">SKILL.md</span><span class="f-size">6.1 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">test-cases.json</span><span class="f-size">1.9 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">config.yaml</span><span class="f-size">0.8 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">README.md</span><span class="f-size">3.2 KB</span></div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="skp-community" style="display:none;flex-direction:column;width:100%">
+<div class="rv-section" style="border-top:none;margin-top:0;padding-top:0">
+<div class="rv-header"><div class="rv-title">用户评价<span class="rv-count">(12)</span></div></div>
+<div class="rv-summary"><div class="rv-avg"><div class="rv-avg-num">4.7</div><div class="rv-avg-stars">⭐⭐⭐⭐⭐</div><div class="rv-avg-total">12 条评价</div></div><div class="rv-bars"><div class="rv-bar-row"><span>5⭐</span><div class="bar"><div class="fill" style="width:75%"></div></div><span>9</span></div><div class="rv-bar-row"><span>4⭐</span><div class="bar"><div class="fill" style="width:17%"></div></div><span>2</span></div><div class="rv-bar-row"><span>3⭐</span><div class="bar"><div class="fill" style="width:8%"></div></div><span>1</span></div><div class="rv-bar-row"><span>2⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div><div class="rv-bar-row"><span>1⭐</span><div class="bar"><div class="fill" style="width:0%"></div></div><span>0</span></div></div></div>
+<div class="rv-composer"><div class="rv-stars-input"><span class="star on" onclick="setStars(this,1)">⭐</span><span class="star on" onclick="setStars(this,2)">⭐</span><span class="star on" onclick="setStars(this,3)">⭐</span><span class="star on" onclick="setStars(this,4)">⭐</span><span class="star on" onclick="setStars(this,5)">⭐</span></div><textarea class="rv-textarea" placeholder="分享你的使用体验..."></textarea><div class="rv-submit-row"><button class="btn btn-p btn-sm" onclick="toast('✅ 评价已发布')">发布评价</button></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--pld)">A</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">ai_builder</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">2天前</span></div><div class="rv-item-text">非常好用！混合检索的效果比单独用 Dense 好很多，配置也很简单。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 18</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--td)">R</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">rag_dev</span><span class="rv-item-stars">⭐⭐⭐⭐</span><span class="rv-item-time">5天前</span></div><div class="rv-item-text">功能很全面，但文档可以再详细一些，特别是 Milvus 的配置部分。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 7</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>

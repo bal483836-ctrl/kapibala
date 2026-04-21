@@ -1,0 +1,56 @@
+# ============================================================
+# kapibala — 开发环境覆盖配置
+# 使用方法：docker compose up（自动合并此文件）
+# 生产部署时：docker compose -f docker-compose.yml up
+# ============================================================
+version: "3.9"
+
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  pgbouncer:
+    ports:
+      - "6432:6432"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      COOKIE_SECURE: "false"
+      ENABLE_SWAGGER: "true"
+      LOG_LEVEL: debug
+      WEB_CONCURRENCY: "1"
+    # 开发时挂载源码（需要在容器内运行 tsx）
+    # volumes:
+    #   - ./backend/src:/app/src:ro
+    ports:
+      - "4000:4000"
+
+  frontend:
+    # 开发时直接用 vite dev server，不用 nginx 容器
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    environment:
+      NODE_ENV: development
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+
+  nginx:
+    ports:
+      - "80:80"
+    # 开发时不需要 HTTPS
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/locations.conf:/etc/nginx/conf.d/locations.conf:ro

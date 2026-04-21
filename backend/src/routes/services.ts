@@ -1,0 +1,574 @@
+import type { FastifyInstance } from 'fastify'
+import type { Prisma } from '@prisma/client'
+import { z } from 'zod'
+import { createServiceOrderHoldLedger, settleCompletedServiceOrder } from '../services/service-settlement.js'
+
+const ServiceBody = z.object({
+  title: z.string().min(1).max(100),
+  description: z.string().min(10).max(5000),
+  category: z.string().default('other'),
+  price: z.number().positive().max(99999),
+  cover: z.string().url().optional(),
+  tags: z.array(z.string()).default([]),
+  responseTime: z.string().optional(),
+})
+
+function paginated(raw: Record<string, unknown>) {
+  return z.object({
+    page: z.coerce.number().default(1),
+    pageSize: z.coerce.number().max(50).default(12),
+    kw: z.string().optional(),
+    category: z.string().optional(),
+    sort: z.enum(['newest', 'popular', 'rating']).default('newest'),
+  }).parse(raw)
+}
+
+const serviceDetailPresets: Record<string, {
+  guarantees: string[]
+  deliverables: string[]
+  serviceMode: string
+  serviceCycle: string
+  experience: string
+  followerCount: number
+}> = {
+  'AI 模型生产部署全流程咨询': {
+    guarantees: ['不满意全额退款', '30天跟踪答疑', '平台担保交易', '专业资质认证'],
+    deliverables: ['部署方案诊断与资源评估', '推理框架与量化策略建议', '上线监控与告警清单', '风险项与优化优先级路线图'],
+    serviceMode: '一次性深度咨询',
+    serviceCycle: '咨询 + 30天跟踪答疑',
+    experience: '5年 MLOps 经验',
+    followerCount: 12400,
+  },
+  '企业级 RAG 系统架构设计': {
+    guarantees: ['需求澄清会议', '架构文档交付', '7天答疑支持', '平台担保交易'],
+    deliverables: ['知识库切分与召回方案', 'Embedding/重排序模型选型', '评测指标与验收建议', 'POC 到生产演进路线'],
+    serviceMode: '架构设计顾问',
+    serviceCycle: '1次方案评审 + 7天在线答疑',
+    experience: '8年检索与架构经验',
+    followerCount: 8900,
+  },
+  'AIGC 视觉资产定制与 LoRA 训练': {
+    guarantees: ['支持风格样张确认', '可追加1轮小改', '平台担保交易', '交付文件可复用'],
+    deliverables: ['LoRA 训练建议与素材规范', '出图工作流配置方案', '品牌视觉一致性建议', '交付提示词与参数模板'],
+    serviceMode: '定制方案咨询',
+    serviceCycle: '需求沟通 + 14天交付支持',
+    experience: '4年生成式视觉经验',
+    followerCount: 7300,
+  },
+  'AI 应用代码审查与性能优化': {
+    guarantees: ['问题清单可复现', '关键瓶颈逐项说明', '优化建议可落地', '7天追踪答疑'],
+    deliverables: ['前后端性能诊断报告', '关键链路优化建议', '工程化与监控改进项', '必要时提供 patch 方向'],
+    serviceMode: '代码审查顾问',
+    serviceCycle: '1次深度审查 + 7天追踪答疑',
+    experience: '6年前后端工程经验',
+    followerCount: 9600,
+  },
+}
+
+const categoryDetailFallback: Record<string, Omit<(typeof serviceDetailPresets)[string], 'followerCount'>> = {
+  deploy: {
+    guarantees: ['平台担保交易', '方案可落地', '支持复盘答疑', '不满意可协商退款'],
+    deliverables: ['现状评估', '部署建议', '监控清单', '风险说明'],
+    serviceMode: '部署咨询',
+    serviceCycle: '咨询 + 7天答疑',
+    experience: '资深部署顾问',
+  },
+  dev: {
+    guarantees: ['需求梳理', '方案文档交付', '实施建议清晰', '平台担保交易'],
+    deliverables: ['架构方案', '选型建议', '实施路线图', '验收建议'],
+    serviceMode: '方案咨询',
+    serviceCycle: '1次方案会议 + 7天答疑',
+    experience: '资深 AI 应用开发经验',
+  },
+  review: {
+    guarantees: ['问题定位清晰', '建议可执行', '支持复盘答疑', '平台担保交易'],
+    deliverables: ['问题清单', '优化建议', '性能分析', '后续路线'],
+    serviceMode: '代码审查',
+    serviceCycle: '一次审查 + 7天答疑',
+    experience: '资深工程优化经验',
+  },
+  other: {
+    guarantees: ['平台担保交易', '服务过程透明', '交付内容明确', '支持售后沟通'],
+    deliverables: ['需求分析', '方案建议', '交付说明', '后续答疑'],
+    serviceMode: '定制咨询',
+    serviceCycle: '需求沟通 + 7天答疑',
+    experience: '资深服务顾问',
+  },
+}
+
+function getServicePreset(service: { title: string, category: string, author?: { level?: number | null } | null }) {
+  const preset = serviceDetailPresets[service.title] || categoryDetailFallback[service.category] || categoryDetailFallback.other
+  return {
+    ...preset,
+    followerCount: serviceDetailPresets[service.title]?.followerCount ?? Math.max(1200, (service.author?.level ?? 1) * 2600),
+  }
+}
+
+function getServiceOrderStatusLabel(status: string) {
+  switch (status) {
+    case 'PENDING':
+      return '待确认'
+    case 'CONFIRMED':
+      return '已确认'
+    case 'IN_PROGRESS':
+      return '待收货'
+    case 'COMPLETED':
+      return '已完成'
+    case 'CANCELLED':
+      return '已取消'
+    case 'REFUNDED':
+      return '已退款'
+    default:
+      return status
+  }
+}
+
+function serializeServiceOrder(
+  order: {
+    id: string
+    status: string
+    amount: Prisma.Decimal | number
+    requirement: string | null
+    deliverable: string | null
+    createdAt: Date
+    updatedAt: Date
+    completedAt?: Date | null
+    buyerId: string
+    sellerId: string
+    service: { id: string; title: string; cover: string | null; category: string; price: Prisma.Decimal | number; status: string }
+    buyer: { id: string; nickname: string | null; username: string | null; avatar: string | null }
+    seller: { id: string; nickname: string | null; username: string | null; avatar: string | null }
+  },
+  currentUserId: string
+) {
+  const isBuyer = order.buyerId === currentUserId
+  const counterpart = isBuyer ? order.seller : order.buyer
+  return {
+    id: order.id,
+    status: order.status.toLowerCase(),
+    statusLabel: getServiceOrderStatusLabel(order.status),
+    amount: Number(order.amount),
+    requirement: order.requirement,
+    deliverable: order.deliverable,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    completedAt: order.completedAt ?? null,
+    buyerId: order.buyerId,
+    sellerId: order.sellerId,
+    service: {
+      id: order.service.id,
+      title: order.service.title,
+      cover: order.service.cover,
+      category: order.service.category,
+      price: Number(order.service.price),
+      status: order.service.status.toLowerCase(),
+    },
+    buyer: {
+      id: order.buyer.id,
+      name: order.buyer.nickname || order.buyer.username || '买家',
+      avatar: order.buyer.avatar,
+    },
+    seller: {
+      id: order.seller.id,
+      name: order.seller.nickname || order.seller.username || '服务商',
+      avatar: order.seller.avatar,
+    },
+    counterpart: {
+      id: counterpart.id,
+      name: counterpart.nickname || counterpart.username || (isBuyer ? '服务商' : '买家'),
+      avatar: counterpart.avatar,
+    },
+    canDeliver: !isBuyer && ['PENDING', 'CONFIRMED', 'IN_PROGRESS'].includes(order.status),
+    canConfirm: isBuyer && ['CONFIRMED', 'IN_PROGRESS'].includes(order.status),
+  }
+}
+
+export function registerServiceRoutes(app: FastifyInstance) {
+
+  // ── 服务列表 ──────────────────────────────────────────────────────────────
+  app.get('/services', { preHandler: app.optionalAuth }, async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: Prisma.ServiceWhereInput = { status: 'ACTIVE' }
+    if (q.kw) {
+      where.OR = [
+        { title: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } },
+      ]
+    }
+    if (q.category && q.category !== 'all') where.category = q.category
+
+    const orderBy: Prisma.ServiceOrderByWithRelationInput =
+      q.sort === 'popular' ? { ordersCount: 'desc' }
+      : q.sort === 'rating' ? { rating: 'desc' }
+      : { createdAt: 'desc' }
+
+    const [total, items] = await Promise.all([
+      app.prisma.service.count({ where }),
+      app.prisma.service.findMany({
+        where,
+        include: { author: { select: { id: true, nickname: true, avatar: true, level: true } } },
+        orderBy,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((s) => ({
+        id: s.id,
+        title: s.title,
+        description: s.description.slice(0, 120) + (s.description.length > 120 ? '…' : ''),
+        category: s.category,
+        price: Number(s.price),
+        cover: s.cover,
+        tags: s.tags,
+        rating: Number(s.rating),
+        reviewsCount: s.reviewsCount,
+        ordersCount: s.ordersCount,
+        responseTime: s.responseTime,
+        author: s.author,
+        createdAt: s.createdAt,
+      }))
+    }
+  })
+
+  // ── 服务详情 ──────────────────────────────────────────────────────────────
+  app.get('/services/:id', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const service = await app.prisma.service.findFirst({
+      where: { id, status: 'ACTIVE' },
+      include: {
+        author: { select: { id: true, nickname: true, avatar: true, bio: true, level: true } },
+        orders: {
+          where: { status: 'COMPLETED', rating: { not: null } },
+          select: { rating: true, review: true, createdAt: true, buyer: { select: { nickname: true, avatar: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+        }
+      }
+    })
+    if (!service) throw app.httpErrors.notFound()
+
+    const [completedOrdersCount, completedReviewsCount] = await Promise.all([
+      app.prisma.serviceOrder.count({ where: { serviceId: service.id, status: 'COMPLETED' } }),
+      app.prisma.serviceOrder.count({ where: { serviceId: service.id, status: 'COMPLETED', rating: { not: null } } }),
+    ])
+    const preset = getServicePreset(service)
+
+    return {
+      ...service,
+      price: Number(service.price),
+      rating: Number(service.rating),
+      ordersCount: completedOrdersCount,
+      reviewsCount: completedReviewsCount,
+      guarantees: preset.guarantees,
+      deliverables: preset.deliverables,
+      serviceMode: preset.serviceMode,
+      serviceCycle: preset.serviceCycle,
+      experience: preset.experience,
+      followerCount: preset.followerCount,
+    }
+  })
+
+  // ── 发布服务 ──────────────────────────────────────────────────────────────
+  app.post('/services', { preHandler: app.authenticate }, async (req) => {
+    const body = ServiceBody.parse(req.body)
+    const service = await app.prisma.service.create({
+      data: {
+        authorId: req.user!.sub,
+        ...body,
+        status: 'PENDING', // 需要审核
+      }
+    })
+    return { id: service.id, status: service.status }
+  })
+
+  // ── 更新服务 ──────────────────────────────────────────────────────────────
+  app.patch('/services/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = ServiceBody.partial().parse(req.body)
+    const service = await app.prisma.service.findFirst({ where: { id, authorId: req.user!.sub } })
+    if (!service) throw app.httpErrors.notFound()
+    const updated = await app.prisma.service.update({
+      where: { id },
+      data: { ...body, status: 'PENDING' } // 修改后重新审核
+    })
+    return { id: updated.id, status: updated.status }
+  })
+
+  // ── 删除服务 ──────────────────────────────────────────────────────────────
+  app.delete('/services/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const service = await app.prisma.service.findFirst({ where: { id, authorId: req.user!.sub } })
+    if (!service) throw app.httpErrors.notFound()
+    await app.prisma.service.update({ where: { id }, data: { status: 'PAUSED' } })
+    return { ok: true }
+  })
+
+  // ── 购买服务（创建订单）──────────────────────────────────────────────────
+  app.post('/services/:id/order', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      requirement: z.string().optional(),
+    }).parse(req.body)
+
+    const service = await app.prisma.service.findFirst({ where: { id, status: 'ACTIVE' } })
+    if (!service) throw app.httpErrors.notFound()
+    if (service.authorId === req.user!.sub) throw app.httpErrors.badRequest('不能购买自己的服务')
+
+    // 检查余额
+    const wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
+    const available = wallet ? Number(wallet.cashCny) - Number(wallet.frozenCny) : 0
+    if (available < Number(service.price)) throw app.httpErrors.badRequest('余额不足，请先充值')
+
+    // 创建订单并冻结金额
+    const order = await app.prisma.$transaction(async (prismaTx) => {
+      await prismaTx.wallet.update({
+        where: { userId: req.user!.sub },
+        data: { frozenCny: { increment: service.price } }
+      })
+      const newOrder = await prismaTx.serviceOrder.create({
+        data: {
+          serviceId: id,
+          buyerId: req.user!.sub,
+          sellerId: service.authorId,
+          amount: service.price,
+          requirement: body.requirement,
+        }
+      })
+      await prismaTx.transaction.create({
+        data: {
+          userId: req.user!.sub,
+          kind: 'BUY',
+          amount: -Number(service.price),
+          status: 'PENDING',
+          description: `购买服务：${service.title}`,
+          reference: newOrder.id,
+        }
+      })
+      await createServiceOrderHoldLedger(prismaTx, {
+        orderId: newOrder.id,
+        serviceId: service.id,
+        buyerId: req.user!.sub,
+        sellerId: service.authorId,
+        amount: service.price,
+      })
+      return newOrder
+    })
+
+    const [buyer, seller] = await Promise.all([
+      app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { id: true, nickname: true, username: true, avatar: true } }),
+      app.prisma.user.findUnique({ where: { id: service.authorId }, select: { id: true, nickname: true, username: true, avatar: true } })
+    ])
+    const buyerName = buyer?.nickname || buyer?.username || '买家'
+    const sellerName = seller?.nickname || seller?.username || '服务商'
+
+    await Promise.all([
+      app.prisma.notification.create({
+        data: {
+          userId: service.authorId,
+          type: 'ORDER',
+          title: `订单 #${order.id.slice(-8)} 待处理`,
+          body: body.requirement || '买家已创建订单，等待你确认需求并开始交付。',
+          avatar: buyer?.avatar || undefined,
+          refUrl: `/orders/${order.id}`,
+          metadata: {
+            actorId: buyer?.id,
+            actorName: buyerName,
+            actorAvatar: buyer?.avatar,
+            actorSubtitle: '待确认',
+            sourceTitle: service.title,
+            listTitle: `订单 #${order.id.slice(-8)} 待处理`,
+            listSummary: body.requirement || '买家已创建订单，等待你确认需求并开始交付。',
+            detailTitle: '订单进度更新',
+            detailBody: body.requirement || '买家已创建订单，当前订单等待服务商确认并开始交付。'
+          }
+        }
+      }),
+      app.prisma.notification.create({
+        data: {
+          userId: req.user!.sub,
+          type: 'ORDER',
+          title: `订单 #${order.id.slice(-8)} 已创建`,
+          body: '订单已创建，等待服务商处理。',
+          avatar: seller?.avatar || undefined,
+          refUrl: `/orders/${order.id}`,
+          read: true,
+          metadata: {
+            actorId: seller?.id,
+            actorName: sellerName,
+            actorAvatar: seller?.avatar,
+            actorSubtitle: '待确认',
+            sourceTitle: service.title,
+            listTitle: `订单 #${order.id.slice(-8)} 已创建`,
+            listSummary: '订单已创建，等待服务商处理。',
+            detailTitle: '订单进度更新',
+            detailBody: '订单已创建，平台已冻结对应金额，等待服务商开始处理。'
+          }
+        }
+      })
+    ])
+
+    return { orderId: order.id, status: order.status }
+  })
+
+  // ── 我的订单列表 ──────────────────────────────────────────────────────────
+  app.get('/services/orders', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const query = z.object({
+      role: z.enum(['buyer', 'seller', 'all']).default('all'),
+      status: z.string().trim().optional(),
+      take: z.coerce.number().int().min(1).max(50).default(20)
+    }).parse(req.query)
+
+    const where: Prisma.ServiceOrderWhereInput = {
+      ...(query.role === 'buyer'
+        ? { buyerId: userId }
+        : query.role === 'seller'
+          ? { sellerId: userId }
+          : { OR: [{ buyerId: userId }, { sellerId: userId }] })
+    }
+
+    const normalizedStatus = query.status?.toUpperCase()
+    if (normalizedStatus) where.status = normalizedStatus as any
+
+    const orders = await app.prisma.serviceOrder.findMany({
+      where,
+      take: query.take,
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        service: { select: { id: true, title: true, cover: true, category: true, price: true, status: true } },
+        buyer: { select: { id: true, nickname: true, username: true, avatar: true } },
+        seller: { select: { id: true, nickname: true, username: true, avatar: true } }
+      }
+    })
+
+    return {
+      items: orders.map((order) => serializeServiceOrder(order, userId))
+    }
+  })
+
+  // ── 订单详情 ──────────────────────────────────────────────────────────────
+  app.get('/services/orders/:orderId', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const { orderId } = req.params as { orderId: string }
+
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: {
+        id: orderId,
+        OR: [{ buyerId: userId }, { sellerId: userId }]
+      },
+      include: {
+        service: { select: { id: true, title: true, cover: true, category: true, price: true, status: true } },
+        buyer: { select: { id: true, nickname: true, username: true, avatar: true } },
+        seller: { select: { id: true, nickname: true, username: true, avatar: true } }
+      }
+    })
+
+    if (!order) throw app.httpErrors.notFound('订单不存在')
+
+    return {
+      order: serializeServiceOrder(order, userId)
+    }
+  })
+
+  // ── 确认完成订单（买家确认）──────────────────────────────────────────────
+  app.post('/services/orders/:orderId/complete', { preHandler: app.authenticate }, async (req) => {
+    const { orderId } = req.params as { orderId: string }
+    const body = z.object({
+      rating: z.number().int().min(1).max(5),
+      review: z.string().max(500).optional(),
+    }).parse(req.body)
+
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: { id: orderId, buyerId: req.user!.sub, status: 'IN_PROGRESS' },
+      include: { service: true }
+    })
+    if (!order) throw app.httpErrors.notFound()
+
+    await app.prisma.$transaction(async (prismaTx) => {
+      await settleCompletedServiceOrder(prismaTx, {
+        orderId,
+        serviceId: order.serviceId,
+        serviceTitle: order.service.title,
+        buyerId: req.user!.sub,
+        sellerId: order.sellerId,
+        amount: order.amount,
+        rating: body.rating,
+        review: body.review,
+      })
+    })
+
+    const [buyer, seller] = await Promise.all([
+      app.prisma.user.findUnique({ where: { id: order.buyerId }, select: { id: true, nickname: true, username: true, avatar: true } }),
+      app.prisma.user.findUnique({ where: { id: order.sellerId }, select: { id: true, nickname: true, username: true, avatar: true } })
+    ])
+    const buyerName = buyer?.nickname || buyer?.username || '买家'
+    const sellerName = seller?.nickname || seller?.username || '服务商'
+
+    await Promise.all([
+      app.prisma.notification.create({
+        data: {
+          userId: order.sellerId,
+          type: 'SALE',
+          title: `订单 #${orderId.slice(-8)} 已确认收货`,
+          body: '买家已确认收货，款项已结算到你的钱包。',
+          avatar: buyer?.avatar || undefined,
+          refUrl: `/orders/${orderId}`,
+          metadata: {
+            actorId: buyer?.id,
+            actorName: buyerName,
+            actorAvatar: buyer?.avatar,
+            actorSubtitle: '订单已完成',
+            sourceTitle: order.service.title,
+            listTitle: `订单 #${orderId.slice(-8)} 已确认收货`,
+            listSummary: '买家已确认收货，款项已结算到你的钱包。',
+            detailTitle: '订单已完成',
+            detailBody: '买家已确认收货，平台已按规则将本次交易收入结算到你的钱包。'
+          }
+        }
+      }),
+      app.prisma.notification.create({
+        data: {
+          userId: order.buyerId,
+          type: 'REVIEW',
+          title: `订单 #${orderId.slice(-8)} 已完成`,
+          body: '你已确认收货，订单交易已完成。',
+          avatar: seller?.avatar || undefined,
+          refUrl: `/orders/${orderId}`,
+          read: true,
+          metadata: {
+            actorId: seller?.id,
+            actorName: sellerName,
+            actorAvatar: seller?.avatar,
+            actorSubtitle: '订单已完成',
+            sourceTitle: order.service.title,
+            listTitle: `订单 #${orderId.slice(-8)} 已完成`,
+            listSummary: '你已确认收货，订单交易已完成。',
+            detailTitle: '订单已完成',
+            detailBody: '你已确认收货，订单交易已完成；如需继续沟通，可通过私信联系服务商。'
+          }
+        }
+      })
+    ])
+
+    return { ok: true }
+  })
+
+  // ── 服务分类列表 ──────────────────────────────────────────────────────────
+  app.get('/services/categories', async () => {
+    return [
+      { id: 'all', label: '全部' },
+      { id: 'deploy', label: '模型部署' },
+      { id: 'dev', label: 'AI 开发' },
+      { id: 'annotation', label: '数据标注' },
+      { id: 'consulting', label: '培训咨询' },
+      { id: 'review', label: '代码审查' },
+      { id: 'other', label: '其他' },
+    ]
+  })
+}

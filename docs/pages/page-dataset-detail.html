@@ -1,0 +1,116 @@
+<div class="page" id="page-dataset-detail">
+<div class="dp-wrap">
+<div class="dp-header">
+<button class="dp-back" onclick="gp('plaza')">← 返回广场</button>
+<div class="dp-title-row">
+<div class="dp-icon" style="background:rgba(59,130,246,.15)">📊</div>
+<div class="dp-title-info">
+<div class="dp-name"><span id="dsp-name">Chinese-NLP-SFT-500K</span><button class="copy-btn" onclick="copyText(this.previousElementSibling.textContent)" title="复制数据集名">⎘</button></div>
+<div class="dp-tags" id="dsp-tags">
+<span class="tag t-bl">Text Generation</span><span class="tag">json</span><span class="tag">中文</span><span class="tag">500K rows</span><span class="tag t-gn">CC-BY</span>
+</div>
+<div class="dp-meta-line"><span>📅 Updated: March 28, 2026</span><span>·</span><span>👤 nlp_lab_cn</span></div>
+</div>
+<div class="dp-actions">
+<span style="font-size:11px;color:var(--tx3)">⬇ 12.4k</span>
+<button class="btn btn-g btn-sm" onclick="this.classList.toggle('active');toast(this.classList.contains('active')?'♡ 已点赞':'取消点赞')">♡ 340</button>
+<button class="btn btn-sm coin-btn" onclick="showCoinTip('dataset','Chinese-NLP-SFT-500K')">💰 投币</button>
+</div>
+</div>
+</div>
+<div class="dp-tabs">
+<button class="dp-tab on" onclick="dpTab(this,'dsp-card')">数据集卡片</button>
+<button class="dp-tab" onclick="dpTab(this,'dsp-preview')">数据预览</button>
+<button class="dp-tab" onclick="dpTab(this,'dsp-files')">文件版本</button>
+<button class="dp-tab" onclick="dpTab(this,'dsp-community')">社区讨论<span class="tab-count">8</span></button>
+</div>
+<div class="dp-body">
+<div class="dp-tab-content" id="dsp-card" style="display:flex;gap:24px;width:100%">
+<div class="dp-main">
+<div class="dp-markdown">
+<h2>数据集简介</h2>
+<p><strong>Chinese-NLP-SFT-500K</strong> 是一个高质量中文指令微调数据集，覆盖多领域对话、知识问答、代码生成、数学推理、创意写作等场景。每条数据包含 instruction、input、output 三字段，适用于 SFT（Supervised Fine-Tuning）阶段训练。</p>
+<blockquote>该数据集经过严格的质量筛选和人工审核，确保指令多样性和回答质量。适用于 Qwen、ChatGLM、LLaMA 等主流模型的微调。</blockquote>
+<h2>数据统计</h2>
+<table>
+<tr><th>指标</th><th>数值</th></tr>
+<tr><td>总条数</td><td>500,019</td></tr>
+<tr><td>平均指令长度</td><td>42.3 tokens</td></tr>
+<tr><td>平均回答长度</td><td>186.7 tokens</td></tr>
+<tr><td>领域覆盖</td><td>12 个主要领域</td></tr>
+<tr><td>语言</td><td>简体中文 (95%)、英文 (5%)</td></tr>
+</table>
+<h2>领域分布</h2>
+<ul>
+<li><strong>通用对话</strong>：35% — 日常聊天、闲聊、情感交流</li>
+<li><strong>知识问答</strong>：20% — 百科知识、专业领域问答</li>
+<li><strong>代码生成</strong>：15% — Python/JS/Java 等编程任务</li>
+<li><strong>数学推理</strong>：10% — 数学题解答、逻辑推理</li>
+<li><strong>创意写作</strong>：8% — 文案、故事、诗歌创作</li>
+<li><strong>翻译</strong>：5% — 中英互译</li>
+<li><strong>其他</strong>：7% — 摘要、改写、分类等</li>
+</ul>
+<h2>使用方法</h2>
+</div>
+<div class="dp-code">from datasets import load_dataset
+
+ds = load_dataset("nlp_lab_cn/Chinese-NLP-SFT-500K")
+print(ds["train"][0])
+# {'instruction': '请解释什么是注意力机制',
+#  'input': '',
+#  'output': '注意力机制是深度学习中...'}<button class="copy-code" onclick="toast('✅ 已复制代码')">复制</button></div>
+<div class="dp-markdown">
+<h2>许可协议</h2>
+<p>本数据集采用 <strong>CC-BY 4.0</strong> 许可协议，允许商业使用，需注明出处。</p>
+</div>
+</div>
+<div class="dp-sidebar">
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">📊</span>Downloads last month</div>
+<div style="font-size:22px;font-weight:600;color:var(--tx)">12,400</div>
+<div class="dp-trend"><div class="dp-trend-bar" style="height:30%"></div><div class="dp-trend-bar" style="height:50%"></div><div class="dp-trend-bar" style="height:65%"></div><div class="dp-trend-bar" style="height:80%"></div><div class="dp-trend-bar" style="height:70%"></div><div class="dp-trend-bar" style="height:90%"></div><div class="dp-trend-bar" style="height:100%"></div></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">ℹ️</span>Dataset Info</div>
+<div class="dp-stat-row"><span class="label">格式</span><span class="value">JSON / Parquet</span></div>
+<div class="dp-stat-row"><span class="label">大小</span><span class="value">6.48 GB</span></div>
+<div class="dp-stat-row"><span class="label">行数</span><span class="value">500,019</span></div>
+<div class="dp-stat-row"><span class="label">语言</span><span class="value">中文 / 英文</span></div>
+<div class="dp-stat-row"><span class="label">许可</span><span class="value" style="color:var(--green)">CC-BY 4.0</span></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">📋</span>字段说明</div>
+<div class="dp-stat-row"><span class="label">instruction</span><span class="value">string</span></div>
+<div class="dp-stat-row"><span class="label">input</span><span class="value">string</span></div>
+<div class="dp-stat-row"><span class="label">output</span><span class="value">string</span></div>
+<div class="dp-stat-row"><span class="label">category</span><span class="value">string</span></div>
+</div>
+</div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="dsp-preview" style="display:none;flex-direction:column;width:100%">
+<div style="font-size:12px;color:var(--tx);margin-bottom:10px">数据预览（前 5 条）</div>
+<div class="dp-code" style="font-size:10px;line-height:1.5">{"instruction": "请解释什么是注意力机制", "input": "", "output": "注意力机制（Attention Mechanism）是深度学习中一种让模型能够动态关注输入序列中不同部分的技术...", "category": "知识问答"}
+{"instruction": "用Python实现冒泡排序", "input": "", "output": "def bubble_sort(arr):\n    n = len(arr)\n    for i in range(n):\n        for j in range(0, n-i-1):\n            if arr[j] &gt; arr[j+1]:\n                arr[j], arr[j+1] = arr[j+1], arr[j]\n    return arr", "category": "代码生成"}
+{"instruction": "写一首关于春天的五言绝句", "input": "", "output": "春风拂柳绿，细雨润花红。燕子归来早，田间万物融。", "category": "创意写作"}
+{"instruction": "将以下英文翻译成中文：The quick brown fox jumps over the lazy dog.", "input": "The quick brown fox jumps over the lazy dog.", "output": "敏捷的棕色狐狸跳过了那只懒狗。", "category": "翻译"}
+{"instruction": "计算 (3x + 2)(x - 5) 的展开式", "input": "", "output": "展开 (3x + 2)(x - 5)：\n= 3x·x + 3x·(-5) + 2·x + 2·(-5)\n= 3x² - 15x + 2x - 10\n= 3x² - 13x - 10", "category": "数学推理"}</div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="dsp-files" style="display:none;flex-direction:column;width:100%">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span style="font-size:12px;color:var(--tx)">main</span><span class="tag" style="font-size:10px">default</span><span style="font-size:11px;color:var(--tx3);margin-left:auto">6.48 GB · 5 files</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">README.md</span><span class="f-size">8.2 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name" style="color:var(--teal)">train.jsonl</span><span class="f-size">5.8 GB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name" style="color:var(--teal)">validation.jsonl</span><span class="f-size">680 MB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">metadata.json</span><span class="f-size">2.4 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">LICENSE</span><span class="f-size">1.1 KB</span></div>
+</div>
+<div class="dp-tab-content dp-tab-fullwidth" id="dsp-community" style="display:none;flex-direction:column;width:100%">
+<div class="rv-section" style="border-top:none;margin-top:0;padding-top:0">
+<div class="rv-header"><div class="rv-title">社区讨论<span class="rv-count">(8)</span></div></div>
+<div class="rv-composer"><textarea class="rv-textarea" placeholder="发表你的看法或提问..."></textarea><div class="rv-submit-row"><button class="btn btn-p btn-sm" onclick="toast('✅ 评论已发布')">发布</button></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--ad)">U</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">user123</span><span class="rv-item-stars">⭐⭐⭐⭐⭐</span><span class="rv-item-time">1天前</span></div><div class="rv-item-text">数据质量很高，用来微调 Qwen2.5 效果不错，loss 下降很快。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 15</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--pld)">M</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">ml_researcher</span><span class="rv-item-stars">⭐⭐⭐⭐</span><span class="rv-item-time">3天前</span></div><div class="rv-item-text">代码生成部分的质量参差不齐，建议增加更多高质量的编程数据。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 8</span><span onclick="toast('回复')">💬 回复</span></div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>

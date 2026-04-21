@@ -1,0 +1,365 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { publicUser } from '../services/auth.js'
+import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
+
+const followListQuerySchema = z.object({
+  tab: z.enum(['following', 'followers']).default('following'),
+  take: z.coerce.number().int().min(1).max(100).default(50)
+})
+
+const recentListQuerySchema = z.object({
+  take: z.coerce.number().int().min(1).max(100).default(20)
+})
+
+const historyListQuerySchema = z.object({
+  take: z.coerce.number().int().min(1).max(100).default(20),
+  tab: z.enum(['all', 'browse', 'learn', 'download']).default('all')
+})
+
+function getFolderName(folderId?: string | null) {
+  return folderId ? `收藏夹 ${folderId.slice(-4).toUpperCase()}` : '默认收藏夹'
+}
+
+function mapBookmarkItem(item: any) {
+  return {
+    id: item.id,
+    postId: item.postId,
+    title: item.post.title,
+    author: item.post.author.nickname || item.post.author.username,
+    createdAt: item.createdAt,
+    refUrl: `/post/${item.postId}`,
+    folderId: item.folderId || null,
+    folderName: getFolderName(item.folderId),
+    type: 'post'
+  }
+}
+
+function mapSubscriptionItem(item: any) {
+  return {
+    id: item.id,
+    title: item.column.title,
+    authorName: item.column.author.nickname || item.column.author.username,
+    amount: Number(item.column.price || 0),
+    priceLabel: item.column.pricing === 'free' ? '免费订阅' : `¥${Number(item.column.price || 0)}/${item.column.frequency || '月'}`,
+    createdAt: item.createdAt,
+    refUrl: `/columns/${item.columnId}`
+  }
+}
+
+function buildBookmarkFolders(items: ReturnType<typeof mapBookmarkItem>[]) {
+  const grouped = new Map<string, { id: string; name: string; icon: string; itemCount: number; updatedAt: Date | string }>()
+  for (const item of items) {
+    if (!item.folderId) continue
+    const existing = grouped.get(item.folderId)
+    if (existing) {
+      existing.itemCount += 1
+      if (new Date(item.createdAt).getTime() > new Date(existing.updatedAt).getTime()) existing.updatedAt = item.createdAt
+      continue
+    }
+    grouped.set(item.folderId, {
+      id: item.folderId,
+      name: item.folderName,
+      icon: '🔖',
+      itemCount: 1,
+      updatedAt: item.createdAt
+    })
+  }
+  return [...grouped.values()]
+}
+
+async function getBookmarks(app: FastifyInstance, userId: string, take: number) {
+  const items = await app.prisma.bookmark.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    take,
+    include: {
+      post: {
+        include: { author: true }
+      }
+    }
+  })
+  return items.map(mapBookmarkItem)
+}
+
+async function getSubscriptions(app: FastifyInstance, userId: string, take: number) {
+  const items = await app.prisma.columnSubscription.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    take,
+    include: {
+      column: {
+        include: {
+          author: { select: { id: true, nickname: true, username: true } }
+        }
+      }
+    }
+  })
+  return items.map(mapSubscriptionItem)
+}
+
+async function getProfileStats(app: FastifyInstance, userId: string) {
+  const key = `stats:${userId}`
+  const cached = await cacheGet<Record<string, number>>(key)
+  if (cached) return cached
+
+  const [posts, notes, likes, views, followers, following, favorites, subscribers] = await Promise.all([
+    app.prisma.post.count({ where: { authorId: userId, deletedAt: null } }),
+    app.prisma.note.count({ where: { ownerId: userId } }),
+    app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: userId, deletedAt: null } }),
+    app.prisma.post.aggregate({ _sum: { viewsCount: true }, where: { authorId: userId, deletedAt: null } }),
+    app.prisma.follow.count({ where: { toUserId: userId } }),
+    app.prisma.follow.count({ where: { fromUserId: userId } }),
+    app.prisma.bookmark.count({ where: { userId } }),
+    app.prisma.columnSubscription.count({ where: { userId } })
+  ])
+
+  const result = {
+    posts,
+    notes,
+    likes: likes._sum.likesCount || 0,
+    views: views._sum.viewsCount || 0,
+    followers,
+    following,
+    favorites,
+    subscribers
+  }
+  await cacheSet(key, result, 60)
+  return result
+}
+
+async function getHistory(app: FastifyInstance, userId: string, take: number, tab: 'all' | 'browse' | 'learn' | 'download') {
+  const [learnProgress, purchases, orderTransactions] = await Promise.all([
+    app.prisma.learnProgress.findMany({
+      where: { userId, done: true },
+      orderBy: { updatedAt: 'desc' },
+      take,
+      include: {
+        node: {
+          include: { track: true }
+        }
+      }
+    }),
+    app.prisma.resourcePurchase.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take
+    }),
+    app.prisma.transaction.findMany({
+      where: {
+        userId,
+        status: 'SUCCESS',
+        kind: { in: ['BUY', 'SUB'] }
+      },
+      orderBy: { createdAt: 'desc' },
+      take
+    })
+  ])
+
+  const rows = [
+    ...learnProgress.map((item) => ({
+      id: `learn:${item.id}`,
+      type: '学习',
+      title: item.node.title,
+      subtitle: item.node.track.title,
+      createdAt: item.doneAt || item.updatedAt,
+      refUrl: '/learn',
+      metaLabel: '已完成学习节点'
+    })),
+    ...purchases.map((item) => ({
+      id: `purchase:${item.id}`,
+      type: '下载',
+      title: `${item.resourceType.toUpperCase()} 资源已解锁`,
+      subtitle: item.resourceId,
+      createdAt: item.createdAt,
+      refUrl: '/profile?tab=wallet',
+      metaLabel: '资源购买记录'
+    })),
+    ...orderTransactions.map((item) => ({
+      id: `transaction:${item.id}`,
+      type: '下载',
+      title: item.description || '内容交易记录',
+      subtitle: item.kind === 'SUB' ? '订阅支付' : '资源购买',
+      createdAt: item.createdAt,
+      refUrl: '/profile?tab=wallet',
+      metaLabel: '钱包交易记录'
+    }))
+  ]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+  if (tab === 'all') return rows.slice(0, take)
+  const labelMap = { browse: '浏览', learn: '学习', download: '下载' } as const
+  return rows.filter((item) => item.type === labelMap[tab]).slice(0, take)
+}
+
+export function registerUserRoutes(app: FastifyInstance) {
+  app.get('/users/:id', { preHandler: app.optionalAuth }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const user = await app.prisma.user.findUnique({
+      where: { id },
+      include: {
+        _count: { select: { posts: true, followers: true, follows: true } }
+      }
+    })
+    if (!user) throw app.httpErrors.notFound('用户不存在')
+    let isFollowing = false
+    if (req.user?.sub) {
+      const rel = await app.prisma.follow.findUnique({ where: { fromUserId_toUserId: { fromUserId: req.user.sub, toUserId: id } } })
+      isFollowing = !!rel
+    }
+    return {
+      ...publicUser(user),
+      followers: user._count.followers,
+      following: user._count.follows,
+      postsCount: user._count.posts,
+      isFollowing
+    }
+  })
+
+  app.put('/users/me', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      nickname: z.string().min(1).max(30).optional(),
+      bio: z.string().max(400).optional(),
+      avatar: z.string().max(500).optional(),
+      headline: z.string().max(120).optional(),
+      website: z.string().max(200).optional(),
+      github: z.string().max(200).optional(),
+      location: z.string().max(120).optional(),
+      avatarColor: z.string().max(200).optional(),
+      tags: z.array(z.string()).max(10).optional()
+    }).parse(req.body)
+    const u = await app.prisma.user.update({ where: { id: req.user!.sub }, data: body })
+    await cacheDel(`user:${u.id}`)
+    await cacheDel(`stats:${u.id}`)
+    return publicUser(u)
+  })
+
+  app.post('/users/:id/follow', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    if (id === req.user!.sub) throw app.httpErrors.badRequest('不能关注自己')
+    const actor = await app.prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      select: { id: true, nickname: true, username: true, avatar: true }
+    })
+    const existing = await app.prisma.follow.findUnique({
+      where: { fromUserId_toUserId: { fromUserId: req.user!.sub, toUserId: id } }
+    })
+    if (existing) {
+      await app.prisma.follow.delete({ where: { id: existing.id } })
+      await Promise.allSettled([cacheDel(`stats:${req.user!.sub}`), cacheDel(`stats:${id}`)])
+      return { following: false }
+    }
+    await app.prisma.follow.create({ data: { fromUserId: req.user!.sub, toUserId: id } })
+    await app.prisma.notification.create({
+      data: {
+        userId: id,
+        type: 'FOLLOW',
+        title: '新关注者',
+        body: `${actor?.nickname || actor?.username || '有用户'} 关注了你`,
+        refUrl: `/author/${req.user!.sub}`,
+        avatar: actor?.avatar || undefined
+      }
+    })
+    await Promise.allSettled([cacheDel(`stats:${req.user!.sub}`), cacheDel(`stats:${id}`)])
+    return { following: true }
+  })
+
+  app.get('/users/me/follows', { preHandler: app.authenticate }, async (req) => {
+    const { tab, take } = followListQuerySchema.parse(req.query || {})
+    const userId = req.user!.sub
+
+    if (tab === 'following') {
+      const items = await app.prisma.follow.findMany({
+        where: { fromUserId: userId },
+        orderBy: { createdAt: 'desc' },
+        take,
+        include: {
+          toUser: {
+            include: {
+              _count: { select: { posts: true, followers: true, follows: true } }
+            }
+          }
+        }
+      })
+
+      return items.map((item) => ({
+        ...publicUser(item.toUser),
+        followers: item.toUser._count.followers,
+        following: item.toUser._count.follows,
+        postsCount: item.toUser._count.posts,
+        isFollowing: true,
+        followedAt: item.createdAt
+      }))
+    }
+
+    const items = await app.prisma.follow.findMany({
+      where: { toUserId: userId },
+      orderBy: { createdAt: 'desc' },
+      take,
+      include: {
+        fromUser: {
+          include: {
+            _count: { select: { posts: true, followers: true, follows: true } }
+          }
+        }
+      }
+    })
+
+    const followingIds = new Set(
+      (await app.prisma.follow.findMany({
+        where: { fromUserId: userId, toUserId: { in: items.map((item) => item.fromUserId) } },
+        select: { toUserId: true }
+      })).map((item) => item.toUserId)
+    )
+
+    return items.map((item) => ({
+      ...publicUser(item.fromUser),
+      followers: item.fromUser._count.followers,
+      following: item.fromUser._count.follows,
+      postsCount: item.fromUser._count.posts,
+      isFollowing: followingIds.has(item.fromUserId),
+      followedAt: item.createdAt
+    }))
+  })
+
+  app.get('/users/me/subscriptions', { preHandler: app.authenticate }, async (req) => {
+    const { take } = recentListQuerySchema.parse(req.query || {})
+    return getSubscriptions(app, req.user!.sub, take)
+  })
+
+  app.get('/users/me/bookmarks', { preHandler: app.authenticate }, async (req) => {
+    const { take } = recentListQuerySchema.parse(req.query || {})
+    return getBookmarks(app, req.user!.sub, take)
+  })
+
+  app.get('/users/me/history', { preHandler: app.authenticate }, async (req) => {
+    const { take, tab } = historyListQuerySchema.parse(req.query || {})
+    return getHistory(app, req.user!.sub, take, tab)
+  })
+
+  app.get('/users/me/stats', { preHandler: app.authenticate }, async (req) => {
+    return getProfileStats(app, req.user!.sub)
+  })
+
+  app.get('/users/me/overview', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const [profile, stats, bookmarks, history, subscriptions] = await Promise.all([
+      app.prisma.user.findUnique({ where: { id: userId } }),
+      getProfileStats(app, userId),
+      getBookmarks(app, userId, 20),
+      getHistory(app, userId, 20, 'all'),
+      getSubscriptions(app, userId, 20)
+    ])
+
+    if (!profile) throw app.httpErrors.notFound('用户不存在')
+
+    return {
+      profile: publicUser(profile),
+      stats,
+      folders: buildBookmarkFolders(bookmarks),
+      bookmarks,
+      history,
+      subscriptions
+    }
+  })
+}

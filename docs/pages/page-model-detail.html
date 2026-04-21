@@ -1,0 +1,142 @@
+<div class="page" id="page-model-detail">
+<div class="dp-wrap">
+<div class="dp-header">
+<button class="dp-back" onclick="history.back?gp('plaza'):gp('plaza')">← 返回广场</button>
+<div class="dp-title-row">
+<div class="dp-icon" id="mdp-icon" style="background:var(--s2)">🧠</div>
+<div class="dp-title-info">
+<div class="dp-name"><span id="mdp-name">deepseek-ai/DeepSeek-V3</span><button class="copy-btn" onclick="copyText(this.previousElementSibling.textContent)" title="复制模型名">⎘</button></div>
+<div class="dp-tags" id="mdp-tags">
+<span class="tag t-am">Text Generation</span><span class="tag">MoE</span><span class="tag t-gn">MIT</span><span class="tag">Transformers</span><span class="tag">Safetensors</span><span class="tag">128K ctx</span>
+</div>
+<div class="dp-meta-line"><span>📅 Updated: April 2, 2026</span><span>·</span><span>📄 arxiv: 2412.19437</span></div>
+</div>
+<div class="dp-actions">
+<span style="font-size:11px;color:var(--tx3)">⬇ <span id="mdp-dl">31.2k</span></span>
+<button class="btn btn-g btn-sm" onclick="this.classList.toggle('active');toast(this.classList.contains('active')?'♡ 已点赞':'取消点赞')">♡ <span id="mdp-likes">1.2k</span></button>
+<button class="btn btn-sm coin-btn" onclick="showCoinTip('model','deepseek-ai/DeepSeek-V3')">💰 投币</button>
+<button class="btn btn-p btn-sm" onclick="toast('已关注')">+ Follow</button>
+</div>
+</div>
+</div>
+<div class="dp-tabs">
+<button class="dp-tab on" onclick="dpTab(this,'mdp-card')">模型卡片</button>
+<button class="dp-tab" onclick="dpTab(this,'mdp-files')">文件版本</button>
+<button class="dp-tab" onclick="dpTab(this,'mdp-community')">社区讨论<span class="tab-count">23</span></button>
+</div>
+<div class="dp-body">
+<!-- 模型卡片 Tab -->
+<div class="dp-tab-content" id="mdp-card" style="display:flex;gap:24px;width:100%">
+<div class="dp-main">
+<div class="dp-markdown" id="mdp-readme">
+<h2>模型简介</h2>
+<p>DeepSeek-V3 是 <strong>DeepSeek</strong> 公司推出的新一代混合专家（MoE）大语言模型。采用创新的 MoE 架构，总参数量 671B，其中每次推理激活 37B 参数，在保持极低推理成本的同时实现了接近 GPT-4 级别的性能。</p>
+<blockquote>DeepSeek-V3 在 MMLU、HumanEval、GSM8K 等主流基准上全面超越同等规模开源模型，部分指标接近 GPT-4-Turbo。</blockquote>
+<h2>核心特性</h2>
+<ul>
+<li><strong>MoE 架构</strong>：671B 总参数，37B 激活参数，推理效率极高</li>
+<li><strong>128K 上下文窗口</strong>：支持超长文本理解和生成</li>
+<li><strong>多语言支持</strong>：中英文双语优化，支持 50+ 种语言</li>
+<li><strong>代码能力</strong>：HumanEval Pass@1 达到 65.2%</li>
+<li><strong>数学推理</strong>：GSM8K 准确率 92.3%，MATH 准确率 61.4%</li>
+<li><strong>MIT 开源</strong>：完全开源，支持商用</li>
+</ul>
+<h2>性能基准</h2>
+<table>
+<tr><th>基准</th><th>DeepSeek-V3</th><th>GPT-4-Turbo</th><th>Claude-3.5</th><th>Llama-3.1-405B</th></tr>
+<tr><td>MMLU</td><td><strong style="color:var(--amber)">87.1%</strong></td><td>86.4%</td><td>88.7%</td><td>85.2%</td></tr>
+<tr><td>HumanEval</td><td><strong style="color:var(--amber)">65.2%</strong></td><td>67.0%</td><td>64.0%</td><td>61.0%</td></tr>
+<tr><td>GSM8K</td><td><strong style="color:var(--amber)">92.3%</strong></td><td>92.0%</td><td>91.6%</td><td>89.0%</td></tr>
+<tr><td>MATH</td><td><strong style="color:var(--amber)">61.4%</strong></td><td>64.5%</td><td>59.4%</td><td>53.8%</td></tr>
+</table>
+<h2>使用方法</h2>
+<h3>API 调用</h3>
+<p>通过 OpenAI 兼容接口调用：</p>
+</div>
+<div class="dp-code">from openai import OpenAI
+
+client = OpenAI(
+    api_key="sk-...",
+    base_url="https://api.deepseek.com"
+)
+
+response = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[{"role": "user", "content": "Hello!"}],
+    max_tokens=4096
+)<button class="copy-code" onclick="toast('✅ 已复制代码')">复制</button></div>
+<div class="dp-markdown">
+<h3>本地部署</h3>
+<p>使用 vLLM 部署（推荐 8×A100 80GB）：</p>
+</div>
+<div class="dp-code">pip install vllm
+python -m vllm.entrypoints.openai.api_server \
+    --model deepseek-ai/DeepSeek-V3 \
+    --tensor-parallel-size 8 \
+    --max-model-len 65536<button class="copy-code" onclick="toast('✅ 已复制代码')">复制</button></div>
+<div class="dp-markdown">
+<h2>许可协议</h2>
+<p>本模型采用 <strong>MIT License</strong> 开源许可，允许商业使用、修改和分发。详见 <a style="color:var(--amber)">LICENSE</a> 文件。</p>
+</div>
+</div>
+<div class="dp-sidebar">
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">📊</span>Downloads last month</div>
+<div id="mdp-dl-num" style="font-size:22px;font-weight:600;color:var(--tx)">31,200</div>
+<div class="dp-trend"><div class="dp-trend-bar" style="height:40%"></div><div class="dp-trend-bar" style="height:55%"></div><div class="dp-trend-bar" style="height:70%"></div><div class="dp-trend-bar" style="height:60%"></div><div class="dp-trend-bar" style="height:85%"></div><div class="dp-trend-bar" style="height:75%"></div><div class="dp-trend-bar" style="height:100%"></div></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">ℹ️</span>Model Info</div>
+<div class="dp-stat-row"><span class="label">格式</span><span class="value">Safetensors</span></div>
+<div class="dp-stat-row"><span class="label">参数量</span><span class="value" id="mdp-params">671B total (37B active)</span></div>
+<div class="dp-stat-row"><span class="label">Tensor</span><span class="value">BF16</span></div>
+<div class="dp-stat-row"><span class="label">上下文</span><span class="value">128K tokens</span></div>
+<div class="dp-stat-row"><span class="label">架构</span><span class="value">MoE Transformer</span></div>
+<div class="dp-stat-row"><span class="label">训练截止</span><span class="value">2025-03</span></div>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">🚀</span>Inference Providers</div>
+<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px"><span class="tag">DeepSeek API</span><span class="tag">vLLM</span><span class="tag">TGI</span><span class="tag">Ollama</span></div>
+<button class="btn btn-p btn-sm" onclick="toast('📋 已复制部署命令')" style="width:100%;justify-content:center">Use this model</button>
+</div>
+<div class="dp-card">
+<div class="dp-card-title"><span class="icon">🌳</span>Model Tree</div>
+<div style="font-size:11px;color:var(--tx2);line-height:1.8">
+<div>📦 Base: DeepSeek-V3-Base</div>
+<div style="padding-left:14px">├ 🔧 DeepSeek-V3 (this)</div>
+<div style="padding-left:14px">├ 🔧 DeepSeek-V3-GGUF</div>
+<div style="padding-left:14px">└ 🔧 DeepSeek-V3-AWQ</div>
+</div>
+</div>
+</div>
+</div>
+<!-- 文件版本 Tab -->
+<div class="dp-tab-content dp-tab-fullwidth" id="mdp-files" style="display:none;flex-direction:column;width:100%">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span style="font-size:12px;color:var(--tx)">main</span><span class="tag" style="font-size:10px">default</span><span style="font-size:11px;color:var(--tx3);margin-left:auto">134 GB · 12 files</span></div>
+<div class="dp-file-row"><span class="f-icon">📁</span><span class="f-name">.gitattributes</span><span class="f-size">1.5 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">README.md</span><span class="f-size">12 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">config.json</span><span class="f-size">2.1 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">generation_config.json</span><span class="f-size">0.3 KB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name" style="color:var(--teal)">model-00001-of-00059.safetensors</span><span class="f-size">2.3 GB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name" style="color:var(--teal)">model-00002-of-00059.safetensors</span><span class="f-size">2.3 GB</span></div>
+<div class="dp-file-row"><span class="f-icon">⋯</span><span class="f-name" style="color:var(--tx3)">... 53 more shard files</span><span class="f-size"></span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">model.safetensors.index.json</span><span class="f-size">1.8 MB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">tokenizer.json</span><span class="f-size">4.2 MB</span></div>
+<div class="dp-file-row"><span class="f-icon">📄</span><span class="f-name">tokenizer_config.json</span><span class="f-size">1.1 KB</span></div>
+</div>
+<!-- 社区讨论 Tab -->
+<div class="dp-tab-content dp-tab-fullwidth" id="mdp-community" style="display:none;flex-direction:column;width:100%">
+<div class="rv-section" style="border-top:none;margin-top:0;padding-top:0">
+<div class="rv-header"><div class="rv-title">社区讨论<span class="rv-count">(23)</span></div><button class="btn btn-p btn-sm" onclick="toast('已发起新讨论')">+ 新讨论</button></div>
+<div class="rv-composer">
+<div class="rv-textarea" contenteditable="false"><textarea class="rv-textarea" placeholder="发表你的看法或提问..." style="min-height:50px"></textarea></div>
+<div class="rv-submit-row"><button class="btn btn-p btn-sm" onclick="toast('✅ 评论已发布')">发布</button></div>
+</div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--pld)">R</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">rl_researcher</span><span class="rv-item-time">2小时前</span></div><div class="rv-item-text">请问在 A100 上推理速度大概多少 tokens/s？MoE 架构的实际加速比是多少？</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 12</span><span onclick="toast('回复')">💬 回复 (3)</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--td)">L</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">llmlab_cn</span><span class="rv-item-time">5小时前</span></div><div class="rv-item-text">MoE 架构效果确实惊艳，API 成本是 GPT-4 的 1/10。已经在生产环境跑了一周，稳定性很好。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 28</span><span onclick="toast('回复')">💬 回复 (1)</span></div></div></div>
+<div class="rv-item"><div class="rv-ava"><div class="ava a28" style="background:var(--ad)">W</div></div><div class="rv-item-body"><div class="rv-item-header"><span class="rv-item-name">wangwu_ai</span><span class="rv-item-time">1天前</span></div><div class="rv-item-text">GGUF 量化版本什么时候出？想在消费级显卡上跑。</div><div class="rv-item-actions"><span onclick="toast('已点赞')">👍 8</span><span onclick="toast('回复')">💬 回复 (5)</span></div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>

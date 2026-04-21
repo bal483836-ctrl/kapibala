@@ -1,0 +1,192 @@
+import Fastify from 'fastify'
+import cors from '@fastify/cors'
+import helmet from '@fastify/helmet'
+import compress from '@fastify/compress'
+import cookie from '@fastify/cookie'
+import multipart from '@fastify/multipart'
+import rateLimit from '@fastify/rate-limit'
+import sensible from '@fastify/sensible'
+import jwt from '@fastify/jwt'
+import websocket from '@fastify/websocket'
+import staticPlugin from '@fastify/static'
+import swagger from '@fastify/swagger'
+import swaggerUi from '@fastify/swagger-ui'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { env, isProd } from './config/index.js'
+import { prisma, shutdownPrisma } from './db/prisma.js'
+import { redis } from './db/redis.js'
+
+import { registerAuthRoutes } from './routes/auth.js'
+import { registerUserRoutes } from './routes/user.js'
+import { registerPostRoutes } from './routes/post.js'
+import { registerNoteRoutes } from './routes/note.js'
+import { registerResourceRoutes } from './routes/resources.js'
+import { registerLearnRoutes } from './routes/learn.js'
+import { registerWalletRoutes } from './routes/wallet.js'
+import { registerServiceRoutes } from './routes/services.js'
+import { registerAiRoutes } from './routes/ai.js'
+import { registerSearchRoutes } from './routes/search.js'
+import { registerNotificationRoutes } from './routes/notification.js'
+import { registerInboxRoutes } from './routes/inbox.js'
+import { registerMessageCenterRoutes } from './routes/message-center.js'
+import { registerUploadRoutes } from './routes/upload.js'
+import { registerWsRoutes } from './routes/ws.js'
+import { registerAdminRoutes } from './routes/admin.js'
+import { registerReportRoutes } from './routes/reports.js'
+import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
+import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
+import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
+import { closeNoteSideEffectQueue, createNoteSideEffectWorker } from './queue/note-side-effects.js'
+
+export async function buildApp() {
+  let noteSideEffectWorker: ReturnType<typeof createNoteSideEffectWorker> | null = null
+
+  const app = Fastify({
+    logger: {
+      level: env.LOG_LEVEL,
+      transport: isProd ? undefined : { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } }
+    },
+    trustProxy: env.TRUST_PROXY,
+    bodyLimit: env.UPLOAD_MAX_BYTES
+  })
+
+  await app.register(helmet, { contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } })
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  const manusPreviewOrigin = /^https:\/\/(\d+)-[a-z0-9-]+\.us1\.manus\.computer$/i
+  await app.register(cors, {
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true)
+        return
+      }
+      if (allowedOrigins.includes(origin) || manusPreviewOrigin.test(origin)) {
+        callback(null, true)
+        return
+      }
+      callback(null, false)
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+  })
+  await app.register(compress, { global: true, threshold: 1024 })
+  await app.register(cookie)
+  await app.register(multipart, { limits: { fileSize: env.UPLOAD_MAX_BYTES } })
+  await app.register(sensible)
+  await app.register(jwt, { secret: env.JWT_SECRET, cookie: { cookieName: env.REFRESH_COOKIE_NAME, signed: false } })
+  await app.register(websocket)
+  await app.register(rateLimit, {
+    max: env.RATE_LIMIT_MAX,
+    timeWindow: env.RATE_LIMIT_WINDOW,
+    redis,
+    skipOnError: true,
+    keyGenerator: (req) => req.headers['x-forwarded-for'] as string || req.ip
+  })
+
+  if (env.ENABLE_SWAGGER) {
+    await app.register(swagger, {
+      openapi: {
+        info: { title: 'kapibala 社区 API', version: '1.0.0' },
+        servers: [{ url: `http://localhost:${env.PORT}` }]
+      }
+    })
+    await app.register(swaggerUi, { routePrefix: '/docs' })
+  }
+
+  if (env.SERVE_LOCAL_UPLOADS) {
+    // Static uploads (for dev/no-S3 mode)
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    await app.register(staticPlugin, {
+      root: path.resolve(here, '..', env.UPLOAD_DIR),
+      prefix: '/uploads/',
+      decorateReply: false
+    })
+  }
+
+  // Shared context
+  app.decorate('prisma', prisma)
+  app.decorate('redis', redis)
+
+  // Auth helper
+  app.decorate('authenticate', async function (request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) {
+    try {
+      await request.jwtVerify()
+    } catch {
+      reply.code(401).send({ message: 'Unauthorized' })
+    }
+  })
+  app.decorate('optionalAuth', async function (request: import('fastify').FastifyRequest) {
+    try { await request.jwtVerify() } catch { /* continue */ }
+  })
+
+  // Health
+  app.get('/health', async () => ({
+    ok: true, ts: Date.now(), env: env.NODE_ENV
+  }))
+  app.get('/readyz', async () => {
+    const [pg, rd] = await Promise.allSettled([prisma.$queryRaw`SELECT 1`, redis.ping()])
+    return {
+      ok: pg.status === 'fulfilled' && rd.status === 'fulfilled',
+      postgres: pg.status,
+      redis: rd.status
+    }
+  })
+
+  // Register API routes (all under /api prefix)
+  await app.register(async (scoped) => {
+    registerAuthRoutes(scoped)
+    registerUserRoutes(scoped)
+    registerPostRoutes(scoped)
+    registerNoteRoutes(scoped)
+    registerResourceRoutes(scoped)
+    registerLearnRoutes(scoped)
+    registerWalletRoutes(scoped)
+    registerServiceRoutes(scoped)
+    registerAiRoutes(scoped)
+    registerSearchRoutes(scoped)
+    registerNotificationRoutes(scoped)
+    registerInboxRoutes(scoped)
+    registerMessageCenterRoutes(scoped)
+    registerUploadRoutes(scoped)
+    registerWsRoutes(scoped)
+    registerAdminRoutes(scoped)
+    registerReportRoutes(scoped)
+  }, { prefix: '/api' })
+
+  if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {
+    noteSideEffectWorker = createNoteSideEffectWorker()
+    await noteSideEffectWorker.waitUntilReady()
+  } else if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+    await startNoteNotificationConsumer()
+    await startNoteAuditConsumer()
+    await startNoteSearchProjectionConsumer()
+  }
+
+  app.addHook('onClose', async () => {
+    if (noteSideEffectWorker) {
+      await noteSideEffectWorker.close()
+      await closeNoteSideEffectQueue()
+    } else if (env.ENABLE_IN_PROCESS_NOTE_CONSUMERS) {
+      await stopNoteNotificationConsumer()
+      await stopNoteAuditConsumer()
+      await stopNoteSearchProjectionConsumer()
+    }
+    await shutdownPrisma()
+    await redis.quit()
+  })
+
+  return app
+}
+
+// Boot
+if (process.argv[1] && (process.argv[1].endsWith('index.js') || process.argv[1].endsWith('index.ts'))) {
+  const app = await buildApp()
+  try {
+    await app.listen({ port: env.PORT, host: env.HOST })
+    app.log.info({ port: env.PORT }, '🦫 kapibala API online')
+  } catch (err) {
+    app.log.error(err)
+    process.exit(1)
+  }
+}

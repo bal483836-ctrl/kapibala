@@ -1,0 +1,838 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+
+function normalizeAuthor(user?: { id: string; nickname: string; avatar: string | null }) {
+  if (!user) return undefined
+  return { id: user.id, name: user.nickname, nickname: user.nickname, avatar: user.avatar }
+}
+
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)) : []
+}
+
+function inferDatasetFields(tags: string[]) {
+  const normalized = tags.map((tag) => tag.toLowerCase())
+  if (normalized.some((tag) => tag.includes('rag') || tag.includes('retrieval'))) return ['query', 'context', 'answer', 'metadata']
+  if (normalized.some((tag) => tag.includes('sft') || tag.includes('instruction'))) return ['instruction', 'input', 'output', 'metadata']
+  if (normalized.some((tag) => tag.includes('vision') || tag.includes('ocr'))) return ['image', 'question', 'answer', 'source']
+  return ['instruction', 'input', 'output', 'metadata']
+}
+
+function inferSkillImports(category: string, tags: string[]) {
+  const values = [category, ...tags].join(' ').toLowerCase()
+  if (values.includes('agent')) return ['skill-creator', 'agent-template', 'workflow-examples']
+  if (values.includes('prompt')) return ['prompt-template', 'few-shot-examples', 'evaluation-cases']
+  return ['SKILL.md', 'examples.json', 'prompt-template']
+}
+
+function inferMcpRelated(capabilities: string[]) {
+  const normalized = capabilities.map((item) => item.toLowerCase())
+  if (normalized.some((item) => item.includes('browser'))) return ['browser-automation', 'web-search', 'page-capture']
+  if (normalized.some((item) => item.includes('file'))) return ['filesystem', 'document-loader', 'workspace-sync']
+  if (normalized.some((item) => item.includes('db'))) return ['postgres-toolkit', 'redis-admin', 'mysql-query']
+  return ['filesystem', 'browser', 'search']
+}
+
+function paginated(q: Record<string, unknown>) {
+  return {
+    page: Math.max(1, Number(q.page || 1)),
+    pageSize: Math.min(50, Math.max(1, Number(q.pageSize || 20))),
+    kw: (q.q as string | undefined)?.trim() || undefined,
+    tag: (q.tag as string | undefined) || undefined
+  }
+}
+
+async function loadHiddenResourceIds(app: FastifyInstance, sourceType: string) {
+  const rows = await app.prisma.searchProjection.findMany({
+    where: {
+      sourceType,
+      visibility: { not: 'PUBLIC' }
+    },
+    select: { sourceId: true }
+  }).catch(() => [])
+
+  return rows.map((row) => row.sourceId)
+}
+
+async function ensureResourceVisible(app: FastifyInstance, sourceType: string, sourceId: string) {
+  const projection = await app.prisma.searchProjection.findUnique({
+    where: { sourceType_sourceId: { sourceType, sourceId } },
+    select: { visibility: true }
+  }).catch(() => null)
+
+  if (projection?.visibility && projection.visibility !== 'PUBLIC') {
+    throw app.httpErrors.notFound()
+  }
+}
+
+async function buildToolReviewPayload(app: FastifyInstance, toolId: string, currentUserId?: string) {
+  const reviews = await app.prisma.toolReview.findMany({
+    where: { toolId },
+    orderBy: { createdAt: 'desc' }
+  })
+
+  const userIds = [...new Set(reviews.map((item) => item.userId))]
+  const users = userIds.length
+    ? await app.prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, nickname: true, username: true, avatar: true }
+      })
+    : []
+  const userMap = new Map(users.map((user) => [user.id, user]))
+
+  const total = reviews.length
+  const average = total ? Math.round((reviews.reduce((sum, item) => sum + Number(item.rating || 0), 0) / total) * 10) / 10 : 0
+  const breakdown = [5, 4, 3, 2, 1].map((stars) => ({
+    stars,
+    count: reviews.filter((item) => Number(item.rating || 0) === stars).length
+  }))
+
+  return {
+    summary: {
+      average,
+      total,
+      breakdown
+    },
+    items: reviews.map((item) => {
+      const user = userMap.get(item.userId)
+      const displayName = user?.nickname || user?.username || `user_${item.userId.slice(-4)}`
+      return {
+        id: item.id,
+        userId: item.userId,
+        author: displayName,
+        avatar: user?.avatar || null,
+        rating: Number(item.rating || 0),
+        content: item.content || '',
+        createdAt: item.createdAt,
+        editable: currentUserId ? currentUserId === item.userId : false
+      }
+    })
+  }
+}
+
+export function registerResourceRoutes(app: FastifyInstance) {
+  app.get('/models', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'model')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    if (q.tag) where.tags = { has: q.tag }
+    if (q.kw) {
+      where.OR = [
+        { displayName: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.model.count({ where }),
+      app.prisma.model.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((model: (typeof items)[number]) => ({
+        id: model.id,
+        name: model.name,
+        displayName: model.displayName,
+        description: model.description,
+        parameters: model.parameters,
+        context: model.context,
+        license: model.license,
+        repoUrl: model.repoUrl,
+        modality: model.modality,
+        tags: model.tags,
+        downloads: model.downloadsCount,
+        likes: model.likesCount,
+        rewardsCount: model.rewardsCount,
+        rewardPoints: model.rewardPoints,
+        rewardAmount: Number(model.rewardAmount),
+        createdAt: model.createdAt,
+        updatedAt: model.updatedAt,
+        author: normalizeAuthor(model.author)
+      }))
+    }
+  })
+
+  app.get('/models/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const model = await app.prisma.model.findUnique({ where: { id }, include: { author: true } })
+    if (!model) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'model', model.id)
+
+    return {
+      id: model.id,
+      name: model.name,
+      displayName: model.displayName,
+      description: model.description,
+      parameters: model.parameters,
+      context: model.context,
+      license: model.license,
+      repoUrl: model.repoUrl,
+      modality: model.modality,
+      tags: model.tags,
+      downloads: model.downloadsCount,
+      likes: model.likesCount,
+      rewardsCount: model.rewardsCount,
+      rewardPoints: model.rewardPoints,
+      rewardAmount: Number(model.rewardAmount),
+      files: model.files,
+      benchmarks: model.benchmarks,
+      providers: ['DeepSeek API', 'vLLM', 'TGI', 'Ollama'],
+      tree: ['📦 Base Model', '├ 🔧 Instruct Variant', '└ 🔧 Quantized Variant'],
+      architecture: model.modality?.toLowerCase().includes('vision') ? 'Vision Transformer' : 'Transformer Decoder',
+      tensorType: 'BF16',
+      trainCutoff: model.updatedAt,
+      paper: model.repoUrl,
+      author: normalizeAuthor(model.author),
+      createdAt: model.createdAt,
+      updatedAt: model.updatedAt
+    }
+  })
+
+  app.post('/models/:id/download', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    await app.prisma.model.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
+    return { url: `/uploads/models/${id}.tar.gz` }
+  })
+
+  app.get('/datasets', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'dataset')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.dataset.count({ where }),
+      app.prisma.dataset.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((dataset: (typeof items)[number]) => ({
+        id: dataset.id,
+        name: dataset.name,
+        description: dataset.description,
+        size: dataset.size,
+        rows: dataset.rows,
+        format: dataset.format,
+        license: dataset.license,
+        tags: dataset.tags,
+        downloads: dataset.downloadsCount,
+        likes: 0,
+        rewardsCount: dataset.rewardsCount,
+        rewardPoints: dataset.rewardPoints,
+        rewardAmount: Number(dataset.rewardAmount),
+        createdAt: dataset.createdAt,
+        updatedAt: dataset.updatedAt,
+        author: normalizeAuthor(dataset.author)
+      }))
+    }
+  })
+
+  app.get('/datasets/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const dataset = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
+    if (!dataset) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'dataset', dataset.id)
+    const fields = inferDatasetFields(dataset.tags)
+    return {
+      id: dataset.id,
+      name: dataset.name,
+      description: dataset.description,
+      size: dataset.size,
+      rows: dataset.rows,
+      format: dataset.format,
+      license: dataset.license,
+      url: dataset.url,
+      tags: dataset.tags,
+      downloads: dataset.downloadsCount,
+      likes: 0,
+      rewardsCount: dataset.rewardsCount,
+      rewardPoints: dataset.rewardPoints,
+      rewardAmount: Number(dataset.rewardAmount),
+      fields,
+      previewRows: [
+        Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值' : `${field}-sample`])),
+        Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值 2' : `${field}-sample-2`]))
+      ],
+      files: [
+        { name: 'README.md', size: '12 KB' },
+        { name: 'schema.json', size: '1.4 KB' },
+        { name: `${dataset.name}.parquet`, size: dataset.size || '—' }
+      ],
+      author: normalizeAuthor(dataset.author),
+      createdAt: dataset.createdAt,
+      updatedAt: dataset.updatedAt
+    }
+  })
+
+  app.get('/tools/categories', async () => {
+    const rows = await app.prisma
+      .$queryRaw<Array<{ category: string; count: bigint }>>`
+        SELECT category, COUNT(*)::bigint AS count FROM "Tool" GROUP BY category ORDER BY count DESC
+      `
+      .catch(() => [])
+    return rows.map((row: (typeof rows)[number]) => ({ key: row.category, name: row.category, count: Number(row.count) }))
+  })
+
+  app.get('/tools', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'tool')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const params = req.query as Record<string, unknown>
+    if (params.category && params.category !== 'all') where.category = params.category
+    if (params.pricing && params.pricing !== 'all') where.pricing = params.pricing
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.tool.count({ where }),
+      app.prisma.tool.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        orderBy: { stars: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((tool: (typeof items)[number]) => ({
+        id: tool.id,
+        name: tool.name,
+        slug: tool.slug,
+        tagline: tool.tagline,
+        description: tool.description,
+        category: tool.category,
+        pricing: tool.pricing,
+        url: tool.url,
+        stars: tool.stars,
+        reviews: tool.reviewsCount,
+        rewardsCount: tool.rewardsCount,
+        rewardPoints: tool.rewardPoints,
+        rewardAmount: Number(tool.rewardAmount),
+        tags: tool.tags,
+        cover: tool.cover,
+        icon: tool.icon
+      }))
+    }
+  })
+
+  app.get('/tools/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const tool = await app.prisma.tool.findFirst({
+      where: { OR: [{ id }, { slug: id }] },
+      include: {
+        author: {
+          select: { id: true, nickname: true, avatar: true }
+        }
+      }
+    })
+    if (!tool) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'tool', tool.id)
+    const reviewPayload = await buildToolReviewPayload(app, tool.id)
+    return {
+      id: tool.id,
+      name: tool.name,
+      slug: tool.slug,
+      tagline: tool.tagline,
+      description: tool.description,
+      category: tool.category,
+      pricing: tool.pricing,
+      url: tool.url,
+      stars: tool.stars,
+      reviews: tool.reviewsCount,
+      rewardsCount: tool.rewardsCount,
+      rewardPoints: tool.rewardPoints,
+      rewardAmount: Number(tool.rewardAmount),
+      tags: tool.tags,
+      cover: tool.cover,
+      icon: tool.icon,
+      author: normalizeAuthor(tool.author || undefined),
+      reviewSummary: reviewPayload.summary,
+      reviewsList: reviewPayload.items
+    }
+  })
+
+  app.get('/tools/:id/reviews', async (req) => {
+    const id = (req.params as { id: string }).id
+    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] }, select: { id: true } })
+    if (!tool) throw app.httpErrors.notFound()
+    return buildToolReviewPayload(app, tool.id)
+  })
+
+  app.post('/tools/:id/reviews', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({
+      rating: z.number().int().min(1).max(5),
+      content: z.string().trim().min(1).max(500)
+    }).parse(req.body)
+
+    const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] }, select: { id: true } })
+    if (!tool) throw app.httpErrors.notFound()
+
+    await app.prisma.toolReview.upsert({
+      where: { toolId_userId: { toolId: tool.id, userId: req.user!.sub } },
+      create: {
+        toolId: tool.id,
+        userId: req.user!.sub,
+        rating: body.rating,
+        content: body.content
+      },
+      update: {
+        rating: body.rating,
+        content: body.content
+      }
+    })
+
+    const reviewsCount = await app.prisma.toolReview.count({ where: { toolId: tool.id } })
+    await app.prisma.tool.update({ where: { id: tool.id }, data: { reviewsCount } })
+
+    return buildToolReviewPayload(app, tool.id, req.user!.sub)
+  })
+
+  app.get('/skills', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'skill')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.skill.count({ where }),
+      app.prisma.skill.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { createdAt: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((skill: (typeof items)[number]) => ({
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        category: skill.category,
+        tags: skill.tags,
+        prompt: skill.prompt,
+        examples: toStringArray(skill.examples),
+        downloads: skill.downloadsCount,
+        likes: skill.likesCount,
+        rewardsCount: skill.rewardsCount,
+        rewardPoints: skill.rewardPoints,
+        rewardAmount: Number(skill.rewardAmount),
+        createdAt: skill.createdAt,
+        updatedAt: skill.updatedAt,
+        author: normalizeAuthor(skill.author)
+      }))
+    }
+  })
+
+  app.get('/skills/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
+    if (!skill) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'skill', skill.id)
+    return {
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      category: skill.category,
+      tags: skill.tags,
+      prompt: skill.prompt,
+      examples: toStringArray(skill.examples),
+      downloads: skill.downloadsCount,
+      likes: skill.likesCount,
+      rewardsCount: skill.rewardsCount,
+      rewardPoints: skill.rewardPoints,
+      rewardAmount: Number(skill.rewardAmount),
+      relatedImports: inferSkillImports(skill.category, skill.tags),
+      files: [
+        { name: 'SKILL.md', size: '8 KB' },
+        { name: 'examples.json', size: '4 KB' },
+        { name: 'prompt.txt', size: '2 KB' }
+      ],
+      author: normalizeAuthor(skill.author),
+      createdAt: skill.createdAt,
+      updatedAt: skill.updatedAt
+    }
+  })
+
+  app.get('/mcp', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'mcp')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.mcpServer.count({ where }),
+      app.prisma.mcpServer.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        orderBy: { createdAt: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((server: (typeof items)[number]) => ({
+        id: server.id,
+        name: server.name,
+        slug: server.slug,
+        description: server.description,
+        url: server.url,
+        capabilities: server.capabilities,
+        tags: server.tags,
+        status: server.status,
+        rewardsCount: server.rewardsCount,
+        rewardPoints: server.rewardPoints,
+        rewardAmount: Number(server.rewardAmount),
+        createdAt: server.createdAt,
+        updatedAt: server.updatedAt
+      }))
+    }
+  })
+
+  app.get('/mcp/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: true } })
+    if (!server) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'mcp', server.id)
+    return {
+      id: server.id,
+      name: server.name,
+      slug: server.slug,
+      description: server.description,
+      url: server.url,
+      capabilities: server.capabilities,
+      tags: server.tags,
+      status: server.status,
+      rewardsCount: server.rewardsCount,
+      rewardPoints: server.rewardPoints,
+      rewardAmount: Number(server.rewardAmount),
+      installCommand: server.url || `npx ${server.slug}`,
+      related: inferMcpRelated(server.capabilities),
+      author: normalizeAuthor(server.author),
+      createdAt: server.createdAt,
+      updatedAt: server.updatedAt
+    }
+  })
+
+  app.get('/videos', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const where: any = { publishedAt: { not: null } }
+    const hiddenIds = await loadHiddenResourceIds(app, 'video')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    if (q.kw) {
+      where.OR = [
+        { title: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.video.count({ where }),
+      app.prisma.video.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true },
+        orderBy: { publishedAt: 'desc' }
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((video: (typeof items)[number]) => ({
+        id: video.id,
+        title: video.title,
+        description: video.description,
+        cover: video.cover,
+        duration: video.duration,
+        playUrl: video.playUrl,
+        tags: video.tags,
+        views: video.viewsCount,
+        likes: video.likesCount,
+        rewardsCount: video.rewardsCount,
+        rewardPoints: video.rewardPoints,
+        rewardAmount: Number(video.rewardAmount),
+        publishedAt: video.publishedAt || video.createdAt,
+        author: video.author
+          ? { name: video.author.nickname, nickname: video.author.nickname, avatar: video.author.avatar }
+          : undefined
+      }))
+    }
+  })
+
+  app.get('/videos/:id', async (req) => {
+    const id = (req.params as { id: string }).id
+    const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
+    if (!video || !video.publishedAt) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'video', video.id)
+    app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    return video
+  })
+  // ── 创建模型 ──────────────────────────────────────────────────────────────
+  app.post('/models', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      displayName: z.string().min(2).max(200),
+      description: z.string().max(5000),
+      parameters: z.string().optional(),
+      context: z.string().optional(),
+      license: z.string().default('MIT'),
+      repoUrl: z.string().url().optional(),
+      modality: z.string().optional(),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const model = await app.prisma.model.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: model.id }
+  })
+
+  // ── 点赞模型 ──────────────────────────────────────────────────────────────
+  app.post('/models/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:model:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.model.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.model.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 创建数据集 ────────────────────────────────────────────────────────────
+  app.post('/datasets', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      size: z.string().default('unknown'),
+      format: z.string().optional(),
+      license: z.string().default('CC-BY-4.0'),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const dataset = await app.prisma.dataset.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: dataset.id }
+  })
+
+  // ── 点赞数据集 ────────────────────────────────────────────────────────────
+  app.post('/datasets/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:dataset:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    return { liked: true }
+  })
+
+  // ── 创建 Skill ────────────────────────────────────────────────────────────
+  app.post('/skills', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      category: z.string().default('general'),
+      prompt: z.string().optional(),
+      examples: z.array(z.string()).default([]),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const skill = await app.prisma.skill.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: skill.id }
+  })
+
+  // ── 使用 Skill（下载计数）────────────────────────────────────────────────
+  app.post('/skills/:id/use', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    await app.prisma.skill.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
+    const skill = await app.prisma.skill.findUnique({ where: { id } })
+    return { prompt: skill?.prompt, examples: skill?.examples }
+  })
+
+  // ── 点赞 Skill ────────────────────────────────────────────────────────────
+  app.post('/skills/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:skill:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.skill.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.skill.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 创建 MCP Server ───────────────────────────────────────────────────────
+  app.post('/mcp', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100),
+      description: z.string().max(5000),
+      url: z.string().url().optional(),
+      capabilities: z.array(z.string()).default([]),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const server = await app.prisma.mcpServer.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: server.id }
+  })
+
+  // ── 创建工具 ──────────────────────────────────────────────────────────────
+  app.post('/tools', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      name: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100),
+      tagline: z.string().max(200).optional(),
+      description: z.string().max(5000),
+      category: z.string().default('general'),
+      pricing: z.enum(['free', 'freemium', 'paid']).default('free'),
+      url: z.string().url(),
+      tags: z.array(z.string()).default([]),
+      cover: z.string().optional(),
+      icon: z.string().optional(),
+    }).parse(req.body)
+    const tool = await app.prisma.tool.create({
+      data: { ...body, authorId: req.user!.sub }
+    })
+    return { id: tool.id }
+  })
+
+  // ── 收藏工具 ──────────────────────────────────────────────────────────────
+  app.post('/tools/:id/star', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `star:tool:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.tool.update({ where: { id }, data: { stars: { decrement: 1 } } })
+      return { starred: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.tool.update({ where: { id }, data: { stars: { increment: 1 } } })
+    return { starred: true }
+  })
+
+  // ── 点赞视频 ──────────────────────────────────────────────────────────────
+  app.post('/videos/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const key = `like:video:${id}:${req.user!.sub}`
+    const already = await app.redis.get(key)
+    if (already) {
+      await app.redis.del(key)
+      await app.prisma.video.update({ where: { id }, data: { likesCount: { decrement: 1 } } })
+      return { liked: false }
+    }
+    await app.redis.set(key, '1', 'EX', 86400 * 365)
+    await app.prisma.video.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  // ── 上传视频 ──────────────────────────────────────────────────────────────
+  app.post('/videos', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      title: z.string().min(2).max(200),
+      description: z.string().max(5000).optional(),
+      cover: z.string().optional(),
+      duration: z.number().int().min(0).default(0),
+      playUrl: z.string().url().optional(),
+      tags: z.array(z.string()).default([]),
+    }).parse(req.body)
+    const video = await app.prisma.video.create({
+      data: {
+        title: body.title,
+        description: body.description,
+        cover: body.cover ?? '',
+        duration: body.duration,
+        playUrl: body.playUrl ?? '',
+        tags: body.tags,
+        authorId: req.user!.sub
+      }
+    })
+    return { id: video.id }
+  })
+
+  // ── 获取用户发布的资源列表 ────────────────────────────────────────────────
+  app.get('/resources/mine', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const [models, datasets, skills, mcps, tools, videos] = await Promise.all([
+      app.prisma.model.count({ where: { authorId: userId } }),
+      app.prisma.dataset.count({ where: { authorId: userId } }),
+      app.prisma.skill.count({ where: { authorId: userId } }),
+      app.prisma.mcpServer.count({ where: { authorId: userId } }),
+      app.prisma.tool.count({ where: { authorId: userId } }),
+      app.prisma.video.count({ where: { authorId: userId } }),
+    ])
+    return { models, datasets, skills, mcps, tools, videos }
+  })
+
+}

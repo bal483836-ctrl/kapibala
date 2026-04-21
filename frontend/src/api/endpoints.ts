@@ -1,0 +1,241 @@
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
+import type {
+  AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
+  AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
+  Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
+  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, ServiceOrderDetail, ServiceOrderListResponse, SearchResponse,
+  WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
+  RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
+  ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
+  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig, UserVerificationProfile, BankAccountProfile, WithdrawalRequestItem
+} from '@/types'
+
+// -------- Auth --------
+export const AuthApi = {
+  login: (body: AuthLoginPayload) => apiPost<LoginResponse>('/auth/login', body),
+  register: (body: AuthRegisterPayload) => apiPost<LoginResponse>('/auth/register', body),
+  sendSms: (phone: string) => apiPost<{ ok: boolean }>('/auth/sms', { phone }),
+  me: () => apiGet<UserProfile>('/auth/me'),
+  logout: () => apiPost<void>('/auth/logout'),
+  refresh: () => apiPost<{ accessToken: string }>('/auth/refresh'),
+  oauthUrl: (provider: 'wechat' | 'qq' | 'google' | 'github') => apiGet<{ url: string }>(`/auth/oauth/${provider}/url`),
+  bindMethod: (method: string, token: string) => apiPost('/auth/bind', { method, token })
+}
+
+// -------- Users --------
+export const UserApi = {
+  profile: (id: string) => apiGet<UserProfile>(`/users/${id}`),
+  overview: () => apiGet<ProfileCenterOverview>('/users/me/overview'),
+  follow: (id: string) => apiPost<{ following: boolean }>(`/users/${id}/follow`),
+  follows: (tab: 'following' | 'followers' = 'following', take = 50) =>
+    apiGet<Array<UserProfile & { followedAt?: string }>>('/users/me/follows', { tab, take }),
+  subscriptions: (take = 50) => apiGet<ProfileSubscriptionItem[]>('/users/me/subscriptions', { take }),
+  bookmarks: (take = 20) => apiGet<ProfileBookmarkItem[]>('/users/me/bookmarks', { take }),
+  history: (take = 20, tab?: string) => apiGet<ProfileHistoryItem[]>('/users/me/history', { take, tab }),
+  stats: () => apiGet<ProfileCenterStats>('/users/me/stats'),
+  update: (body: Partial<UserProfile>) => apiPut<UserProfile>('/users/me', body),
+  uploadAvatar: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return apiPost<{ url: string }>('/users/me/avatar', fd)
+  }
+}
+
+// -------- Posts (plaza / home / author) --------
+export const PostApi = {
+  list: (q: PostListQuery) => apiGet<PaginatedResult<Post>>('/posts', q as Record<string, unknown>),
+  detail: (id: string) => apiGet<Post>(`/posts/${id}`),
+  create: (body: PublishPayload) => apiPost<Post>('/posts', body),
+  update: (id: string, body: Partial<PublishPayload>) => apiPut<Post>(`/posts/${id}`, body),
+  remove: (id: string) => apiDelete<void>(`/posts/${id}`),
+  like: (id: string) => apiPost<{ liked: boolean; likes: number }>(`/posts/${id}/like`),
+  bookmark: (id: string) => apiPost<{ bookmarked: boolean }>(`/posts/${id}/bookmark`),
+  comments: (id: string) => apiGet<Comment[]>(`/posts/${id}/comments`),
+  addComment: (id: string, content: string, parentId?: string) => apiPost<Comment>(`/posts/${id}/comments`, { content, parentId }),
+  hot: () => apiGet<Post[]>('/posts/hot'),
+  trending: () => apiGet<Array<{ tag: string; count: number }>>('/posts/trending-tags')
+}
+
+// -------- Notes --------
+export const NoteApi = {
+  uploadAttachmentFile: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return apiPost<{ id: string; url: string; size: number }>('/uploads', fd)
+  },
+  list: () => apiGet<Note[]>('/notes'),
+  detail: (id: string) => apiGet<Note>(`/notes/${id}`),
+  create: (body: Partial<Note>) => apiPost<Note>('/notes', body),
+  update: (id: string, body: Partial<Note>) => apiPut<Note>(`/notes/${id}`, body),
+  remove: (id: string) => apiDelete<void>(`/notes/${id}`),
+  reorder: (body: { noteId: string; targetFolderId: string | null; targetIndex: number }) =>
+    apiPost<{ ok: boolean }>('/notes/reorder', body),
+  listFolders: () => apiGet<NoteFolder[]>('/note-folders'),
+  createFolder: (body: Partial<NoteFolder>) => apiPost<NoteFolder>('/note-folders', body),
+  updateFolder: (id: string, body: Partial<NoteFolder>) => apiPut<NoteFolder>(`/note-folders/${id}`, body),
+  removeFolder: (id: string) => apiDelete<void>(`/note-folders/${id}`),
+  reorderFolder: (body: { folderId: string; targetParentId: string | null; targetIndex: number }) =>
+    apiPost<{ ok: boolean }>('/note-folders/reorder', body),
+  addAttachment: (id: string, body: { uploadId: string; kind?: NoteAttachment['kind']; orderIndex?: number }) =>
+    apiPost<NoteAttachment>(`/notes/${id}/attachments`, body),
+  removeAttachment: (id: string, attachmentId: string) => apiDelete<void>(`/notes/${id}/attachments/${attachmentId}`),
+  publish: (id: string, body: {
+    title?: string
+    excerpt?: string
+    cover?: string | null
+    tags?: string[]
+    type?: 'article' | 'video' | 'question' | 'announcement'
+    category?: string
+    visibility?: 'public' | 'unlisted' | 'private'
+  } = {}) => apiPost<{
+    ok: boolean
+    postId: string
+    postUrl: string
+    publishLink: NonNullable<Note['publishLinks']>[number]
+  }>(`/notes/${id}/publish`, body),
+  ghost: (prompt: string, context: string) => apiPost<{ text: string }>('/ai/ghost', { prompt, context })
+}
+
+// -------- Models / Datasets / Tools / Skills / MCP / Video --------
+export const ModelApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Model>>('/models', q),
+  detail: (id: string) => apiGet<Model>(`/models/${id}`),
+  create: (body: { name: string; displayName: string; description: string; framework?: string; license?: string; size?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/models', body),
+  download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/models/${id}/like`)
+}
+export const DatasetApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Dataset>>('/datasets', q),
+  detail: (id: string) => apiGet<Dataset>(`/datasets/${id}`),
+  create: (body: { name: string; description: string; size?: string; license?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/datasets/${id}/like`)
+}
+export const ToolApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Tool>>('/tools', q),
+  detail: (id: string) => apiGet<Tool>(`/tools/${id}`),
+  reviews: (id: string) => apiGet<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`),
+  create: (body: { name: string; slug: string; tagline?: string; description: string; category?: string; pricing?: string; url?: string; tags?: string[]; cover?: string; icon?: string }) => apiPost<{ id: string }>('/tools', body),
+  categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/tools/categories'),
+  star: (id: string) => apiPost<{ starred: boolean }>(`/tools/${id}/star`),
+  submitReview: (id: string, body: { rating: number; content: string }) => apiPost<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`, body)
+}
+export const SkillApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<SkillCard>>('/skills', q),
+  detail: (id: string) => apiGet<SkillCard>(`/skills/${id}`),
+  create: (body: { name: string; description: string; category?: string; prompt: string; examples?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/skills', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/skills/${id}/like`),
+  use: (id: string) => apiPost<{ prompt?: string; examples?: string[] }>(`/skills/${id}/use`)
+}
+export const McpApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<McpServer>>('/mcp', q),
+  detail: (id: string) => apiGet<McpServer>(`/mcp/${id}`),
+  create: (body: { name: string; slug: string; description: string; url: string; capabilities?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/mcp', body)
+}
+export const VideoApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
+  detail: (id: string) => apiGet<Video>(`/videos/${id}`),
+  create: (body: { title: string; description?: string; cover?: string; videoUrl: string; durationSec?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
+}
+
+// -------- Learning / Knowledge Tree --------
+export const LearnApi = {
+  tracks: () => apiGet<LearnTrack[]>('/learn/tracks'),
+  track: (id: string) => apiGet<LearnTrack>(`/learn/tracks/${id}`),
+  node: (id: string) => apiGet<LearnNode>(`/learn/nodes/${id}`),
+  generateTrack: (prompt: string) => apiPost<{ track: LearnTrack; route: string }>('/learn/tracks/generate', { prompt }),
+  generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
+  completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`)
+}
+
+// -------- Wallet / Payment / Subscriptions --------
+export const WalletApi = {
+  balance: () => apiGet<WalletBalance>('/wallet/balance'),
+  history: (q: { page?: number; pageSize?: number; kind?: string } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: Transaction[] }>('/wallet/transactions', q),
+  rewards: (q: { role?: 'sent' | 'received'; page?: number; pageSize?: number } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: RewardRecord[] }>('/wallet/rewards', q),
+  reward: (body: { targetType: RewardTargetType; targetId: string; points?: number; amount?: number; message?: string }) =>
+    apiPost<{ ok: boolean; rewardId: string; wallet: { points: number; cash: number; frozen: number }; refUrl?: string }>('/wallet/reward', body),
+  verification: () => apiGet<{ item: UserVerificationProfile | null }>('/wallet/verification'),
+  submitVerification: (body: { realName: string; idNumber: string; idType?: string }) =>
+    apiPost<{ item: UserVerificationProfile }>('/wallet/verification', body),
+  bankAccounts: () => apiGet<{ items: BankAccountProfile[] }>('/wallet/bank-accounts'),
+  addBankAccount: (body: { bankName: string; bankCode?: string; cardNumber: string; cardHolderName: string; phoneReserved?: string; isDefault?: boolean }) =>
+    apiPost<{ item: BankAccountProfile }>('/wallet/bank-accounts', body),
+  setDefaultBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/default`),
+  disableBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/disable`),
+  topup: (amount: number, channel: 'alipay' | 'wechat' | 'stripe') => apiPost<{ payUrl: string; orderId: string }>('/wallet/topup', { amount, channel }),
+  withdrawals: (q: { page?: number; pageSize?: number } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: WithdrawalRequestItem[] }>('/wallet/withdrawals', q),
+  withdraw: (amount: number, bankAccountId: string) => apiPost<{ orderId: string; withdrawalId: string; item: WithdrawalRequestItem }>('/wallet/withdraw', { amount, bankAccountId }),
+  apiKeys: () => apiGet<WalletApiKey[]>('/wallet/apikeys'),
+  apiCenter: (days = 7) => apiGet<ApiCenterOverview>('/wallet/api-center', { days }),
+  quotaConfig: () => apiGet<ApiQuotaConfig>('/wallet/api-config/quota'),
+  saveQuotaConfig: (body: Partial<ApiQuotaConfig>) => apiPut<ApiQuotaConfig>('/wallet/api-config/quota', body),
+  routeConfigs: () => apiGet<ApiRouteConfig[]>('/wallet/api-config/routes'),
+  saveRouteConfigs: (body: { items: ApiRouteConfig[] }) => apiPut<{ items: ApiRouteConfig[] }>('/wallet/api-config/routes', body),
+  createApiKey: (body: { name: string; provider?: string; quotaTokens?: number; groupName?: string; rateLimitPerMin?: number; expiresAt?: string | null; unlimitedQuota?: boolean; batchCount?: number }) =>
+    apiPost<{ id: string; name: string; prefix: string; key: string; createdAt: string; items?: WalletApiKey[] }>('/wallet/apikeys', body),
+  updateApiKey: (id: string, body: { name?: string; enabled?: boolean; rateLimitPerMin?: number; balanceUsd?: number; groupName?: string; quotaTokens?: number; unlimitedQuota?: boolean }) =>
+    apiPatch<{ id: string; name: string; enabled: boolean }>(`/wallet/apikeys/${id}`, body),
+  deleteApiKey: (id: string) => apiDelete<{ ok: boolean }>(`/wallet/apikeys/${id}`),
+  aiUsage: (days = 30) => apiGet<AiUsageOverview>('/wallet/ai-usage', { days })
+}
+
+// -------- Search --------
+export const SearchApi = {
+  global: (q: string, scope?: string) => apiGet<SearchResponse>('/search', { q, scope }),
+  suggestions: (q: string) => apiGet<{ suggestions: string[] }>('/search/suggestions', { q })
+}
+
+// -------- Services --------
+export const ServiceApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
+  detail: (id: string) => apiGet<Service>(`/services/${id}`),
+  create: (body: { title: string; description: string; category?: string; price: number; cover?: string; tags?: string[]; responseTime?: string }) => apiPost<{ id: string; status: string }>('/services', body),
+  order: (id: string, body: { requirement?: string } = {}) => apiPost<{ orderId: string; status: string }>(`/services/${id}/order`, body),
+  orderList: (q: { role?: 'buyer' | 'seller' | 'all'; status?: string; take?: number } = {}) => apiGet<ServiceOrderListResponse>('/services/orders', q),
+  orderDetail: (orderId: string) => apiGet<{ order: ServiceOrderDetail }>(`/services/orders/${orderId}`)
+}
+
+// -------- Notifications / Inbox --------
+export const NotificationApi = {
+  list: () => apiGet<NotificationItem[]>('/notifications'),
+  markRead: (id: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/notifications/${id}/read`),
+  markAllRead: () => apiPost<{ ok: boolean; summary: InboxSummary }>('/notifications/read-all')
+}
+
+export const InboxApi = {
+  bootstrap: (take = 40) => apiGet<InboxBootstrap>('/inbox/bootstrap', { take }),
+  summary: () => apiGet<InboxSummary>('/inbox/summary'),
+  notifications: (take = 60) => apiGet<NotificationItem[]>('/inbox/notifications', { take }),
+  dmThreads: (take = 40) => apiGet<DmThread[]>('/inbox/dm/threads', { take }),
+  dmMessages: (peerId: string, take = 50) => apiGet<DmMessage[]>(`/inbox/dm/threads/${peerId}/messages`, { take }),
+  sendDm: (peerId: string, content: string) => apiPost<{ message: DmMessage; thread: DmThread; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/messages`, { content }),
+  markDmThreadRead: (peerId: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/read`)
+}
+
+export const MessageCenterApi = {
+  bootstrap: (take = 20) => apiGet<MessageCenterBootstrap>('/message-center/bootstrap', { take }),
+  markAllRead: (tab: 'notification' | 'reply' | 'order' | 'dm') => apiPost<{ ok: boolean; summary: MessageCenterSummary }>('/message-center/read-all', { tab }),
+  markOrderRead: (orderId: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/read`),
+  deliverOrder: (orderId: string, deliverable: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary; order: { id: string; status: string; statusLabel: string; deliverable?: string; updatedAt: string } }>(`/message-center/orders/${orderId}/deliver`, { deliverable }),
+  confirmOrder: (orderId: string, body: { rating?: number; review?: string } = {}) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/confirm`, body)
+}
+
+export const ReportApi = {
+  submit: (body: { targetType: 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service'; targetId: string; reason: string; detail?: string }) =>
+    apiPost<{ ok: boolean; id: string; status: string; duplicated?: boolean }>('/reports', body),
+  mine: (q: { page?: number; pageSize?: number } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; targetType: string; targetId: string; reason: string; detail?: string; status: string; resolutionNote?: string; handledAt?: string; createdAt: string }> }>('/reports/mine', q)
+}
+
+// -------- AI proxy --------
+export const AiApi = {
+  chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
+    apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),
+  completeGhost: (prefix: string, suffix: string, context?: string) =>
+    apiPost<AiGhostResponse>('/ai/ghost', { prefix, suffix, context }),
+  models: () => apiGet<{ items: AiAvailableModel[] }>('/ai/models'),
+  recommendRoute: (prompt: string, scene: AiScene = 'chat') =>
+    apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),
+  streamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/ai/chat/stream`
+}

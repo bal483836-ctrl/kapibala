@@ -1,0 +1,338 @@
+/*
+Design reminder — 黑曜作战室：
+全局样式以深炭黑、冷青、琥珀金和硬朗切角为核心，避免圆润通用 SaaS 观感。
+表面层级要像指挥面板，数字要像仪表，交互反馈要像系统指令确认。
+*/
+
+@import 'tailwindcss';
+
+@theme inline {
+  --font-sans: 'Noto Sans SC', 'Source Han Sans SC', sans-serif;
+  --font-display: 'Oswald', 'Noto Sans SC', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', monospace;
+
+  --color-background: oklch(0.12 0.02 250);
+  --color-foreground: oklch(0.96 0.01 250);
+  --color-card: oklch(0.16 0.02 250);
+  --color-card-foreground: oklch(0.96 0.01 250);
+  --color-popover: oklch(0.16 0.02 250);
+  --color-popover-foreground: oklch(0.96 0.01 250);
+  --color-primary: oklch(0.77 0.12 215);
+  --color-primary-foreground: oklch(0.15 0.02 250);
+  --color-secondary: oklch(0.22 0.02 250);
+  --color-secondary-foreground: oklch(0.96 0.01 250);
+  --color-muted: oklch(0.21 0.02 250);
+  --color-muted-foreground: oklch(0.73 0.02 250);
+  --color-accent: oklch(0.79 0.09 85);
+  --color-accent-foreground: oklch(0.15 0.02 250);
+  --color-destructive: oklch(0.62 0.19 24);
+  --color-destructive-foreground: oklch(0.98 0.01 30);
+  --color-border: oklch(0.27 0.02 250);
+  --color-input: oklch(0.22 0.02 250);
+  --color-ring: oklch(0.76 0.11 215);
+  --radius: 1.3rem;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    min-height: 100vh;
+    background-image: radial-gradient(circle at top left, rgba(34, 211, 238, 0.08), transparent 22%), radial-gradient(circle at bottom right, rgba(245, 158, 11, 0.08), transparent 28%);
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    @apply outline-none;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .obsidian-surface {
+    position: relative;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.72), rgba(2, 6, 23, 0.86));
+    box-shadow: 0 20px 70px rgba(2, 6, 23, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(22px);
+    clip-path: polygon(0 10px, 10px 0, calc(100% - 28px) 0, 100% 28px, 100% 100%, 0 100%);
+    border-radius: 28px;
+  }
+
+  .obsidian-card {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(15, 23, 42, 0.55));
+    box-shadow: 0 18px 50px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(18px);
+  }
+
+  .obsidian-card::before,
+  .obsidian-surface::before,
+  .obsidian-hero::before,
+  .obsidian-vertical-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
+    background-size: 38px 38px;
+    opacity: 0.18;
+  }
+
+  .obsidian-hero,
+  .obsidian-vertical-card {
+    position: relative;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 30px;
+    background: rgba(2, 6, 23, 0.65);
+    box-shadow: 0 20px 60px rgba(2, 6, 23, 0.5), inset 0 1px 0 rgba(255,255,255,0.08);
+  }
+
+  .hero-overlay,
+  .vertical-card__overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1.75rem;
+    background: linear-gradient(180deg, rgba(2, 6, 23, 0.24), rgba(2, 6, 23, 0.82));
+  }
+
+  .hero-stat {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(2, 6, 23, 0.45);
+    backdrop-filter: blur(12px);
+    border-radius: 18px;
+    padding: 1rem;
+  }
+
+  .hero-stat__label {
+    font-size: 0.68rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.9);
+  }
+
+  .hero-stat__value {
+    margin-top: 0.55rem;
+    font-family: var(--font-display);
+    font-size: 1.3rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: white;
+  }
+
+  .obsidian-metric {
+    font-family: var(--font-display);
+    font-size: clamp(2rem, 3.2vw, 3rem);
+    line-height: 1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: white;
+  }
+
+  .obsidian-mini-panel {
+    display: flex;
+    min-height: 112px;
+    flex-direction: column;
+    justify-content: space-between;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    padding: 1rem;
+  }
+
+  .obsidian-mini-panel__label {
+    font-size: 0.68rem;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.76);
+  }
+
+  .obsidian-mini-panel__value {
+    margin-top: 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 0.92rem;
+    color: white;
+    line-height: 1.6;
+  }
+
+  .obsidian-label {
+    display: block;
+    margin-bottom: 0.55rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.72);
+  }
+
+  .obsidian-input {
+    min-height: 3.2rem;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: white;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+  }
+
+  .obsidian-input::placeholder {
+    color: rgba(148, 163, 184, 0.5);
+  }
+
+  .obsidian-input:focus {
+    border-color: rgba(34, 211, 238, 0.45);
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+  }
+
+  .obsidian-primary,
+  .obsidian-secondary,
+  .obsidian-danger,
+  .obsidian-ghost {
+    min-height: 2.9rem;
+    border-radius: 16px;
+    padding-inline: 1rem;
+    font-size: 0.85rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+
+  .obsidian-primary {
+    border: 1px solid rgba(34, 211, 238, 0.22);
+    background: linear-gradient(135deg, rgba(22, 78, 99, 0.95), rgba(34, 211, 238, 0.8));
+    color: #03131a;
+    box-shadow: 0 14px 40px rgba(34, 211, 238, 0.24);
+  }
+
+  .obsidian-primary:hover {
+    background: linear-gradient(135deg, rgba(34, 211, 238, 0.88), rgba(103, 232, 249, 0.92));
+  }
+
+  .obsidian-secondary {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.05);
+    color: white;
+  }
+
+  .obsidian-secondary:hover,
+  .obsidian-ghost:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .obsidian-danger {
+    border: 1px solid rgba(244, 63, 94, 0.22);
+    background: linear-gradient(135deg, rgba(127, 29, 29, 0.95), rgba(244, 63, 94, 0.72));
+    color: white;
+    box-shadow: 0 14px 34px rgba(244, 63, 94, 0.16);
+  }
+
+  .obsidian-ghost {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: transparent;
+    color: white;
+  }
+
+  .obsidian-badge {
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    padding-inline: 0.8rem;
+    padding-block: 0.28rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: rgba(226, 232, 240, 0.92);
+  }
+
+  .nav-rail {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+    padding: 1rem 1rem 1rem 1.05rem;
+    color: rgba(226, 232, 240, 0.9);
+    transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+  }
+
+  .nav-rail:hover {
+    transform: translateX(3px);
+    border-color: rgba(34, 211, 238, 0.24);
+    background: rgba(14, 116, 144, 0.12);
+  }
+
+  .nav-rail--active {
+    border-color: rgba(34, 211, 238, 0.38);
+    background: linear-gradient(135deg, rgba(8, 47, 73, 0.72), rgba(15, 23, 42, 0.78));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 10px 35px rgba(8, 47, 73, 0.2);
+  }
+
+  .ledger-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    padding: 0.95rem 1rem;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    padding-inline: 0.8rem;
+    padding-block: 0.3rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+  }
+
+  .status-pill--emerald {
+    color: rgb(167 243 208);
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.22);
+  }
+
+  .status-pill--amber {
+    color: rgb(253 230 138);
+    background: rgba(245, 158, 11, 0.12);
+    border-color: rgba(245, 158, 11, 0.22);
+  }
+
+  .status-pill--rose {
+    color: rgb(251 191 188);
+    background: rgba(244, 63, 94, 0.12);
+    border-color: rgba(244, 63, 94, 0.22);
+  }
+
+  .status-pill--slate {
+    color: rgb(203 213 225);
+    background: rgba(148, 163, 184, 0.12);
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+}
