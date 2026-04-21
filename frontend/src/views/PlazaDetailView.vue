@@ -1366,75 +1366,91 @@ onMounted(() => {
   .svc-chat-send{min-height:46px}
 }
 
-/* ── Light 主题覆盖 ── */
-:global(:root[data-theme='light']) .dp-code,
-:global(:root[data-theme='light']) .install-box {
+</style>
+
+<style>
+/* ── PlazaDetailView Light 主题覆盖（非 scoped，避免编译器剥离类名） ── */
+:root[data-theme='light'] .dp-code,
+:root[data-theme='light'] .install-box {
   background: #f6efe6;
   border-color: rgba(112, 101, 89, .12);
   color: #3f342d;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.72);
 }
 
-:global(:root[data-theme='light']) .tag {
-  background: rgba(245, 238, 230, .88);
-  color: var(--tx2);
-  border-color: rgba(112, 101, 89, .12);
+:root[data-theme='light'] .dp-code code {
+  color: #3f342d;
 }
 
-:global(:root[data-theme='light']) .dp-table th {
+:root[data-theme='light'] .dp-code .copy-code {
+  background: rgba(245, 238, 230, .88);
+  color: var(--tx2);
+  border-color: rgba(112, 101, 89, .10);
+}
+
+:root[data-theme='light'] .dp-code .copy-code:hover {
+  background: rgba(201, 120, 82, .14);
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .dp-table th {
   background: rgba(245, 238, 230, .60);
 }
 
-:global(:root[data-theme='light']) .dp-wrap.service-detail .dp-header {
+:root[data-theme='light'] .dp-table td {
+  border-color: rgba(112, 101, 89, .08);
+}
+
+:root[data-theme='light'] #page-svc-detail .dp-header {
   background: rgba(251, 248, 243, .98);
 }
 
-:global(:root[data-theme='light']) .svc-seller-card {
+:root[data-theme='light'] .svc-seller-card {
   background: linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(248, 243, 236, .92));
   border-color: rgba(112, 101, 89, .10);
 }
 
-:global(:root[data-theme='light']) .svc-right {
+:root[data-theme='light'] .svc-right {
   background: rgba(251, 248, 243, .60);
 }
 
-:global(:root[data-theme='light']) .svc-msg.seller .msg-bubble {
+:root[data-theme='light'] .svc-msg.seller .msg-bubble {
   background: rgba(245, 238, 230, .88);
   color: var(--tx);
 }
 
-:global(:root[data-theme='light']) .svc-chat-messages {
+:root[data-theme='light'] .svc-chat-messages {
   background: linear-gradient(180deg, rgba(251, 248, 243, .40), rgba(255, 255, 255, 0));
 }
 
-:global(:root[data-theme='light']) .svc-chat-input-area {
+:root[data-theme='light'] .svc-chat-input-area {
   background: rgba(251, 248, 243, .60);
 }
 
-:global(:root[data-theme='light']) .svc-top-btn-primary {
+:root[data-theme='light'] .svc-top-btn-primary {
   background: linear-gradient(180deg, #d08a4a, #c47a3e);
   color: #fff;
   border-color: rgba(201, 120, 82, .32);
   box-shadow: 0 8px 20px rgba(201, 120, 82, .14);
 }
 
-:global(:root[data-theme='light']) .svc-chat-send {
+:root[data-theme='light'] .svc-chat-send {
   background: linear-gradient(180deg, #d08a4a, #c47a3e);
   color: #fff;
 }
 
-:global(:root[data-theme='light']) .g-tag {
+:root[data-theme='light'] .g-tag {
   background: rgba(16, 185, 129, .08);
   border-color: rgba(16, 185, 129, .16);
 }
 
-:global(:root[data-theme='light']) .svc-follow-btn {
+:root[data-theme='light'] .svc-follow-btn {
   background: rgba(255, 255, 255, .84);
   border-color: rgba(112, 101, 89, .14);
 }
 
-:global(:root[data-theme='light']) .svc-follow-btn:hover,
-:global(:root[data-theme='light']) .svc-follow-btn.active {
+:root[data-theme='light'] .svc-follow-btn:hover,
+:root[data-theme='light'] .svc-follow-btn.active {
   background: rgba(201, 120, 82, .08);
   border-color: var(--amber);
   color: var(--amber);

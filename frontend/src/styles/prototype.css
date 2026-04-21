@@ -2078,6 +2078,15 @@ input[type=number].fi::-webkit-outer-spin-button{opacity:1}
   .svc-chat-send{min-height:46px}
 }
 
+/* ── 广场/服务详情 Light 主题覆盖 ── */
+:root[data-theme='light'] #page-svc-detail .dp-header{background:rgba(251,248,243,.98)}
+:root[data-theme='light'] .svc-seller-card{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(248,243,236,.92));border-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .svc-right{background:rgba(251,248,243,.60)}
+:root[data-theme='light'] .svc-msg.seller .msg-bubble{background:rgba(245,238,230,.88);color:var(--tx)}
+:root[data-theme='light'] .svc-chat-messages{background:linear-gradient(180deg,rgba(251,248,243,.40),rgba(255,255,255,0))}
+:root[data-theme='light'] .svc-chat-input-area{background:rgba(251,248,243,.60)}
+:root[data-theme='light'] .svc-chat-send{background:linear-gradient(180deg,#d08a4a,#c47a3e);color:#fff}
+
 /* ══════════════════════════════════════════════════════════════
    AI工具详情页特殊样式 / AI Tool Detail Specific
    ══════════════════════════════════════════════════════════════ */
