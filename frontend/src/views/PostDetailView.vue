@@ -765,7 +765,7 @@ function authorColor(name: string): string {
         <div class="pdact-lbl">分享</div>
       </div>
       <div class="pdact" :class="{ on: rewarded }" @click="openRewardPost">
-        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
+        <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor" stroke="none" font-family="sans-serif">¥</text></svg></div>
         <div class="pdact-lbl">{{ rewarding ? '处理中...' : rewarded ? `已投币 ${post.rewardPoints || 0}` : `投币 ${post.rewardPoints || 0}` }}</div>
       </div>
       <div class="pdact" @click="reportPost">
@@ -1297,35 +1297,6 @@ function authorColor(name: string): string {
   padding: 80px 20px;
 }
 
-/* ── Light 主题覆盖 ── */
-:global(:root[data-theme='light']) .pdbar-wrapper {
-  background: rgba(247, 244, 239, .92);
-  border-top-color: rgba(112, 101, 89, .10);
-  box-shadow: 0 -4px 16px rgba(112, 101, 89, .06);
-}
-
-:global(:root[data-theme='light']) .pdact:hover {
-  background: rgba(245, 238, 230, .88);
-}
-
-:global(:root[data-theme='light']) .pdact-ico {
-  color: var(--tx2);
-}
-
-:global(:root[data-theme='light']) .pdact-lbl {
-  color: var(--tx2);
-}
-
-:global(:root[data-theme='light']) .pdact.on .pdact-ico,
-:global(:root[data-theme='light']) .pdact.on .pdact-lbl {
-  color: var(--amber);
-}
-
-:global(:root[data-theme='light']) .pdact.on .pdact-ico svg {
-  stroke: var(--amber);
-  fill: var(--amber);
-}
-
 /* ── 响应式 ── */
 @media (max-width: 1200px) {
   .pdtoc { display: none; }
@@ -1336,5 +1307,45 @@ function authorColor(name: string): string {
   .pdright { display: none; }
   .pdin { padding: 20px 16px 80px; }
   .pdbar-wrapper { left: 0; right: 0; }
+}
+</style>
+
+<style>
+/* ── PostDetailView Light 主题覆盖（非 scoped，避免编译器剥离类名） ── */
+:root[data-theme='light'] .pdbar-wrapper {
+  background: rgba(250, 247, 243, .94);
+  border-top-color: rgba(112, 101, 89, .10);
+  box-shadow: 0 -4px 18px rgba(112, 101, 89, .07);
+  backdrop-filter: blur(12px);
+}
+
+:root[data-theme='light'] .pdbar {
+  border-color: transparent;
+}
+
+:root[data-theme='light'] .pdact {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .pdact:hover {
+  background: rgba(245, 238, 230, .80);
+}
+
+:root[data-theme='light'] .pdact-ico {
+  color: #6b5e54;
+}
+
+:root[data-theme='light'] .pdact-lbl {
+  color: #6b5e54;
+}
+
+:root[data-theme='light'] .pdact.on .pdact-ico,
+:root[data-theme='light'] .pdact.on .pdact-lbl {
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .pdact.on .pdact-ico svg {
+  stroke: var(--amber);
+  fill: var(--amber);
 }
 </style>
