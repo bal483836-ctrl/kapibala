@@ -658,96 +658,6 @@ function confirmReward() {
   100% { transform: translateY(72px) scale(1.05) rotate(18deg); opacity: 0; }
 }
 
-:global(:root[data-theme='light']) .coin-modal-box {
-  background: linear-gradient(180deg, rgba(255, 252, 247, .98), rgba(247, 241, 233, .98));
-  border-color: rgba(201, 120, 82, .18);
-  box-shadow: 0 28px 90px rgba(112, 101, 89, .18);
-}
-
-:global(:root[data-theme='light']) .coin-modal-close {
-  color: var(--tx2);
-}
-
-:global(:root[data-theme='light']) .coin-modal-close:hover {
-  background: rgba(112, 101, 89, .08);
-  color: var(--tx);
-}
-
-:global(:root[data-theme='light']) .coin-wallet-panel {
-  background: linear-gradient(135deg, rgba(255, 246, 236, .96), rgba(248, 238, 226, .98));
-  border-color: rgba(201, 120, 82, .18);
-}
-
-:global(:root[data-theme='light']) .coin-wallet-toggle,
-:global(:root[data-theme='light']) .coin-wallet-amount,
-:global(:root[data-theme='light']) .coin-total span {
-  color: var(--amber);
-}
-
-:global(:root[data-theme='light']) .coin-wallet-recharge,
-:global(:root[data-theme='light']) .coin-target-card,
-:global(:root[data-theme='light']) .coin-tier,
-:global(:root[data-theme='light']) .coin-more-box,
-:global(:root[data-theme='light']) .coin-more-input,
-:global(:root[data-theme='light']) .coin-message,
-:global(:root[data-theme='light']) .coin-foot-btn-ghost {
-  background: rgba(255, 255, 255, .84);
-  border-color: rgba(112, 101, 89, .12);
-}
-
-:global(:root[data-theme='light']) .coin-wallet-recharge:hover,
-:global(:root[data-theme='light']) .coin-tier:hover,
-:global(:root[data-theme='light']) .coin-foot-btn-ghost:hover {
-  background: rgba(245, 238, 230, .92);
-  border-color: rgba(201, 120, 82, .24);
-}
-
-:global(:root[data-theme='light']) .coin-tier.on {
-  background: linear-gradient(180deg, rgba(255, 239, 223, .98), rgba(249, 231, 214, .96));
-  border-color: rgba(201, 120, 82, .42);
-  box-shadow: inset 0 0 0 1px rgba(201, 120, 82, .12);
-}
-
-:global(:root[data-theme='light']) .coin-more-input,
-:global(:root[data-theme='light']) .coin-message {
-  color: var(--tx);
-}
-
-:global(:root[data-theme='light']) .coin-more-input:focus,
-:global(:root[data-theme='light']) .coin-message:focus {
-  background: #fffdfa;
-}
-
-:global(:root[data-theme='light']) .coin-modal-foot {
-  border-top-color: rgba(112, 101, 89, .10);
-}
-
-:global(:root[data-theme='light']) .coin-modal-badge {
-  background: linear-gradient(135deg, rgba(201, 120, 82, .16), rgba(212, 160, 100, .12));
-}
-
-:global(:root[data-theme='light']) .coin-foot-btn-primary {
-  background: linear-gradient(180deg, #d08a4a, #c47a3e);
-  color: #fff;
-}
-
-:global(:root[data-theme='light']) .coin-target-icon {
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.42);
-}
-
-:global(:root[data-theme='light']) .coin-disc {
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 10px rgba(201, 120, 82, .14);
-}
-
-:global(:root[data-theme='light']) .coin-rain-drop {
-  color: rgba(201, 120, 82, .85);
-}
-
-:global(:root[data-theme='light']) .coin-more-sparkle {
-  color: #d08a4a;
-  filter: drop-shadow(0 2px 8px rgba(201, 120, 82, .22));
-}
-
 @media (max-width: 720px) {
   .coin-modal-box {
     padding: 22px 18px 16px;
@@ -771,5 +681,184 @@ function confirmReward() {
   .coin-foot-btn {
     flex: 1;
   }
+}
+</style>
+
+<style>
+/* ── CoinRewardModal Light 主题覆盖（非 scoped，因为 Teleport 到 body） ── */
+:root[data-theme='light'] .coin-modal-overlay {
+  background: rgba(120, 110, 100, .32);
+}
+
+:root[data-theme='light'] .coin-modal-box {
+  background: linear-gradient(180deg, rgba(255, 252, 247, .99), rgba(247, 241, 233, .99));
+  border-color: rgba(201, 120, 82, .18);
+  box-shadow: 0 28px 90px rgba(112, 101, 89, .18);
+}
+
+:root[data-theme='light'] .coin-modal-close {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-modal-close:hover {
+  background: rgba(112, 101, 89, .08);
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-modal-head {
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-modal-badge {
+  background: linear-gradient(135deg, rgba(201, 120, 82, .14), rgba(212, 160, 100, .10));
+}
+
+:root[data-theme='light'] .coin-wallet-panel {
+  background: linear-gradient(135deg, rgba(255, 246, 236, .96), rgba(248, 238, 226, .98));
+  border-color: rgba(201, 120, 82, .16);
+}
+
+:root[data-theme='light'] .coin-wallet-label {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-wallet-toggle,
+:root[data-theme='light'] .coin-wallet-amount,
+:root[data-theme='light'] .coin-total span {
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-wallet-sub {
+  color: var(--tx3);
+}
+
+:root[data-theme='light'] .coin-wallet-recharge {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .14);
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-wallet-recharge:hover {
+  background: rgba(245, 238, 230, .92);
+  border-color: rgba(201, 120, 82, .24);
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-target-card {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .10);
+}
+
+:root[data-theme='light'] .coin-target-name {
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-target-sub {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-target-icon {
+  box-shadow: none;
+}
+
+:root[data-theme='light'] .coin-section-title {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-tier {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .10);
+}
+
+:root[data-theme='light'] .coin-tier:hover {
+  background: rgba(245, 238, 230, .92);
+  border-color: rgba(201, 120, 82, .22);
+}
+
+:root[data-theme='light'] .coin-tier.on {
+  background: linear-gradient(180deg, rgba(255, 243, 228, .98), rgba(249, 234, 218, .96));
+  border-color: rgba(201, 120, 82, .42);
+  box-shadow: inset 0 0 0 1px rgba(201, 120, 82, .10);
+}
+
+:root[data-theme='light'] .coin-tier-label {
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-tier.on .coin-tier-label {
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-disc {
+  filter: drop-shadow(0 4px 12px rgba(201, 120, 82, .18));
+}
+
+:root[data-theme='light'] .coin-more-box {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .10);
+}
+
+:root[data-theme='light'] .coin-more-input {
+  background: rgba(255, 255, 255, .92);
+  border-color: rgba(112, 101, 89, .14);
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-more-input:focus {
+  background: #fff;
+  border-color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-more-sparkle {
+  color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-message {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .12);
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-message::placeholder {
+  color: var(--tx3);
+}
+
+:root[data-theme='light'] .coin-message:focus {
+  background: #fff;
+  border-color: var(--amber);
+}
+
+:root[data-theme='light'] .coin-modal-foot {
+  border-top-color: rgba(112, 101, 89, .10);
+}
+
+:root[data-theme='light'] .coin-total {
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-foot-btn-ghost {
+  background: rgba(255, 255, 255, .88);
+  border-color: rgba(112, 101, 89, .14);
+  color: var(--tx2);
+}
+
+:root[data-theme='light'] .coin-foot-btn-ghost:hover {
+  background: rgba(245, 238, 230, .92);
+  border-color: rgba(201, 120, 82, .24);
+  color: var(--tx);
+}
+
+:root[data-theme='light'] .coin-foot-btn-primary {
+  background: linear-gradient(180deg, #d08a4a, #c47a3e);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(201, 120, 82, .22);
+}
+
+:root[data-theme='light'] .coin-foot-btn-primary:hover {
+  background: linear-gradient(180deg, #c47a3e, #b86e34);
+}
+
+:root[data-theme='light'] .coin-rain-drop {
+  color: rgba(201, 120, 82, .7);
 }
 </style>
