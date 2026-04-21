@@ -3,6 +3,8 @@ import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { PostApi, UserApi, LearnApi, WalletApi } from '@/api/endpoints'
+import type { Post, LearnTrack, AiUsageOverview, ProfileCenterStats } from '@/types'
 
 const router = useRouter()
 const ui = useUiStore()
@@ -37,32 +39,71 @@ const cnHolidays: Record<string, 'holiday' | 'workday'> = {
   '2026-9-27': 'workday', '2026-10-10': 'workday',
 }
 
-// ── Token 趋势数据 ──
-const tokenData = ref([
-  { day: '周一', val: 12400, model: 'DeepSeek-V3', cny: 0.025 },
-  { day: '周二', val: 22100, model: 'GPT-4o', cny: 0.044 },
-  { day: '周三', val: 9800, model: 'DeepSeek-V3', cny: 0.020 },
-  { day: '周四', val: 25600, model: 'DeepSeek-V3', cny: 0.051 },
-  { day: '周五', val: 18200, model: 'Qwen2.5', cny: 0.036 },
-  { day: '周六', val: 34500, model: 'DeepSeek-V3', cny: 0.069 },
-  { day: '今天', val: 24700, model: 'DeepSeek-V3', cny: 0.049 },
-])
-const maxToken = computed(() => Math.max(...tokenData.value.map(d => d.val)))
+// ── Token 趋势数据（真实值） ──
+interface TokenDayData { day: string; val: number; model: string; cny: number }
+const tokenData = ref<TokenDayData[]>([])
+const tokenDataLoading = ref(false)
+const maxToken = computed(() => Math.max(1, ...tokenData.value.map(d => d.val)))
 const hoveredBar = ref<number | null>(null)
 
 // ── 待办清单 ──
 type TodoItem = { id: number; text: string; done: boolean; time?: string }
-const todos = ref<TodoItem[]>([
-  { id: 1, text: '阅读 GQA 原论文', done: true },
-  { id: 2, text: '完成代码实现', done: true },
-  { id: 3, text: '发布多模态综述', done: false, time: '14:00' },
-  { id: 4, text: '更新 RAG 数据集 v2', done: false },
-  { id: 5, text: '回复评论区问题', done: false },
-])
+const todos = ref<TodoItem[]>([])
 const showTodoModal = ref(false)
 const newTodoText = ref('')
 const newTodoTime = ref('')
 const allDone = computed(() => todos.value.length > 0 && todos.value.every(t => t.done))
+
+// 从 localStorage 恢复待办数据
+function loadTodosFromStorage() {
+  try {
+    const stored = localStorage.getItem('kapibala.space.todos')
+    if (stored) {
+      todos.value = JSON.parse(stored)
+    }
+  } catch { /* noop */ }
+}
+
+function saveTodosToStorage() {
+  localStorage.setItem('kapibala.space.todos', JSON.stringify(todos.value))
+}
+
+// ── 新建目标模态框 ──
+const showGoalModal = ref(false)
+const goalPrompt = ref('')
+const goalCreating = ref(false)
+
+async function createGoal() {
+  const prompt = goalPrompt.value.trim()
+  if (!prompt) {
+    ui.toast('请输入学习目标描述', 'warning')
+    return
+  }
+  if (!auth.isLoggedIn) {
+    ui.toast('请先登录', 'warning')
+    ui.openLogin()
+    return
+  }
+  goalCreating.value = true
+  try {
+    const result = await LearnApi.generateTrack(prompt)
+    ui.toast('学习目标已创建', 'success')
+    showGoalModal.value = false
+    goalPrompt.value = ''
+    // 刷新学习进度
+    await loadLearningProgress()
+    // 跳转到学习页面查看新目标
+    if (result.track?.id) {
+      router.push(`/learn?track=${result.track.id}`)
+    } else {
+      router.push('/learn')
+    }
+  } catch (error: any) {
+    ui.toast(error?.message || '创建目标失败，请稍后重试', 'error')
+  } finally {
+    goalCreating.value = false
+  }
+}
 
 // ── 组件内提醒时间设置 ──
 const editingReminderId = ref<number | null>(null)
@@ -95,6 +136,7 @@ function saveReminder() {
   }
   editingReminderId.value = null
   editingReminderTime.value = ''
+  saveTodosToStorage()
 }
 
 function cancelReminderEdit() {
@@ -131,17 +173,15 @@ function playNotificationSound() {
 
 function showGlobalReminder(todo: TodoItem) {
   if (document.hidden) {
-    // 站外（页面不可见）：浏览器原生通知 + 提示音
     playNotificationSound()
     if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification('📋 待办提醒 - kapibala', {
-        body: `${todo.text}${todo.time ? ' (⏰ ' + todo.time + ')' : ''}`,
+      new Notification('待办提醒 - kapibala', {
+        body: `${todo.text}${todo.time ? ' (' + todo.time + ')' : ''}`,
         icon: '/favicon.ico',
         tag: 'todo-reminder-' + todo.id,
       })
     }
   } else {
-    // 站内（页面可见）：右下角提示，无提示音
     globalReminder.value = { show: true, text: todo.text, time: todo.time || '' }
     if (globalReminderTimer) clearTimeout(globalReminderTimer)
     globalReminderTimer = setTimeout(() => {
@@ -155,7 +195,6 @@ function dismissReminder() {
   if (globalReminderTimer) clearTimeout(globalReminderTimer)
 }
 
-// 请求浏览器通知权限
 function requestNotificationPermission() {
   if ('Notification' in window && Notification.permission === 'default') {
     Notification.requestPermission()
@@ -166,7 +205,17 @@ function toggleTodo(id: number) {
   const todo = todos.value.find(t => t.id === id)
   if (!todo) return
   todo.done = !todo.done
-  if (todo.done) ui.toast('✅ 已完成', 'success')
+  if (todo.done) ui.toast('已完成', 'success')
+  saveTodosToStorage()
+}
+
+function removeTodo(id: number) {
+  const idx = todos.value.findIndex(t => t.id === id)
+  if (idx >= 0) {
+    todos.value.splice(idx, 1)
+    saveTodosToStorage()
+    ui.toast('已删除', 'info')
+  }
 }
 
 function addTodo() {
@@ -182,7 +231,8 @@ function addTodo() {
   newTodoText.value = ''
   newTodoTime.value = ''
   showTodoModal.value = false
-  ui.toast('✅ 待办已添加', 'success')
+  saveTodosToStorage()
+  ui.toast('待办已添加', 'success')
 }
 
 // ── 定时提醒 ──
@@ -214,10 +264,10 @@ let dragSrc: HTMLElement | null = null
 function toggleEditMode() {
   editMode.value = !editMode.value
   if (editMode.value) {
-    ui.toast('✏️ 进入编辑模式 — 拖拽移动，右下角缩放', 'info')
+    ui.toast('进入编辑模式 — 拖拽移动，右下角缩放', 'info')
     nextTick(() => initDragAndResize())
   } else {
-    ui.toast('✅ 布局已保存', 'success')
+    ui.toast('布局已保存', 'success')
     cleanupDragAndResize()
   }
 }
@@ -279,7 +329,7 @@ function onDrop(e: DragEvent) {
   if (si < ti) grid.insertBefore(dragSrc, target.nextSibling)
   else grid.insertBefore(dragSrc, target)
   document.querySelectorAll('.dw').forEach(d => d.classList.remove('drop-target'))
-  ui.toast('✓ 卡片位置已调整', 'success')
+  ui.toast('卡片位置已调整', 'success')
 }
 
 function onResizeMouseDown(e: MouseEvent) {
@@ -298,7 +348,6 @@ function onResizeMouseDown(e: MouseEvent) {
     dw.style.height = newH + 'px'
     dw.style.minHeight = newH + 'px'
     dw.style.gridColumn = 'auto'
-    // 实时检查时钟卡片日历显示（直接操作 DOM class，和原型一致）
     if (dw.id === 'dw-clock') {
       const cal = document.getElementById('spaceCal')
       if (cal) {
@@ -310,13 +359,13 @@ function onResizeMouseDown(e: MouseEvent) {
   function onUp() {
     document.removeEventListener('mousemove', onMove)
     document.removeEventListener('mouseup', onUp)
-    ui.toast('✓ 卡片大小已调整', 'success')
+    ui.toast('卡片大小已调整', 'success')
   }
   document.addEventListener('mousemove', onMove)
   document.addEventListener('mouseup', onUp)
 }
 
-// ── 时钟卡片日历：默认隐藏，拖拽放大到 w>=240 && h>=200 时显示 ──
+// ── 时钟卡片日历 ──
 let clockResizeObserver: ResizeObserver | null = null
 
 function initClockObserver() {
@@ -328,7 +377,6 @@ function initClockObserver() {
     cal.classList.toggle('show', show)
   })
   clockResizeObserver.observe(dw0)
-  // 初始检查
   const show = dw0.offsetWidth >= 240 && dw0.offsetHeight >= 200
   cal.classList.toggle('show', show)
 }
@@ -376,16 +424,13 @@ async function fetchSiteInfo() {
   const domain = extractDomain(addUrl.value)
   if (!domain) return
   addFetchingIcon.value = true
-  // 使用 Google favicon 服务获取图标
   addFaviconUrl.value = `https://www.google.com/s2/favicons?domain=${domain}&sz=64`
-  // 尝试多个 favicon 源
   addOnlineIcons.value = [
     `https://www.google.com/s2/favicons?domain=${domain}&sz=64`,
     `https://favicon.im/${domain}`,
     `https://icons.duckduckgo.com/ip3/${domain}.ico`,
     `https://${domain}/favicon.ico`,
   ]
-  // 自动填充名称（从域名提取）
   if (!addName.value) {
     const parts = domain.replace('www.', '').split('.')
     addName.value = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
@@ -412,7 +457,7 @@ function confirmAddQuickLink() {
   }
   quickLinks.value.push(newLink)
   resetAddPanel()
-  ui.toast('✅ 快捷入口已添加', 'success')
+  ui.toast('快捷入口已添加', 'success')
 }
 
 function resetAddPanel() {
@@ -429,29 +474,183 @@ function removeQuickLink(index: number) {
   ui.toast('已移除', 'info')
 }
 
-// ── 最近文档 ──
-const recentDocs = [
-  { icon: '📄', title: 'GQA 深度解析', time: '2分钟前' },
-  { icon: '📄', title: 'RLHF 实践指南', time: '3小时前' },
-  { icon: '📄', title: '多模态综述（草稿）', time: '昨天' },
-  { icon: '📄', title: 'Flash Attention v3 笔记', time: '2天前' },
-]
+// ── 最近文档（真实帖子数据） ──
+interface RecentDoc {
+  id: string
+  icon: string
+  title: string
+  time: string
+  type: string
+}
+const recentDocs = ref<RecentDoc[]>([])
+const recentDocsLoading = ref(false)
 
-// ── 学习进度 ──
-const learningProgress = [
-  { label: 'LLM 系列', pct: 72, color: 'var(--amber)' },
-  { label: 'RAG 实战', pct: 45, color: 'var(--teal)' },
-  { label: '强化学习', pct: 20, color: 'var(--blue)' },
-  { label: '多模态', pct: 55, color: 'var(--purple)' },
-]
+function formatRelativeTime(value?: string) {
+  if (!value) return '刚刚'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return '刚刚'
+  const diff = Date.now() - ts
+  const minute = 60 * 1000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (diff < minute) return '刚刚'
+  if (diff < hour) return `${Math.max(1, Math.round(diff / minute))}分钟前`
+  if (diff < day) return `${Math.max(1, Math.round(diff / hour))}小时前`
+  if (diff < 7 * day) return `${Math.max(1, Math.round(diff / day))}天前`
+  return new Date(value).toLocaleDateString('zh-CN')
+}
 
-// ── 本周数据 ──
-const weekStats = [
-  { num: '2,341', label: '帖子总浏览', color: 'var(--al)' },
-  { num: '128', label: '收到点赞', color: 'var(--green)' },
-  { num: '21h', label: '学习时长', color: 'var(--blue)' },
-  { num: '🔥7', label: '连续打卡', color: 'var(--teal)' },
-]
+function postTypeIcon(type?: string) {
+  switch (type) {
+    case 'video': return '🎬'
+    case 'question': return '❓'
+    case 'announcement': return '📢'
+    default: return '📄'
+  }
+}
+
+async function loadRecentDocs() {
+  if (!auth.isLoggedIn || !auth.user?.id) return
+  recentDocsLoading.value = true
+  try {
+    const result = await PostApi.list({ page: 1, pageSize: 6, author: auth.user.id, sort: 'latest' } as any)
+    recentDocs.value = (result.items || []).map((post: Post) => ({
+      id: post.id,
+      icon: postTypeIcon(post.type),
+      title: post.title || '无标题',
+      time: formatRelativeTime(post.createdAt),
+      type: post.type
+    }))
+  } catch {
+    // 静默失败，保持空列表
+  } finally {
+    recentDocsLoading.value = false
+  }
+}
+
+// ── 学习进度（真实数据） ──
+interface LearningProgressItem {
+  id: string
+  label: string
+  pct: number
+  color: string
+}
+const learningProgress = ref<LearningProgressItem[]>([])
+const learningLoading = ref(false)
+
+const trackColors = ['var(--amber)', 'var(--teal)', 'var(--blue)', 'var(--purple)', 'var(--green)', 'var(--red)']
+
+async function loadLearningProgress() {
+  if (!auth.isLoggedIn) return
+  learningLoading.value = true
+  try {
+    const tracks = await LearnApi.tracks()
+    learningProgress.value = (tracks || []).slice(0, 6).map((track: LearnTrack, idx: number) => ({
+      id: track.id,
+      label: track.title || '未命名路径',
+      pct: Math.round((track.progress || 0) * 100),
+      color: track.color || trackColors[idx % trackColors.length]
+    }))
+  } catch {
+    // 静默失败
+  } finally {
+    learningLoading.value = false
+  }
+}
+
+// ── 本周数据（真实值） ──
+interface WeekStat {
+  num: string
+  label: string
+  color: string
+}
+const weekStats = ref<WeekStat[]>([
+  { num: '--', label: '帖子总浏览', color: 'var(--al)' },
+  { num: '--', label: '收到点赞', color: 'var(--green)' },
+  { num: '--', label: '笔记数量', color: 'var(--blue)' },
+  { num: '--', label: '粉丝数', color: 'var(--teal)' },
+])
+const weekStatsLoading = ref(false)
+
+function formatCompactStat(value?: number) {
+  const num = Number(value || 0)
+  const formatUnit = (base: number, suffix: 'K' | 'M') => `${base.toFixed(base >= 100 ? 0 : 1).replace(/\.0$/, '')}${suffix}`
+  if (num >= 1_000_000) return formatUnit(num / 1_000_000, 'M')
+  if (num >= 1_000) return formatUnit(num / 1_000, 'K')
+  return `${Math.round(num)}`
+}
+
+async function loadWeekStats() {
+  if (!auth.isLoggedIn) return
+  weekStatsLoading.value = true
+  try {
+    const stats: ProfileCenterStats = await UserApi.stats()
+    weekStats.value = [
+      { num: formatCompactStat(stats.views), label: '帖子总浏览', color: 'var(--al)' },
+      { num: formatCompactStat(stats.likes), label: '收到点赞', color: 'var(--green)' },
+      { num: formatCompactStat(stats.notes), label: '笔记数量', color: 'var(--blue)' },
+      { num: formatCompactStat(stats.followers), label: '粉丝数', color: 'var(--teal)' },
+    ]
+  } catch {
+    // 静默失败
+  } finally {
+    weekStatsLoading.value = false
+  }
+}
+
+// ── Token 消耗趋势（真实数据） ──
+const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+function apiProviderLabel(provider?: string) {
+  const val = String(provider || '').toLowerCase()
+  if (val.includes('deepseek')) return 'DeepSeek'
+  if (val.includes('anthropic')) return 'Anthropic'
+  if (val.includes('openai')) return 'OpenAI'
+  if (val.includes('google') || val.includes('gemini')) return 'Google'
+  if (val.includes('qwen') || val.includes('通义')) return '通义千问'
+  if (val.includes('kapibala')) return 'Kapibala'
+  return provider || '其他'
+}
+
+async function loadTokenData() {
+  if (!auth.isLoggedIn) return
+  tokenDataLoading.value = true
+  try {
+    const usage: AiUsageOverview = await WalletApi.aiUsage(7)
+    const daily = usage.daily || []
+    const today = new Date()
+
+    // 构建最近7天的数据
+    const result: TokenDayData[] = []
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today)
+      d.setDate(d.getDate() - i)
+      const dateStr = d.toISOString().split('T')[0]
+      const dayOfWeek = d.getDay()
+      const dayLabel = i === 0 ? '今天' : dayNames[dayOfWeek]
+
+      const found = daily.find(item => item.date === dateStr)
+      result.push({
+        day: dayLabel,
+        val: found ? found.tokens : 0,
+        model: '',
+        cny: found ? found.costCny : 0
+      })
+    }
+
+    // 找出主力模型
+    const topProvider = (usage.providerStats || []).sort((a, b) => b.tokens - a.tokens)[0]
+    const mainModel = topProvider ? apiProviderLabel(topProvider.provider) : ''
+    result.forEach(r => { if (!r.model) r.model = mainModel })
+
+    tokenData.value = result
+  } catch {
+    // 静默失败，保持空数据
+    tokenData.value = []
+  } finally {
+    tokenDataLoading.value = false
+  }
+}
 
 // ── 日历 ──
 const calYear = ref(new Date().getFullYear())
@@ -489,12 +688,24 @@ function calNav(dir: number) {
   calYear.value = y
 }
 
+// ── 数据加载 ──
+async function loadAllData() {
+  await Promise.allSettled([
+    loadRecentDocs(),
+    loadLearningProgress(),
+    loadWeekStats(),
+    loadTokenData()
+  ])
+}
+
 onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
+  loadTodosFromStorage()
   todos.value.forEach(t => { if (t.time && !t.done) scheduleReminder(t) })
   nextTick(() => initClockObserver())
   requestNotificationPermission()
+  loadAllData()
 })
 
 onUnmounted(() => {
@@ -516,9 +727,9 @@ onUnmounted(() => {
           <div class="gr-icon">⏰</div>
         </div>
         <div class="gr-body">
-          <div class="gr-title">📋 待办提醒</div>
+          <div class="gr-title">待办提醒</div>
           <div class="gr-text">{{ globalReminder.text }}</div>
-          <div class="gr-time" v-if="globalReminder.time">⏰ 设定时间：{{ globalReminder.time }}</div>
+          <div class="gr-time" v-if="globalReminder.time">设定时间：{{ globalReminder.time }}</div>
         </div>
         <button class="gr-close" @click="dismissReminder">✕</button>
         <div class="gr-progress"></div>
@@ -531,11 +742,11 @@ onUnmounted(() => {
         <div class="dash-hd">
           <div class="dash-avatar">🐾</div>
           <div>
-            <div class="dash-greeting">欢迎回来，{{ auth.user?.nickname || 'Kapy 同学' }} 👋</div>
+            <div class="dash-greeting">欢迎回来，{{ auth.user?.nickname || 'Kapy 同学' }}</div>
             <div class="dash-sub">愿你以渺小启程，以伟大结尾</div>
           </div>
           <button class="dash-edit-btn" :class="{ active: editMode }" @click="toggleEditMode">
-            {{ editMode ? '✅ 完成编辑' : '✏️ 编辑布局' }}
+            {{ editMode ? '完成编辑' : '编辑布局' }}
           </button>
         </div>
 
@@ -548,7 +759,6 @@ onUnmounted(() => {
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
             <div class="clk">{{ clockTime }}</div>
             <div class="clk-d">{{ clockDate }}</div>
-            <!-- 内嵌日历：拖拽放大到足够大时显示（始终渲染，用 CSS class 控制） -->
               <div class="space-cal" id="spaceCal">
                 <div class="sc-hd">
                   <button class="sc-nav" @click="calNav(-1)">‹</button>
@@ -587,11 +797,14 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- 卡片2：本周数据 -->
+          <!-- 卡片2：本周数据（真实） -->
           <div class="dw dw-5" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
-            <div class="wh"><span class="wi">📊</span><span class="wt">本周数据</span></div>
+            <div class="wh">
+              <span class="wi">📊</span><span class="wt">数据概览</span>
+              <span v-if="weekStatsLoading" class="wt-loading">加载中...</span>
+            </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px">
               <div v-for="s in weekStats" :key="s.label" class="ms-card">
                 <div class="ms-num" :style="{ color: s.color }">{{ s.num }}</div>
@@ -606,9 +819,13 @@ onUnmounted(() => {
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
               <span class="wi">✅</span><span class="wt">待办清单</span>
-              <button class="btn btn-g btn-xs" style="margin-left:auto" @click="showTodoModal = true">＋ 新建</button>
+              <div style="margin-left:auto; display:flex; gap:4px;">
+                <button class="btn btn-p btn-xs" @click.stop="showGoalModal = true">🎯 新建目标</button>
+                <button class="btn btn-g btn-xs" @click.stop="showTodoModal = true">＋ 新建</button>
+              </div>
             </div>
             <div id="goalList">
+              <div v-if="todos.length === 0" class="empty-hint">暂无待办事项，点击"新建"添加</div>
               <div v-for="todo in todos" :key="todo.id" class="tdo">
                 <div class="tdc" :class="{ ck: todo.done }" @click="toggleTodo(todo.id)">{{ todo.done ? '✓' : '' }}</div>
                 <span class="tdt" :class="{ ck: todo.done }">{{ todo.text }}</span>
@@ -624,14 +841,17 @@ onUnmounted(() => {
                   <span v-if="todo.time && !todo.done" class="tdo-time" @click="openReminderEditor(todo, $event)">⏰ {{ todo.time }}</span>
                   <span v-if="!todo.time && !todo.done" class="tdo-add-time" @click="openReminderEditor(todo, $event)" title="添加提醒">🔔</span>
                 </template>
+                <span class="tdo-del" @click.stop="removeTodo(todo.id)" title="删除">✕</span>
               </div>
             </div>
             <Transition name="flower">
-              <div v-if="allDone" class="flower">
+              <div v-if="allDone && todos.length > 0" class="flower">
                 <span class="flower-icon">🌸</span>
                 <span>今日目标全部完成！</span>
               </div>
             </Transition>
+
+            <!-- 新建待办模态框 -->
             <Transition name="modal">
               <div v-if="showTodoModal" class="todo-modal">
                 <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
@@ -644,15 +864,39 @@ onUnmounted(() => {
                 </div>
               </div>
             </Transition>
+
+            <!-- 新建学习目标模态框 -->
+            <Transition name="modal">
+              <div v-if="showGoalModal" class="todo-modal goal-modal">
+                <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">🎯 新建学习目标</div>
+                <div style="font-size:11px; color:var(--tx3); margin-bottom:10px">
+                  描述你想学习的内容，AI 将自动生成学习路径
+                </div>
+                <input class="fi" v-model="goalPrompt" placeholder="例如：系统学习 Transformer 架构原理..."
+                  style="margin-bottom:10px" @keydown.enter="!goalCreating && createGoal()" />
+                <div style="display:flex; gap:6px; justify-content:flex-end">
+                  <button class="btn btn-g btn-xs" @click="showGoalModal = false" :disabled="goalCreating">取消</button>
+                  <button class="btn btn-p btn-xs" @click="createGoal()" :disabled="goalCreating">
+                    {{ goalCreating ? '创建中...' : '创建目标' }}
+                  </button>
+                </div>
+              </div>
+            </Transition>
           </div>
 
-          <!-- 卡片4：最近文档 -->
+          <!-- 卡片4：最近文档（真实帖子） -->
           <div class="dw dw-8" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
-            <div class="wh"><span class="wi">📄</span><span class="wt">最近文档</span></div>
+            <div class="wh">
+              <span class="wi">📄</span><span class="wt">最近文档</span>
+              <span v-if="recentDocsLoading" class="wt-loading">加载中...</span>
+            </div>
             <div>
-              <div v-for="doc in recentDocs" :key="doc.title" class="drow" @click="router.push('/notes')">
+              <div v-if="recentDocs.length === 0 && !recentDocsLoading" class="empty-hint">
+                {{ auth.isLoggedIn ? '暂无发布的文档' : '登录后查看你的文档' }}
+              </div>
+              <div v-for="doc in recentDocs" :key="doc.id" class="drow" @click="router.push(`/post/${doc.id}`)">
                 <span>{{ doc.icon }}</span>
                 <span class="dr-t">{{ doc.title }}</span>
                 <span class="dr-m">{{ doc.time }}</span>
@@ -660,13 +904,19 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- 卡片5：学习进度 -->
+          <!-- 卡片5：学习进度（真实数据） -->
           <div class="dw dw-6" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
-            <div class="wh"><span class="wi">📈</span><span class="wt">学习进度</span></div>
+            <div class="wh">
+              <span class="wi">📈</span><span class="wt">学习进度</span>
+              <span v-if="learningLoading" class="wt-loading">加载中...</span>
+            </div>
             <div>
-              <div v-for="p in learningProgress" :key="p.label" class="prw">
+              <div v-if="learningProgress.length === 0 && !learningLoading" class="empty-hint">
+                {{ auth.isLoggedIn ? '暂无学习路径，点击"新建目标"开始' : '登录后查看学习进度' }}
+              </div>
+              <div v-for="p in learningProgress" :key="p.id" class="prw" @click="router.push(`/learn?track=${p.id}`)">
                 <span class="prl">{{ p.label }}</span>
                 <div class="prb"><div class="prf" :style="{ width: p.pct + '%', background: p.color }"></div></div>
                 <span class="prp">{{ p.pct }}%</span>
@@ -675,38 +925,45 @@ onUnmounted(() => {
             <button class="btn btn-g btn-xs" style="margin-top:9px" @click="router.push('/learn')">查看完整路径 →</button>
           </div>
 
-          <!-- 卡片6：Token 消耗趋势 -->
+          <!-- 卡片6：Token 消耗趋势（真实数据） -->
           <div class="dw dw-12" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
               <span class="wi">⚡</span>
               <span class="wt">Token 消耗趋势（近7天）</span>
+              <span v-if="tokenDataLoading" class="wt-loading">加载中...</span>
               <button class="btn btn-g btn-xs" style="margin-left:auto" @click="router.push('/settings/api')">查看详情</button>
             </div>
-            <div class="token-chart">
-              <div v-for="(d, i) in tokenData" :key="d.day" class="sp-bar-wrap"
-                @mouseenter="hoveredBar = i" @mouseleave="hoveredBar = null">
-                <div class="sp-bar" :style="{
-                  height: Math.max(6, Math.round((d.val / maxToken) * 56)) + 'px',
-                  background: i === tokenData.length - 1 ? 'var(--amber)' : 'var(--ad)',
-                  opacity: hoveredBar === i ? '0.75' : '1'
-                }"></div>
-                <div class="sp-lbl" :class="{ active: hoveredBar === i }">
-                  <template v-if="hoveredBar === i">
-                    <span class="sp-lbl-day">{{ d.day }}</span>
-                    <span class="sp-lbl-tok">{{ (d.val / 1000).toFixed(1) }}K</span>
-                    <span class="sp-lbl-cny">¥{{ d.cny.toFixed(2) }}</span>
-                  </template>
-                  <template v-else>{{ d.day }}</template>
+            <div v-if="tokenData.length === 0 && !tokenDataLoading" class="empty-hint" style="padding:20px 0">
+              {{ auth.isLoggedIn ? '暂无 Token 消耗记录' : '登录后查看消耗数据' }}
+            </div>
+            <template v-else>
+              <div class="token-chart">
+                <div v-for="(d, i) in tokenData" :key="d.day" class="sp-bar-wrap"
+                  @mouseenter="hoveredBar = i" @mouseleave="hoveredBar = null">
+                  <div class="sp-bar" :style="{
+                    height: Math.max(6, Math.round((d.val / maxToken) * 56)) + 'px',
+                    background: i === tokenData.length - 1 ? 'var(--amber)' : 'var(--ad)',
+                    opacity: hoveredBar === i ? '0.75' : '1'
+                  }"></div>
+                  <div class="sp-lbl" :class="{ active: hoveredBar === i }">
+                    <template v-if="hoveredBar === i">
+                      <span class="sp-lbl-day">{{ d.day }}</span>
+                      <span class="sp-lbl-tok">{{ (d.val / 1000).toFixed(1) }}K</span>
+                      <span class="sp-lbl-cny">¥{{ d.cny.toFixed(3) }}</span>
+                    </template>
+                    <template v-else>{{ d.day }}</template>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div class="token-summary">
-              <span>总计：<strong>{{ tokenData.reduce((s,d) => s+d.val, 0).toLocaleString() }}</strong> tokens</span>
-              <span>日均：<strong>{{ Math.round(tokenData.reduce((s,d) => s+d.val, 0) / tokenData.length).toLocaleString() }}</strong> tokens</span>
-              <span style="margin-left:auto; color:var(--amber)">⚡ DeepSeek-V3 主力</span>
-            </div>
+              <div class="token-summary">
+                <span>总计：<strong>{{ tokenData.reduce((s,d) => s+d.val, 0).toLocaleString() }}</strong> tokens</span>
+                <span>日均：<strong>{{ Math.round(tokenData.reduce((s,d) => s+d.val, 0) / Math.max(1, tokenData.length)).toLocaleString() }}</strong> tokens</span>
+                <span>费用：<strong>¥{{ tokenData.reduce((s,d) => s+d.cny, 0).toFixed(3) }}</strong></span>
+                <span v-if="tokenData.some(d => d.model)" style="margin-left:auto; color:var(--amber)">⚡ {{ tokenData.find(d => d.model)?.model }} 主力</span>
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -871,6 +1128,8 @@ onUnmounted(() => {
 .wh { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
 .wi { font-size: 14px; }
 .wt { font-size: 12px; font-weight: 600; color: var(--tx); }
+.wt-loading { font-size: 10px; color: var(--tx3); margin-left: 4px; animation: pulse 1.5s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
 /* ── 时钟 ── */
 .clk { font-size: 28px; font-weight: 700; color: var(--tx); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
@@ -918,6 +1177,12 @@ onUnmounted(() => {
 .tdo-add-time { font-size: 11px; opacity: 0; cursor: pointer; transition: opacity .15s; }
 .tdo:hover .tdo-add-time { opacity: 0.5; }
 .tdo-add-time:hover { opacity: 1 !important; }
+.tdo-del {
+  font-size: 10px; color: var(--tx3); opacity: 0; cursor: pointer;
+  transition: all .15s; padding: 2px 4px; border-radius: 4px; flex-shrink: 0;
+}
+.tdo:hover .tdo-del { opacity: 0.5; }
+.tdo-del:hover { opacity: 1 !important; color: var(--red); background: var(--redd); }
 
 .reminder-editor { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .reminder-editor-input {
@@ -934,6 +1199,11 @@ onUnmounted(() => {
 .reminder-editor-ok:hover { background: rgba(38,160,123,.3); }
 .reminder-editor-cancel { background: rgba(255,100,100,.1); color: #f66; }
 .reminder-editor-cancel:hover { background: rgba(255,100,100,.2); }
+
+/* ── 空状态提示 ── */
+.empty-hint {
+  text-align: center; padding: 16px 0; font-size: 12px; color: var(--tx3);
+}
 
 /* ── 小红花 ── */
 .flower {
@@ -957,6 +1227,12 @@ onUnmounted(() => {
   border-radius: 0 0 14px 14px; padding: 14px 16px;
   backdrop-filter: blur(12px); z-index: 10;
 }
+.goal-modal {
+  border-radius: 14px; bottom: auto; top: 50%; left: 50%;
+  transform: translate(-50%, -50%); right: auto;
+  width: calc(100% - 24px); max-width: 360px;
+  border: 1px solid var(--amber); box-shadow: 0 8px 32px rgba(0,0,0,.4);
+}
 .modal-enter-active { animation: modalIn .2s ease; }
 .modal-leave-active { animation: modalOut .15s ease; }
 @keyframes modalIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -966,12 +1242,13 @@ onUnmounted(() => {
 .drow { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: .5px solid var(--bd); cursor: pointer; transition: background .12s; }
 .drow:first-child { border-top: none; }
 .drow:hover { background: rgba(255,255,255,.02); }
-.dr-t { flex: 1; font-size: 12px; color: var(--tx2); }
+.dr-t { flex: 1; font-size: 12px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dr-m { font-size: 10px; color: var(--tx3); white-space: nowrap; }
 
 /* ── 学习进度 ── */
-.prw { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.prl { font-size: 11px; color: var(--tx2); width: 60px; flex-shrink: 0; }
+.prw { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; cursor: pointer; border-radius: 6px; padding: 2px 0; transition: background .12s; }
+.prw:hover { background: rgba(255,255,255,.02); }
+.prl { font-size: 11px; color: var(--tx2); width: 80px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prb { flex: 1; height: 5px; background: var(--s3); border-radius: 3px; overflow: hidden; }
 .prf { height: 100%; border-radius: 3px; transition: width .4s ease; }
 .prp { font-size: 10px; color: var(--tx3); width: 32px; text-align: right; flex-shrink: 0; }
@@ -989,10 +1266,10 @@ onUnmounted(() => {
 .sp-lbl-day { display: block; color: var(--tx2); font-size: 11px; }
 .sp-lbl-tok { display: block; color: var(--amber); font-weight: 600; font-size: 12px; }
 .sp-lbl-cny { display: block; color: var(--green); font-size: 11px; }
-.token-summary { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--tx3); }
+.token-summary { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--tx3); flex-wrap: wrap; }
 .token-summary strong { color: var(--tx2); font-weight: 600; }
 
-/* ── 日历（默认隐藏，拖拽放大后显示，由全局 prototype.css 控制 .space-cal / .space-cal.show）── */
+/* ── 日历 ── */
 .sc-hd { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
 .sc-title { font-size: 11px; color: var(--tx2); font-weight: 500; }
 .sc-nav { background: none; border: none; color: var(--tx3); cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1; }
