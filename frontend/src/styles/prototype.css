@@ -1531,6 +1531,10 @@ textarea.fi{resize:none}
 .pdact:hover{background:var(--s2)}.pdact.on .pdact-ico{color:var(--al)}.pdact.on .pdact-lbl{color:var(--al)}
 .pdact-ico{font-size:18px;line-height:1}
 .pdact-lbl{font-size:10px;color:var(--tx3)}
+:root[data-theme='light'] .pdbar{background:rgba(250,247,243,.94);border-top-color:rgba(112,101,89,.10);box-shadow:0 -4px 18px rgba(112,101,89,.07)}
+:root[data-theme='light'] .pdact-ico,:root[data-theme='light'] .pdact-lbl{color:#6b5e54}
+:root[data-theme='light'] .pdact:hover{background:rgba(245,238,230,.80)}
+:root[data-theme='light'] .pdact.on .pdact-ico,:root[data-theme='light'] .pdact.on .pdact-lbl{color:var(--amber)}
 .pdright{width:240px;background:var(--s1);border-left:.5px solid var(--bd);padding:14px;overflow-y:auto;flex-shrink:0}
 .authprof{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px;margin-bottom:14px}
 .authprof-top{display:flex;align-items:center;gap:9px;margin-bottom:8px}
