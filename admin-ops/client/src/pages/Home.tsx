@@ -1,65 +1,118 @@
 /**
- * Kapibala 独立管理后台 — 主页面
+ * Kapibala 独立管理后台 — 主页面（真实API版）
  * 严格参照 kapibala-admin-secure.html 原型
- * 日间配色 · 减少浮窗 · 6大模块20子页面
+ * 日间配色 · 减少浮窗 · 6大模块20子页面 · 真实后端对接
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  type AdminState,
-  type MsgItem,
-  adminStatusCls,
+  ADMIN_NAV,
+  ADMIN_PERMISSION_MODULES,
+  ADMIN_ROLES,
   adminFindMeta,
   adminNowText,
-  adminAfterHours,
-  createInitialState,
-  ADMIN_PERMISSION_MODULES,
+  formatTime,
+  statusCls,
 } from '@/lib/admin-state'
+import {
+  type AdminSession,
+  loginAdmin,
+  getOverview,
+  getUsers,
+  updateUserStatus,
+  getPosts,
+  reviewPost,
+  getNotes,
+  reviewNote,
+  getResources,
+  reviewResource,
+  getReports,
+  resolveReport,
+  getVerifications,
+  getBankAccounts,
+  getWithdrawals,
+  batchReviewWithdrawals,
+  createTestTopup,
+  getOrders,
+  resolveOrderDispute,
+  getAuditLogs,
+  getSystemMonitor,
+  resolveApiBase,
+} from '@/lib/admin-api'
 
-/* ===== 全局 Toast ===== */
+/* ===== Toast ===== */
 function showToast(msg: string) {
   let el = document.getElementById('toast')
-  if (!el) {
-    el = document.createElement('div')
-    el.id = 'toast'
-    document.body.appendChild(el)
-  }
-  el.textContent = msg
-  el.classList.add('sh')
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el) }
+  el.textContent = msg; el.classList.add('sh')
   setTimeout(() => el!.classList.remove('sh'), 2200)
 }
 
-/* ===== Tag 组件 ===== */
+/* ===== Tag ===== */
 function Tag({ text }: { text: string }) {
-  return <span className={`tag ${adminStatusCls(text)}`}>{text}</span>
+  return <span className={`tag ${statusCls(text)}`}>{text}</span>
+}
+
+/* ===== Loading ===== */
+function Loading() {
+  return <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>加载中...</div>
+}
+
+/* ===== Empty ===== */
+function Empty({ text = '暂无数据' }: { text?: string }) {
+  return <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>{text}</div>
+}
+
+/* ===== 通用 Hook：带 loading/error 的 API 调用 ===== */
+function useApi<T>(fetcher: () => Promise<T>, deps: any[] = []) {
+  const [data, setData] = useState<T | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const reload = useCallback(() => {
+    setLoading(true); setError('')
+    fetcher().then(setData).catch(e => setError(e.message)).finally(() => setLoading(false))
+  }, deps)
+  useEffect(() => { reload() }, [reload])
+  return { data, loading, error, reload, setData }
 }
 
 /* ===== 主组件 ===== */
 export default function Home() {
-  const [S, setS] = useState<AdminState>(createInitialState)
-  const [loginUser, setLoginUser] = useState('admin_root')
+  const [session, setSession] = useState<AdminSession | null>(() => {
+    try { const s = localStorage.getItem('admin_session'); return s ? JSON.parse(s) : null } catch { return null }
+  })
+  const [current, setCurrent] = useState('dashboard.overview')
+  const [loginUser, setLoginUser] = useState('')
   const [loginPwd, setLoginPwd] = useState('')
-  const [loginOtp, setLoginOtp] = useState('')
-  const [remember, setRemember] = useState(true)
-  const [msgOpen, setMsgOpen] = useState(false)
-  const [selectedMsg, setSelectedMsg] = useState(0)
-  const [msgDraft, setMsgDraft] = useState('')
+  const [loginApiBase, setLoginApiBase] = useState('')
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [loginError, setLoginError] = useState('')
 
-  const up = useCallback((fn: (s: AdminState) => AdminState) => setS(prev => fn({ ...prev })), [])
-  const nav = useCallback((key: string) => up(s => { s.current = key; return s }), [up])
+  const meta = useMemo(() => adminFindMeta(current), [current])
 
-  const meta = useMemo(() => adminFindMeta(S, S.current), [S])
-
-  /* ===== 登录 ===== */
   function handleLogin() {
     if (!loginUser.trim() || !loginPwd.trim()) { showToast('请输入用户名和密码'); return }
-    if (!loginOtp.trim() || loginOtp.length !== 6) { showToast('请输入 6 位 U 盾验证码'); return }
-    up(s => { s.authenticated = true; s.initialized = true; return s })
-    showToast('三因子认证通过 · 已进入管理后台')
+    setLoginLoading(true); setLoginError('')
+    loginAdmin({ apiBase: loginApiBase || undefined, username: loginUser, password: loginPwd })
+      .then(s => {
+        if (!['ADMIN', 'MODERATOR'].includes(String(s.user.role).toUpperCase())) {
+          setLoginError('该账号没有管理员权限'); return
+        }
+        localStorage.setItem('admin_session', JSON.stringify(s))
+        setSession(s)
+        showToast('登录成功 · 已进入管理后台')
+      })
+      .catch(e => setLoginError(e.message))
+      .finally(() => setLoginLoading(false))
+  }
+
+  function handleLogout() {
+    localStorage.removeItem('admin_session')
+    setSession(null)
   }
 
   /* ===== 登录页 ===== */
-  if (!S.authenticated) {
+  if (!session) {
     return (
       <div style={{ minHeight: '100vh', background: '#f7f8fa', display: 'flex', flexDirection: 'column' }}>
         <div className="admin-topbar">
@@ -67,7 +120,7 @@ export default function Home() {
             <div className="admin-logo">🔒</div>
             <div>
               <div style={{ fontWeight: 700, fontSize: 16, color: '#1a1d26' }}>Kapibala 独立管理后台</div>
-              <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 三因子认证</div>
+              <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 管理员专属</div>
             </div>
           </div>
           <div className="secure-badge">安全等级 <strong>S-1</strong></div>
@@ -76,25 +129,33 @@ export default function Home() {
           <div className="admin-login-shell">
             <div className="admin-login-hero">
               <div className="admin-login-kicker">Secure Admin Console</div>
-              <h2>独立管理后台<br />三因子安全认证</h2>
-              <p>本管理后台与社区前台完全分离，所有管理操作均需通过用户名 + 密码 + U 盾 OTP 三因子认证。关键操作自动写入审计日志，支持设备信任策略。</p>
+              <h2>独立管理后台<br />安全认证登录</h2>
+              <p>本管理后台与社区前台完全分离，仅限 ADMIN / MODERATOR 角色账号登录。所有管理操作均写入审计日志。</p>
               <div className="admin-login-points">
-                <div className="admin-login-point"><span>1</span><div><strong>用户名 + 密码</strong><p>管理员专属账号体系，与社区账号完全隔离。</p></div></div>
-                <div className="admin-login-point"><span>2</span><div><strong>U 盾 OTP 验证</strong><p>每次登录需输入硬件 U 盾生成的 6 位动态验证码。</p></div></div>
-                <div className="admin-login-point"><span>3</span><div><strong>设备信任策略</strong><p>可信设备 30 天内免 OTP，新设备强制三因子。</p></div></div>
+                <div className="admin-login-point"><span>1</span><div><strong>管理员账号</strong><p>使用社区后端的管理员账号登录，角色需为 ADMIN 或 MODERATOR。</p></div></div>
+                <div className="admin-login-point"><span>2</span><div><strong>操作审计</strong><p>所有审核、冻结、退款等关键操作自动写入审计日志，可追溯。</p></div></div>
+                <div className="admin-login-point"><span>3</span><div><strong>站内信联动</strong><p>审核结果、冻结通知等自动推送站内私信给用户。</p></div></div>
               </div>
             </div>
             <div className="admin-login-panel">
               <div className="admin-login-title">安全登录</div>
-              <div className="admin-login-sub">请输入管理员凭证与 U 盾验证码</div>
+              <div className="admin-login-sub">请输入管理员凭证</div>
+              {loginError && <div style={{ padding: '8px 12px', borderRadius: 8, background: '#fef2f2', color: '#dc2626', fontSize: 12, marginBottom: 8 }}>{loginError}</div>}
               <div style={{ display: 'grid', gap: 10 }}>
-                <div><label className="fl">管理员账号</label><input className="fi" value={loginUser} onChange={e => setLoginUser(e.target.value)} placeholder="admin_root" /></div>
-                <div><label className="fl">密码</label><input className="fi" type="password" value={loginPwd} onChange={e => setLoginPwd(e.target.value)} placeholder="••••••••" /></div>
-                <div><label className="fl">U 盾验证码 (6 位)</label><input className="fi" value={loginOtp} onChange={e => setLoginOtp(e.target.value)} maxLength={6} placeholder="000000" /></div>
-                <label className="admin-check-row"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />记住此设备 30 天</label>
-                <button className="btn btn-p" style={{ width: '100%', marginTop: 6, height: 44 }} onClick={handleLogin}>验证并登录</button>
+                <div><label className="fl">管理员账号</label><input className="fi" value={loginUser} onChange={e => setLoginUser(e.target.value)} placeholder="用户名" /></div>
+                <div><label className="fl">密码</label><input className="fi" type="password" value={loginPwd} onChange={e => setLoginPwd(e.target.value)} placeholder="••••••••" onKeyDown={e => e.key === 'Enter' && handleLogin()} /></div>
+                <details style={{ fontSize: 11, color: '#7f8ba3' }}>
+                  <summary style={{ cursor: 'pointer' }}>高级选项：自定义 API 地址</summary>
+                  <div style={{ marginTop: 6 }}>
+                    <label className="fl">API 地址（留空使用同域）</label>
+                    <input className="fi" value={loginApiBase} onChange={e => setLoginApiBase(e.target.value)} placeholder={resolveApiBase()} />
+                  </div>
+                </details>
+                <button className="btn btn-p" style={{ width: '100%', marginTop: 6, height: 44 }} onClick={handleLogin} disabled={loginLoading}>
+                  {loginLoading ? '登录中...' : '验证并登录'}
+                </button>
               </div>
-              <p className="admin-help-note" style={{ marginTop: 14 }}>登录、退出、权限变更等关键操作均写入审计日志。如果 U 盾遗失，请联系超级管理员重置。</p>
+              <p className="admin-help-note" style={{ marginTop: 14 }}>登录、退出、权限变更等关键操作均写入审计日志。</p>
             </div>
           </div>
         </div>
@@ -105,19 +166,19 @@ export default function Home() {
   /* ===== 已登录主界面 ===== */
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#f7f8fa' }}>
-      {/* 顶部栏 */}
       <div className="admin-topbar">
         <div className="admin-topbar-title">
           <div className="admin-logo">🛡</div>
           <div>
             <div style={{ fontWeight: 700, fontSize: 16, color: '#1a1d26' }}>Kapibala 独立管理后台</div>
-            <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 三因子认证</div>
+            <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>与社区前台完全分离 · 管理员专属</div>
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button className="btn btn-sm" onClick={() => setMsgOpen(!msgOpen)}>📨 站内信</button>
-          <div className="secure-badge">安全等级 <strong>S-1</strong> · {loginUser}</div>
-          <button className="btn btn-sm" onClick={() => up(s => { s.authenticated = false; return s })}>退出</button>
+          <div className="secure-badge">
+            {session.user.nickname || session.user.username} · {session.user.role}
+          </div>
+          <button className="btn btn-sm" onClick={handleLogout}>退出</button>
         </div>
       </div>
 
@@ -129,23 +190,18 @@ export default function Home() {
               <div className="admin-brand-icon">K</div>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>管理控制台</div>
-                <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>admin_root · 超级管理员</div>
+                <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>{session.user.nickname || session.user.username} · {session.user.role}</div>
               </div>
             </div>
           </div>
-          <div className="admin-trust-card">
-            <div style={{ fontSize: 10, color: '#c8842e', letterSpacing: '0.06em', marginBottom: 6 }}>可信设备</div>
-            <div style={{ fontSize: 11, color: '#6b7280' }}>MacBook Pro · Chrome · 上海</div>
-            <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 4 }}>信任有效期至 2026-05-18</div>
-          </div>
-          {S.nav.map(group => (
+          {ADMIN_NAV.map(group => (
             <div className="admin-nav-group" key={group.group}>
               <div className="admin-nav-group-title">{group.icon} {group.group}</div>
               {group.items.map(item => (
-                <div key={item.key} className={`admin-nav-item ${S.current === item.key ? 'active' : ''}`} onClick={() => nav(item.key)}>
+                <div key={item.key} className={`admin-nav-item ${current === item.key ? 'active' : ''}`} onClick={() => setCurrent(item.key)}>
                   <div className="admin-nav-ico">{group.icon}</div>
                   <div>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: S.current === item.key ? '#c8842e' : '#1a1d26' }}>{item.label}</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: current === item.key ? '#c8842e' : '#1a1d26' }}>{item.label}</div>
                     <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 2 }}>{item.desc}</div>
                   </div>
                 </div>
@@ -162,143 +218,114 @@ export default function Home() {
               <div style={{ fontSize: 22, fontWeight: 700, color: '#1a1d26', marginTop: 4 }}>{meta.label}</div>
               {meta.desc && <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 4 }}>{meta.desc}</div>}
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn-sm" onClick={() => showToast('数据已刷新')}>🔄 刷新</button>
-            </div>
           </div>
           <div className="admin-content">
-            {/* ===== 仪表盘 · 概览 ===== */}
-            {S.current === 'dashboard.overview' && <DashboardOverview S={S} up={up} nav={nav} />}
-            {/* ===== 运营管理 ===== */}
-            {S.current === 'ops.notice' && <OpsNotice S={S} up={up} />}
-            {S.current === 'ops.stats' && <OpsStats S={S} />}
-            {S.current === 'ops.feedback' && <OpsFeedback S={S} up={up} />}
-            {/* ===== 内容管理 ===== */}
-            {S.current === 'content.audit' && <ContentAudit S={S} up={up} />}
-            {S.current === 'content.report' && <ContentReport S={S} up={up} />}
-            {S.current === 'content.distribution' && <ContentDistribution S={S} up={up} />}
-            {S.current === 'content.editorial' && <ContentEditorial S={S} up={up} />}
-            {/* ===== 交易管理 ===== */}
-            {S.current === 'trade.funds' && <TradeFunds S={S} />}
-            {S.current === 'trade.orders' && <TradeOrders S={S} up={up} />}
-            {S.current === 'trade.disputes' && <TradeDisputes S={S} up={up} />}
-            {S.current === 'trade.income' && <TradeIncome S={S} />}
-            {/* ===== 产品配置 ===== */}
-            {S.current === 'product.models' && <ProductModels S={S} up={up} />}
-            {S.current === 'product.tools' && <ProductTools S={S} />}
-            {S.current === 'product.video' && <ProductVideo S={S} />}
-            {S.current === 'product.recommend' && <ProductRecommend S={S} />}
-            {/* ===== 系统 ===== */}
-            {S.current === 'system.logs' && <SystemLogs S={S} />}
-            {S.current === 'system.anomaly' && <SystemAnomaly S={S} up={up} />}
-            {S.current === 'system.roles' && <SystemRoles S={S} />}
-            {S.current === 'system.security' && <SystemSecurity S={S} />}
+            {current === 'dashboard.overview' && <DashboardOverview session={session} nav={setCurrent} />}
+            {current === 'ops.notice' && <OpsNotice session={session} />}
+            {current === 'ops.stats' && <OpsStats session={session} />}
+            {current === 'ops.feedback' && <OpsFeedback session={session} />}
+            {current === 'content.audit' && <ContentAudit session={session} />}
+            {current === 'content.report' && <ContentReport session={session} />}
+            {current === 'content.distribution' && <ContentDistribution session={session} />}
+            {current === 'content.editorial' && <ContentEditorial session={session} />}
+            {current === 'trade.funds' && <TradeFunds session={session} />}
+            {current === 'trade.orders' && <TradeOrders session={session} />}
+            {current === 'trade.disputes' && <TradeDisputes session={session} />}
+            {current === 'trade.income' && <TradeIncome session={session} />}
+            {current === 'product.models' && <ProductModels session={session} />}
+            {current === 'product.tools' && <ProductTools session={session} />}
+            {current === 'product.video' && <ProductVideo session={session} />}
+            {current === 'product.recommend' && <ProductRecommend session={session} />}
+            {current === 'system.logs' && <SystemLogs session={session} />}
+            {current === 'system.anomaly' && <SystemAnomaly session={session} />}
+            {current === 'system.roles' && <SystemRoles />}
+            {current === 'system.security' && <SystemSecurity />}
           </div>
         </div>
-
-        {/* 站内信面板（侧边面板，非浮窗） */}
-        {msgOpen && (
-          <div className="admin-msg-panel">
-            <div className="admin-msg-head">
-              <div>
-                <div className="admin-msg-title">站内信中心</div>
-                <div className="admin-msg-sub">审核回复、风控通知、操作确认</div>
-              </div>
-              <button className="btn btn-xs" onClick={() => setMsgOpen(false)}>关闭</button>
-            </div>
-            <div className="admin-msg-body">
-              {S.msgItems.map((m, i) => (
-                <div className="admin-msg-thread" key={i} onClick={() => setSelectedMsg(i)} style={{ cursor: 'pointer', borderColor: selectedMsg === i ? 'rgba(200,132,46,0.3)' : undefined }}>
-                  <div className="admin-msg-thread-head">
-                    <div className="admin-msg-thread-title">{m.name}</div>
-                    <div className="admin-msg-thread-meta">{m.time}</div>
-                  </div>
-                  <div style={{ fontSize: 11, color: '#6b7280' }}>{m.preview}</div>
-                  {m.messages.map((msg, j) => (
-                    <div key={j} className={`admin-msg-bubble ${msg.role === 'peer' ? 'peer' : 'self'}`}>{msg.text}</div>
-                  ))}
-                  {m.quickReplies && m.quickReplies.length > 0 && (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-                      {m.quickReplies.map((r, k) => (
-                        <button key={k} className="btn btn-xs" onClick={(e) => {
-                          e.stopPropagation()
-                          up(s => {
-                            s.msgItems[i].messages.push({ role: 'self', text: r, time: adminNowText() })
-                            return s
-                          })
-                          showToast('站内信已发送')
-                        }}>{r}</button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-              {S.msgItems.length === 0 && <div className="admin-msg-empty">暂无站内信</div>}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )
 }
 
 /* ============================================================
-   仪表盘 · 概览
+   仪表盘 · 概览（真实API）
    ============================================================ */
-function DashboardOverview({ S, up, nav }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void; nav: (k: string) => void }) {
+function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: string) => void }) {
+  const { data, loading, error, reload } = useApi(() => getOverview(session, 7), [session])
+  const logs = useApi(() => getAuditLogs(session, { pageSize: 5 }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+  if (!data) return <Empty />
+
+  const { cards, series, system } = data
+  const dauSeries = series?.users || []
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      {/* DAU 折线图区 */}
+      {/* DAU 柱状图 */}
       <div className="admin-card">
         <div className="admin-card-head">
-          <div><div className="admin-card-title">日活跃用户 (DAU)</div><div className="admin-card-sub">最近 7 天趋势</div></div>
+          <div><div className="admin-card-title">用户注册趋势</div><div className="admin-card-sub">最近 7 天新增用户</div></div>
+          <button className="btn btn-xs" onClick={reload}>刷新</button>
         </div>
         <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 6, padding: '12px 16px' }}>
-          {S.dau.values.map((v, i) => (
-            <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-              <div style={{ fontSize: 10, color: '#7f8ba3' }}>{v.toLocaleString()}</div>
-              <div style={{ width: '100%', maxWidth: 48, background: 'linear-gradient(180deg, #c8842e, #e8a84e)', borderRadius: 6, height: `${(v / 17000) * 160}px`, minHeight: 12 }} />
-              <div style={{ fontSize: 10, color: '#9ca3af' }}>{S.dau.labels[i]}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 待处理事项 */}
-      <div className="admin-card">
-        <div className="admin-card-head">
-          <div><div className="admin-card-title">待处理事项</div><div className="admin-card-sub">需要管理员关注的紧急事项</div></div>
-          <Tag text={`${S.todo.length} 项`} />
-        </div>
-        <div className="admin-list">
-          {S.todo.map((t, i) => (
-            <div className="admin-list-item" key={i}>
-              <div className="admin-list-copy">
-                <strong>{t.title}</strong>
-                <p>{t.detail}</p>
-                <div className="admin-list-meta">{t.owner}</div>
+          {dauSeries.map((p: any, i: number) => {
+            const max = Math.max(...dauSeries.map((x: any) => x.count), 1)
+            return (
+              <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                <div style={{ fontSize: 10, color: '#7f8ba3' }}>{p.count}</div>
+                <div style={{ width: '100%', maxWidth: 48, background: 'linear-gradient(180deg, #c8842e, #e8a84e)', borderRadius: 6, height: `${(p.count / max) * 160}px`, minHeight: 12 }} />
+                <div style={{ fontSize: 10, color: '#9ca3af' }}>{p.label}</div>
               </div>
-              <button className="btn btn-xs btn-p" onClick={() => {
-                showToast(`已标记"${t.title}"为已处理`)
-                up(s => { s.todo = s.todo.filter((_, j) => j !== i); return s })
-              }}>处理</button>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 
-      {/* 最新处理队列 */}
+      {/* 核心指标 */}
+      <div className="admin-grid-4">
+        <div className="admin-metric">
+          <div className="admin-metric-label">总用户数</div>
+          <div className="admin-metric-value">{cards?.totalUsers ?? 0}</div>
+          <div className="admin-metric-trend">7日活跃 {cards?.activeUsers7d ?? 0}</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">总帖子数</div>
+          <div className="admin-metric-value">{cards?.totalPosts ?? 0}</div>
+          <div className="admin-metric-trend">笔记 {cards?.totalNotes ?? 0}</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">待处理提现</div>
+          <div className="admin-metric-value">{cards?.pendingWithdrawals ?? 0}</div>
+          <div className="admin-metric-trend">待认证 {cards?.pendingVerifications ?? 0}</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">交易总额</div>
+          <div className="admin-metric-value">¥{(cards?.transactionVolume ?? 0).toLocaleString()}</div>
+          <div className="admin-metric-trend">平台抽成 ¥{(cards?.platformFeeTotal ?? 0).toLocaleString()}</div>
+        </div>
+      </div>
+
+      {/* 最新操作日志 */}
       <div className="admin-card">
         <div className="admin-card-head">
-          <div><div className="admin-card-title">最新处理队列</div><div className="admin-card-sub">最近的管理员操作记录</div></div>
+          <div><div className="admin-card-title">最新操作记录</div><div className="admin-card-sub">最近的管理员操作</div></div>
         </div>
         <div className="admin-table-wrap" style={{ maxHeight: 260, overflow: 'auto' }}>
           <table className="admin-table">
-            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象类型</th><th>对象ID</th></tr></thead>
             <tbody>
-              {S.logs.slice(0, 5).map((l, i) => (
-                <tr key={i}><td>{l.time}</td><td><strong>{l.actor}</strong></td><td>{l.action}</td><td>{l.target}</td><td><Tag text={l.result} /></td></tr>
+              {(logs.data?.items || []).map((l: any) => (
+                <tr key={l.id}>
+                  <td>{formatTime(l.createdAt)}</td>
+                  <td><strong>{l.actor?.nickname || l.actor?.username || '-'}</strong></td>
+                  <td>{l.action}</td>
+                  <td>{l.entityType}</td>
+                  <td style={{ fontSize: 10, color: '#7f8ba3' }}>{l.entityId?.slice(0, 8)}...</td>
+                </tr>
               ))}
+              {(!logs.data?.items || logs.data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无记录</td></tr>}
             </tbody>
           </table>
         </div>
@@ -308,85 +335,79 @@ function DashboardOverview({ S, up, nav }: { S: AdminState; up: (fn: (s: AdminSt
       <div className="admin-grid-3">
         <div className="admin-metric" onClick={() => nav('content.audit')} style={{ cursor: 'pointer' }}>
           <div className="admin-metric-label">待审核内容</div>
-          <div className="admin-metric-value">{S.audits.filter(a => a.status === '待审核').length}</div>
+          <div className="admin-metric-value">{cards?.pendingVerifications ?? 0}</div>
           <div className="admin-metric-trend">点击进入内容审核</div>
         </div>
         <div className="admin-metric" onClick={() => nav('trade.disputes')} style={{ cursor: 'pointer' }}>
-          <div className="admin-metric-label">待处理纠纷</div>
-          <div className="admin-metric-value">{S.disputes.filter(d => d.status === '待处理').length}</div>
-          <div className="admin-metric-trend">点击进入订单纠纷</div>
+          <div className="admin-metric-label">待处理订单</div>
+          <div className="admin-metric-value">{cards?.totalOrders ?? 0}</div>
+          <div className="admin-metric-trend">点击进入订单管理</div>
         </div>
         <div className="admin-metric" onClick={() => nav('system.anomaly')} style={{ cursor: 'pointer' }}>
-          <div className="admin-metric-label">异常告警</div>
-          <div className="admin-metric-value">{S.anomalies.filter(a => a.status === '待处置').length}</div>
-          <div className="admin-metric-trend">点击进入异常反馈</div>
+          <div className="admin-metric-label">系统状态</div>
+          <div className="admin-metric-value" style={{ fontSize: 18 }}>{system?.redis === 'up' && system?.postgres === 'up' ? '正常' : '异常'}</div>
+          <div className="admin-metric-trend">活跃会话 {system?.activeSessions ?? 0}</div>
         </div>
       </div>
     </div>
   )
 }
 
+
 /* ============================================================
-   运营管理 · 公告管理
+   运营管理 · 公告管理（使用帖子API模拟公告）
    ============================================================ */
-function OpsNotice({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function OpsNotice({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getPosts(session, { pageSize: 10, type: 'all' }), [session])
   const [title, setTitle] = useState('')
   const [schedule, setSchedule] = useState('立即发布')
-  const [reach, setReach] = useState('全站用户')
 
-  function handlePublish() {
-    if (!title.trim()) { showToast('请输入公告标题'); return }
-    up(s => {
-      s.notices.unshift({ id: `notice-${Date.now()}`, title, status: schedule === '立即发布' ? '已发布' : '待定时', schedule, reach, operator: 'admin_root', updated: adminNowText() })
-      s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '发布公告', target: title, result: '成功' })
-      return s
-    })
-    setTitle('')
-    showToast('公告已发布')
-  }
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {/* 新建公告 */}
       <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">支持即时发布、定时投放</div></div></div>
-        <div style={{ display: 'grid', gap: 10 }}>
-          <div><label className="fl">公告标题</label><input className="fi" value={title} onChange={e => setTitle(e.target.value)} placeholder="输入公告标题" /></div>
+        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">支持即时发布与定时投放</div></div></div>
+        <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
+          <div><label className="fl">公告标题</label><input className="fi" value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入公告标题" /></div>
           <div className="admin-grid-2">
-            <div>
-              <label className="fl">投放方式</label>
+            <div><label className="fl">发布方式</label>
               <select className="fi" value={schedule} onChange={e => setSchedule(e.target.value)}>
-                <option>立即发布</option><option>定时投放</option>
+                <option>立即发布</option><option>定时投放</option><option>保存草稿</option>
               </select>
             </div>
-            <div>
-              <label className="fl">覆盖范围</label>
-              <select className="fi" value={reach} onChange={e => setReach(e.target.value)}>
-                <option>全站用户</option><option>视频频道</option><option>模型市场</option><option>AI 工具</option>
-              </select>
+            <div><label className="fl">覆盖范围</label>
+              <select className="fi"><option>全站用户</option><option>视频频道</option><option>模型市场</option></select>
             </div>
           </div>
-          <button className="btn btn-p" onClick={handlePublish}>发布公告</button>
+          <div><label className="fl">公告内容</label><textarea className="fi" rows={3} placeholder="请输入公告正文..." /></div>
+          <div className="admin-inline-actions">
+            <button className="btn btn-p" onClick={() => { showToast('公告功能需要后端公告接口支持'); }}>发布公告</button>
+          </div>
         </div>
       </div>
 
-      {/* 公告列表 */}
+      {/* 帖子列表（作为公告参考） */}
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">公告列表</div></div>
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">内容列表</div>
+          <div className="admin-card-sub">当前帖子内容（共 {data?.total ?? 0} 条）</div>
+        </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>标题</th><th>状态</th><th>投放</th><th>覆盖</th><th>操作者</th><th>更新时间</th></tr></thead>
+            <thead><tr><th>标题</th><th>作者</th><th>状态</th><th>创建时间</th></tr></thead>
             <tbody>
-              {S.notices.map(n => (
-                <tr key={n.id}>
-                  <td><strong>{n.title}</strong></td>
-                  <td><Tag text={n.status} /></td>
-                  <td>{n.schedule}</td>
-                  <td>{n.reach}</td>
-                  <td>{n.operator}</td>
-                  <td>{n.updated}</td>
+              {(data?.items || []).map((p: any) => (
+                <tr key={p.id}>
+                  <td><strong>{p.title || '无标题'}</strong></td>
+                  <td>{p.author?.nickname || p.author?.username || '-'}</td>
+                  <td><Tag text={p.status} /></td>
+                  <td>{formatTime(p.createdAt)}</td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={4} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无数据</td></tr>}
             </tbody>
           </table>
         </div>
@@ -396,33 +417,50 @@ function OpsNotice({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => Admin
 }
 
 /* ============================================================
-   运营管理 · 数据统计
+   运营管理 · 数据统计（从概览API获取）
    ============================================================ */
-function OpsStats({ S }: { S: AdminState }) {
-  const labels = ['1月', '2月', '3月', '4月', '5月', '6月']
+function OpsStats({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getOverview(session, 30), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+  if (!data) return <Empty />
+
+  const { cards, series } = data
   const datasets = [
-    { label: '用户增长', data: S.stats.users, color: '#3b82f6' },
-    { label: '内容供给', data: S.stats.contents, color: '#22c55e' },
-    { label: '交易转化', data: S.stats.trades, color: '#f59e0b' },
-    { label: 'AI 调用量', data: S.stats.ai, color: '#8b5cf6' },
+    { label: '用户增长', data: series?.users || [], color: '#3b82f6', key: 'count' },
+    { label: '内容供给', data: series?.posts || [], color: '#22c55e', key: 'count' },
+    { label: '交易转化', data: series?.transactions || [], color: '#f59e0b', key: 'count' },
+    { label: 'AI 调用量', data: series?.resources || [], color: '#8b5cf6', key: 'count' },
   ]
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* 核心指标卡片 */}
+      <div className="admin-grid-4">
+        <div className="admin-metric"><div className="admin-metric-label">总用户</div><div className="admin-metric-value">{cards?.totalUsers ?? 0}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">总帖子</div><div className="admin-metric-value">{cards?.totalPosts ?? 0}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">总订单</div><div className="admin-metric-value">{cards?.totalOrders ?? 0}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">交易总额</div><div className="admin-metric-value">¥{(cards?.transactionVolume ?? 0).toLocaleString()}</div></div>
+      </div>
+
+      {/* 图表 */}
       <div className="admin-grid-2">
         {datasets.map(ds => (
           <div className="admin-card" key={ds.label}>
             <div className="admin-card-head"><div><div className="admin-card-title">{ds.label}</div></div></div>
-            <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 8, padding: '12px 16px' }}>
-              {ds.data.map((v, i) => {
-                const max = Math.max(...ds.data)
+            <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 4, padding: '12px 16px' }}>
+              {ds.data.length > 0 ? ds.data.map((v: any, i: number) => {
+                const max = Math.max(...ds.data.map((x: any) => x[ds.key] || x.count || 0), 1)
+                const val = v[ds.key] || v.count || 0
                 return (
                   <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                    <div style={{ fontSize: 10, color: '#7f8ba3' }}>{v.toLocaleString()}</div>
-                    <div style={{ width: '100%', maxWidth: 40, background: ds.color, borderRadius: 5, height: `${(v / max) * 150}px`, minHeight: 8, opacity: 0.8 }} />
-                    <div style={{ fontSize: 10, color: '#9ca3af' }}>{labels[i]}</div>
+                    <div style={{ fontSize: 9, color: '#7f8ba3' }}>{val}</div>
+                    <div style={{ width: '100%', maxWidth: 32, background: ds.color, borderRadius: 4, height: `${(val / max) * 120}px`, minHeight: 6, opacity: 0.8 }} />
+                    <div style={{ fontSize: 8, color: '#9ca3af' }}>{v.label?.slice(-5) || ''}</div>
                   </div>
                 )
-              })}
+              }) : <Empty text="暂无趋势数据" />}
             </div>
           </div>
         ))}
@@ -432,104 +470,126 @@ function OpsStats({ S }: { S: AdminState }) {
 }
 
 /* ============================================================
-   运营管理 · 用户反馈
+   运营管理 · 用户反馈（使用举报API + 用户列表）
    ============================================================ */
-function OpsFeedback({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function OpsFeedback({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getReports(session, { pageSize: 20 }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">用户反馈列表</div><div className="admin-card-sub">反馈列表与站内信回复机制</div></div></div>
+        <div className="admin-card-head"><div><div className="admin-card-title">用户反馈 / 举报列表</div><div className="admin-card-sub">用户提交的反馈与举报（共 {data?.total ?? 0} 条）</div></div>
+          <button className="btn btn-xs" onClick={reload}>刷新</button>
+        </div>
         <div className="admin-list">
-          {S.feedbacks.map(fb => (
+          {(data?.items || []).map((fb: any) => (
             <div className="admin-list-item" key={fb.id} style={{ flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%' }}>
                 <div className="admin-list-copy">
-                  <strong>{fb.user} · {fb.category}</strong>
-                  <p>{fb.content}</p>
+                  <strong>{fb.reporter?.nickname || fb.reporter?.username || '匿名'} · {fb.targetType || '反馈'}</strong>
+                  <p>{fb.reason || fb.description || '无详情'}</p>
                 </div>
                 <Tag text={fb.status} />
               </div>
-              {fb.reply && (
-                <div style={{ width: '100%', padding: '10px 12px', borderRadius: 10, background: '#faf0e4', border: '1px solid rgba(200,132,46,0.15)', fontSize: 11, color: '#8b5e1a', lineHeight: 1.7 }}>
-                  <strong>官方回复：</strong>{fb.reply}
-                </div>
-              )}
-              {fb.status === '待回复' && (
+              {fb.status === 'pending' && (
                 <div className="admin-inline-actions">
                   <button className="btn btn-xs btn-p" onClick={() => {
-                    up(s => {
-                      const f = s.feedbacks.find(x => x.id === fb.id)
-                      if (f) { f.status = '已回复' }
-                      s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '回复反馈', target: fb.user, result: '成功' })
-                      s.msgItems.push({ tab: 'dm', name: fb.user, preview: `已回复反馈：${fb.content.slice(0, 20)}...`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: fb.reply, time: adminNowText() }] })
-                      return s
-                    })
-                    showToast(`已回复 ${fb.user} 的反馈，站内信已推送`)
-                  }}>回复并推送站内信</button>
+                    resolveReport(session, fb.id, 'accept', '已处理').then(() => { showToast('已处理反馈'); reload() }).catch(e => showToast(e.message))
+                  }}>标记已处理</button>
+                  <button className="btn btn-xs" onClick={() => {
+                    resolveReport(session, fb.id, 'dismiss', '已忽略').then(() => { showToast('已忽略'); reload() }).catch(e => showToast(e.message))
+                  }}>忽略</button>
                 </div>
               )}
             </div>
           ))}
+          {(!data?.items || data.items.length === 0) && <Empty />}
         </div>
       </div>
     </div>
   )
 }
 
+
 /* ============================================================
-   内容管理 · 内容审核（分屏布局）
+   内容管理 · 内容审核（分屏布局，真实API）
    ============================================================ */
-function ContentAudit({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
-  const selected = S.audits.find(a => a.id === S.selectedAudit) || S.audits[0]
+function ContentAudit({ session }: { session: AdminSession }) {
+  const [tab, setTab] = useState<'posts' | 'notes'>('posts')
+  const [selectedId, setSelectedId] = useState<string>('')
+  const posts = useApi(() => getPosts(session, { pageSize: 20, status: 'all' }), [session])
+  const notes = useApi(() => getNotes(session, { pageSize: 20, status: 'all' }), [session])
+
+  const items = tab === 'posts' ? (posts.data?.items || []) : (notes.data?.items || [])
+  const loading = tab === 'posts' ? posts.loading : notes.loading
+  const reload = tab === 'posts' ? posts.reload : notes.reload
+  const selected = items.find((x: any) => x.id === selectedId) || items[0]
+
+  if (loading) return <Loading />
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* Tab 切换 */}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className={`btn btn-sm ${tab === 'posts' ? 'btn-p' : ''}`} onClick={() => { setTab('posts'); setSelectedId('') }}>帖子审核</button>
+        <button className={`btn btn-sm ${tab === 'notes' ? 'btn-p' : ''}`} onClick={() => { setTab('notes'); setSelectedId('') }}>笔记审核</button>
+        <button className="btn btn-xs" onClick={reload} style={{ marginLeft: 'auto' }}>刷新</button>
+      </div>
+
       <div className="admin-split">
         <div className="admin-select-list">
-          {S.audits.map(a => (
-            <div key={a.id} className={`admin-select-item ${S.selectedAudit === a.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedAudit = a.id; return s })}>
+          {items.map((a: any) => (
+            <div key={a.id} className={`admin-select-item ${(selectedId || items[0]?.id) === a.id ? 'active' : ''}`} onClick={() => setSelectedId(a.id)}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong>{a.title}</strong>
+                <strong style={{ fontSize: 12 }}>{a.title || '无标题'}</strong>
                 <Tag text={a.status} />
               </div>
-              <p>{a.author} · {a.type}</p>
+              <p style={{ fontSize: 11, color: '#7f8ba3' }}>{a.author?.nickname || a.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'}</p>
             </div>
           ))}
+          {items.length === 0 && <Empty text="暂无待审核内容" />}
         </div>
         {selected && (
           <div className="admin-preview">
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <div>
-                <div className="admin-card-title">{selected.title}</div>
-                <div className="admin-card-sub">{selected.author} · {selected.type}</div>
+                <div className="admin-card-title">{selected.title || '无标题'}</div>
+                <div className="admin-card-sub">{selected.author?.nickname || selected.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'}</div>
               </div>
               <Tag text={selected.status} />
             </div>
             <div className="admin-meta-grid">
-              <div className="admin-meta-cell"><span>审核原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason}</strong></div>
-              <div className="admin-meta-cell"><span>操作建议</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.actionNote}</strong></div>
+              <div className="admin-meta-cell"><span>创建时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
+              <div className="admin-meta-cell"><span>更新时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.updatedAt)}</strong></div>
+              {selected.tags && <div className="admin-meta-cell"><span>标签</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{Array.isArray(selected.tags) ? selected.tags.join(', ') : selected.tags}</strong></div>}
             </div>
-            <div className="admin-preview-copy">{selected.preview}</div>
+            <div className="admin-preview-copy">{selected.content || selected.body || selected.summary || '无内容预览'}</div>
             <div className="admin-inline-actions" style={{ marginTop: 14 }}>
-              <button className="btn btn-xs btn-p" onClick={() => {
-                up(s => {
-                  const a = s.audits.find(x => x.id === selected.id)
-                  if (a) a.status = '已通过'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '审核通过', target: selected.title, result: '成功' })
-                  s.msgItems.push({ tab: 'dm', name: selected.author, preview: `你的${selected.type}《${selected.title}》已通过审核`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `你的${selected.type}《${selected.title}》已通过审核。${selected.actionNote}`, time: adminNowText() }] })
-                  return s
-                })
-                showToast('审核通过，已发送私信通知作者')
-              }}>通过并私信</button>
-              <button className="btn btn-xs" onClick={() => {
-                up(s => {
-                  const a = s.audits.find(x => x.id === selected.id)
-                  if (a) a.status = '已打回'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '打回内容', target: selected.title, result: '已打回' })
-                  s.msgItems.push({ tab: 'dm', name: selected.author, preview: `你的${selected.type}《${selected.title}》未通过审核`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `你的${selected.type}《${selected.title}》未通过审核，原因：${selected.reason}`, time: adminNowText() }] })
-                  return s
-                })
-                showToast('已打回，已发送私信通知作者')
-              }}>打回并私信</button>
+              {tab === 'posts' ? (
+                <>
+                  <button className="btn btn-xs btn-p" onClick={() => {
+                    reviewPost(session, selected.id, 'approve', '审核通过').then(() => { showToast('审核通过，已通知作者'); reload() }).catch(e => showToast(e.message))
+                  }}>通过</button>
+                  <button className="btn btn-xs" onClick={() => {
+                    reviewPost(session, selected.id, 'takedown', '内容不符合规范').then(() => { showToast('已打回'); reload() }).catch(e => showToast(e.message))
+                  }}>打回</button>
+                  <button className="btn btn-xs" onClick={() => {
+                    reviewPost(session, selected.id, 'feature', '编辑推荐').then(() => { showToast('已设为推荐'); reload() }).catch(e => showToast(e.message))
+                  }}>推荐</button>
+                </>
+              ) : (
+                <>
+                  <button className="btn btn-xs btn-p" onClick={() => {
+                    reviewNote(session, selected.id, 'make_public', '审核通过').then(() => { showToast('已设为公开'); reload() }).catch(e => showToast(e.message))
+                  }}>设为公开</button>
+                  <button className="btn btn-xs" onClick={() => {
+                    reviewNote(session, selected.id, 'pin', '置顶').then(() => { showToast('已置顶'); reload() }).catch(e => showToast(e.message))
+                  }}>置顶</button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -539,57 +599,58 @@ function ContentAudit({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => Ad
 }
 
 /* ============================================================
-   内容管理 · 举报处理
+   内容管理 · 举报处理（真实API）
    ============================================================ */
-function ContentReport({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
-  const selected = S.reports.find(r => r.id === S.selectedReport) || S.reports[0]
+function ContentReport({ session }: { session: AdminSession }) {
+  const [selectedId, setSelectedId] = useState('')
+  const { data, loading, error, reload } = useApi(() => getReports(session, { pageSize: 20 }), [session])
+
+  const items = data?.items || []
+  const selected = items.find((r: any) => r.id === selectedId) || items[0]
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-split">
         <div className="admin-select-list">
-          {S.reports.map(r => (
-            <div key={r.id} className={`admin-select-item ${S.selectedReport === r.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedReport = r.id; return s })}>
+          {items.map((r: any) => (
+            <div key={r.id} className={`admin-select-item ${(selectedId || items[0]?.id) === r.id ? 'active' : ''}`} onClick={() => setSelectedId(r.id)}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong>{r.title}</strong>
-                <Tag text={r.risk} />
+                <strong style={{ fontSize: 12 }}>{r.targetType}: {r.reason?.slice(0, 20) || '举报'}</strong>
+                <Tag text={r.status} />
               </div>
-              <p>{r.targetUser} · {r.reason}</p>
+              <p style={{ fontSize: 11, color: '#7f8ba3' }}>举报人：{r.reporter?.nickname || r.reporter?.username || '匿名'}</p>
             </div>
           ))}
+          {items.length === 0 && <Empty text="暂无举报" />}
         </div>
         {selected && (
           <div className="admin-preview">
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <div>
-                <div className="admin-card-title">{selected.title}</div>
-                <div className="admin-card-sub">被举报用户：{selected.targetUser}</div>
+                <div className="admin-card-title">举报详情</div>
+                <div className="admin-card-sub">举报类型：{selected.targetType} · 举报人：{selected.reporter?.nickname || selected.reporter?.username || '匿名'}</div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}><Tag text={selected.risk} /><Tag text={selected.status} /></div>
+              <Tag text={selected.status} />
             </div>
             <div className="admin-meta-grid">
-              <div className="admin-meta-cell"><span>举报原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason}</strong></div>
-              <div className="admin-meta-cell"><span>风险等级</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.risk}</strong></div>
+              <div className="admin-meta-cell"><span>举报原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason || '-'}</strong></div>
+              <div className="admin-meta-cell"><span>举报时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
+              <div className="admin-meta-cell"><span>目标ID</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.targetId?.slice(0, 12) || '-'}</strong></div>
             </div>
-            <div className="admin-preview-copy">{selected.preview}</div>
+            <div className="admin-preview-copy">{selected.description || selected.reason || '无详细描述'}</div>
             <div className="admin-inline-actions" style={{ marginTop: 14 }}>
               <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                up(s => {
-                  const r = s.reports.find(x => x.id === selected.id)
-                  if (r) r.status = '已下架'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '下架处理', target: selected.title, result: '已下架' })
-                  return s
-                })
-                showToast('内容已下架')
-              }}>下架处理</button>
+                resolveReport(session, selected.id, 'accept', '举报成立，已处理').then(() => { showToast('已处理举报'); reload() }).catch(e => showToast(e.message))
+              }}>确认举报并处理</button>
               <button className="btn btn-xs" onClick={() => {
-                up(s => {
-                  const r = s.reports.find(x => x.id === selected.id)
-                  if (r) r.status = '观察中'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加入观察', target: selected.title, result: '观察中' })
-                  return s
-                })
-                showToast('已加入观察列表')
+                resolveReport(session, selected.id, 'reviewing', '加入观察').then(() => { showToast('已加入观察'); reload() }).catch(e => showToast(e.message))
               }}>加入观察</button>
+              <button className="btn btn-xs" onClick={() => {
+                resolveReport(session, selected.id, 'dismiss', '举报不成立').then(() => { showToast('已驳回举报'); reload() }).catch(e => showToast(e.message))
+              }}>驳回</button>
             </div>
           </div>
         )}
@@ -599,61 +660,49 @@ function ContentReport({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => A
 }
 
 /* ============================================================
-   内容管理 · 内容管理（流量分发）
+   内容管理 · 内容管理（流量分发 — 帖子权重管理）
    ============================================================ */
-function ContentDistribution({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function ContentDistribution({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getPosts(session, { pageSize: 30, status: 'all' }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">内容流量分发</div>
-          <div className="admin-card-sub">帖子/视频的算法权重管理，支持限时加推（24h/72h）和下架</div>
+          <div className="admin-card-sub">帖子管理 — 推荐、隐藏与下架（共 {data?.total ?? 0} 条）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>类型</th><th>标题</th><th>权重</th><th>提升</th><th>加推截止</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>标题</th><th>作者</th><th>状态</th><th>浏览</th><th>点赞</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.distribution.map(d => (
+              {(data?.items || []).map((d: any) => (
                 <tr key={d.id}>
-                  <td><Tag text={d.type} /></td>
-                  <td><strong>{d.title}</strong></td>
-                  <td>{d.weight}</td>
-                  <td style={{ color: '#16a34a' }}>{d.uplift}</td>
-                  <td>{d.until}</td>
+                  <td><strong>{d.title || '无标题'}</strong></td>
+                  <td>{d.author?.nickname || d.author?.username || '-'}</td>
                   <td><Tag text={d.status} /></td>
+                  <td>{d.viewCount ?? 0}</td>
+                  <td>{d.likeCount ?? 0}</td>
+                  <td>{formatTime(d.createdAt)}</td>
                   <td>
                     <div className="admin-inline-actions">
                       <button className="btn btn-xs btn-p" onClick={() => {
-                        up(s => {
-                          const item = s.distribution.find(x => x.id === d.id)
-                          if (item) { item.status = '加推中'; item.until = adminAfterHours(24) }
-                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加推 24h', target: d.title, result: '成功' })
-                          return s
-                        })
-                        showToast(`已对"${d.title}"加推 24 小时`)
-                      }}>24h</button>
+                        reviewPost(session, d.id, 'feature', '编辑推荐').then(() => { showToast(`已推荐"${d.title}"`); reload() }).catch(e => showToast(e.message))
+                      }}>推荐</button>
                       <button className="btn btn-xs" onClick={() => {
-                        up(s => {
-                          const item = s.distribution.find(x => x.id === d.id)
-                          if (item) { item.status = '加推中'; item.until = adminAfterHours(72) }
-                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '加推 72h', target: d.title, result: '成功' })
-                          return s
-                        })
-                        showToast(`已对"${d.title}"加推 72 小时`)
-                      }}>72h</button>
+                        reviewPost(session, d.id, 'hide', '隐藏').then(() => { showToast(`已隐藏"${d.title}"`); reload() }).catch(e => showToast(e.message))
+                      }}>隐藏</button>
                       <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                        up(s => {
-                          const item = s.distribution.find(x => x.id === d.id)
-                          if (item) { item.status = '已下架'; item.until = '—' }
-                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '下架内容', target: d.title, result: '已下架' })
-                          return s
-                        })
-                        showToast(`已下架"${d.title}"`)
+                        reviewPost(session, d.id, 'takedown', '下架').then(() => { showToast(`已下架"${d.title}"`); reload() }).catch(e => showToast(e.message))
                       }}>下架</button>
                     </div>
                   </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无内容</td></tr>}
             </tbody>
           </table>
         </div>
@@ -663,51 +712,46 @@ function ContentDistribution({ S, up }: { S: AdminState; up: (fn: (s: AdminState
 }
 
 /* ============================================================
-   内容管理 · 编辑推荐
+   内容管理 · 编辑推荐（资源管理）
    ============================================================ */
-function ContentEditorial({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function ContentEditorial({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getResources(session, { pageSize: 30, type: 'all' }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {/* AI 工具推荐 */}
-      <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">AI 工具编辑推荐</div><div className="admin-card-sub">管理推荐位与推荐策略</div></div></div>
-        <div className="admin-list">
-          {S.editorial.tools.map((t, i) => (
-            <div className="admin-list-item" key={i}>
-              <div className="admin-list-copy">
-                <strong>{t.name}</strong>
-                <p>推荐位：{t.slot}</p>
-                <div className="admin-list-meta">{t.note}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Banner 轮播管理 */}
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">Banner 轮播管理</div></div>
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">资源管理 · 编辑推荐</div>
+          <div className="admin-card-sub">AI 工具、模型、服务等资源的审核与推荐（共 {data?.total ?? 0} 条）</div>
+        </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>位置</th><th>内容</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>名称</th><th>类型</th><th>提交者</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.editorial.banners.map(b => (
-                <tr key={b.id}>
-                  <td>{b.position}</td>
-                  <td><strong>{b.content}</strong></td>
-                  <td><Tag text={b.status} /></td>
+              {(data?.items || []).map((r: any) => (
+                <tr key={r.id}>
+                  <td><strong>{r.name || r.title || '未命名'}</strong></td>
+                  <td><Tag text={r.type || r.category || '-'} /></td>
+                  <td>{r.submitter?.nickname || r.submitter?.username || r.author?.nickname || '-'}</td>
+                  <td><Tag text={r.status} /></td>
+                  <td>{formatTime(r.createdAt)}</td>
                   <td>
-                    <button className="btn btn-xs" onClick={() => {
-                      up(s => {
-                        const banner = s.editorial.banners.find(x => x.id === b.id)
-                        if (banner) banner.status = banner.status === '启用' ? '已下线' : '启用'
-                        return s
-                      })
-                      showToast(`Banner 状态已切换`)
-                    }}>切换状态</button>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
+                      }}>通过</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        reviewResource(session, r.type || 'tool', r.id, 'reject', '不符合要求').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
+                      }}>拒绝</button>
+                    </div>
                   </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无资源</td></tr>}
             </tbody>
           </table>
         </div>
@@ -716,36 +760,107 @@ function ContentEditorial({ S, up }: { S: AdminState; up: (fn: (s: AdminState) =
   )
 }
 
+
 /* ============================================================
-   交易管理 · 资金交易
+   交易管理 · 资金交易（真实API）
    ============================================================ */
-function TradeFunds({ S }: { S: AdminState }) {
+function TradeFunds({ session }: { session: AdminSession }) {
+  const withdrawals = useApi(() => getWithdrawals(session, { pageSize: 10 }), [session])
+  const verifications = useApi(() => getVerifications(session, { pageSize: 10 }), [session])
+  const bankAccounts = useApi(() => getBankAccounts(session, { pageSize: 10 }), [session])
+
+  const loading = withdrawals.loading || verifications.loading
+  if (loading) return <Loading />
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* 资金概览 */}
       <div className="admin-grid-4">
-        {S.funds.summary.map((f, i) => (
-          <div className="admin-metric" key={i}>
-            <div className="admin-metric-label">{f.label}</div>
-            <div className="admin-metric-value" style={{ fontSize: 22 }}>{f.value}</div>
-            <div className="admin-metric-trend">{f.trend}</div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">待处理提现</div>
+          <div className="admin-metric-value" style={{ fontSize: 22 }}>{withdrawals.data?.total ?? 0} 笔</div>
+          <div className="admin-metric-trend">总金额 ¥{(withdrawals.data as any)?.totalAmount?.toLocaleString() ?? 0}</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">待实名认证</div>
+          <div className="admin-metric-value" style={{ fontSize: 22 }}>{verifications.data?.total ?? 0} 条</div>
+          <div className="admin-metric-trend">需人工审核</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">银行账户</div>
+          <div className="admin-metric-value" style={{ fontSize: 22 }}>{bankAccounts.data?.total ?? 0} 个</div>
+          <div className="admin-metric-trend">已绑定账户</div>
+        </div>
+        <div className="admin-metric">
+          <div className="admin-metric-label">操作</div>
+          <div style={{ padding: '8px 0' }}>
+            <button className="btn btn-xs btn-p" onClick={() => {
+              createTestTopup(session, { amount: 100, note: '测试充值', channel: 'mock' })
+                .then(() => { showToast('测试充值成功'); withdrawals.reload() })
+                .catch(e => showToast(e.message))
+            }}>测试充值 ¥100</button>
           </div>
-        ))}
+        </div>
       </div>
+
+      {/* 提现列表 */}
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">资金流水明细</div></div>
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">提现申请列表</div>
+          <div className="admin-card-sub">待审核的提现申请</div>
+        </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>类型</th><th>用户</th><th>金额</th><th>状态</th><th>时间</th></tr></thead>
+            <thead><tr><th>用户</th><th>金额</th><th>状态</th><th>申请时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.funds.list.map(f => (
-                <tr key={f.id}>
-                  <td><Tag text={f.type} /></td>
-                  <td><strong>{f.user}</strong></td>
-                  <td>{f.amount}</td>
-                  <td><Tag text={f.status} /></td>
-                  <td>{f.time}</td>
+              {(withdrawals.data?.items || []).map((w: any) => (
+                <tr key={w.id}>
+                  <td><strong>{w.user?.nickname || w.user?.username || '-'}</strong></td>
+                  <td>¥{w.amount?.toLocaleString() ?? 0}</td>
+                  <td><Tag text={w.status} /></td>
+                  <td>{formatTime(w.createdAt)}</td>
+                  <td>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        batchReviewWithdrawals(session, [w.id], 'approve', '审核通过')
+                          .then(() => { showToast('已批准提现'); withdrawals.reload() })
+                          .catch(e => showToast(e.message))
+                      }}>批准</button>
+                      <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                        batchReviewWithdrawals(session, [w.id], 'reject', '审核不通过')
+                          .then(() => { showToast('已拒绝提现'); withdrawals.reload() })
+                          .catch(e => showToast(e.message))
+                      }}>拒绝</button>
+                    </div>
+                  </td>
                 </tr>
               ))}
+              {(!withdrawals.data?.items || withdrawals.data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无提现申请</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 实名认证列表 */}
+      <div className="admin-card admin-table-card">
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">实名认证审核</div>
+          <div className="admin-card-sub">待审核的实名认证申请</div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>用户</th><th>真实姓名</th><th>证件号</th><th>状态</th><th>提交时间</th></tr></thead>
+            <tbody>
+              {(verifications.data?.items || []).map((v: any) => (
+                <tr key={v.id}>
+                  <td><strong>{v.user?.nickname || v.user?.username || '-'}</strong></td>
+                  <td>{v.realName || '-'}</td>
+                  <td>{v.idNumber ? `${v.idNumber.slice(0, 4)}****${v.idNumber.slice(-4)}` : '-'}</td>
+                  <td><Tag text={v.status} /></td>
+                  <td>{formatTime(v.createdAt)}</td>
+                </tr>
+              ))}
+              {(!verifications.data?.items || verifications.data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无认证申请</td></tr>}
             </tbody>
           </table>
         </div>
@@ -755,38 +870,49 @@ function TradeFunds({ S }: { S: AdminState }) {
 }
 
 /* ============================================================
-   交易管理 · 订单管理
+   交易管理 · 订单管理（真实API）
    ============================================================ */
-function TradeOrders({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
-  const selected = S.orders.find(o => o.id === S.selectedOrder) || S.orders[0]
+function TradeOrders({ session }: { session: AdminSession }) {
+  const [selectedId, setSelectedId] = useState('')
+  const { data, loading, error, reload } = useApi(() => getOrders(session, { pageSize: 20 }), [session])
+
+  const items = data?.items || []
+  const selected = items.find((o: any) => o.id === selectedId) || items[0]
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-split">
         <div className="admin-select-list">
-          {S.orders.map(o => (
-            <div key={o.id} className={`admin-select-item ${S.selectedOrder === o.id ? 'active' : ''}`} onClick={() => up(s => { s.selectedOrder = o.id; return s })}>
+          {items.map((o: any) => (
+            <div key={o.id} className={`admin-select-item ${(selectedId || items[0]?.id) === o.id ? 'active' : ''}`} onClick={() => setSelectedId(o.id)}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong>{o.title}</strong>
+                <strong style={{ fontSize: 12 }}>{o.title || o.resourceName || `订单 ${o.id?.slice(0, 8)}`}</strong>
                 <Tag text={o.status} />
               </div>
-              <p>{o.buyer} → {o.seller} · {o.amount}</p>
+              <p style={{ fontSize: 11, color: '#7f8ba3' }}>{o.buyer?.nickname || '-'} → {o.seller?.nickname || '-'} · ¥{o.amount ?? 0}</p>
             </div>
           ))}
+          {items.length === 0 && <Empty text="暂无订单" />}
         </div>
         {selected && (
           <div className="admin-preview">
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <div>
-                <div className="admin-card-title">{selected.title}</div>
-                <div className="admin-card-sub">买家：{selected.buyer} · 卖家：{selected.seller}</div>
+                <div className="admin-card-title">{selected.title || selected.resourceName || `订单 ${selected.id?.slice(0, 8)}`}</div>
+                <div className="admin-card-sub">买家：{selected.buyer?.nickname || '-'} · 卖家：{selected.seller?.nickname || '-'}</div>
               </div>
               <Tag text={selected.status} />
             </div>
             <div className="admin-meta-grid">
-              <div className="admin-meta-cell"><span>订单金额</span><strong>{selected.amount}</strong></div>
+              <div className="admin-meta-cell"><span>订单金额</span><strong>¥{selected.amount ?? 0}</strong></div>
+              <div className="admin-meta-cell"><span>平台抽成</span><strong>¥{selected.platformFee ?? 0}</strong></div>
+              <div className="admin-meta-cell"><span>创建时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
               <div className="admin-meta-cell"><span>订单状态</span><strong>{selected.status}</strong></div>
             </div>
-            <div className="admin-preview-copy">{selected.detail}</div>
+            <div className="admin-preview-copy">{selected.description || selected.note || '无详细信息'}</div>
           </div>
         )}
       </div>
@@ -795,52 +921,54 @@ function TradeOrders({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => Adm
 }
 
 /* ============================================================
-   交易管理 · 订单纠纷
+   交易管理 · 订单纠纷（真实API）
    ============================================================ */
-function TradeDisputes({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function TradeDisputes({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getOrders(session, { pageSize: 20, status: 'disputed' }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">订单纠纷处理</div>
-          <div className="admin-card-sub">退款、延长收货与处理记录</div>
+          <div className="admin-card-sub">退款、延长收货与处理记录（共 {data?.total ?? 0} 条纠纷）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>订单号</th><th>买家</th><th>卖家</th><th>诉求</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>订单号</th><th>买家</th><th>卖家</th><th>金额</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>
-              {S.disputes.map(d => (
+              {(data?.items || []).map((d: any) => (
                 <tr key={d.id}>
-                  <td><strong>{d.orderId}</strong></td>
-                  <td>{d.buyer}</td>
-                  <td>{d.seller}</td>
-                  <td style={{ maxWidth: 200 }}>{d.claim}</td>
+                  <td><strong>{d.id?.slice(0, 12) || '-'}</strong></td>
+                  <td>{d.buyer?.nickname || '-'}</td>
+                  <td>{d.seller?.nickname || '-'}</td>
+                  <td>¥{d.amount ?? 0}</td>
                   <td><Tag text={d.status} /></td>
                   <td>
                     <div className="admin-inline-actions">
                       <button className="btn btn-xs btn-p" onClick={() => {
-                        up(s => {
-                          const item = s.disputes.find(x => x.id === d.id)
-                          if (item) item.status = '已退款'
-                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '退款处理', target: d.orderId, result: '已退款' })
-                          s.msgItems.push({ tab: 'dm', name: d.buyer, preview: `订单 ${d.orderId} 已退款`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `您的订单 ${d.orderId} 已完成退款处理。`, time: adminNowText() }] })
-                          return s
-                        })
-                        showToast('已退款，站内信已通知买家')
+                        resolveOrderDispute(session, d.id, 'refund', '同意退款')
+                          .then(() => { showToast('已退款'); reload() })
+                          .catch(e => showToast(e.message))
                       }}>退款</button>
                       <button className="btn btn-xs" onClick={() => {
-                        up(s => {
-                          const item = s.disputes.find(x => x.id === d.id)
-                          if (item) item.status = '已延长收货'
-                          s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '延长收货', target: d.orderId, result: '成功' })
-                          return s
-                        })
-                        showToast('已延长收货时间')
+                        resolveOrderDispute(session, d.id, 'extend_receipt', '延长收货')
+                          .then(() => { showToast('已延长收货时间'); reload() })
+                          .catch(e => showToast(e.message))
                       }}>延长收货</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        resolveOrderDispute(session, d.id, 'reject', '驳回纠纷')
+                          .then(() => { showToast('已驳回'); reload() })
+                          .catch(e => showToast(e.message))
+                      }}>驳回</button>
                     </div>
                   </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无纠纷订单</td></tr>}
             </tbody>
           </table>
         </div>
@@ -850,76 +978,88 @@ function TradeDisputes({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => A
 }
 
 /* ============================================================
-   交易管理 · 平台收入
+   交易管理 · 平台收入（概览数据）
    ============================================================ */
-function TradeIncome({ S }: { S: AdminState }) {
-  const barLabels = ['交易抽成', '订阅收入', 'AI 额度', '其他']
-  const maxBar = Math.max(...S.income.bars)
+function TradeIncome({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getOverview(session, 30), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+  if (!data) return <Empty />
+
+  const { cards } = data
+  const barLabels = ['交易总额', '平台抽成', '待处理提现', '活跃用户']
+  const barValues = [cards?.transactionVolume ?? 0, cards?.platformFeeTotal ?? 0, cards?.pendingWithdrawals ?? 0, cards?.activeUsers7d ?? 0]
+  const maxBar = Math.max(...barValues, 1)
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">收入构成</div><div className="admin-card-sub">当月各渠道收入占比</div></div></div>
+        <div className="admin-card-head"><div><div className="admin-card-title">收入概览</div><div className="admin-card-sub">平台核心财务指标</div></div>
+          <button className="btn btn-xs" onClick={reload}>刷新</button>
+        </div>
         <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 16, padding: '16px 24px' }}>
-          {S.income.bars.map((v, i) => (
+          {barValues.map((v, i) => (
             <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#1a1d26' }}>¥{(v / 1000).toFixed(1)}k</div>
+              <div style={{ fontSize: 11, fontWeight: 600, color: '#1a1d26' }}>{typeof v === 'number' && v > 1000 ? `¥${(v / 1000).toFixed(1)}k` : v}</div>
               <div style={{ width: '100%', maxWidth: 56, background: ['#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6'][i], borderRadius: 6, height: `${(v / maxBar) * 150}px`, minHeight: 8, opacity: 0.8 }} />
               <div style={{ fontSize: 10, color: '#9ca3af' }}>{barLabels[i]}</div>
             </div>
           ))}
         </div>
       </div>
-      <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}><div className="admin-card-title">月度收入明细</div></div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead><tr><th>月份</th><th>交易抽成</th><th>订阅收入</th><th>AI 额度</th></tr></thead>
-            <tbody>
-              {S.income.monthly.map(m => (
-                <tr key={m.month}><td><strong>{m.month}</strong></td><td>{m.commission}</td><td>{m.subscription}</td><td>{m.ai}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+
+      <div className="admin-grid-4">
+        <div className="admin-metric"><div className="admin-metric-label">交易总额</div><div className="admin-metric-value">¥{(cards?.transactionVolume ?? 0).toLocaleString()}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">平台抽成</div><div className="admin-metric-value">¥{(cards?.platformFeeTotal ?? 0).toLocaleString()}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">总订单数</div><div className="admin-metric-value">{cards?.totalOrders ?? 0}</div></div>
+        <div className="admin-metric"><div className="admin-metric-label">总资源数</div><div className="admin-metric-value">{cards?.totalResources ?? 0}</div></div>
       </div>
     </div>
   )
 }
 
+
 /* ============================================================
-   产品配置 · 模型市场
+   产品配置 · 模型市场（资源API type=model）
    ============================================================ */
-function ProductModels({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function ProductModels({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'model', pageSize: 30 }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">模型市场管理</div>
-          <div className="admin-card-sub">便捷添加与编辑模型</div>
+          <div className="admin-card-sub">模型资源列表（共 {data?.total ?? 0} 个）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>模型名称</th><th>供应商</th><th>类型</th><th>价格</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>模型名称</th><th>提交者</th><th>类型</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.models.map((m, i) => (
-                <tr key={i}>
-                  <td><strong>{m.name}</strong></td>
-                  <td>{m.vendor}</td>
-                  <td>{m.type}</td>
-                  <td>{m.price}</td>
+              {(data?.items || []).map((m: any) => (
+                <tr key={m.id}>
+                  <td><strong>{m.name || m.title || '未命名'}</strong></td>
+                  <td>{m.submitter?.nickname || m.author?.nickname || '-'}</td>
+                  <td>{m.category || 'model'}</td>
                   <td><Tag text={m.status} /></td>
+                  <td>{formatTime(m.createdAt)}</td>
                   <td>
-                    <button className="btn btn-xs" onClick={() => {
-                      up(s => {
-                        s.models[i].status = s.models[i].status === '启用' ? '已停用' : '启用'
-                        s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '切换模型状态', target: m.name, result: s.models[i].status })
-                        return s
-                      })
-                      showToast(`${m.name} 状态已切换`)
-                    }}>切换状态</button>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        reviewResource(session, 'model', m.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
+                      }}>上架</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
+                      }}>暂停</button>
+                    </div>
                   </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无模型资源</td></tr>}
             </tbody>
           </table>
         </div>
@@ -929,28 +1069,45 @@ function ProductModels({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => A
 }
 
 /* ============================================================
-   产品配置 · AI 工具管理
+   产品配置 · AI 工具管理（资源API type=tool）
    ============================================================ */
-function ProductTools({ S }: { S: AdminState }) {
+function ProductTools({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 30 }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">AI 工具管理</div>
-          <div className="admin-card-sub">工具列表与排版配置</div>
+          <div className="admin-card-sub">工具列表与排版配置（共 {data?.total ?? 0} 个）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>工具名称</th><th>排版位置</th><th>可见性</th><th>运营说明</th></tr></thead>
+            <thead><tr><th>工具名称</th><th>提交者</th><th>分类</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.aiTools.map((t, i) => (
-                <tr key={i}>
-                  <td><strong>{t.name}</strong></td>
-                  <td>{t.layout}</td>
-                  <td><Tag text={t.visible} /></td>
-                  <td style={{ fontSize: 11, color: '#6b7280' }}>{t.ops}</td>
+              {(data?.items || []).map((t: any) => (
+                <tr key={t.id}>
+                  <td><strong>{t.name || t.title || '未命名'}</strong></td>
+                  <td>{t.submitter?.nickname || t.author?.nickname || '-'}</td>
+                  <td>{t.category || 'tool'}</td>
+                  <td><Tag text={t.status} /></td>
+                  <td>{formatTime(t.createdAt)}</td>
+                  <td>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        reviewResource(session, 'tool', t.id, 'approve', '通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
+                      }}>通过</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        reviewResource(session, 'tool', t.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
+                      }}>拒绝</button>
+                    </div>
+                  </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无工具资源</td></tr>}
             </tbody>
           </table>
         </div>
@@ -960,28 +1117,44 @@ function ProductTools({ S }: { S: AdminState }) {
 }
 
 /* ============================================================
-   产品配置 · 视频管理
+   产品配置 · 视频管理（资源API type=video）
    ============================================================ */
-function ProductVideo({ S }: { S: AdminState }) {
+function ProductVideo({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'video', pageSize: 30 }), [session])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">视频管理</div>
-          <div className="admin-card-sub">视频列表、封面与 Banner</div>
+          <div className="admin-card-sub">视频资源列表（共 {data?.total ?? 0} 个）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>视频标题</th><th>封面</th><th>Banner</th><th>状态</th></tr></thead>
+            <thead><tr><th>视频标题</th><th>提交者</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {S.videos.map((v, i) => (
-                <tr key={i}>
-                  <td><strong>{v.title}</strong></td>
-                  <td>{v.cover}</td>
-                  <td>{v.banner}</td>
+              {(data?.items || []).map((v: any) => (
+                <tr key={v.id}>
+                  <td><strong>{v.name || v.title || '未命名'}</strong></td>
+                  <td>{v.submitter?.nickname || v.author?.nickname || '-'}</td>
                   <td><Tag text={v.status} /></td>
+                  <td>{formatTime(v.createdAt)}</td>
+                  <td>
+                    <div className="admin-inline-actions">
+                      <button className="btn btn-xs btn-p" onClick={() => {
+                        reviewResource(session, 'video', v.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
+                      }}>上架</button>
+                      <button className="btn btn-xs" onClick={() => {
+                        reviewResource(session, 'video', v.id, 'pause', '下架').then(() => { showToast('已下架'); reload() }).catch(e => showToast(e.message))
+                      }}>下架</button>
+                    </div>
+                  </td>
                 </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无视频资源</td></tr>}
             </tbody>
           </table>
         </div>
@@ -991,36 +1164,49 @@ function ProductVideo({ S }: { S: AdminState }) {
 }
 
 /* ============================================================
-   产品配置 · 推荐内容
+   产品配置 · 推荐内容（帖子推荐 + 资源推荐）
    ============================================================ */
-function ProductRecommend({ S }: { S: AdminState }) {
+function ProductRecommend({ session }: { session: AdminSession }) {
+  const posts = useApi(() => getPosts(session, { pageSize: 10, status: 'all' }), [session])
+  const resources = useApi(() => getResources(session, { pageSize: 10, type: 'all' }), [session])
+
+  if (posts.loading || resources.loading) return <Loading />
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-grid-2">
         <div className="admin-card">
-          <div className="admin-card-head"><div><div className="admin-card-title">推荐帖子</div></div></div>
+          <div className="admin-card-head"><div><div className="admin-card-title">推荐帖子</div><div className="admin-card-sub">可设为推荐的帖子列表</div></div></div>
           <div className="admin-list">
-            {S.recommend.posts.map((p, i) => (
-              <div className="admin-list-item" key={i}>
+            {(posts.data?.items || []).slice(0, 6).map((p: any) => (
+              <div className="admin-list-item" key={p.id}>
                 <div className="admin-list-copy">
-                  <strong>{p.title}</strong>
-                  <p>{p.reason}</p>
+                  <strong>{p.title || '无标题'}</strong>
+                  <p>{p.author?.nickname || '-'} · {formatTime(p.createdAt)}</p>
                 </div>
+                <button className="btn btn-xs btn-p" onClick={() => {
+                  reviewPost(session, p.id, 'feature', '推荐').then(() => { showToast('已推荐'); posts.reload() }).catch(e => showToast(e.message))
+                }}>推荐</button>
               </div>
             ))}
+            {(!posts.data?.items || posts.data.items.length === 0) && <Empty />}
           </div>
         </div>
         <div className="admin-card">
-          <div className="admin-card-head"><div><div className="admin-card-title">推荐视频</div></div></div>
+          <div className="admin-card-head"><div><div className="admin-card-title">推荐资源</div><div className="admin-card-sub">可设为推荐的资源列表</div></div></div>
           <div className="admin-list">
-            {S.recommend.videos.map((v, i) => (
-              <div className="admin-list-item" key={i}>
+            {(resources.data?.items || []).slice(0, 6).map((r: any) => (
+              <div className="admin-list-item" key={r.id}>
                 <div className="admin-list-copy">
-                  <strong>{v.title}</strong>
-                  <p>{v.reason}</p>
+                  <strong>{r.name || r.title || '未命名'}</strong>
+                  <p>{r.type || r.category || '-'} · {formatTime(r.createdAt)}</p>
                 </div>
+                <button className="btn btn-xs btn-p" onClick={() => {
+                  reviewResource(session, r.type || 'tool', r.id, 'approve', '推荐').then(() => { showToast('已推荐'); resources.reload() }).catch(e => showToast(e.message))
+                }}>推荐</button>
               </div>
             ))}
+            {(!resources.data?.items || resources.data.items.length === 0) && <Empty />}
           </div>
         </div>
       </div>
@@ -1028,101 +1214,146 @@ function ProductRecommend({ S }: { S: AdminState }) {
   )
 }
 
+
 /* ============================================================
-   系统 · 操作日志
+   系统 · 操作日志（真实API）
    ============================================================ */
-function SystemLogs({ S }: { S: AdminState }) {
+function SystemLogs({ session }: { session: AdminSession }) {
+  const [page, setPage] = useState(1)
+  const { data, loading, error, reload } = useApi(() => getAuditLogs(session, { page, pageSize: 30 }), [session, page])
+
+  if (loading) return <Loading />
+  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">操作日志</div>
-          <div className="admin-card-sub">只读审计日志 — 时间、操作者、动作、对象、结果</div>
+        <div style={{ padding: '14px 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <div className="admin-card-title">操作日志</div>
+            <div className="admin-card-sub">只读审计日志 — 共 {data?.total ?? 0} 条记录</div>
+          </div>
+          <button className="btn btn-xs" onClick={reload}>刷新</button>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象类型</th><th>对象ID</th></tr></thead>
             <tbody>
-              {S.logs.map((l, i) => (
-                <tr key={i}><td>{l.time}</td><td><strong>{l.actor}</strong></td><td>{l.action}</td><td>{l.target}</td><td><Tag text={l.result} /></td></tr>
+              {(data?.items || []).map((l: any) => (
+                <tr key={l.id}>
+                  <td>{formatTime(l.createdAt)}</td>
+                  <td><strong>{l.actor?.nickname || l.actor?.username || '-'}</strong></td>
+                  <td>{l.action}</td>
+                  <td>{l.entityType}</td>
+                  <td style={{ fontSize: 10, color: '#7f8ba3' }}>{l.entityId?.slice(0, 12) || '-'}</td>
+                </tr>
               ))}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无日志</td></tr>}
             </tbody>
           </table>
         </div>
+        {/* 分页 */}
+        {data && data.total > 30 && (
+          <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'center', gap: 8 }}>
+            <button className="btn btn-xs" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>上一页</button>
+            <span style={{ fontSize: 12, color: '#7f8ba3', lineHeight: '28px' }}>第 {page} 页 / 共 {Math.ceil(data.total / 30)} 页</span>
+            <button className="btn btn-xs" disabled={!data.hasMore} onClick={() => setPage(p => p + 1)}>下一页</button>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
 /* ============================================================
-   系统 · 异常反馈
+   系统 · 异常反馈（系统监控 + 用户管理）
    ============================================================ */
-function SystemAnomaly({ S, up }: { S: AdminState; up: (fn: (s: AdminState) => AdminState) => void }) {
+function SystemAnomaly({ session }: { session: AdminSession }) {
+  const monitor = useApi(() => getSystemMonitor(session), [session])
+  const users = useApi(() => getUsers(session, { pageSize: 20, status: 'all' }), [session])
+
+  if (monitor.loading || users.loading) return <Loading />
+
+  const sys = monitor.data || {} as any
+  const suspendedUsers = (users.data?.items || []).filter((u: any) => u.status === 'suspended' || u.status === 'banned')
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* 系统状态 */}
       <div className="admin-card">
         <div className="admin-card-head">
-          <div><div className="admin-card-title">风控监控中心</div><div className="admin-card-sub">覆盖 6 种风险类型：登录 / 充值 / 刷量 / API / 提现 / 搬运</div></div>
+          <div><div className="admin-card-title">系统监控中心</div><div className="admin-card-sub">服务状态与风控概览</div></div>
+          <button className="btn btn-xs" onClick={monitor.reload}>刷新</button>
         </div>
-        {S.anomalies.map(a => (
-          <div className="admin-risk-card" key={a.id}>
-            <div className="admin-risk-top">
-              <div>
-                <div className="admin-risk-title">{a.type}</div>
-                <div style={{ fontSize: 11, color: '#6b7280', marginTop: 3 }}>用户：{a.user}</div>
-              </div>
-              <div style={{ display: 'flex', gap: 6 }}><Tag text={a.risk} /><Tag text={a.status} /></div>
-            </div>
-            <div className="admin-risk-desc">{a.detail}</div>
-            <div className="admin-risk-flags">
-              {a.signals.map((sig, j) => <span key={j} className="tag t-am" style={{ height: 22, fontSize: 10 }}>{sig}</span>)}
-            </div>
-            <div className="admin-inline-actions" style={{ marginTop: 12 }}>
-              <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                up(s => {
-                  const item = s.anomalies.find(x => x.id === a.id)
-                  if (item) item.status = '已冻结'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '冻结账号', target: a.user, result: '已冻结' })
-                  s.msgItems.push({ tab: 'dm', name: a.user, preview: `您的账号因${a.type}已被冻结`, time: adminNowText(), quickReplies: [], messages: [{ role: 'self', text: `您的账号因"${a.type}"触发风控规则，已被临时冻结。如有疑问请联系客服。`, time: adminNowText() }] })
-                  return s
-                })
-                showToast(`已冻结 ${a.user}，站内信已通知`)
-              }}>冻结账号</button>
-              <button className="btn btn-xs" onClick={() => {
-                up(s => {
-                  const item = s.anomalies.find(x => x.id === a.id)
-                  if (item) item.status = '观察中'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '标记观察', target: a.user, result: '观察中' })
-                  return s
-                })
-                showToast(`已将 ${a.user} 标记为观察`)
-              }}>标记观察</button>
-              <button className="btn btn-xs" onClick={() => {
-                up(s => {
-                  const item = s.anomalies.find(x => x.id === a.id)
-                  if (item) item.status = '已关闭'
-                  s.logs.unshift({ time: adminNowText(), actor: 'admin_root', action: '关闭告警', target: a.user, result: '已关闭' })
-                  return s
-                })
-                showToast(`已关闭 ${a.user} 的告警`)
-              }}>关闭告警</button>
-            </div>
+        <div className="admin-grid-4" style={{ padding: '0 16px 16px' }}>
+          <div className="admin-metric">
+            <div className="admin-metric-label">PostgreSQL</div>
+            <div className="admin-metric-value" style={{ color: sys.postgres === 'up' ? '#16a34a' : '#dc2626' }}>{sys.postgres === 'up' ? '正常' : '异常'}</div>
           </div>
-        ))}
+          <div className="admin-metric">
+            <div className="admin-metric-label">Redis</div>
+            <div className="admin-metric-value" style={{ color: sys.redis === 'up' ? '#16a34a' : '#dc2626' }}>{sys.redis === 'up' ? '正常' : '异常'}</div>
+          </div>
+          <div className="admin-metric">
+            <div className="admin-metric-label">活跃会话</div>
+            <div className="admin-metric-value">{sys.activeSessions ?? 0}</div>
+          </div>
+          <div className="admin-metric">
+            <div className="admin-metric-label">运行时间</div>
+            <div className="admin-metric-value" style={{ fontSize: 14 }}>{sys.uptime ? `${Math.floor(sys.uptime / 3600)}h` : '-'}</div>
+          </div>
+        </div>
+      </div>
+
+      {/* 用户风控 */}
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">用户风控管理</div><div className="admin-card-sub">可疑用户冻结与解冻（共 {users.data?.total ?? 0} 用户）</div></div>
+        </div>
+        <div className="admin-list">
+          {(users.data?.items || []).slice(0, 15).map((u: any) => (
+            <div className="admin-risk-card" key={u.id}>
+              <div className="admin-risk-top">
+                <div>
+                  <div className="admin-risk-title">{u.nickname || u.username}</div>
+                  <div style={{ fontSize: 11, color: '#6b7280', marginTop: 3 }}>角色：{u.role} · 注册：{formatTime(u.createdAt)}</div>
+                </div>
+                <Tag text={u.status} />
+              </div>
+              <div className="admin-risk-desc">邮箱：{u.email || '-'}</div>
+              <div className="admin-inline-actions" style={{ marginTop: 8 }}>
+                {u.status !== 'suspended' ? (
+                  <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                    updateUserStatus(session, u.id, 'suspend', '风控冻结')
+                      .then(() => { showToast(`已冻结 ${u.nickname || u.username}`); users.reload() })
+                      .catch(e => showToast(e.message))
+                  }}>冻结账号</button>
+                ) : (
+                  <button className="btn btn-xs btn-p" onClick={() => {
+                    updateUserStatus(session, u.id, 'activate', '解除冻结')
+                      .then(() => { showToast(`已解冻 ${u.nickname || u.username}`); users.reload() })
+                      .catch(e => showToast(e.message))
+                  }}>解冻账号</button>
+                )}
+              </div>
+            </div>
+          ))}
+          {(!users.data?.items || users.data.items.length === 0) && <Empty text="暂无用户数据" />}
+        </div>
       </div>
     </div>
   )
 }
 
 /* ============================================================
-   系统 · 权限管理
+   系统 · 权限管理（前端展示）
    ============================================================ */
-function SystemRoles({ S }: { S: AdminState }) {
+function SystemRoles() {
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {/* 角色卡片 */}
       <div className="admin-role-cards">
-        {S.roles.map(r => (
+        {ADMIN_ROLES.map(r => (
           <div className="admin-role-card" key={r.id}>
             <strong>{r.name}</strong>
             <p>账号：{r.account}<br />范围：{r.scope}</p>
@@ -1141,14 +1372,14 @@ function SystemRoles({ S }: { S: AdminState }) {
             <thead>
               <tr>
                 <th>模块</th>
-                {S.roles.map(r => <th key={r.id}>{r.name}</th>)}
+                {ADMIN_ROLES.map(r => <th key={r.id}>{r.name}</th>)}
               </tr>
             </thead>
             <tbody>
               {ADMIN_PERMISSION_MODULES.map(m => (
                 <tr key={m.key}>
                   <td><strong>{m.label}</strong></td>
-                  {S.roles.map(r => (
+                  {ADMIN_ROLES.map(r => (
                     <td key={r.id} style={{ textAlign: 'center' }}>
                       {r.perms.includes(m.key) ? <span style={{ color: '#16a34a', fontWeight: 700 }}>✓</span> : <span style={{ color: '#d1d5db' }}>—</span>}
                     </td>
@@ -1166,47 +1397,49 @@ function SystemRoles({ S }: { S: AdminState }) {
 /* ============================================================
    系统 · 安全登录
    ============================================================ */
-function SystemSecurity({ S }: { S: AdminState }) {
+function SystemSecurity() {
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-security-grid">
-        {/* U 盾策略 */}
+        {/* 安全策略说明 */}
         <div className="admin-card">
-          <div className="admin-card-head"><div><div className="admin-card-title">U 盾策略说明</div><div className="admin-card-sub">三因子认证机制与设备信任策略</div></div></div>
+          <div className="admin-card-head"><div><div className="admin-card-title">安全策略说明</div><div className="admin-card-sub">管理后台安全认证机制</div></div></div>
           <div className="admin-policy-list">
             <div className="admin-policy-item">
-              <strong>三因子认证</strong>
-              <p>每次登录需输入用户名 + 密码 + U 盾 OTP（6 位硬件验证码），确保管理员身份不可伪造。</p>
+              <strong>管理员认证</strong>
+              <p>登录需使用社区后端的管理员账号（ADMIN / MODERATOR 角色），通过用户名和密码进行身份验证。</p>
             </div>
             <div className="admin-policy-item">
-              <strong>设备信任策略</strong>
-              <p>可信设备 30 天内免 OTP 验证，新设备或信任过期后强制三因子。管理员可随时撤销设备信任。</p>
+              <strong>权限隔离</strong>
+              <p>管理后台与社区前台完全分离，仅管理员角色可访问。不同角色拥有不同的功能权限。</p>
             </div>
             <div className="admin-policy-item">
               <strong>审计追踪</strong>
               <p>登录、退出、权限变更等关键操作均自动写入审计日志，支持按时间、操作者、动作类型检索。</p>
             </div>
             <div className="admin-policy-item">
-              <strong>U 盾遗失处理</strong>
-              <p>如 U 盾遗失，需联系超级管理员进行身份核验后重置。重置操作同样写入审计日志。</p>
+              <strong>会话管理</strong>
+              <p>使用 JWT Token 进行会话管理，Token 过期后需重新登录。建议定期更换密码。</p>
             </div>
           </div>
         </div>
 
-        {/* 可信设备列表 */}
+        {/* 安全建议 */}
         <div className="admin-card">
-          <div className="admin-card-head"><div><div className="admin-card-title">可信设备列表</div></div></div>
-          <div className="admin-list">
-            {S.trustedDevices.map((d, i) => (
-              <div className="admin-list-item" key={i}>
-                <div className="admin-list-copy">
-                  <strong>{d.device}</strong>
-                  <p>地区：{d.region}</p>
-                  <div className="admin-list-meta">有效期：{d.expires}</div>
-                </div>
-                <Tag text={d.status} />
-              </div>
-            ))}
+          <div className="admin-card-head"><div><div className="admin-card-title">安全建议</div></div></div>
+          <div className="admin-policy-list">
+            <div className="admin-policy-item">
+              <strong>定期更换密码</strong>
+              <p>建议每 90 天更换一次管理员密码，避免使用与其他平台相同的密码。</p>
+            </div>
+            <div className="admin-policy-item">
+              <strong>最小权限原则</strong>
+              <p>为每个管理员分配最小必要权限，避免使用超级管理员账号进行日常操作。</p>
+            </div>
+            <div className="admin-policy-item">
+              <strong>操作复核</strong>
+              <p>重要操作（如冻结账号、批量退款）建议由两人以上确认后执行。</p>
+            </div>
           </div>
         </div>
       </div>

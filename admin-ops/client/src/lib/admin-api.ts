@@ -1,9 +1,16 @@
-/*
-Design reminder — 黑曜作战室：这个文件服务于一个低亮度、强控制感的后台系统。
-API 设计要像指挥台信号总线：统一入口、明确错误、结构稳定、便于批处理与状态追踪。
-*/
+/**
+ * Kapibala 独立管理后台 — API 客户端
+ * 连接社区后端 /api/admin/* 接口，支持同域自动检测和手动指定 API 地址
+ */
 
-export const DEFAULT_API_BASE = 'https://4000-ifaj0jru1pk3qw9vinwxf-c25e37c4.us1.manus.computer/api'
+/* 默认使用同域 /api，开发时可通过登录页输入或环境变量覆盖 */
+export function resolveApiBase(override?: string): string {
+  if (override && override.trim()) return override.replace(/\/+$/, '')
+  if (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE) {
+    return String((import.meta as any).env.VITE_API_BASE).replace(/\/+$/, '')
+  }
+  return `${window.location.origin}/api`
+}
 
 export type AdminSession = {
   apiBase: string
@@ -13,6 +20,7 @@ export type AdminSession = {
     username: string
     nickname: string
     role: string
+    avatar?: string
   }
 }
 
@@ -24,9 +32,11 @@ export type AdminListResult<T> = {
   items: T[]
 }
 
+/* ===== 通用请求 ===== */
 async function request<T>(path: string, options: RequestInit & { apiBase?: string; accessToken?: string } = {}): Promise<T> {
-  const { apiBase = DEFAULT_API_BASE, accessToken, headers, ...rest } = options
-  const response = await fetch(`${apiBase}${path}`, {
+  const { apiBase, accessToken, headers, ...rest } = options
+  const base = apiBase || resolveApiBase()
+  const response = await fetch(`${base}${path}`, {
     ...rest,
     headers: {
       'Content-Type': 'application/json',
@@ -43,18 +53,15 @@ async function request<T>(path: string, options: RequestInit & { apiBase?: strin
   return payload as T
 }
 
-export async function loginAdmin(input: { apiBase?: string; username: string; password: string }) {
+/* ===== 认证 ===== */
+export async function loginAdmin(input: { apiBase?: string; username: string; password: string }): Promise<AdminSession> {
+  const apiBase = resolveApiBase(input.apiBase)
   const result = await request<{ accessToken: string; user: AdminSession['user'] }>('/auth/login', {
-    apiBase: input.apiBase,
+    apiBase,
     method: 'POST',
     body: JSON.stringify({ method: 'password', username: input.username, password: input.password }),
   })
-
-  return {
-    apiBase: input.apiBase || DEFAULT_API_BASE,
-    accessToken: result.accessToken,
-    user: result.user,
-  } satisfies AdminSession
+  return { apiBase, accessToken: result.accessToken, user: result.user }
 }
 
 export async function getAdminMe(session: AdminSession) {
@@ -64,16 +71,27 @@ export async function getAdminMe(session: AdminSession) {
   })
 }
 
-export async function getOverview(session: AdminSession) {
-  return request<any>('/admin/overview?days=7', {
+/* ===== 仪表盘 ===== */
+export async function getOverview(session: AdminSession, days = 7) {
+  return request<any>(`/admin/overview?days=${days}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
 }
 
-export async function getUsers(session: AdminSession, query = '') {
-  const url = `/admin/users?page=1&pageSize=24${query ? `&query=${encodeURIComponent(query)}` : ''}`
+/* ===== 用户管理 ===== */
+export async function getUsers(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; role?: string; status?: string } = {}) {
+  const { page = 1, pageSize = 20, query, role = 'all', status = 'all' } = params
+  let url = `/admin/users?page=${page}&pageSize=${pageSize}&role=${role}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
   return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function getUserDetail(session: AdminSession, userId: string) {
+  return request<any>(`/admin/users/${userId}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
@@ -88,8 +106,11 @@ export async function updateUserStatus(session: AdminSession, userId: string, ac
   })
 }
 
-export async function getPosts(session: AdminSession, query = '', status = 'all') {
-  const url = `/admin/content/posts?page=1&pageSize=18&status=${status}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+/* ===== 内容管理 — 帖子 ===== */
+export async function getPosts(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string; type?: string } = {}) {
+  const { page = 1, pageSize = 20, query, status = 'all', type = 'all' } = params
+  let url = `/admin/content/posts?page=${page}&pageSize=${pageSize}&status=${status}&type=${type}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
   return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -105,8 +126,11 @@ export async function reviewPost(session: AdminSession, postId: string, action: 
   })
 }
 
-export async function getNotes(session: AdminSession, query = '', status = 'all') {
-  const url = `/admin/content/notes?page=1&pageSize=18&status=${status}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+/* ===== 内容管理 — 笔记 ===== */
+export async function getNotes(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string } = {}) {
+  const { page = 1, pageSize = 20, query, status = 'all' } = params
+  let url = `/admin/content/notes?page=${page}&pageSize=${pageSize}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
   return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -122,8 +146,11 @@ export async function reviewNote(session: AdminSession, noteId: string, action: 
   })
 }
 
-export async function getResources(session: AdminSession, query = '', type = 'all', status = 'all') {
-  const url = `/admin/content/resources?page=1&pageSize=18&type=${type}&status=${status}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+/* ===== 内容管理 — 资源（模型/工具/视频/服务等） ===== */
+export async function getResources(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; type?: string; status?: string } = {}) {
+  const { page = 1, pageSize = 24, query, type = 'all', status = 'all' } = params
+  let url = `/admin/content/resources?page=${page}&pageSize=${pageSize}&type=${type}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
   return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -139,8 +166,11 @@ export async function reviewResource(session: AdminSession, type: string, resour
   })
 }
 
-export async function getReports(session: AdminSession, query = '', status = 'all', targetType = 'all') {
-  const url = `/admin/reports?page=1&pageSize=18&status=${status}&targetType=${targetType}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+/* ===== 举报管理 ===== */
+export async function getReports(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string; targetType?: string } = {}) {
+  const { page = 1, pageSize = 20, query, status = 'all', targetType = 'all' } = params
+  let url = `/admin/reports?page=${page}&pageSize=${pageSize}&status=${status}&targetType=${targetType}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
   return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -156,22 +186,32 @@ export async function resolveReport(session: AdminSession, reportId: string, act
   })
 }
 
-export async function getVerifications(session: AdminSession, status = 'all') {
-  return request<AdminListResult<any>>(`/admin/finance/verifications?page=1&pageSize=16&status=${status}`, {
+/* ===== 财务管理 ===== */
+export async function getVerifications(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
+  const { page = 1, pageSize = 20, status = 'all', query } = params
+  let url = `/admin/finance/verifications?page=${page}&pageSize=${pageSize}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
 }
 
-export async function getBankAccounts(session: AdminSession, status = 'all') {
-  return request<AdminListResult<any>>(`/admin/finance/bank-accounts?page=1&pageSize=16&status=${status}`, {
+export async function getBankAccounts(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
+  const { page = 1, pageSize = 20, status = 'all', query } = params
+  let url = `/admin/finance/bank-accounts?page=${page}&pageSize=${pageSize}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
 }
 
-export async function getWithdrawals(session: AdminSession, status = 'all') {
-  return request<AdminListResult<any> & { totalAmount: number }>(`/admin/finance/withdrawals?page=1&pageSize=16&status=${status}`, {
+export async function getWithdrawals(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
+  const { page = 1, pageSize = 20, status = 'all', query } = params
+  let url = `/admin/finance/withdrawals?page=${page}&pageSize=${pageSize}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any> & { totalAmount: number }>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
@@ -195,8 +235,12 @@ export async function createTestTopup(session: AdminSession, body: { userId?: st
   })
 }
 
-export async function getOrders(session: AdminSession, status = 'all') {
-  return request<AdminListResult<any>>(`/admin/orders?page=1&pageSize=16&status=${status}`, {
+/* ===== 订单管理 ===== */
+export async function getOrders(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
+  const { page = 1, pageSize = 20, status = 'all', query } = params
+  let url = `/admin/orders?page=${page}&pageSize=${pageSize}&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
@@ -211,8 +255,13 @@ export async function resolveOrderDispute(session: AdminSession, orderId: string
   })
 }
 
-export async function getAuditLogs(session: AdminSession) {
-  return request<AdminListResult<any>>('/admin/system/logs?page=1&pageSize=18', {
+/* ===== 系统 ===== */
+export async function getAuditLogs(session: AdminSession, params: { page?: number; pageSize?: number; entityType?: string; action?: string } = {}) {
+  const { page = 1, pageSize = 20, entityType, action } = params
+  let url = `/admin/system/logs?page=${page}&pageSize=${pageSize}`
+  if (entityType) url += `&entityType=${encodeURIComponent(entityType)}`
+  if (action) url += `&action=${encodeURIComponent(action)}`
+  return request<AdminListResult<any>>(url, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
   })
