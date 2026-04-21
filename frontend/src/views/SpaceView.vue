@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { PostApi, UserApi, LearnApi, WalletApi } from '@/api/endpoints'
 import type { Post, LearnTrack, AiUsageOverview, ProfileCenterStats } from '@/types'
 
+
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -68,42 +69,6 @@ function saveTodosToStorage() {
   localStorage.setItem('kapibala.space.todos', JSON.stringify(todos.value))
 }
 
-// ── 新建目标模态框 ──
-const showGoalModal = ref(false)
-const goalPrompt = ref('')
-const goalCreating = ref(false)
-
-async function createGoal() {
-  const prompt = goalPrompt.value.trim()
-  if (!prompt) {
-    ui.toast('请输入学习目标描述', 'warning')
-    return
-  }
-  if (!auth.isLoggedIn) {
-    ui.toast('请先登录', 'warning')
-    ui.openLogin()
-    return
-  }
-  goalCreating.value = true
-  try {
-    const result = await LearnApi.generateTrack(prompt)
-    ui.toast('学习目标已创建', 'success')
-    showGoalModal.value = false
-    goalPrompt.value = ''
-    // 刷新学习进度
-    await loadLearningProgress()
-    // 跳转到学习页面查看新目标
-    if (result.track?.id) {
-      router.push(`/learn?track=${result.track.id}`)
-    } else {
-      router.push('/learn')
-    }
-  } catch (error: any) {
-    ui.toast(error?.message || '创建目标失败，请稍后重试', 'error')
-  } finally {
-    goalCreating.value = false
-  }
-}
 
 // ── 组件内提醒时间设置 ──
 const editingReminderId = ref<number | null>(null)
@@ -819,10 +784,7 @@ onUnmounted(() => {
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
               <span class="wi">✅</span><span class="wt">待办清单</span>
-              <div style="margin-left:auto; display:flex; gap:4px;">
-                <button class="btn btn-p btn-xs" @click.stop="showGoalModal = true">🎯 新建目标</button>
-                <button class="btn btn-g btn-xs" @click.stop="showTodoModal = true">＋ 新建</button>
-              </div>
+              <button class="btn btn-g btn-xs" style="margin-left:auto" @click.stop="showTodoModal = true">＋ 新建</button>
             </div>
             <div id="goalList">
               <div v-if="todos.length === 0" class="empty-hint">暂无待办事项，点击"新建"添加</div>
@@ -852,8 +814,8 @@ onUnmounted(() => {
             </Transition>
 
             <!-- 新建待办模态框 -->
-            <Transition name="modal">
-              <div v-if="showTodoModal" class="todo-modal">
+            <Transition name="sp-modal">
+              <div v-if="showTodoModal" class="sp-todo-modal">
                 <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">新建日程</div>
                 <input class="fi" v-model="newTodoText" placeholder="待办事项..." style="margin-bottom:8px" @keydown.enter="addTodo()" />
                 <label class="fl" style="margin-top:0; font-size:11px; color:var(--tx3)">提醒时间（可选）</label>
@@ -865,23 +827,7 @@ onUnmounted(() => {
               </div>
             </Transition>
 
-            <!-- 新建学习目标模态框 -->
-            <Transition name="modal">
-              <div v-if="showGoalModal" class="todo-modal goal-modal">
-                <div style="font-size:13px; font-weight:500; color:var(--tx); margin-bottom:10px">🎯 新建学习目标</div>
-                <div style="font-size:11px; color:var(--tx3); margin-bottom:10px">
-                  描述你想学习的内容，AI 将自动生成学习路径
-                </div>
-                <input class="fi" v-model="goalPrompt" placeholder="例如：系统学习 Transformer 架构原理..."
-                  style="margin-bottom:10px" @keydown.enter="!goalCreating && createGoal()" />
-                <div style="display:flex; gap:6px; justify-content:flex-end">
-                  <button class="btn btn-g btn-xs" @click="showGoalModal = false" :disabled="goalCreating">取消</button>
-                  <button class="btn btn-p btn-xs" @click="createGoal()" :disabled="goalCreating">
-                    {{ goalCreating ? '创建中...' : '创建目标' }}
-                  </button>
-                </div>
-              </div>
-            </Transition>
+
           </div>
 
           <!-- 卡片4：最近文档（真实帖子） -->
@@ -1221,22 +1167,17 @@ onUnmounted(() => {
 @keyframes flowerIn { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.9); } to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
 @keyframes flowerOut { from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } to { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.9); } }
 
-.todo-modal {
+.sp-todo-modal {
   position: absolute; bottom: 0; left: 0; right: 0;
   background: rgba(18,16,14,.98); border: .5px solid var(--bd2);
   border-radius: 0 0 14px 14px; padding: 14px 16px;
-  backdrop-filter: blur(12px); z-index: 10;
+  backdrop-filter: blur(12px); z-index: 20;
+  display: block !important;
 }
-.goal-modal {
-  border-radius: 14px; bottom: auto; top: 50%; left: 50%;
-  transform: translate(-50%, -50%); right: auto;
-  width: calc(100% - 24px); max-width: 360px;
-  border: 1px solid var(--amber); box-shadow: 0 8px 32px rgba(0,0,0,.4);
-}
-.modal-enter-active { animation: modalIn .2s ease; }
-.modal-leave-active { animation: modalOut .15s ease; }
-@keyframes modalIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes modalOut { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(10px); } }
+.sp-modal-enter-active { animation: spModalIn .2s ease; }
+.sp-modal-leave-active { animation: spModalOut .15s ease; }
+@keyframes spModalIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes spModalOut { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(10px); } }
 
 /* ── 最近文档 ── */
 .drow { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: .5px solid var(--bd); cursor: pointer; transition: background .12s; }
