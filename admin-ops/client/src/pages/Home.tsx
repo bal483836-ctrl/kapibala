@@ -4,7 +4,7 @@
  * 日间配色 · 减少浮窗 · 6大模块20子页面 · 真实后端对接
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ADMIN_NAV,
   ADMIN_PERMISSION_MODULES,
@@ -627,6 +627,8 @@ function OpsFeedback({ session }: { session: AdminSession }) {
 function ContentAudit({ session }: { session: AdminSession }) {
   const [tab, setTab] = useState<'posts' | 'notes'>('posts')
   const [selectedId, setSelectedId] = useState<string>('')
+  const [rejectReason, setRejectReason] = useState('')
+  const [showRejectInput, setShowRejectInput] = useState(false)
   const posts = useApi(() => getPosts(session, { pageSize: 20, status: 'all' }), [session])
   const notes = useApi(() => getNotes(session, { pageSize: 20, status: 'all' }), [session])
 
@@ -635,21 +637,38 @@ function ContentAudit({ session }: { session: AdminSession }) {
   const reload = tab === 'posts' ? posts.reload : notes.reload
   const selected = items.find((x: any) => x.id === selectedId) || items[0]
 
+  /* 提取预览内容：优先 Markdown > HTML > 摘要 */
+  const previewContent = selected?.contentMarkdown || selected?.contentHtml || selected?.content || selected?.body || selected?.excerpt || selected?.summary || ''
+  /* 提取封面图 */
+  const coverUrl = selected?.cover || selected?.coverUrl || selected?.thumbnail || ''
+  /* 提取视频链接（帖子类型为 video 时） */
+  const videoUrl = selected?.videoUrl || selected?.playUrl || selected?.mediaUrl || ''
+  const isVideoPost = selected?.type === 'video' || !!videoUrl
+
+  const handleReject = () => {
+    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
+    const action = tab === 'posts' ? 'takedown' : 'make_private'
+    const fn = tab === 'posts' ? reviewPost : reviewNote
+    fn(session, selected.id, action as any, rejectReason.trim())
+      .then(() => { showToast('已打回，已通知作者'); setShowRejectInput(false); setRejectReason(''); reload() })
+      .catch(e => showToast(e.message))
+  }
+
   if (loading) return <Loading />
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {/* Tab 切换 */}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button className={`btn btn-sm ${tab === 'posts' ? 'btn-p' : ''}`} onClick={() => { setTab('posts'); setSelectedId('') }}>帖子审核</button>
-        <button className={`btn btn-sm ${tab === 'notes' ? 'btn-p' : ''}`} onClick={() => { setTab('notes'); setSelectedId('') }}>笔记审核</button>
+        <button className={`btn btn-sm ${tab === 'posts' ? 'btn-p' : ''}`} onClick={() => { setTab('posts'); setSelectedId(''); setShowRejectInput(false) }}>帖子审核</button>
+        <button className={`btn btn-sm ${tab === 'notes' ? 'btn-p' : ''}`} onClick={() => { setTab('notes'); setSelectedId(''); setShowRejectInput(false) }}>笔记审核</button>
         <button className="btn btn-xs" onClick={reload} style={{ marginLeft: 'auto' }}>刷新</button>
       </div>
 
       <div className="admin-split">
         <div className="admin-select-list">
           {items.map((a: any) => (
-            <div key={a.id} className={`admin-select-item ${(selectedId || items[0]?.id) === a.id ? 'active' : ''}`} onClick={() => setSelectedId(a.id)}>
+            <div key={a.id} className={`admin-select-item ${(selectedId || items[0]?.id) === a.id ? 'active' : ''}`} onClick={() => { setSelectedId(a.id); setShowRejectInput(false) }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <strong style={{ fontSize: 12 }}>{a.title || '无标题'}</strong>
                 <Tag text={a.status} />
@@ -664,25 +683,55 @@ function ContentAudit({ session }: { session: AdminSession }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <div>
                 <div className="admin-card-title">{selected.title || '无标题'}</div>
-                <div className="admin-card-sub">{selected.author?.nickname || selected.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'}</div>
+                <div className="admin-card-sub">{selected.author?.nickname || selected.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'} {selected.type ? `· ${selected.type}` : ''}</div>
               </div>
               <Tag text={selected.status} />
             </div>
+
+            {/* 元信息 */}
             <div className="admin-meta-grid">
               <div className="admin-meta-cell"><span>创建时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
               <div className="admin-meta-cell"><span>更新时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.updatedAt)}</strong></div>
+              {selected.views !== undefined && <div className="admin-meta-cell"><span>浏览量</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.views}</strong></div>}
+              {selected.likes !== undefined && <div className="admin-meta-cell"><span>点赞</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.likes}</strong></div>}
               {selected.tags && <div className="admin-meta-cell"><span>标签</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{Array.isArray(selected.tags) ? selected.tags.join(', ') : selected.tags}</strong></div>}
+              {selected.category && <div className="admin-meta-cell"><span>分类</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.category}</strong></div>}
             </div>
-            <div className="admin-preview-copy">{selected.content || selected.body || selected.summary || '无内容预览'}</div>
+
+            {/* 封面图预览 */}
+            {coverUrl && (
+              <div style={{ margin: '10px 0' }}>
+                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>封面图</div>
+                <img src={coverUrl} alt="封面" style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 6, border: '1px solid #e5e7eb', objectFit: 'cover' }} />
+              </div>
+            )}
+
+            {/* 视频预览 */}
+            {isVideoPost && videoUrl && (
+              <div style={{ margin: '10px 0' }}>
+                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>视频预览</div>
+                <video src={videoUrl} controls style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 6, background: '#000' }} />
+              </div>
+            )}
+
+            {/* 正文内容预览 */}
+            <div style={{ margin: '10px 0' }}>
+              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>内容预览</div>
+              {selected.contentHtml ? (
+                <div className="admin-preview-copy" dangerouslySetInnerHTML={{ __html: selected.contentHtml }} style={{ maxHeight: 400, overflow: 'auto' }} />
+              ) : (
+                <div className="admin-preview-copy" style={{ maxHeight: 400, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{previewContent || '无内容'}</div>
+              )}
+            </div>
+
+            {/* 操作按钮 */}
             <div className="admin-inline-actions" style={{ marginTop: 14 }}>
               {tab === 'posts' ? (
                 <>
                   <button className="btn btn-xs btn-p" onClick={() => {
                     reviewPost(session, selected.id, 'approve', '审核通过').then(() => { showToast('审核通过，已通知作者'); reload() }).catch(e => showToast(e.message))
                   }}>通过</button>
-                  <button className="btn btn-xs" onClick={() => {
-                    reviewPost(session, selected.id, 'takedown', '内容不符合规范').then(() => { showToast('已打回'); reload() }).catch(e => showToast(e.message))
-                  }}>打回</button>
+                  <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setShowRejectInput(true); setRejectReason('') }}>打回</button>
                   <button className="btn btn-xs" onClick={() => {
                     reviewPost(session, selected.id, 'feature', '编辑推荐').then(() => { showToast('已设为推荐'); reload() }).catch(e => showToast(e.message))
                   }}>推荐</button>
@@ -692,12 +741,31 @@ function ContentAudit({ session }: { session: AdminSession }) {
                   <button className="btn btn-xs btn-p" onClick={() => {
                     reviewNote(session, selected.id, 'make_public', '审核通过').then(() => { showToast('已设为公开'); reload() }).catch(e => showToast(e.message))
                   }}>设为公开</button>
+                  <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setShowRejectInput(true); setRejectReason('') }}>打回</button>
                   <button className="btn btn-xs" onClick={() => {
                     reviewNote(session, selected.id, 'pin', '置顶').then(() => { showToast('已置顶'); reload() }).catch(e => showToast(e.message))
                   }}>置顶</button>
                 </>
               )}
             </div>
+
+            {/* 打回理由输入框（必填） */}
+            {showRejectInput && (
+              <div style={{ marginTop: 12, padding: 12, background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca' }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
+                <textarea
+                  value={rejectReason}
+                  onChange={e => setRejectReason(e.target.value)}
+                  placeholder="请输入打回理由，例如：内容不符合社区规范、包含不当信息等"
+                  rows={3}
+                  style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }}
+                />
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={handleReject}>确认打回</button>
+                  <button className="btn btn-xs" onClick={() => setShowRejectInput(false)}>取消</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -824,6 +892,9 @@ function ContentDistribution({ session }: { session: AdminSession }) {
 function ContentEditorial({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('pending')
   const [typeFilter, setTypeFilter] = useState('all')
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [rejectId, setRejectId] = useState<string>('')
+  const [rejectReason, setRejectReason] = useState('')
   const { data, loading, error, reload } = useApi(() => getResources(session, { pageSize: 50, type: typeFilter, status: statusFilter }), [session, statusFilter, typeFilter])
 
   if (loading) return <Loading />
@@ -847,12 +918,19 @@ function ContentEditorial({ session }: { session: AdminSession }) {
     { key: 'service', label: '服务' },
   ]
 
+  const handleReject = (r: any) => {
+    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
+    reviewResource(session, r.type || 'tool', r.id, 'reject', rejectReason.trim())
+      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
+      .catch(e => showToast(e.message))
+  }
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">资源审核管理</div>
-          <div className="admin-card-sub">社区用户提交的资源需审核通过后才会在社区展示（共 {data?.total ?? 0} 条）</div>
+          <div className="admin-card-sub">社区用户提交的资源需审核通过后才会在社区展示（共 {data?.total ?? 0} 条）。点击资源名称可展开预览。</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
             {statusTabs.map(t => (
               <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
@@ -868,32 +946,91 @@ function ContentEditorial({ session }: { session: AdminSession }) {
             <thead><tr><th>名称</th><th>类型</th><th>提交者</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
               {(data?.items || []).map((r: any) => (
-                <tr key={r.id}>
-                  <td><strong>{r.name || r.title || '未命名'}</strong></td>
-                  <td><Tag text={r.type || r.category || '-'} /></td>
-                  <td>{r.submitter?.nickname || r.submitter?.username || r.author?.nickname || '-'}</td>
-                  <td><Tag text={r.status} /></td>
-                  <td>{formatTime(r.createdAt)}</td>
-                  <td>
-                    <div className="admin-inline-actions">
-                      {(r.status === 'pending' || r.status === 'paused' || r.status === 'rejected') && (
-                        <button className="btn btn-xs btn-p" onClick={() => {
-                          reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('审核通过，资源将在社区展示'); reload() }).catch(e => showToast(e.message))
-                        }}>通过</button>
-                      )}
-                      {(r.status === 'pending' || r.status === 'published') && (
-                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
-                          reviewResource(session, r.type || 'tool', r.id, 'reject', '不符合要求').then(() => { showToast('已拒绝，资源不会在社区展示'); reload() }).catch(e => showToast(e.message))
-                        }}>拒绝</button>
-                      )}
-                      {r.status === 'published' && (
-                        <button className="btn btn-xs" onClick={() => {
-                          reviewResource(session, r.type || 'tool', r.id, 'pause', '暂停展示').then(() => { showToast('已暂停展示'); reload() }).catch(e => showToast(e.message))
-                        }}>暂停</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                <React.Fragment key={r.id}>
+                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === r.id ? '' : r.id)}>
+                    <td><strong style={{ color: '#B8860B' }}>{r.name || r.title || '未命名'}</strong> <span style={{ fontSize: 10, color: '#9ca3af' }}>{expandedId === r.id ? '▲' : '▼'}</span></td>
+                    <td><Tag text={r.type || r.category || '-'} /></td>
+                    <td>{r.submitter?.nickname || r.submitter?.username || r.author?.nickname || '-'}</td>
+                    <td><Tag text={r.status} /></td>
+                    <td>{formatTime(r.createdAt)}</td>
+                    <td>
+                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
+                        {(r.status === 'pending' || r.status === 'paused' || r.status === 'rejected') && (
+                          <button className="btn btn-xs btn-p" onClick={() => {
+                            reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('审核通过，已通知作者'); reload() }).catch(e => showToast(e.message))
+                          }}>通过</button>
+                        )}
+                        {(r.status === 'pending' || r.status === 'published') && (
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(r.id); setRejectReason('') }}>拒绝</button>
+                        )}
+                        {r.status === 'published' && (
+                          <button className="btn btn-xs" onClick={() => {
+                            reviewResource(session, r.type || 'tool', r.id, 'pause', '暂停展示').then(() => { showToast('已暂停展示'); reload() }).catch(e => showToast(e.message))
+                          }}>暂停</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {/* 展开预览行 */}
+                  {expandedId === r.id && (
+                    <tr>
+                      <td colSpan={6} style={{ padding: 0 }}>
+                        <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+                          {/* 描述/简介 */}
+                          {(r.description || r.tagline || r.excerpt) && (
+                            <div style={{ marginBottom: 10 }}>
+                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>描述</div>
+                              <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{r.description || r.tagline || r.excerpt}</div>
+                            </div>
+                          )}
+                          {/* 封面/图标 */}
+                          {(r.cover || r.icon || r.thumbnail) && (
+                            <div style={{ marginBottom: 10 }}>
+                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>封面/图标</div>
+                              <img src={r.cover || r.icon || r.thumbnail} alt="封面" style={{ maxWidth: 300, maxHeight: 180, borderRadius: 6, border: '1px solid #e5e7eb', objectFit: 'cover' }} />
+                            </div>
+                          )}
+                          {/* 视频预览 */}
+                          {(r.type === 'video' && (r.playUrl || r.url || r.videoUrl)) && (
+                            <div style={{ marginBottom: 10 }}>
+                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>视频预览</div>
+                              <video src={r.playUrl || r.url || r.videoUrl} controls style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 6, background: '#000' }} />
+                            </div>
+                          )}
+                          {/* 其他元信息 */}
+                          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
+                            {r.url && <span>链接：<a href={r.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{r.url}</a></span>}
+                            {r.tags && <span>标签：{Array.isArray(r.tags) ? r.tags.join(', ') : r.tags}</span>}
+                            {r.downloads !== undefined && <span>下载量：{r.downloads}</span>}
+                            {r.likes !== undefined && <span>点赞：{r.likes}</span>}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {/* 打回理由输入行 */}
+                  {rejectId === r.id && (
+                    <tr>
+                      <td colSpan={6} style={{ padding: 0 }}>
+                        <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
+                          <textarea
+                            value={rejectReason}
+                            onChange={e => setRejectReason(e.target.value)}
+                            placeholder="请输入打回理由，例如：资源描述不完整、内容不符合规范等"
+                            rows={2}
+                            style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }}
+                            onClick={e => e.stopPropagation()}
+                          />
+                          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                            <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(r) }}>确认拒绝</button>
+                            <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               ))}
               {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核资源' : '暂无资源'}</td></tr>}
             </tbody>
@@ -1169,19 +1306,29 @@ function TradeIncome({ session }: { session: AdminSession }) {
    ============================================================ */
 function ProductModels({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('pending')
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [rejectId, setRejectId] = useState<string>('')
+  const [rejectReason, setRejectReason] = useState('')
   const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'model', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
+  const handleReject = (m: any) => {
+    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
+    reviewResource(session, 'model', m.id, 'reject', rejectReason.trim())
+      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
+      .catch(e => showToast(e.message))
+  }
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">模型市场管理</div>
-          <div className="admin-card-sub">模型资源列表（共 {data?.total ?? 0} 个）</div>
+          <div className="admin-card-sub">模型资源列表（共 {data?.total ?? 0} 个）。点击名称可展开预览。</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已暂停' }].map(t => (
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'rejected', label: '已拒绝' }, { key: 'paused', label: '已暂停' }].map(t => (
               <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
             ))}
           </div>
@@ -1191,32 +1338,57 @@ function ProductModels({ session }: { session: AdminSession }) {
             <thead><tr><th>模型名称</th><th>提交者</th><th>类型</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
               {(data?.items || []).map((m: any) => (
-                <tr key={m.id}>
-                  <td><strong>{m.name || m.title || '未命名'}</strong></td>
-                  <td>{m.submitter?.nickname || m.author?.nickname || '-'}</td>
-                  <td>{m.category || 'model'}</td>
-                  <td><Tag text={m.status} /></td>
-                  <td>{formatTime(m.createdAt)}</td>
-                  <td>
-                    <div className="admin-inline-actions">
-                      {(m.status === 'pending' || m.status === 'paused' || m.status === 'rejected') && (
-                        <button className="btn btn-xs btn-p" onClick={() => {
-                          reviewResource(session, 'model', m.id, 'approve', '审核通过上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
-                        }}>上架</button>
-                      )}
-                      {m.status === 'published' && (
-                        <button className="btn btn-xs" onClick={() => {
-                          reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
-                        }}>暂停</button>
-                      )}
-                      {(m.status === 'pending' || m.status === 'published') && (
-                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
-                          reviewResource(session, 'model', m.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
-                        }}>拒绝</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                <React.Fragment key={m.id}>
+                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === m.id ? '' : m.id)}>
+                    <td><strong style={{ color: '#B8860B' }}>{m.name || m.title || '未命名'}</strong> <span style={{ fontSize: 10, color: '#9ca3af' }}>{expandedId === m.id ? '▲' : '▼'}</span></td>
+                    <td>{m.submitter?.nickname || m.author?.nickname || '-'}</td>
+                    <td>{m.category || 'model'}</td>
+                    <td><Tag text={m.status} /></td>
+                    <td>{formatTime(m.createdAt)}</td>
+                    <td>
+                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
+                        {(m.status === 'pending' || m.status === 'paused' || m.status === 'rejected') && (
+                          <button className="btn btn-xs btn-p" onClick={() => {
+                            reviewResource(session, 'model', m.id, 'approve', '审核通过上架').then(() => { showToast('已上架，已通知作者'); reload() }).catch(e => showToast(e.message))
+                          }}>上架</button>
+                        )}
+                        {m.status === 'published' && (
+                          <button className="btn btn-xs" onClick={() => {
+                            reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
+                          }}>暂停</button>
+                        )}
+                        {(m.status === 'pending' || m.status === 'published') && (
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(m.id); setRejectReason('') }}>拒绝</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {expandedId === m.id && (
+                    <tr><td colSpan={6} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+                        {(m.description || m.tagline) && <div style={{ marginBottom: 8 }}><div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div><div style={{ fontSize: 12, color: '#374151', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{m.description || m.tagline}</div></div>}
+                        {(m.cover || m.icon) && <div style={{ marginBottom: 8 }}><img src={m.cover || m.icon} alt="" style={{ maxWidth: 300, maxHeight: 160, borderRadius: 6, border: '1px solid #e5e7eb' }} /></div>}
+                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
+                          {m.url && <span>链接：<a href={m.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{m.url}</a></span>}
+                          {m.tags && <span>标签：{Array.isArray(m.tags) ? m.tags.join(', ') : m.tags}</span>}
+                          {m.downloads !== undefined && <span>下载量：{m.downloads}</span>}
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                  {rejectId === m.id && (
+                    <tr><td colSpan={6} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
+                        <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="请输入打回理由" rows={2} style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }} onClick={e => e.stopPropagation()} />
+                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(m) }}>确认拒绝</button>
+                          <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
               ))}
               {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核模型' : '暂无模型资源'}</td></tr>}
             </tbody>
@@ -1232,19 +1404,29 @@ function ProductModels({ session }: { session: AdminSession }) {
    ============================================================ */
 function ProductTools({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('pending')
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [rejectId, setRejectId] = useState<string>('')
+  const [rejectReason, setRejectReason] = useState('')
   const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
+  const handleReject = (t: any) => {
+    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
+    reviewResource(session, 'tool', t.id, 'reject', rejectReason.trim())
+      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
+      .catch(e => showToast(e.message))
+  }
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">AI 工具管理</div>
-          <div className="admin-card-sub">工具列表与排版配置（共 {data?.total ?? 0} 个）</div>
+          <div className="admin-card-sub">工具列表与排版配置（共 {data?.total ?? 0} 个）。点击名称可展开预览。</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已通过' }, { key: 'rejected', label: '已拒绝' }].map(t => (
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已通过' }, { key: 'rejected', label: '已拒绝' }, { key: 'paused', label: '已暂停' }].map(t => (
               <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
             ))}
           </div>
@@ -1254,32 +1436,56 @@ function ProductTools({ session }: { session: AdminSession }) {
             <thead><tr><th>工具名称</th><th>提交者</th><th>分类</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
               {(data?.items || []).map((t: any) => (
-                <tr key={t.id}>
-                  <td><strong>{t.name || t.title || '未命名'}</strong></td>
-                  <td>{t.submitter?.nickname || t.author?.nickname || '-'}</td>
-                  <td>{t.category || 'tool'}</td>
-                  <td><Tag text={t.status} /></td>
-                  <td>{formatTime(t.createdAt)}</td>
-                  <td>
-                    <div className="admin-inline-actions">
-                      {(t.status === 'pending' || t.status === 'paused' || t.status === 'rejected') && (
-                        <button className="btn btn-xs btn-p" onClick={() => {
-                          reviewResource(session, 'tool', t.id, 'approve', '通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
-                        }}>通过</button>
-                      )}
-                      {(t.status === 'pending' || t.status === 'published') && (
-                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
-                          reviewResource(session, 'tool', t.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
-                        }}>拒绝</button>
-                      )}
-                      {t.status === 'published' && (
-                        <button className="btn btn-xs" onClick={() => {
-                          reviewResource(session, 'tool', t.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
-                        }}>暂停</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                <React.Fragment key={t.id}>
+                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === t.id ? '' : t.id)}>
+                    <td><strong style={{ color: '#B8860B' }}>{t.name || t.title || '未命名'}</strong> <span style={{ fontSize: 10, color: '#9ca3af' }}>{expandedId === t.id ? '▲' : '▼'}</span></td>
+                    <td>{t.submitter?.nickname || t.author?.nickname || '-'}</td>
+                    <td>{t.category || 'tool'}</td>
+                    <td><Tag text={t.status} /></td>
+                    <td>{formatTime(t.createdAt)}</td>
+                    <td>
+                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
+                        {(t.status === 'pending' || t.status === 'paused' || t.status === 'rejected') && (
+                          <button className="btn btn-xs btn-p" onClick={() => {
+                            reviewResource(session, 'tool', t.id, 'approve', '通过').then(() => { showToast('已通过，已通知作者'); reload() }).catch(e => showToast(e.message))
+                          }}>通过</button>
+                        )}
+                        {(t.status === 'pending' || t.status === 'published') && (
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(t.id); setRejectReason('') }}>拒绝</button>
+                        )}
+                        {t.status === 'published' && (
+                          <button className="btn btn-xs" onClick={() => {
+                            reviewResource(session, 'tool', t.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
+                          }}>暂停</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {expandedId === t.id && (
+                    <tr><td colSpan={6} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+                        {(t.description || t.tagline) && <div style={{ marginBottom: 8 }}><div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div><div style={{ fontSize: 12, color: '#374151', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{t.description || t.tagline}</div></div>}
+                        {(t.cover || t.icon) && <div style={{ marginBottom: 8 }}><img src={t.cover || t.icon} alt="" style={{ maxWidth: 300, maxHeight: 160, borderRadius: 6, border: '1px solid #e5e7eb' }} /></div>}
+                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
+                          {t.url && <span>链接：<a href={t.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{t.url}</a></span>}
+                          {t.tags && <span>标签：{Array.isArray(t.tags) ? t.tags.join(', ') : t.tags}</span>}
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                  {rejectId === t.id && (
+                    <tr><td colSpan={6} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
+                        <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="请输入打回理由" rows={2} style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }} onClick={e => e.stopPropagation()} />
+                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(t) }}>确认拒绝</button>
+                          <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
               ))}
               {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核工具' : '暂无工具资源'}</td></tr>}
             </tbody>
@@ -1295,19 +1501,29 @@ function ProductTools({ session }: { session: AdminSession }) {
    ============================================================ */
 function ProductVideo({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('pending')
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [rejectId, setRejectId] = useState<string>('')
+  const [rejectReason, setRejectReason] = useState('')
   const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'video', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
+
+  const handleReject = (v: any) => {
+    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
+    reviewResource(session, 'video', v.id, 'reject', rejectReason.trim())
+      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
+      .catch(e => showToast(e.message))
+  }
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">视频管理</div>
-          <div className="admin-card-sub">视频资源列表（共 {data?.total ?? 0} 个）</div>
+          <div className="admin-card-sub">视频资源列表（共 {data?.total ?? 0} 个）。点击标题可展开预览播放。</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已下架' }].map(t => (
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'rejected', label: '已拒绝' }, { key: 'paused', label: '已下架' }].map(t => (
               <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
             ))}
           </div>
@@ -1317,31 +1533,70 @@ function ProductVideo({ session }: { session: AdminSession }) {
             <thead><tr><th>视频标题</th><th>提交者</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
               {(data?.items || []).map((v: any) => (
-                <tr key={v.id}>
-                  <td><strong>{v.name || v.title || '未命名'}</strong></td>
-                  <td>{v.submitter?.nickname || v.author?.nickname || '-'}</td>
-                  <td><Tag text={v.status} /></td>
-                  <td>{formatTime(v.createdAt)}</td>
-                  <td>
-                    <div className="admin-inline-actions">
-                      {(v.status === 'pending' || v.status === 'paused' || v.status === 'rejected') && (
-                        <button className="btn btn-xs btn-p" onClick={() => {
-                          reviewResource(session, 'video', v.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
-                        }}>上架</button>
-                      )}
-                      {v.status === 'published' && (
-                        <button className="btn btn-xs" onClick={() => {
-                          reviewResource(session, 'video', v.id, 'pause', '下架').then(() => { showToast('已下架'); reload() }).catch(e => showToast(e.message))
-                        }}>下架</button>
-                      )}
-                      {(v.status === 'pending' || v.status === 'published') && (
-                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
-                          reviewResource(session, 'video', v.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
-                        }}>拒绝</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                <React.Fragment key={v.id}>
+                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === v.id ? '' : v.id)}>
+                    <td><strong style={{ color: '#B8860B' }}>{v.name || v.title || '未命名'}</strong> <span style={{ fontSize: 10, color: '#9ca3af' }}>{expandedId === v.id ? '▲' : '▼'}</span></td>
+                    <td>{v.submitter?.nickname || v.author?.nickname || '-'}</td>
+                    <td><Tag text={v.status} /></td>
+                    <td>{formatTime(v.createdAt)}</td>
+                    <td>
+                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
+                        {(v.status === 'pending' || v.status === 'paused' || v.status === 'rejected') && (
+                          <button className="btn btn-xs btn-p" onClick={() => {
+                            reviewResource(session, 'video', v.id, 'approve', '上架').then(() => { showToast('已上架，已通知作者'); reload() }).catch(e => showToast(e.message))
+                          }}>上架</button>
+                        )}
+                        {v.status === 'published' && (
+                          <button className="btn btn-xs" onClick={() => {
+                            reviewResource(session, 'video', v.id, 'pause', '下架').then(() => { showToast('已下架'); reload() }).catch(e => showToast(e.message))
+                          }}>下架</button>
+                        )}
+                        {(v.status === 'pending' || v.status === 'published') && (
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(v.id); setRejectReason('') }}>拒绝</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {expandedId === v.id && (
+                    <tr><td colSpan={5} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+                        {/* 视频播放器 */}
+                        {(v.playUrl || v.url || v.videoUrl) && (
+                          <div style={{ marginBottom: 10 }}>
+                            <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>视频预览</div>
+                            <video src={v.playUrl || v.url || v.videoUrl} controls style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, background: '#000' }} />
+                          </div>
+                        )}
+                        {/* 封面图 */}
+                        {(v.cover || v.thumbnail) && (
+                          <div style={{ marginBottom: 10 }}>
+                            <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>封面</div>
+                            <img src={v.cover || v.thumbnail} alt="" style={{ maxWidth: 300, maxHeight: 180, borderRadius: 6, border: '1px solid #e5e7eb' }} />
+                          </div>
+                        )}
+                        {/* 描述 */}
+                        {v.description && <div style={{ marginBottom: 8 }}><div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div><div style={{ fontSize: 12, color: '#374151', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{v.description}</div></div>}
+                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
+                          {v.tags && <span>标签：{Array.isArray(v.tags) ? v.tags.join(', ') : v.tags}</span>}
+                          {v.views !== undefined && <span>播放量：{v.views}</span>}
+                          {v.likes !== undefined && <span>点赞：{v.likes}</span>}
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                  {rejectId === v.id && (
+                    <tr><td colSpan={5} style={{ padding: 0 }}>
+                      <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
+                        <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="请输入打回理由" rows={2} style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }} onClick={e => e.stopPropagation()} />
+                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(v) }}>确认拒绝</button>
+                          <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
               ))}
               {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核视频' : '暂无视频资源'}</td></tr>}
             </tbody>

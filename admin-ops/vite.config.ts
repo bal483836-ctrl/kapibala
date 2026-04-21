@@ -224,9 +224,15 @@ export default defineConfig({
     port: 3000,
     strictPort: false, // Will find next available port if 3000 is busy
     host: true,
-    hmr: {
-      protocol: "wss",
-      clientPort: 443,
+    hmr: process.env.NODE_ENV === 'production' || process.env.MANUS_ENV
+      ? { protocol: "wss", clientPort: 443 }
+      : true, // 本地开发使用默认 ws 协议
+    proxy: {
+      '/api': {
+        target: 'http://localhost:4000',
+        changeOrigin: true,
+        secure: false,
+      },
     },
     allowedHosts: [
       ".manuspre.computer",
