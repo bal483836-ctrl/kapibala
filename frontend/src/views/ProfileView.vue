@@ -3984,60 +3984,64 @@ onMounted(() => {
 .api-market-card__detail{padding:0 14px 13px;border-top:1px solid rgba(255,255,255,.05)}.api-market-metric-strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding-top:12px}.api-market-metric-strip>div{padding:9px 6px;border-radius:8px;background:rgba(255,255,255,.03);text-align:center}.api-market-metric-strip strong{display:block;font-size:12px;line-height:1.3;color:#f2b16d}.api-market-metric-strip span{display:block;margin-top:2px;font-size:9px;line-height:1.3;color:#857b74}
 .api-market-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.api-market-feature-title{margin-bottom:8px;font-size:11px;line-height:1.4;font-weight:700;color:#d0c5ba}.api-market-kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:10px;line-height:1.45;color:#8f857d}.api-market-kv strong{color:#ede5dd}.api-market-review-box{margin-top:12px}.api-market-review{padding:10px 11px;border-radius:8px;background:rgba(255,255,255,.03);font-size:10px;color:#cbbfb2}.api-market-review-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}.api-market-review-head span:last-child{font-size:10px;color:#8f857d}.api-market-review p{margin:0;font-size:11px;line-height:1.55;color:#cbbfb2}.api-market-review--empty{color:#8f857d}.api-market-review-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.api-market-empty{padding:32px 18px}
 .api-access-modal-box{width:min(860px,calc(100vw - 40px));background:#171311;border:1px solid rgba(255,168,89,.18)}.api-endpoint-box--modal{margin:0 0 14px}.api-code-tabs{margin-bottom:12px}.api-code-box{margin-top:0}
-:global(:root[data-theme='light']) .api-panel{background:transparent}
-:global(:root[data-theme='light']) .api-overview-card,:global(:root[data-theme='light']) .api-chart-panel,:global(:root[data-theme='light']) .api-config-card,:global(:root[data-theme='light']) .api-key-card,:global(:root[data-theme='light']) .api-market-main,:global(:root[data-theme='light']) .api-market-sidebar,:global(:root[data-theme='light']) .quota-progress-card,:global(:root[data-theme='light']) .api-distribution-card,:global(:root[data-theme='light']) .api-route-card,:global(:root[data-theme='light']) .api-access-modal-box{background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(248,243,236,.96));border-color:rgba(112,101,89,.12);box-shadow:0 18px 40px rgba(112,101,89,.08)}
-:global(:root[data-theme='light']) .api-market-layout{background:rgba(255,255,255,.96);border-color:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-market-sidebar,:global(:root[data-theme='light']) .api-market-main__head{background:rgba(251,248,243,.98);border-color:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-market-card.open,:global(:root[data-theme='light']) .api-route-card__body,:global(:root[data-theme='light']) .api-create-panel__body{background:rgba(251,248,243,.75)}
-:global(:root[data-theme='light']) .api-market-endpoint-card,:global(:root[data-theme='light']) .api-market-review,:global(:root[data-theme='light']) .api-market-metric-strip>div,:global(:root[data-theme='light']) .api-route-metrics>div,:global(:root[data-theme='light']) .api-key-balance-item,:global(:root[data-theme='light']) .api-key-secret-box,:global(:root[data-theme='light']) .quota-note-bar{background:rgba(245,238,230,.92);border-color:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-config-input,:global(:root[data-theme='light']) .api-choice-pill,:global(:root[data-theme='light']) .api-check-pill,:global(:root[data-theme='light']) .api-market-search{background:rgba(255,255,255,.92);border-color:rgba(112,101,89,.14);color:var(--tx)}
-:global(:root[data-theme='light']) .api-overview-card__label,:global(:root[data-theme='light']) .api-overview-card__sub,:global(:root[data-theme='light']) .api-form-hint,:global(:root[data-theme='light']) .quota-used-meta,:global(:root[data-theme='light']) .api-table__head,:global(:root[data-theme='light']) .api-table__sub,:global(:root[data-theme='light']) .api-market-filter-title,:global(:root[data-theme='light']) .api-market-model-desc,:global(:root[data-theme='light']) .api-market-rating-context,:global(:root[data-theme='light']) .api-market-endpoint-sub,:global(:root[data-theme='light']) .api-key-card__sub,:global(:root[data-theme='light']) .api-key-secret-label,:global(:root[data-theme='light']) .api-key-secret-meta,:global(:root[data-theme='light']) .api-key-balance-item span,:global(:root[data-theme='light']) .api-key-meta-row,:global(:root[data-theme='light']) .api-key-usage-head,:global(:root[data-theme='light']) .api-key-usage-foot,:global(:root[data-theme='light']) .api-route-card__sub,:global(:root[data-theme='light']) .api-route-metrics span,:global(:root[data-theme='light']) .api-route-toggle,:global(:root[data-theme='light']) .api-market-kv,:global(:root[data-theme='light']) .api-market-review,:global(:root[data-theme='light']) .quota-progress-summary,:global(:root[data-theme='light']) .usage-chart-legend{color:var(--tx2)}
-:global(:root[data-theme='light']) .api-overview-card__value,:global(:root[data-theme='light']) .api-table__row,:global(:root[data-theme='light']) .api-table__title,:global(:root[data-theme='light']) .api-market-model-name,:global(:root[data-theme='light']) .api-market-model-price,:global(:root[data-theme='light']) .api-market-rating-score,:global(:root[data-theme='light']) .api-market-kv strong,:global(:root[data-theme='light']) .api-key-card__title,:global(:root[data-theme='light']) .api-key-secret-value,:global(:root[data-theme='light']) .api-key-balance-item strong,:global(:root[data-theme='light']) .api-route-card__title,:global(:root[data-theme='light']) .api-route-metrics strong,:global(:root[data-theme='light']) .api-create-panel__toggle,:global(:root[data-theme='light']) .api-create-panel__text strong{color:var(--tx)}
-:global(:root[data-theme='light']) .api-overview-card__meta,:global(:root[data-theme='light']) .api-route-card__model,:global(:root[data-theme='light']) .api-table__remain strong{color:var(--green)}
-:global(:root[data-theme='light']) .api-overview-card.is-cost .api-overview-card__value,:global(:root[data-theme='light']) .api-overview-card.is-cost .api-overview-card__meta,:global(:root[data-theme='light']) .api-route-card__price,:global(:root[data-theme='light']) .api-market-model-price strong,:global(:root[data-theme='light']) .api-market-total,:global(:root[data-theme='light']) .api-market-endpoint-value,:global(:root[data-theme='light']) .api-key-meta-row strong,:global(:root[data-theme='light']) .api-key-usage-foot strong{color:var(--amber)}
-:global(:root[data-theme='light']) .api-overview-card__icon,:global(:root[data-theme='light']) .api-market-copy-btn,:global(:root[data-theme='light']) .api-eye-btn,:global(:root[data-theme='light']) .api-create-panel__arrow,:global(:root[data-theme='light']) .api-market-chevron{color:var(--tx3)}
-:global(:root[data-theme='light']) .quota-progress-track,:global(:root[data-theme='light']) .ratio-bar,:global(:root[data-theme='light']) .api-key-usage-track,:global(:root[data-theme='light']) .usage-bar-track-wide{background:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-route-banner{background:rgba(201,120,82,.10);border-color:rgba(201,120,82,.18);color:var(--tx2)}
-:global(:root[data-theme='light']) .api-filter-item{color:var(--tx2)}
-:global(:root[data-theme='light']) .api-filter-item span{color:var(--tx3)}
-:global(:root[data-theme='light']) .api-filter-item.on{background:rgba(201,120,82,.12);color:var(--amber)}
-:global(:root[data-theme='light']) .api-filter-item.on span{background:var(--amber);color:#fff}
-:global(:root[data-theme='light']) .api-state-pill{background:rgba(112,101,89,.08);color:var(--tx2)}
-:global(:root[data-theme='light']) .quota-note-bar{color:var(--tx2);background:rgba(245,238,230,.80)}
-:global(:root[data-theme='light']) .api-table__head{border-bottom-color:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-table__row{border-bottom-color:rgba(112,101,89,.08);color:var(--tx)}
-:global(:root[data-theme='light']) .api-table__cost{color:var(--amber)}
-:global(:root[data-theme='light']) .api-market-card{border-bottom-color:rgba(112,101,89,.08)}
-:global(:root[data-theme='light']) .api-market-card.open{border-color:rgba(201,120,82,.22)}
-:global(:root[data-theme='light']) .api-market-card__detail{border-top-color:rgba(112,101,89,.08)}
-:global(:root[data-theme='light']) .api-market-feature-title{color:var(--tx)}
-:global(:root[data-theme='light']) .api-market-review p{color:var(--tx2)}
-:global(:root[data-theme='light']) .api-market-review--empty{color:var(--tx3)}
-:global(:root[data-theme='light']) .api-market-review-head span:last-child{color:var(--tx3)}
-:global(:root[data-theme='light']) .api-market-metric-strip strong{color:var(--amber)}
-:global(:root[data-theme='light']) .api-market-metric-strip span{color:var(--tx3)}
-:global(:root[data-theme='light']) .api-market-kv{border-bottom-color:rgba(112,101,89,.06)}
-:global(:root[data-theme='light']) .api-market-endpoint-title{color:var(--tx)}
-:global(:root[data-theme='light']) .api-key-provider-badge{background:rgba(245,238,230,.88);border-color:rgba(112,101,89,.10)}
-:global(:root[data-theme='light']) .api-key-alert{border-color:rgba(224,85,85,.28);background:rgba(224,85,85,.08);color:#c44}
-:global(:root[data-theme='light']) .api-save-btn{background:var(--amber);color:#fff}
-:global(:root[data-theme='light']) .api-create-panel__icon{background:rgba(201,120,82,.14)}
-:global(:root[data-theme='light']) .api-create-panel__text small{color:var(--tx3)}
-:global(:root[data-theme='light']) .api-create-panel__body{border-top-color:rgba(112,101,89,.08)}
-:global(:root[data-theme='light']) .api-check-line{color:var(--tx2)}
-:global(:root[data-theme='light']) .api-route-card{border-color:rgba(201,120,82,.18);background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(248,243,236,.96))}
-:global(:root[data-theme='light']) .api-route-card__body{border-top-color:rgba(112,101,89,.08)}
-:global(:root[data-theme='light']) .api-route-card__icon{background:rgba(201,120,82,.10)}
-:global(:root[data-theme='light']) .api-route-card__summary{color:inherit}
-:global(:root[data-theme='light']) .api-config-input--large{color:var(--amber);background:rgba(255,255,255,.88);border-color:rgba(112,101,89,.14)}
-:global(:root[data-theme='light']) .api-choice-pill.on,:global(:root[data-theme='light']) .api-check-pill.on{border-color:rgba(201,120,82,.38);background:rgba(201,120,82,.12);color:var(--amber)}
-:global(:root[data-theme='light']) .api-switch .switch-track{background:rgba(112,101,89,.18)}
-:global(:root[data-theme='light']) .api-secret-row{color:var(--tx2)}
-:global(:root[data-theme='light']) .usage-bar-fill{background:linear-gradient(180deg,var(--amber),#e8a96e 70%,#d4a070)}
-:global(:root[data-theme='light']) .legend-dot{background:var(--amber)}
-:global(:root[data-theme='light']) .api-market-model-row{color:inherit}
-:global(:root[data-theme='light']) .api-market-list-stack{border-color:rgba(112,101,89,.08)}
 @media (max-width: 1180px){.api-metric-grid,.api-market-metric-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.api-table__head,.api-table__row{grid-template-columns:2fr 1fr 1.4fr 1.2fr 1.3fr}.api-form-grid--four{grid-template-columns:repeat(2,minmax(0,1fr))}.api-market-layout{grid-template-columns:1fr}.api-market-sidebar{order:2}.api-market-main{order:1}}
 @media (max-width: 820px){.api-panel{padding:14px}.api-metric-grid,.api-key-balance-row,.api-route-metrics,.api-form-grid--two,.api-form-grid--three,.api-market-feature-grid,.api-market-metric-strip{grid-template-columns:1fr}.api-chart-toolbar,.quota-progress-head,.api-key-card__head,.api-market-main__head,.api-route-card__summary,.api-switch-card{flex-direction:column;align-items:flex-start}.api-chart-controls,.api-key-card__actions{width:100%}.api-tabs{width:100%}.api-table__head{display:none}.api-table__row{grid-template-columns:1fr;row-gap:8px}.api-market-model-row{grid-template-columns:1fr;align-items:flex-start}.api-market-model-price,.api-market-model-rating{text-align:left}}
 
+</style>
+
+<style>
+/* ── ProfileView API 管理 Light 主题覆盖（非 scoped，避免编译器剥离类名） ── */
+:root[data-theme='light'] .api-panel{background:transparent}
+:root[data-theme='light'] .api-overview-card,:root[data-theme='light'] .api-chart-panel,:root[data-theme='light'] .api-config-card,:root[data-theme='light'] .api-key-card,:root[data-theme='light'] .api-market-main,:root[data-theme='light'] .api-market-sidebar,:root[data-theme='light'] .quota-progress-card,:root[data-theme='light'] .api-distribution-card,:root[data-theme='light'] .api-route-card,:root[data-theme='light'] .api-access-modal-box{background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(248,243,236,.96));border-color:rgba(112,101,89,.12);box-shadow:0 18px 40px rgba(112,101,89,.08)}
+:root[data-theme='light'] .api-market-layout{background:rgba(255,255,255,.96);border-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-market-sidebar,:root[data-theme='light'] .api-market-main__head{background:rgba(251,248,243,.98);border-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-market-card.open,:root[data-theme='light'] .api-route-card__body,:root[data-theme='light'] .api-create-panel__body{background:rgba(251,248,243,.75)}
+:root[data-theme='light'] .api-market-endpoint-card,:root[data-theme='light'] .api-market-review,:root[data-theme='light'] .api-market-metric-strip>div,:root[data-theme='light'] .api-route-metrics>div,:root[data-theme='light'] .api-key-balance-item,:root[data-theme='light'] .api-key-secret-box,:root[data-theme='light'] .quota-note-bar{background:rgba(245,238,230,.92);border-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-config-input,:root[data-theme='light'] .api-choice-pill,:root[data-theme='light'] .api-check-pill,:root[data-theme='light'] .api-market-search{background:rgba(255,255,255,.92);border-color:rgba(112,101,89,.14);color:var(--tx)}
+:root[data-theme='light'] .api-overview-card__label,:root[data-theme='light'] .api-overview-card__sub,:root[data-theme='light'] .api-form-hint,:root[data-theme='light'] .quota-used-meta,:root[data-theme='light'] .api-table__head,:root[data-theme='light'] .api-table__sub,:root[data-theme='light'] .api-market-filter-title,:root[data-theme='light'] .api-market-model-desc,:root[data-theme='light'] .api-market-rating-context,:root[data-theme='light'] .api-market-endpoint-sub,:root[data-theme='light'] .api-key-card__sub,:root[data-theme='light'] .api-key-secret-label,:root[data-theme='light'] .api-key-secret-meta,:root[data-theme='light'] .api-key-balance-item span,:root[data-theme='light'] .api-key-meta-row,:root[data-theme='light'] .api-key-usage-head,:root[data-theme='light'] .api-key-usage-foot,:root[data-theme='light'] .api-route-card__sub,:root[data-theme='light'] .api-route-metrics span,:root[data-theme='light'] .api-route-toggle,:root[data-theme='light'] .api-market-kv,:root[data-theme='light'] .api-market-review,:root[data-theme='light'] .quota-progress-summary,:root[data-theme='light'] .usage-chart-legend{color:var(--tx2)}
+:root[data-theme='light'] .api-overview-card__value,:root[data-theme='light'] .api-table__row,:root[data-theme='light'] .api-table__title,:root[data-theme='light'] .api-market-model-name,:root[data-theme='light'] .api-market-model-price,:root[data-theme='light'] .api-market-rating-score,:root[data-theme='light'] .api-market-kv strong,:root[data-theme='light'] .api-key-card__title,:root[data-theme='light'] .api-key-secret-value,:root[data-theme='light'] .api-key-balance-item strong,:root[data-theme='light'] .api-route-card__title,:root[data-theme='light'] .api-route-metrics strong,:root[data-theme='light'] .api-create-panel__toggle,:root[data-theme='light'] .api-create-panel__text strong{color:var(--tx)}
+:root[data-theme='light'] .api-overview-card__meta,:root[data-theme='light'] .api-route-card__model,:root[data-theme='light'] .api-table__remain strong{color:var(--green)}
+:root[data-theme='light'] .api-overview-card.is-cost .api-overview-card__value,:root[data-theme='light'] .api-overview-card.is-cost .api-overview-card__meta,:root[data-theme='light'] .api-route-card__price,:root[data-theme='light'] .api-market-model-price strong,:root[data-theme='light'] .api-market-total,:root[data-theme='light'] .api-market-endpoint-value,:root[data-theme='light'] .api-key-meta-row strong,:root[data-theme='light'] .api-key-usage-foot strong{color:var(--amber)}
+:root[data-theme='light'] .api-overview-card__icon,:root[data-theme='light'] .api-market-copy-btn,:root[data-theme='light'] .api-eye-btn,:root[data-theme='light'] .api-create-panel__arrow,:root[data-theme='light'] .api-market-chevron{color:var(--tx3)}
+:root[data-theme='light'] .quota-progress-track,:root[data-theme='light'] .ratio-bar,:root[data-theme='light'] .api-key-usage-track,:root[data-theme='light'] .usage-bar-track-wide{background:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-route-banner{background:rgba(201,120,82,.10);border-color:rgba(201,120,82,.18);color:var(--tx2)}
+:root[data-theme='light'] .api-filter-item{color:var(--tx2)}
+:root[data-theme='light'] .api-filter-item span{color:var(--tx3)}
+:root[data-theme='light'] .api-filter-item.on{background:rgba(201,120,82,.12);color:var(--amber)}
+:root[data-theme='light'] .api-filter-item.on span{background:var(--amber);color:#fff}
+:root[data-theme='light'] .api-state-pill{background:rgba(112,101,89,.08);color:var(--tx2)}
+:root[data-theme='light'] .quota-note-bar{color:var(--tx2);background:rgba(245,238,230,.80)}
+:root[data-theme='light'] .api-table__head{border-bottom-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-table__row{border-bottom-color:rgba(112,101,89,.08);color:var(--tx)}
+:root[data-theme='light'] .api-table__cost{color:var(--amber)}
+:root[data-theme='light'] .api-market-card{border-bottom-color:rgba(112,101,89,.08)}
+:root[data-theme='light'] .api-market-card.open{border-color:rgba(201,120,82,.22)}
+:root[data-theme='light'] .api-market-card__detail{border-top-color:rgba(112,101,89,.08)}
+:root[data-theme='light'] .api-market-feature-title{color:var(--tx)}
+:root[data-theme='light'] .api-market-review p{color:var(--tx2)}
+:root[data-theme='light'] .api-market-review--empty{color:var(--tx3)}
+:root[data-theme='light'] .api-market-review-head span:last-child{color:var(--tx3)}
+:root[data-theme='light'] .api-market-metric-strip strong{color:var(--amber)}
+:root[data-theme='light'] .api-market-metric-strip span{color:var(--tx3)}
+:root[data-theme='light'] .api-market-kv{border-bottom-color:rgba(112,101,89,.06)}
+:root[data-theme='light'] .api-market-endpoint-title{color:var(--tx)}
+:root[data-theme='light'] .api-key-provider-badge{background:rgba(245,238,230,.88);border-color:rgba(112,101,89,.10)}
+:root[data-theme='light'] .api-key-alert{border-color:rgba(224,85,85,.28);background:rgba(224,85,85,.08);color:#c44}
+:root[data-theme='light'] .api-save-btn{background:var(--amber);color:#fff}
+:root[data-theme='light'] .api-create-panel__icon{background:rgba(201,120,82,.14)}
+:root[data-theme='light'] .api-create-panel__text small{color:var(--tx3)}
+:root[data-theme='light'] .api-create-panel__body{border-top-color:rgba(112,101,89,.08)}
+:root[data-theme='light'] .api-check-line{color:var(--tx2)}
+:root[data-theme='light'] .api-route-card{border-color:rgba(201,120,82,.18);background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(248,243,236,.96))}
+:root[data-theme='light'] .api-route-card__body{border-top-color:rgba(112,101,89,.08)}
+:root[data-theme='light'] .api-route-card__icon{background:rgba(201,120,82,.10)}
+:root[data-theme='light'] .api-route-card__summary{color:inherit}
+:root[data-theme='light'] .api-config-input--large{color:var(--amber);background:rgba(255,255,255,.88);border-color:rgba(112,101,89,.14)}
+:root[data-theme='light'] .api-choice-pill.on,:root[data-theme='light'] .api-check-pill.on{border-color:rgba(201,120,82,.38);background:rgba(201,120,82,.12);color:var(--amber)}
+:root[data-theme='light'] .api-switch .switch-track{background:rgba(112,101,89,.18)}
+:root[data-theme='light'] .api-secret-row{color:var(--tx2)}
+:root[data-theme='light'] .usage-bar-fill{background:linear-gradient(180deg,var(--amber),#e8a96e 70%,#d4a070)}
+:root[data-theme='light'] .legend-dot{background:var(--amber)}
+:root[data-theme='light'] .api-market-model-row{color:inherit}
+:root[data-theme='light'] .api-market-list-stack{border-color:rgba(112,101,89,.08)}
 </style>
