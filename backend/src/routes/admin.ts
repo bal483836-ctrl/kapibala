@@ -310,6 +310,7 @@ function serializeOrder(order: any) {
 function moderationStatusFromProjection(projection?: { visibility?: string | null; payload?: unknown } | null) {
   const payload = (projection?.payload && typeof projection.payload === 'object') ? projection.payload as Record<string, unknown> : null
   const action = String(payload?.moderationAction || '').toLowerCase()
+  if (action === 'pending') return 'pending'
   if (action === 'reject') return 'rejected'
   if (action === 'pause') return 'paused'
   if (projection?.visibility && String(projection.visibility).toUpperCase() !== 'PUBLIC') return 'paused'

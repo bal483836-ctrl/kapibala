@@ -715,18 +715,46 @@ function ContentDistribution({ session }: { session: AdminSession }) {
    内容管理 · 编辑推荐（资源管理）
    ============================================================ */
 function ContentEditorial({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getResources(session, { pageSize: 30, type: 'all' }), [session])
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const [typeFilter, setTypeFilter] = useState('all')
+  const { data, loading, error, reload } = useApi(() => getResources(session, { pageSize: 50, type: typeFilter, status: statusFilter }), [session, statusFilter, typeFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
 
+  const statusTabs = [
+    { key: 'pending', label: '待审核' },
+    { key: 'all', label: '全部' },
+    { key: 'published', label: '已通过' },
+    { key: 'rejected', label: '已拒绝' },
+    { key: 'paused', label: '已暂停' },
+  ]
+  const typeTabs = [
+    { key: 'all', label: '全部类型' },
+    { key: 'model', label: '模型' },
+    { key: 'dataset', label: '数据集' },
+    { key: 'tool', label: '工具' },
+    { key: 'skill', label: 'Skill' },
+    { key: 'mcp', label: 'MCP' },
+    { key: 'video', label: '视频' },
+    { key: 'service', label: '服务' },
+  ]
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      {/* AI 工具推荐 */}
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">资源管理 · 编辑推荐</div>
-          <div className="admin-card-sub">AI 工具、模型、服务等资源的审核与推荐（共 {data?.total ?? 0} 条）</div>
+          <div className="admin-card-title">资源审核管理</div>
+          <div className="admin-card-sub">社区用户提交的资源需审核通过后才会在社区展示（共 {data?.total ?? 0} 条）</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
+            {statusTabs.map(t => (
+              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
+            ))}
+            <span style={{ width: 1, background: '#e5e7eb', margin: '0 4px' }} />
+            {typeTabs.map(t => (
+              <button key={t.key} className={`btn btn-sm ${typeFilter === t.key ? 'btn-p' : ''}`} onClick={() => setTypeFilter(t.key)}>{t.label}</button>
+            ))}
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -741,17 +769,26 @@ function ContentEditorial({ session }: { session: AdminSession }) {
                   <td>{formatTime(r.createdAt)}</td>
                   <td>
                     <div className="admin-inline-actions">
-                      <button className="btn btn-xs btn-p" onClick={() => {
-                        reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
-                      }}>通过</button>
-                      <button className="btn btn-xs" onClick={() => {
-                        reviewResource(session, r.type || 'tool', r.id, 'reject', '不符合要求').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
-                      }}>拒绝</button>
+                      {(r.status === 'pending' || r.status === 'paused' || r.status === 'rejected') && (
+                        <button className="btn btn-xs btn-p" onClick={() => {
+                          reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('审核通过，资源将在社区展示'); reload() }).catch(e => showToast(e.message))
+                        }}>通过</button>
+                      )}
+                      {(r.status === 'pending' || r.status === 'published') && (
+                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
+                          reviewResource(session, r.type || 'tool', r.id, 'reject', '不符合要求').then(() => { showToast('已拒绝，资源不会在社区展示'); reload() }).catch(e => showToast(e.message))
+                        }}>拒绝</button>
+                      )}
+                      {r.status === 'published' && (
+                        <button className="btn btn-xs" onClick={() => {
+                          reviewResource(session, r.type || 'tool', r.id, 'pause', '暂停展示').then(() => { showToast('已暂停展示'); reload() }).catch(e => showToast(e.message))
+                        }}>暂停</button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无资源</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核资源' : '暂无资源'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -1024,7 +1061,8 @@ function TradeIncome({ session }: { session: AdminSession }) {
    产品配置 · 模型市场（资源API type=model）
    ============================================================ */
 function ProductModels({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'model', pageSize: 30 }), [session])
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'model', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -1035,6 +1073,11 @@ function ProductModels({ session }: { session: AdminSession }) {
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">模型市场管理</div>
           <div className="admin-card-sub">模型资源列表（共 {data?.total ?? 0} 个）</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已暂停' }].map(t => (
+              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
+            ))}
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -1049,17 +1092,26 @@ function ProductModels({ session }: { session: AdminSession }) {
                   <td>{formatTime(m.createdAt)}</td>
                   <td>
                     <div className="admin-inline-actions">
-                      <button className="btn btn-xs btn-p" onClick={() => {
-                        reviewResource(session, 'model', m.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
-                      }}>上架</button>
-                      <button className="btn btn-xs" onClick={() => {
-                        reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
-                      }}>暂停</button>
+                      {(m.status === 'pending' || m.status === 'paused' || m.status === 'rejected') && (
+                        <button className="btn btn-xs btn-p" onClick={() => {
+                          reviewResource(session, 'model', m.id, 'approve', '审核通过上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
+                        }}>上架</button>
+                      )}
+                      {m.status === 'published' && (
+                        <button className="btn btn-xs" onClick={() => {
+                          reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
+                        }}>暂停</button>
+                      )}
+                      {(m.status === 'pending' || m.status === 'published') && (
+                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
+                          reviewResource(session, 'model', m.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
+                        }}>拒绝</button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无模型资源</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核模型' : '暂无模型资源'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -1072,7 +1124,8 @@ function ProductModels({ session }: { session: AdminSession }) {
    产品配置 · AI 工具管理（资源API type=tool）
    ============================================================ */
 function ProductTools({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 30 }), [session])
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -1083,6 +1136,11 @@ function ProductTools({ session }: { session: AdminSession }) {
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">AI 工具管理</div>
           <div className="admin-card-sub">工具列表与排版配置（共 {data?.total ?? 0} 个）</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已通过' }, { key: 'rejected', label: '已拒绝' }].map(t => (
+              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
+            ))}
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -1097,17 +1155,26 @@ function ProductTools({ session }: { session: AdminSession }) {
                   <td>{formatTime(t.createdAt)}</td>
                   <td>
                     <div className="admin-inline-actions">
-                      <button className="btn btn-xs btn-p" onClick={() => {
-                        reviewResource(session, 'tool', t.id, 'approve', '通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
-                      }}>通过</button>
-                      <button className="btn btn-xs" onClick={() => {
-                        reviewResource(session, 'tool', t.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
-                      }}>拒绝</button>
+                      {(t.status === 'pending' || t.status === 'paused' || t.status === 'rejected') && (
+                        <button className="btn btn-xs btn-p" onClick={() => {
+                          reviewResource(session, 'tool', t.id, 'approve', '通过').then(() => { showToast('已通过'); reload() }).catch(e => showToast(e.message))
+                        }}>通过</button>
+                      )}
+                      {(t.status === 'pending' || t.status === 'published') && (
+                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
+                          reviewResource(session, 'tool', t.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
+                        }}>拒绝</button>
+                      )}
+                      {t.status === 'published' && (
+                        <button className="btn btn-xs" onClick={() => {
+                          reviewResource(session, 'tool', t.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
+                        }}>暂停</button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无工具资源</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核工具' : '暂无工具资源'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -1120,7 +1187,8 @@ function ProductTools({ session }: { session: AdminSession }) {
    产品配置 · 视频管理（资源API type=video）
    ============================================================ */
 function ProductVideo({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'video', pageSize: 30 }), [session])
+  const [statusFilter, setStatusFilter] = useState('pending')
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'video', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -1131,6 +1199,11 @@ function ProductVideo({ session }: { session: AdminSession }) {
         <div style={{ padding: '14px 14px 0' }}>
           <div className="admin-card-title">视频管理</div>
           <div className="admin-card-sub">视频资源列表（共 {data?.total ?? 0} 个）</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+            {[{ key: 'pending', label: '待审核' }, { key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已下架' }].map(t => (
+              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
+            ))}
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -1144,17 +1217,26 @@ function ProductVideo({ session }: { session: AdminSession }) {
                   <td>{formatTime(v.createdAt)}</td>
                   <td>
                     <div className="admin-inline-actions">
-                      <button className="btn btn-xs btn-p" onClick={() => {
-                        reviewResource(session, 'video', v.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
-                      }}>上架</button>
-                      <button className="btn btn-xs" onClick={() => {
-                        reviewResource(session, 'video', v.id, 'pause', '下架').then(() => { showToast('已下架'); reload() }).catch(e => showToast(e.message))
-                      }}>下架</button>
+                      {(v.status === 'pending' || v.status === 'paused' || v.status === 'rejected') && (
+                        <button className="btn btn-xs btn-p" onClick={() => {
+                          reviewResource(session, 'video', v.id, 'publish', '上架').then(() => { showToast('已上架'); reload() }).catch(e => showToast(e.message))
+                        }}>上架</button>
+                      )}
+                      {v.status === 'published' && (
+                        <button className="btn btn-xs" onClick={() => {
+                          reviewResource(session, 'video', v.id, 'pause', '下架').then(() => { showToast('已下架'); reload() }).catch(e => showToast(e.message))
+                        }}>下架</button>
+                      )}
+                      {(v.status === 'pending' || v.status === 'published') && (
+                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => {
+                          reviewResource(session, 'video', v.id, 'reject', '拒绝').then(() => { showToast('已拒绝'); reload() }).catch(e => showToast(e.message))
+                        }}>拒绝</button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无视频资源</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核视频' : '暂无视频资源'}</td></tr>}
             </tbody>
           </table>
         </div>

@@ -42,16 +42,25 @@ function paginated(q: Record<string, unknown>) {
   }
 }
 
-async function loadHiddenResourceIds(app: FastifyInstance, sourceType: string) {
+/**
+ * 先审后发模式：只加载已审核通过（visibility=PUBLIC）的资源ID
+ * 没有 searchProjection 记录或 visibility 不是 PUBLIC 的资源都不展示
+ */
+async function loadApprovedResourceIds(app: FastifyInstance, sourceType: string) {
   const rows = await app.prisma.searchProjection.findMany({
     where: {
       sourceType,
-      visibility: { not: 'PUBLIC' }
+      visibility: 'PUBLIC'
     },
     select: { sourceId: true }
   }).catch(() => [])
 
   return rows.map((row) => row.sourceId)
+}
+
+/** 向后兼容：旧函数名映射 */
+async function loadHiddenResourceIds(app: FastifyInstance, sourceType: string) {
+  return loadApprovedResourceIds(app, sourceType)
 }
 
 async function ensureResourceVisible(app: FastifyInstance, sourceType: string, sourceId: string) {
@@ -60,9 +69,42 @@ async function ensureResourceVisible(app: FastifyInstance, sourceType: string, s
     select: { visibility: true }
   }).catch(() => null)
 
-  if (projection?.visibility && projection.visibility !== 'PUBLIC') {
+  // 先审后发：没有记录或不是 PUBLIC 都视为不可见
+  if (!projection || projection.visibility !== 'PUBLIC') {
     throw app.httpErrors.notFound()
   }
+}
+
+/**
+ * 资源创建后自动插入待审核的 searchProjection 记录
+ * visibility=PRIVATE + moderationAction=pending
+ */
+async function createPendingProjection(app: FastifyInstance, input: {
+  sourceType: string
+  sourceId: string
+  ownerId: string
+  title: string
+  excerpt?: string
+  tags?: string[]
+}) {
+  await app.prisma.searchProjection.upsert({
+    where: { sourceType_sourceId: { sourceType: input.sourceType, sourceId: input.sourceId } },
+    create: {
+      sourceType: input.sourceType,
+      sourceId: input.sourceId,
+      ownerId: input.ownerId,
+      title: input.title,
+      excerpt: input.excerpt || null,
+      tags: input.tags || [],
+      visibility: 'PRIVATE',
+      payload: {
+        moderationAction: 'pending',
+        moderationReason: '等待管理员审核',
+        submittedAt: new Date().toISOString(),
+      },
+    },
+    update: {},
+  }).catch(() => null)
 }
 
 async function buildToolReviewPayload(app: FastifyInstance, toolId: string, currentUserId?: string) {
@@ -114,8 +156,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/models', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const hiddenIds = await loadHiddenResourceIds(app, 'model')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const approvedIds = await loadApprovedResourceIds(app, 'model')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
     if (q.tag) where.tags = { has: q.tag }
     if (q.kw) {
       where.OR = [
@@ -208,8 +250,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/datasets', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const hiddenIds = await loadHiddenResourceIds(app, 'dataset')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const approvedIds = await loadApprovedResourceIds(app, 'dataset')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -303,8 +345,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/tools', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const hiddenIds = await loadHiddenResourceIds(app, 'tool')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const approvedIds = await loadApprovedResourceIds(app, 'tool')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
     const params = req.query as Record<string, unknown>
     if (params.category && params.category !== 'all') where.category = params.category
     if (params.pricing && params.pricing !== 'all') where.pricing = params.pricing
@@ -427,8 +469,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/skills', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const hiddenIds = await loadHiddenResourceIds(app, 'skill')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const approvedIds = await loadApprovedResourceIds(app, 'skill')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -505,8 +547,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/mcp', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
-    const hiddenIds = await loadHiddenResourceIds(app, 'mcp')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    const approvedIds = await loadApprovedResourceIds(app, 'mcp')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -574,9 +616,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/videos', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
+    const approvedVideoIds = await loadApprovedResourceIds(app, 'video')
     const where: any = { publishedAt: { not: null } }
-    const hiddenIds = await loadHiddenResourceIds(app, 'video')
-    if (hiddenIds.length) where.id = { notIn: hiddenIds }
+    where.id = approvedVideoIds.length ? { in: approvedVideoIds } : { in: [] }
     if (q.kw) {
       where.OR = [
         { title: { contains: q.kw, mode: 'insensitive' } },
@@ -645,7 +687,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const model = await app.prisma.model.create({
       data: { ...body, authorId: req.user!.sub }
     })
-    return { id: model.id }
+    await createPendingProjection(app, {
+      sourceType: 'model',
+      sourceId: model.id,
+      ownerId: req.user!.sub,
+      title: body.displayName || body.name,
+      excerpt: body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: model.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 点赞模型 ──────────────────────────────────────────────────────────────
@@ -676,7 +726,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const dataset = await app.prisma.dataset.create({
       data: { ...body, authorId: req.user!.sub }
     })
-    return { id: dataset.id }
+    await createPendingProjection(app, {
+      sourceType: 'dataset',
+      sourceId: dataset.id,
+      ownerId: req.user!.sub,
+      title: body.name,
+      excerpt: body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: dataset.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 点赞数据集 ────────────────────────────────────────────────────────────
@@ -705,7 +763,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const skill = await app.prisma.skill.create({
       data: { ...body, authorId: req.user!.sub }
     })
-    return { id: skill.id }
+    await createPendingProjection(app, {
+      sourceType: 'skill',
+      sourceId: skill.id,
+      ownerId: req.user!.sub,
+      title: body.name,
+      excerpt: body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: skill.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 使用 Skill（下载计数）────────────────────────────────────────────────
@@ -744,7 +810,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const server = await app.prisma.mcpServer.create({
       data: { ...body, authorId: req.user!.sub }
     })
-    return { id: server.id }
+    await createPendingProjection(app, {
+      sourceType: 'mcp',
+      sourceId: server.id,
+      ownerId: req.user!.sub,
+      title: body.name,
+      excerpt: body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: server.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 创建工具 ──────────────────────────────────────────────────────────────
@@ -764,7 +838,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const tool = await app.prisma.tool.create({
       data: { ...body, authorId: req.user!.sub }
     })
-    return { id: tool.id }
+    await createPendingProjection(app, {
+      sourceType: 'tool',
+      sourceId: tool.id,
+      ownerId: req.user!.sub,
+      title: body.name,
+      excerpt: body.description?.slice(0, 200) || body.tagline,
+      tags: body.tags,
+    })
+    return { id: tool.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 收藏工具 ──────────────────────────────────────────────────────────────
@@ -818,7 +900,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
         authorId: req.user!.sub
       }
     })
-    return { id: video.id }
+    await createPendingProjection(app, {
+      sourceType: 'video',
+      sourceId: video.id,
+      ownerId: req.user!.sub,
+      title: body.title,
+      excerpt: body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: video.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
   // ── 获取用户发布的资源列表 ────────────────────────────────────────────────
