@@ -93,7 +93,7 @@ export const NoteApi = {
     postUrl: string
     publishLink: NonNullable<Note['publishLinks']>[number]
   }>(`/notes/${id}/publish`, body),
-  ghost: (prompt: string, context: string) => apiPost<{ text: string }>('/ai/ghost', { prompt, context })
+  ghost: (prefix: string, suffix: string, context?: string) => apiPost<{ text: string }>('/ai/ghost', { prefix, suffix, context })
 }
 
 // -------- Models / Datasets / Tools / Skills / MCP / Video --------

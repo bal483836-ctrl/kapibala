@@ -159,9 +159,14 @@ export function aiChatStream(
   const streamUrl = AiApi.streamUrl()
   const aiMessages: AiMessage[] = messages.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }))
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
+  const accessToken = (typeof localStorage !== 'undefined' && localStorage.getItem('kapibala.accessToken')) || ''
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+
   fetch(streamUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
+    credentials: 'include',
     body: JSON.stringify({ messages: aiMessages, model: model || 'deepseek-chat', scene }),
     signal: controller.signal
   }).then(async (response) => {

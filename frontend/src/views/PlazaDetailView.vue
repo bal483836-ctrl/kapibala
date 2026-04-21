@@ -1019,7 +1019,7 @@ onMounted(() => {
             <div class="dp-overview-layout">
               <div class="dp-main">
                 <div class="dp-markdown">
-                  <section v-for="section in nonServiceSections" :key="section.title" class="tl-section">
+                  <section v-for="(section, sIdx) in nonServiceSections" :key="section.title" class="tl-section">
                     <div class="tl-section-title">{{ section.title }}</div>
                     <div class="dp-copy">{{ section.body }}</div>
                     <ul v-if="section.list?.length" class="detail-list">

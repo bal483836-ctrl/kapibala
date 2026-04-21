@@ -29,7 +29,7 @@ type PlannedTrack = {
   nodes: PlannedNode[]
 }
 
-function parseJsonBlock<T>(raw: string): T | null {
+export function parseJsonBlock<T>(raw: string): T | null {
   const fenced = raw.match(/```json\s*([\s\S]*?)\s*```/i) || raw.match(/```\s*([\s\S]*?)\s*```/i)
   const candidate = fenced?.[1]?.trim()
   if (candidate) {
@@ -62,7 +62,7 @@ function normalizeNode(node: any, index: number): PlannedNode {
   }
 }
 
-function fallbackTrackPlan(prompt: string): PlannedTrack {
+export function fallbackTrackPlan(prompt: string): PlannedTrack {
   const subject = prompt.trim().slice(0, 40) || '目标主题'
   return {
     title: subject.length <= 24 ? `${subject} 学习路径` : `${subject.slice(0, 24)}…学习路径`,
@@ -77,7 +77,7 @@ function fallbackTrackPlan(prompt: string): PlannedTrack {
   }
 }
 
-function fallbackBranchPlan(nodeTitle: string, prompt?: string): PlannedNode[] {
+export function fallbackBranchPlan(nodeTitle: string, prompt?: string): PlannedNode[] {
   const topic = prompt?.trim() || nodeTitle
   return [
     {

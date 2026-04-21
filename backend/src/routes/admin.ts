@@ -1095,7 +1095,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       await Promise.all([
         createAuditLog(app, { actorId, entityType: 'service', entityId: id, action: `admin.content.resource.${body.action}`, payload: { reason: body.reason, type } }),
         (() => {
-          const svcName = record.title || record.name || '未命名服务'
+          const svcName = record.title || '未命名服务'
           const svcTitle =
             body.action === 'approve' || body.action === 'publish' ? `恭喜！你的服务《${svcName}》已通过审核`
             : body.action === 'reject' ? `你的服务《${svcName}》未通过审核`

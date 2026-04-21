@@ -124,7 +124,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const r = await rotateSession(refresh)
     if (!r || r.user.deletedAt) return reply.code(401).send({ message: 'Invalid refresh' })
     const accessToken = app.jwt.sign({ sub: r.user.id, role: r.user.role }, { expiresIn: env.JWT_EXPIRES_IN })
-    reply.setCookie('kpbl_refresh', r.refreshToken, { httpOnly: true, path: '/', sameSite: 'lax', secure: false, maxAge: 14 * 24 * 3600 })
+    reply.setCookie(env.REFRESH_COOKIE_NAME, r.refreshToken, refreshCookieOptions)
     return { accessToken }
   })
 

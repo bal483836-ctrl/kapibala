@@ -46,9 +46,15 @@ export interface GhostRouteResult {
   route: RouteResolution
 }
 
+export interface ChatStreamChunk {
+  delta: string
+  done: boolean
+}
+
 interface AiProvider {
   id: AiProviderId
   chat(messages: ChatMessage[], model: string): Promise<string>
+  stream?(messages: ChatMessage[], model: string, signal?: AbortSignal): AsyncIterable<ChatStreamChunk>
 }
 
 interface ResolveRouteInput {
@@ -128,11 +134,12 @@ export function getRoutingConfigSummary(): RoutingConfigSummary {
   return buildRoutingConfigSummary()
 }
 
-async function postJson(url: string, headers: Record<string, string>, body: unknown) {
+async function postJson(url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   })
   const raw = await response.text()
   let data: any = {}
@@ -148,6 +155,52 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
     throw new Error(`AI provider request failed (${response.status}): ${String(message).slice(0, 300)}`)
   }
   return data
+}
+
+async function postStream(url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...headers },
+    body: JSON.stringify(body),
+    signal
+  })
+  if (!response.ok || !response.body) {
+    const raw = await response.text().catch(() => '')
+    throw new Error(`AI provider stream failed (${response.status}): ${raw.slice(0, 300)}`)
+  }
+  return response.body
+}
+
+async function* iterateSseLines(body: NodeJS.ReadableStream | ReadableStream<Uint8Array>) {
+  const reader = (body as ReadableStream<Uint8Array>).getReader
+    ? (body as ReadableStream<Uint8Array>).getReader()
+    : null
+  if (reader) {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (line.startsWith('data:')) yield line.slice(5).trim()
+      }
+    }
+    if (buffer.startsWith('data:')) yield buffer.slice(5).trim()
+  } else {
+    let buffer = ''
+    for await (const chunk of body as NodeJS.ReadableStream) {
+      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (line.startsWith('data:')) yield line.slice(5).trim()
+      }
+    }
+    if (buffer.startsWith('data:')) yield buffer.slice(5).trim()
+  }
 }
 
 class DeepSeekProvider implements AiProvider {
@@ -167,6 +220,37 @@ class DeepSeekProvider implements AiProvider {
     })
     return data?.choices?.[0]?.message?.content ?? ''
   }
+
+  async *stream(messages: ChatMessage[], model = 'deepseek-chat', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const baseUrl = env.AI_DEEPSEEK_BASE_URL.replace(/\/$/, '')
+    const body = await postStream(`${baseUrl}/chat/completions`, {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: true
+    }, signal)
+    for await (const payload of iterateSseLines(body as any)) {
+      if (!payload) continue
+      if (payload === '[DONE]') {
+        yield { delta: '', done: true }
+        return
+      }
+      try {
+        const parsed = JSON.parse(payload)
+        const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
+        if (delta) yield { delta: String(delta), done: false }
+        if (parsed?.choices?.[0]?.finish_reason) {
+          yield { delta: '', done: true }
+          return
+        }
+      } catch {
+        // skip malformed
+      }
+    }
+    yield { delta: '', done: true }
+  }
 }
 
 class OpenAIProvider implements AiProvider {
@@ -184,6 +268,36 @@ class OpenAIProvider implements AiProvider {
       stream: false
     })
     return data?.choices?.[0]?.message?.content ?? ''
+  }
+
+  async *stream(messages: ChatMessage[], model = 'gpt-4o-mini', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const body = await postStream('https://api.openai.com/v1/chat/completions', {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: true
+    }, signal)
+    for await (const payload of iterateSseLines(body as any)) {
+      if (!payload) continue
+      if (payload === '[DONE]') {
+        yield { delta: '', done: true }
+        return
+      }
+      try {
+        const parsed = JSON.parse(payload)
+        const delta = parsed?.choices?.[0]?.delta?.content ?? ''
+        if (delta) yield { delta: String(delta), done: false }
+        if (parsed?.choices?.[0]?.finish_reason) {
+          yield { delta: '', done: true }
+          return
+        }
+      } catch {
+        // skip malformed
+      }
+    }
+    yield { delta: '', done: true }
   }
 }
 
@@ -206,18 +320,65 @@ class AnthropicProvider implements AiProvider {
     })
     return data?.content?.[0]?.text ?? ''
   }
+
+  async *stream(messages: ChatMessage[], model = 'claude-sonnet-4-6', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const system = messages.find((message) => message.role === 'system')?.content
+    const rest = messages.filter((message) => message.role !== 'system')
+    const body = await postStream('https://api.anthropic.com/v1/messages', {
+      'x-api-key': this.apiKey,
+      'anthropic-version': '2023-06-01'
+    }, {
+      model,
+      max_tokens: 1024,
+      system,
+      messages: rest,
+      stream: true
+    }, signal)
+    for await (const payload of iterateSseLines(body as any)) {
+      if (!payload) continue
+      try {
+        const parsed = JSON.parse(payload)
+        if (parsed?.type === 'content_block_delta' && parsed?.delta?.type === 'text_delta') {
+          const delta = String(parsed.delta.text || '')
+          if (delta) yield { delta, done: false }
+        }
+        if (parsed?.type === 'message_stop') {
+          yield { delta: '', done: true }
+          return
+        }
+      } catch {
+        // skip
+      }
+    }
+    yield { delta: '', done: true }
+  }
 }
 
 class MockProvider implements AiProvider {
   id: AiProviderId = 'mock'
 
   async chat(messages: ChatMessage[]): Promise<string> {
-    const last = messages[messages.length - 1]?.content || ''
-    if (/续写|补全|继续|整理|改写/.test(last)) {
-      return '（模拟回复）这是一个占位续写结果，用于本地开发与兜底。'
-    }
-    return '（模拟回复）当前未命中真实提供方，已返回安全占位内容：' + last.slice(0, 60)
+    return buildMockReply(messages)
   }
+
+  async *stream(messages: ChatMessage[], _model: string, signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const text = buildMockReply(messages)
+    const chunkSize = 8
+    for (let index = 0; index < text.length; index += chunkSize) {
+      if (signal?.aborted) return
+      yield { delta: text.slice(index, index + chunkSize), done: false }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    yield { delta: '', done: true }
+  }
+}
+
+function buildMockReply(messages: ChatMessage[]): string {
+  const last = messages[messages.length - 1]?.content || ''
+  if (/续写|补全|继续|整理|改写/.test(last)) {
+    return '（模拟回复）这是一个占位续写结果，用于本地开发与兜底。'
+  }
+  return '（模拟回复）当前未命中真实提供方，已返回安全占位内容：' + last.slice(0, 60)
 }
 
 const providers: Partial<Record<AiProviderId, AiProvider>> = {}
@@ -397,6 +558,50 @@ export async function routeChatResult(messages: ChatMessage[], modelHint?: strin
   const route = resolveModelRoute({ scene, modelHint, taskInput })
   const text = await callProvider(route, messages)
   return { text, route }
+}
+
+export interface StreamedChatResult {
+  route: RouteResolution
+  text: string
+  chunks: AsyncIterable<ChatStreamChunk>
+}
+
+export function routeChatStream(
+  messages: ChatMessage[],
+  modelHint?: string,
+  scene: AiScene = 'chat',
+  signal?: AbortSignal
+): { route: RouteResolution; iterator: AsyncIterable<ChatStreamChunk>; getText: () => string } {
+  const taskInput = messages.map((message) => message.content).join('\n')
+  const route = resolveModelRoute({ scene, modelHint, taskInput })
+  const provider = providers[route.providerId]
+  if (!provider) {
+    throw new Error(`AI provider not configured: ${route.providerId}`)
+  }
+
+  let full = ''
+
+  async function* iterate(): AsyncIterable<ChatStreamChunk> {
+    if (provider && typeof provider.stream === 'function') {
+      for await (const chunk of provider.stream(messages, route.model, signal)) {
+        if (chunk.delta) full += chunk.delta
+        yield chunk
+        if (chunk.done) return
+      }
+      return
+    }
+    const text = await callProvider(route, messages)
+    full = text
+    const chunkSize = 16
+    for (let index = 0; index < text.length; index += chunkSize) {
+      if (signal?.aborted) return
+      yield { delta: text.slice(index, index + chunkSize), done: false }
+      await new Promise((resolve) => setTimeout(resolve, 16))
+    }
+    yield { delta: '', done: true }
+  }
+
+  return { route, iterator: iterate(), getText: () => full }
 }
 
 export async function routeChat(messages: ChatMessage[], modelHint?: string, scene: AiScene = 'chat'): Promise<string> {

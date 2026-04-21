@@ -5,6 +5,7 @@ import {
   recommendRouteForTask,
   resolveModelRoute,
   routeChatResult,
+  routeChatStream,
   routeGhostResult,
   type AiScene,
   type ChatMessage
@@ -191,41 +192,54 @@ export function registerAiRoutes(app: FastifyInstance) {
     const estimatedInputTokens = estimateMessagesTokens(body.messages)
     const startedAt = Date.now()
 
+    const abortController = new AbortController()
+    req.raw.on('close', () => abortController.abort())
+
     reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
+      'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive'
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
     })
+
+    const send = (event: Record<string, unknown>) => {
+      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
+    }
 
     try {
       await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
-      const result = await routeChatResult(body.messages, body.model, scene)
-      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
 
-      await commitUserAiQuotaUsage(app.prisma, req.user?.sub, result.route.providerId, totalTokens)
+      const { route, iterator, getText } = routeChatStream(body.messages, body.model, scene, abortController.signal)
+      send({ route })
+
+      for await (const chunk of iterator) {
+        if (abortController.signal.aborted) break
+        if (chunk.delta) send({ delta: chunk.delta })
+        if (chunk.done) break
+      }
+
+      const responseText = getText()
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
+
+      await commitUserAiQuotaUsage(app.prisma, req.user?.sub, route.providerId, totalTokens)
       await recordAiUsageLog({
         prisma: app.prisma,
         userId: req.user?.sub,
-        provider: result.route.providerId,
-        model: result.route.model,
+        provider: route.providerId,
+        model: route.model,
         messages: body.messages,
-        responseText: result.text,
+        responseText,
         scene,
         source: 'api.chat.stream',
         latencyMs: Date.now() - startedAt,
         status: 'success',
         metadata: {
-          routeSource: result.route.source,
-          routeReason: result.route.reason,
-          complexity: result.route.complexity
+          routeSource: route.source,
+          routeReason: route.reason,
+          complexity: route.complexity
         }
       }).catch(() => undefined)
 
-      reply.raw.write(`data: ${JSON.stringify({ route: result.route })}\n\n`)
-      for (let index = 0; index < result.text.length; index += 12) {
-        reply.raw.write(`data: ${JSON.stringify({ delta: result.text.slice(index, index + 12) })}\n\n`)
-        await new Promise((resolve) => setTimeout(resolve, 30))
-      }
       reply.raw.write('data: [DONE]\n\n')
     } catch (error) {
       await recordAiUsageLog({
@@ -245,9 +259,9 @@ export function registerAiRoutes(app: FastifyInstance) {
           complexity: expectedRoute.complexity
         }
       }).catch(() => undefined)
-      reply.raw.write(`data: ${JSON.stringify({ error: (error as Error).message })}\n\n`)
+      send({ error: (error as Error).message })
     } finally {
-      reply.raw.end()
+      try { reply.raw.end() } catch { /* ignore */ }
     }
   })
 }
