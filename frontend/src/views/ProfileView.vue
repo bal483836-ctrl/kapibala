@@ -2022,205 +2022,327 @@ onMounted(() => {
         </template>
 
         <template v-else-if="apiPanelTab === 'keys'">
-          <div v-if="latestCreatedKey" class="soft-card latest-key-card">
-            <div class="section-title section-tight">新创建的明文 Key（仅显示一次）</div>
-            <div class="api-secret-row">
-              <code>{{ latestCreatedKey }}</code>
+          <!-- 新创建 Key 提示 -->
+          <div v-if="latestCreatedKey" class="kv-new-key-card">
+            <div class="kv-new-key-label">🔑 新创建的明文 Key（仅显示一次，请立即保存）</div>
+            <div class="kv-new-key-row">
+              <input class="fi kv-new-key-input" :value="latestCreatedKey" readonly style="font-family:monospace;font-size:11.5px" />
               <button class="btn btn-g btn-xs" @click="copyText(latestCreatedKey, '已复制新创建的 API Key')">复制</button>
             </div>
           </div>
 
-          <div v-for="key in normalizedApiKeys" :key="key.id" class="api-key-card">
-            <div class="api-key-card__head">
-              <div class="api-key-card__identity">
-                <div class="api-key-provider-badge">{{ key.providerEmoji }}</div>
-                <div class="api-key-card__title-wrap">
-                  <div class="api-key-card__title">{{ key.providerLabel }} — {{ key.groupName }}</div>
-                  <div class="api-key-card__sub">{{ key.name }}</div>
+          <!-- Key 列表 -->
+          <div class="kv-list">
+            <div v-for="key in normalizedApiKeys" :key="key.id" class="kv-card">
+              <!-- 头部：状态点 + 名称 + 标签 + 操作 -->
+              <div class="kv-card-head">
+                <div
+                  class="kv-status-dot"
+                  :class="key.statusTone === 'success' ? 'is-green' : key.statusTone === 'warning' ? 'is-amber' : 'is-red'"
+                ></div>
+                <span class="kv-card-name">{{ key.providerLabel }} — {{ key.groupName }}</span>
+                <span
+                  class="tag"
+                  :class="key.statusTone === 'success' ? 't-gn' : key.statusTone === 'warning' ? 't-am' : 't-rd'"
+                >{{ key.statusLabel }}</span>
+                <button class="btn btn-g btn-xs" @click="copyText(key.prefix, '已复制 Key 前缀')">复制</button>
+                <button class="btn btn-g btn-xs" @click="toggleApiKey(key)">{{ key.enabled ? '停用' : '启用' }}</button>
+                <button class="btn btn-g btn-xs kv-del-btn" @click="deleteApiKey(key)">删除</button>
+              </div>
+              <!-- 密钥输入框 -->
+              <div class="kv-secret-row">
+                <input
+                  class="fi kv-secret-input"
+                  :type="visibleKeyIds.includes(key.id) ? 'text' : 'password'"
+                  :value="visibleKeyIds.includes(key.id) ? key.prefix : key.maskedValue"
+                  readonly
+                  style="font-family:monospace;font-size:11.5px"
+                />
+                <button class="btn btn-g btn-xs" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '🙈' : '👁' }}</button>
+              </div>
+              <!-- 三列数据格 -->
+              <div class="kv-stats-grid">
+                <div class="kv-stat">
+                  <div class="kv-stat-label">本月消耗</div>
+                  <div class="kv-stat-value">{{ formatCompactStat(key.used) }} tokens</div>
+                </div>
+                <div class="kv-stat">
+                  <div class="kv-stat-label">账户余额</div>
+                  <div class="kv-stat-value" style="color:var(--green)">${{ Number(key.balanceUsd || 0).toFixed(2) }}</div>
+                </div>
+                <div class="kv-stat">
+                  <div class="kv-stat-label">速率限制</div>
+                  <div
+                    class="kv-stat-value"
+                    :style="{ color: key.statusTone === 'warning' ? 'var(--red)' : 'var(--tx)' }"
+                  >{{ key.statusTone === 'warning' ? '达到上限' : `${key.rateLimitPerMin} req/min` }}</div>
                 </div>
               </div>
-              <span class="api-state-pill" :class="key.statusTone === 'success' ? 'on' : key.statusTone === 'warning' ? 'warn' : 'danger'">{{ key.statusLabel }}</span>
-            </div>
-            <div class="api-key-secret-label">API Key</div>
-            <div class="api-key-secret-box">
-              <div class="api-key-secret-value">{{ visibleKeyIds.includes(key.id) ? key.prefix : key.maskedValue }}</div>
-              <button class="api-eye-btn" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '🙈' : '👁️' }}</button>
-            </div>
-            <div class="api-key-secret-meta">{{ key.revealHint || '仅支持显示前缀，请妥善保管明文 Key' }}</div>
-            <div class="api-key-balance-row">
-              <div class="api-key-balance-item">
-                <span>本月消耗</span>
-                <strong>{{ formatCompactStat(key.used) }}</strong>
-              </div>
-              <div class="api-key-balance-item">
-                <span>账户余额</span>
-                <strong>${{ Number(key.balanceUsd || 0).toFixed(2) }}</strong>
-              </div>
-              <div class="api-key-balance-item">
-                <span>速率限制</span>
-                <strong>{{ key.rateLimitPerMin }} req/min</strong>
-              </div>
-            </div>
-            <div class="api-key-meta-row">
-              <span>{{ key.quotaLabel }}</span>
-              <strong>{{ key.unlimitedQuota ? '无限额度' : key.remainingLabel }}</strong>
-            </div>
-            <div class="api-key-usage-row">
-              <div class="api-key-usage-head">
-                <span>额度使用率 {{ key.usedPct }}%</span>
-                <span>{{ key.usageLabel }}</span>
-              </div>
-              <div class="api-key-usage-track">
-                <div class="api-key-usage-fill" :class="`is-${key.progressTone}`" :style="{ width: `${percentageBarWidth(key.usedPct, key.unlimitedQuota ? 34 : 6)}%` }"></div>
-              </div>
-              <div class="api-key-usage-foot">
-                <span>{{ key.usageLabel }}</span>
-                <strong>{{ key.statusTone === 'warning' ? '达到上限' : `${key.rateLimitPerMin} req/min` }}</strong>
-              </div>
-            </div>
-            <div v-if="key.lastErrorMessage" class="api-key-alert">⚠ {{ key.lastErrorMessage }}</div>
-            <div class="api-key-card__actions">
-              <button class="btn btn-g btn-xs" @click="copyText(key.prefix, '已复制 Key 前缀')">复制</button>
-              <button class="btn btn-g btn-xs" @click="toggleKeyVisibility(key.id)">{{ visibleKeyIds.includes(key.id) ? '隐藏' : '显示' }}</button>
-              <button class="btn btn-g btn-xs" @click="toggleApiKey(key)">{{ key.enabled ? '停用' : '启用' }}</button>
-              <button class="btn btn-g btn-xs danger-text" @click="deleteApiKey(key)">删除</button>
+              <!-- 错误提示 -->
+              <div v-if="key.lastErrorMessage" class="kv-alert">⚠ {{ key.lastErrorMessage }}</div>
             </div>
           </div>
 
-          <div class="api-create-panel soft-card" :class="{ open: createKeyExpanded }">
-            <button class="api-create-panel__toggle" @click="createKeyExpanded = !createKeyExpanded">
-              <span class="api-create-panel__icon">🔑</span>
-              <span class="api-create-panel__text">
-                <strong>创建 API Key</strong>
-                <small>支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</small>
-              </span>
-              <span class="api-create-panel__arrow">{{ createKeyExpanded ? '▾' : '▸' }}</span>
-            </button>
-            <div v-if="createKeyExpanded" class="api-create-panel__body">
-              <div class="api-form-grid api-form-grid--three">
+          <!-- 创建 API Key 折叠面板 -->
+          <div class="kv-create-panel" :class="{ open: createKeyExpanded }">
+            <!-- 面板头部 -->
+            <div
+              class="kv-create-header"
+              @click="createKeyExpanded = !createKeyExpanded"
+              @mouseover="($event.currentTarget as HTMLElement).style.background = 'var(--s3)'"
+              @mouseout="($event.currentTarget as HTMLElement).style.background = 'transparent'"
+            >
+              <div class="kv-create-icon">🔑</div>
+              <div class="kv-create-copy">
+                <div class="kv-create-title">创建 API Key</div>
+                <div class="kv-create-sub">支持 OpenAI / Anthropic / DeepSeek / Qwen / 自定义</div>
+              </div>
+              <span class="kv-create-arrow">{{ createKeyExpanded ? '▼' : '▶' }}</span>
+            </div>
+            <!-- 面板内容 -->
+            <div v-if="createKeyExpanded" class="kv-create-body">
+              <!-- 基本信息区块 -->
+              <div class="kv-section-head">
+                <div class="kv-section-icon" style="background:var(--bld)">🔐</div>
                 <div>
-                  <div class="fl">Key 名称</div>
-                  <input v-model="createKeyForm.name" class="api-config-input" placeholder="例：生产环境" />
-                </div>
-                <div>
-                  <div class="fl">供应商</div>
-                  <select v-model="createKeyForm.provider" class="api-config-input">
-                    <option value="openai">OpenAI</option>
-                    <option value="anthropic">Anthropic</option>
-                    <option value="deepseek">DeepSeek</option>
-                    <option value="qwen">Qwen</option>
-                    <option value="kapibala">自定义</option>
-                  </select>
-                </div>
-                <div>
-                  <div class="fl">令牌分组</div>
-                  <input v-model="createKeyForm.groupName" class="api-config-input" placeholder="主力模型组" />
+                  <div class="kv-section-title">基本信息</div>
+                  <div class="kv-section-sub">设置令牌的基本信息</div>
                 </div>
               </div>
-              <div class="api-form-grid api-form-grid--four">
-                <div>
-                  <div class="fl">到期策略</div>
-                  <select v-model="createKeyForm.expiresPreset" class="api-config-input">
-                    <option value="never">永不过期</option>
-                    <option value="7d">7天</option>
-                    <option value="30d">30天</option>
-                    <option value="custom">自定义</option>
-                  </select>
+              <!-- 名称 -->
+              <div style="margin-bottom:12px">
+                <label class="kv-field-label">名称 <span style="color:var(--red)">*</span></label>
+                <input v-model="createKeyForm.name" class="fi" placeholder="请输入名称" />
+              </div>
+              <!-- 令牌分组 -->
+              <div style="margin-bottom:12px">
+                <label class="kv-field-label">令牌分组</label>
+                <select v-model="createKeyForm.groupName" class="fi">
+                  <option value="">令牌分组，默认为用户的分组</option>
+                  <option value="默认分组">默认分组</option>
+                  <option value="生产环境">生产环境</option>
+                  <option value="测试环境">测试环境</option>
+                  <option value="个人项目">个人项目</option>
+                </select>
+              </div>
+              <!-- 供应商 -->
+              <div style="margin-bottom:12px">
+                <label class="kv-field-label">供应商</label>
+                <select v-model="createKeyForm.provider" class="fi">
+                  <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="qwen">Qwen</option>
+                  <option value="kapibala">自定义</option>
+                </select>
+              </div>
+              <!-- 过期时间 -->
+              <div style="margin-bottom:12px">
+                <div class="kv-expire-head">
+                  <label class="kv-field-label" style="margin-bottom:0">过期时间 <span style="color:var(--red)">*</span></label>
+                  <span class="kv-expire-hint">过期时间快捷设置</span>
                 </div>
-                <div v-if="createKeyForm.expiresPreset === 'custom'">
-                  <div class="fl">到期时间</div>
-                  <input v-model="createKeyForm.expiresAt" class="api-config-input" type="datetime-local" />
-                </div>
-                <div>
-                  <div class="fl">批量数量</div>
-                  <input v-model="createKeyForm.batchCount" class="api-config-input" type="number" min="1" max="20" />
-                </div>
-                <div>
-                  <div class="fl">速率限制</div>
-                  <input v-model="createKeyForm.rateLimitPerMin" class="api-config-input" type="number" min="0" />
+                <div class="kv-expire-row">
+                  <input
+                    v-if="createKeyForm.expiresPreset === 'custom'"
+                    v-model="createKeyForm.expiresAt"
+                    class="fi"
+                    type="datetime-local"
+                    style="flex:1;min-width:160px;font-size:12px"
+                  />
+                  <input
+                    v-else
+                    class="fi"
+                    :value="createKeyForm.expiresPreset === 'never' ? '永不过期' : createKeyForm.expiresPreset === '7d' ? '7 天' : '30 天'"
+                    readonly
+                    style="flex:1;min-width:160px;font-size:12px"
+                  />
+                  <button
+                    class="btn btn-xs"
+                    :class="createKeyForm.expiresPreset === 'never' ? 'btn-p' : 'btn-g'"
+                    @click="createKeyForm.expiresPreset = 'never'"
+                  >永不过期</button>
+                  <button
+                    class="btn btn-g btn-xs"
+                    @click="createKeyForm.expiresPreset = '30d'"
+                  >一个月</button>
+                  <button
+                    class="btn btn-g btn-xs"
+                    @click="createKeyForm.expiresPreset = '7d'"
+                  >7 天</button>
+                  <button
+                    class="btn btn-g btn-xs"
+                    @click="createKeyForm.expiresPreset = 'custom'"
+                  >自定义</button>
                 </div>
               </div>
-              <div class="api-form-grid api-form-grid--two">
-                <div>
-                  <div class="fl">额度设置</div>
-                  <input v-model="createKeyForm.quotaTokens" class="api-config-input" type="number" min="0" placeholder="500000" />
-                  <div class="api-form-hint api-form-hint--tight">{{ formatTokenHint(Number(createKeyForm.quotaTokens || 0)) }}</div>
-                </div>
-                <label class="api-check-line"><input v-model="createKeyForm.unlimitedQuota" type="checkbox" />无限额度</label>
+              <!-- 新建数量 -->
+              <div style="margin-bottom:14px">
+                <label class="kv-field-label">新建数量 <span style="color:var(--red)">*</span></label>
+                <input v-model="createKeyForm.batchCount" class="fi" type="number" min="1" max="100" style="width:120px;font-size:12px" />
+                <div class="kv-field-hint">批量创建时会在名称后自动添加随机后缀</div>
               </div>
-              <div class="api-create-actions">
+
+              <!-- 额度设置区块 -->
+              <div class="kv-section-head kv-section-head--bordered">
+                <div class="kv-section-icon" style="background:var(--gd)">💳</div>
+                <div>
+                  <div class="kv-section-title">额度设置</div>
+                  <div class="kv-section-sub">设置令牌可用额度和数量</div>
+                </div>
+              </div>
+              <!-- 额度 -->
+              <div style="margin-bottom:10px">
+                <label class="kv-field-label">额度</label>
+                <input v-model="createKeyForm.quotaTokens" class="fi" type="number" min="0" style="width:160px;font-size:12px" />
+                <div class="kv-field-hint">等价金额：<span style="color:var(--amber)">{{ formatTokenHint(Number(createKeyForm.quotaTokens || 0)) }}</span></div>
+              </div>
+              <!-- 速率限制 -->
+              <div style="margin-bottom:10px">
+                <label class="kv-field-label">速率限制（req/min）</label>
+                <input v-model="createKeyForm.rateLimitPerMin" class="fi" type="number" min="0" style="width:160px;font-size:12px" />
+              </div>
+              <!-- 无限额度开关 -->
+              <div class="kv-unlimited-row">
+                <label class="kv-field-label" style="margin:0">无限额度</label>
+                <div
+                  class="kv-toggle"
+                  :class="{ on: createKeyForm.unlimitedQuota }"
+                  @click="createKeyForm.unlimitedQuota = !createKeyForm.unlimitedQuota"
+                >
+                  <div class="kv-toggle-knob"></div>
+                </div>
+              </div>
+              <div class="kv-field-hint" style="margin-bottom:14px">令牌的额度仅用于限制令牌本身的最大额度使用量，实际的使用受到账户的剩余额度限制</div>
+
+              <!-- 提交按钮 -->
+              <div class="kv-create-actions">
                 <button class="btn btn-g btn-sm" @click="createKeyExpanded = false">取消</button>
-                <button class="btn btn-p btn-sm" @click="createApiKey()">立即创建</button>
+                <button class="btn btn-p btn-sm" @click="createApiKey()">创建 API Key</button>
               </div>
             </div>
           </div>
         </template>
 
         <template v-else-if="apiPanelTab === 'routes'">
-          <div class="api-route-banner">✦ 智能路由会根据当前场景自动选择最合适的模型，也可手动固定。点击场景卡片展开详细配置。</div>
-          <div class="api-route-stack">
-            <article v-for="item in apiRouteCards" :key="item.id" class="api-route-card" :class="{ open: apiRouteExpandedId === item.id }">
-              <button class="api-route-card__summary" @click="apiRouteExpandedId = apiRouteExpandedId === item.id ? '' : item.id">
-                <div class="api-route-card__left">
-                  <span class="api-route-card__icon">{{ item.icon }}</span>
-                  <div>
-                    <div class="api-route-card__title">{{ item.title }}</div>
-                    <div class="api-route-card__sub">{{ item.description }}</div>
-                  </div>
+          <!-- 路由说明 -->
+          <div class="rt-banner">❖ 智能路由会根据当前场景自动选择最合适的模型，也可手动固定。点击场景卡片展开详细配置。</div>
+          <!-- 路由卡片列表 -->
+          <div class="rt-stack">
+            <div
+              v-for="item in apiRouteCards"
+              :key="item.id"
+              class="rt-card"
+              :class="{ open: apiRouteExpandedId === item.id }"
+            >
+              <!-- 卡片头部 -->
+              <div
+                class="rt-card-head"
+                @click="apiRouteExpandedId = apiRouteExpandedId === item.id ? '' : item.id"
+                @mouseover="($event.currentTarget as HTMLElement).style.background = 'var(--s3)'"
+                @mouseout="($event.currentTarget as HTMLElement).style.background = 'transparent'"
+              >
+                <div class="rt-card-icon">{{ item.icon }}</div>
+                <div class="rt-card-info">
+                  <div class="rt-card-title">{{ item.title }}</div>
+                  <div class="rt-card-sub">{{ item.description }}</div>
                 </div>
-                <div class="api-route-card__right">
-                  <div class="api-route-card__model">{{ item.modelLabel }}</div>
-                  <div class="api-route-card__price">{{ item.priceLabel }}</div>
+                <div class="rt-card-meta">
+                  <div class="rt-card-model">{{ item.modelLabel }}</div>
+                  <div class="rt-card-price">{{ item.priceLabel }}</div>
                 </div>
-              </button>
-              <div v-if="apiRouteExpandedId === item.id" class="api-route-card__body">
-                <div class="api-form-grid api-form-grid--two">
-                  <div>
-                    <div class="fl">主模型</div>
-                    <select class="api-config-input" :value="item.primaryModel" @change="updateRouteDraft(item.id, { primaryModel: ($event.target as HTMLSelectElement).value })">
-                      <option>DeepSeek-V3 (推荐)</option>
-                      <option>GPT-4o</option>
-                      <option>GPT-4o-mini</option>
-                      <option>Claude 3.5</option>
-                      <option>Qwen2.5-7B</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div class="fl">备用模型</div>
-                    <select class="api-config-input" :value="item.backupModel" @change="updateRouteDraft(item.id, { backupModel: ($event.target as HTMLSelectElement).value })">
-                      <option>DeepSeek-V3</option>
-                      <option>GPT-4o-mini</option>
-                      <option>Claude 3.5</option>
-                      <option>Qwen2.5-7B</option>
-                    </select>
-                  </div>
+                <div class="rt-card-status">
+                  <div class="rt-status-dot" :class="item.enabled ? 'is-green' : 'is-gray'"></div>
+                  <span class="rt-card-arrow">{{ apiRouteExpandedId === item.id ? '▼' : '▶' }}</span>
                 </div>
-                <div class="api-form-grid api-form-grid--two">
-                  <div>
-                    <div class="fl">优先级</div>
-                    <select class="api-config-input" :value="item.priority" @change="updateRouteDraft(item.id, { priority: ($event.target as HTMLSelectElement).value as '高' | '均衡' | '低成本' })">
+              </div>
+              <!-- 卡片内容 -->
+              <div v-if="apiRouteExpandedId === item.id" class="rt-card-body">
+                <!-- 主模型 -->
+                <div style="margin-bottom:10px">
+                  <label class="kv-field-label">主模型</label>
+                  <select
+                    class="fi"
+                    :value="item.primaryModel"
+                    @change="updateRouteDraft(item.id, { primaryModel: ($event.target as HTMLSelectElement).value })"
+                  >
+                    <option>DeepSeek-V3 (推荐)</option>
+                    <option>GPT-4o-mini</option>
+                    <option>Qwen2.5-7B</option>
+                    <option>智能自动路由</option>
+                  </select>
+                </div>
+                <!-- 备用模型 -->
+                <div style="margin-bottom:10px">
+                  <label class="kv-field-label">备用模型</label>
+                  <select
+                    class="fi"
+                    :value="item.backupModel"
+                    @change="updateRouteDraft(item.id, { backupModel: ($event.target as HTMLSelectElement).value })"
+                  >
+                    <option>GPT-4o-mini</option>
+                    <option>Qwen2.5-7B</option>
+                    <option>无</option>
+                  </select>
+                </div>
+                <!-- 优先级 + 重试次数 -->
+                <div class="rt-form-grid">
+                  <div class="rt-form-cell">
+                    <div class="kv-field-label">优先级</div>
+                    <select
+                      class="fi"
+                      style="font-size:11px;padding:4px 6px"
+                      :value="item.priority"
+                      @change="updateRouteDraft(item.id, { priority: ($event.target as HTMLSelectElement).value as '高' | '均衡' | '低成本' })"
+                    >
                       <option>高</option>
                       <option>均衡</option>
                       <option>低成本</option>
                     </select>
                   </div>
-                  <div>
-                    <div class="fl">重试次数</div>
-                    <select class="api-config-input" :value="String(item.retryCount)" @change="updateRouteDraft(item.id, { retryCount: Number(($event.target as HTMLSelectElement).value) })">
+                  <div class="rt-form-cell">
+                    <div class="kv-field-label">重试次数</div>
+                    <select
+                      class="fi"
+                      style="font-size:11px;padding:4px 6px"
+                      :value="String(item.retryCount)"
+                      @change="updateRouteDraft(item.id, { retryCount: Number(($event.target as HTMLSelectElement).value) })"
+                    >
+                      <option value="0">0</option>
                       <option value="1">1</option>
                       <option value="2">2</option>
                       <option value="3">3</option>
                     </select>
                   </div>
                 </div>
-                <div class="api-route-metrics">
-                  <div><span>今日调用</span><strong>{{ item.requestsToday }}</strong></div>
-                  <div><span>成功率</span><strong>{{ item.successLabel }}</strong></div>
-                  <div><span>平均延迟</span><strong>{{ item.latencyLabel }}</strong></div>
+                <!-- 指标格 -->
+                <div class="rt-metrics">
+                  <div class="rt-metric">
+                    <div class="rt-metric-label">今日调用</div>
+                    <div class="rt-metric-value">{{ item.requestsToday }}</div>
+                  </div>
+                  <div class="rt-metric">
+                    <div class="rt-metric-label">成功率</div>
+                    <div class="rt-metric-value" style="color:var(--green)">{{ item.successLabel }}</div>
+                  </div>
+                  <div class="rt-metric">
+                    <div class="rt-metric-label">平均延迟</div>
+                    <div class="rt-metric-value">{{ item.latencyLabel }}</div>
+                  </div>
                 </div>
-                <label class="api-route-toggle"><span>启用该路由</span><input :checked="item.enabled" type="checkbox" @change="updateRouteDraft(item.id, { enabled: ($event.target as HTMLInputElement).checked })" /></label>
+                <!-- 启用开关 -->
+                <div class="rt-toggle-row">
+                  <label class="kv-field-label" style="margin:0">启用该路由</label>
+                  <div
+                    class="kv-toggle"
+                    :class="{ on: item.enabled }"
+                    @click="updateRouteDraft(item.id, { enabled: !item.enabled })"
+                  >
+                    <div class="kv-toggle-knob"></div>
+                  </div>
+                </div>
               </div>
-            </article>
+            </div>
           </div>
           <button class="api-save-btn" @click="saveRouteConfigs()">保存路由配置</button>
         </template>
@@ -4044,4 +4166,95 @@ onMounted(() => {
 :root[data-theme='light'] .legend-dot{background:var(--amber)}
 :root[data-theme='light'] .api-market-model-row{color:inherit}
 :root[data-theme='light'] .api-market-list-stack{border-color:rgba(112,101,89,.08)}
+
+/* ══ Keys Tab 新样式 ══ */
+.kv-new-key-card{padding:11px 13px;background:var(--s2);border:.5px solid var(--bd2);border-radius:10px;margin-bottom:0}
+.kv-new-key-label{font-size:11px;font-weight:600;color:var(--tx2);margin-bottom:7px}
+.kv-new-key-row{display:flex;gap:8px;align-items:center}
+.kv-new-key-input{flex:1}
+.kv-list{display:flex;flex-direction:column;gap:10px}
+.kv-card{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;padding:13px}
+.kv-card-head{display:flex;align-items:center;gap:8px;margin-bottom:9px;flex-wrap:wrap}
+.kv-status-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.kv-status-dot.is-green{background:var(--green)}
+.kv-status-dot.is-amber{background:var(--amber)}
+.kv-status-dot.is-red{background:var(--red)}
+.kv-card-name{font-size:13px;font-weight:500;color:var(--tx);flex:1}
+.kv-del-btn{color:var(--red)}
+.kv-secret-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.kv-secret-input{flex:1}
+.kv-stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.kv-stat{background:var(--s3);border-radius:6px;padding:8px}
+.kv-stat-label{font-size:9.5px;color:var(--tx3);margin-bottom:2px}
+.kv-stat-value{font-size:12.5px;font-weight:500;color:var(--tx)}
+.kv-alert{margin-top:8px;padding:8px;border:.5px solid var(--red);border-radius:7px;background:var(--redd);font-size:11px;color:var(--red)}
+/* 创建面板 */
+.kv-create-panel{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:all .3s ease}
+.kv-create-header{padding:13px 15px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s}
+.kv-create-icon{width:32px;height:32px;border-radius:8px;background:var(--ad);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.kv-create-copy{flex:1}
+.kv-create-title{font-size:13px;font-weight:600;color:var(--tx)}
+.kv-create-sub{font-size:10.5px;color:var(--tx3);margin-top:1px}
+.kv-create-arrow{font-size:12px;color:var(--tx3);transition:transform .3s ease}
+.kv-create-body{padding:0 15px 15px;border-top:.5px solid var(--bd)}
+/* 区块头部 */
+.kv-section-head{display:flex;align-items:center;gap:8px;margin:14px 0 12px}
+.kv-section-head--bordered{padding-top:12px;border-top:.5px solid var(--bd);margin-top:6px}
+.kv-section-icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0}
+.kv-section-title{font-size:12.5px;font-weight:600;color:var(--tx)}
+.kv-section-sub{font-size:10px;color:var(--tx3)}
+/* 表单字段 */
+.kv-field-label{display:block;font-size:11.5px;font-weight:600;color:var(--tx);margin-bottom:5px;margin-top:0}
+.kv-field-hint{font-size:10px;color:var(--tx3);margin-top:4px;line-height:1.6}
+/* 过期时间行 */
+.kv-expire-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px}
+.kv-expire-hint{font-size:10.5px;color:var(--tx3)}
+.kv-expire-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+/* 无限额度开关行 */
+.kv-unlimited-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+/* Toggle 开关（复用于 Keys 和路由 Tab） */
+.kv-toggle{width:38px;height:20px;border-radius:10px;background:var(--s4);cursor:pointer;position:relative;transition:background .2s;flex-shrink:0}
+.kv-toggle.on{background:var(--green)}
+.kv-toggle-knob{width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:2px;left:2px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.kv-toggle.on .kv-toggle-knob{left:20px}
+/* 提交按钮行 */
+.kv-create-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
+
+/* ══ 路由 Tab 新样式 ══ */
+.rt-banner{font-size:11.5px;color:var(--tx2);margin-bottom:13px;line-height:1.7;background:var(--ad);border-radius:8px;padding:10px}
+.rt-stack{display:flex;flex-direction:column;gap:8px}
+.rt-card{background:var(--s2);border:.5px solid var(--bd);border-radius:10px;overflow:hidden;transition:border-color .2s}
+.rt-card.open{border-color:rgba(212,132,74,.35)}
+.rt-card-head{padding:12px 14px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s}
+.rt-card-icon{width:34px;height:34px;border-radius:8px;background:var(--ad);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.rt-card-info{flex:1}
+.rt-card-title{font-size:12.5px;font-weight:600;color:var(--tx)}
+.rt-card-sub{font-size:10.5px;color:var(--tx3);margin-top:1px}
+.rt-card-meta{text-align:right;margin-right:8px}
+.rt-card-model{font-size:11.5px;font-weight:500;color:var(--teal)}
+.rt-card-price{font-size:10px;color:var(--green);margin-top:1px}
+.rt-card-status{display:flex;align-items:center;gap:6px}
+.rt-status-dot{width:8px;height:8px;border-radius:50%}
+.rt-status-dot.is-green{background:var(--green)}
+.rt-status-dot.is-gray{background:var(--s4)}
+.rt-card-arrow{font-size:11px;color:var(--tx3);transition:transform .3s}
+.rt-card-body{padding:0 14px 14px;border-top:.5px solid var(--bd)}
+.rt-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.rt-form-cell{background:var(--s3);border-radius:7px;padding:9px}
+.rt-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;margin-top:10px}
+.rt-metric{background:var(--s3);border-radius:7px;padding:9px;text-align:center}
+.rt-metric-label{font-size:10px;color:var(--tx3);margin-bottom:2px}
+.rt-metric-value{font-size:14px;font-weight:600;color:var(--tx)}
+.rt-toggle-row{display:flex;align-items:center;gap:8px}
+
+/* ══ 浅色主题适配 ══ */
+:root[data-theme='light'] .kv-card,:root[data-theme='light'] .kv-create-panel{background:var(--s1);border-color:var(--bd)}
+:root[data-theme='light'] .kv-stat,:root[data-theme='light'] .rt-form-cell,:root[data-theme='light'] .rt-metric{background:var(--s3)}
+:root[data-theme='light'] .kv-alert{border-color:rgba(224,85,85,.28);background:rgba(224,85,85,.08);color:#c44}
+:root[data-theme='light'] .kv-create-body{border-top-color:var(--bd)}
+:root[data-theme='light'] .rt-card{background:var(--s1);border-color:var(--bd)}
+:root[data-theme='light'] .rt-card.open{border-color:rgba(201,120,82,.28)}
+:root[data-theme='light'] .rt-card-body{border-top-color:var(--bd)}
+:root[data-theme='light'] .kv-toggle{background:var(--s4)}
+:root[data-theme='light'] .kv-toggle.on{background:var(--green)}
 </style>
