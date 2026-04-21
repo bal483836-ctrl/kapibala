@@ -34,6 +34,7 @@ import { registerMessageCenterRoutes } from './routes/message-center.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
 import { registerAdminRoutes } from './routes/admin.js'
+import { registerReportRoutes } from './routes/reports.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
@@ -150,6 +151,7 @@ export async function buildApp() {
     registerUploadRoutes(scoped)
     registerWsRoutes(scoped)
     registerAdminRoutes(scoped)
+    registerReportRoutes(scoped)
   }, { prefix: '/api' })
 
   if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {

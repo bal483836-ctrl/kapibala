@@ -42,6 +42,29 @@ function paginated(q: Record<string, unknown>) {
   }
 }
 
+async function loadHiddenResourceIds(app: FastifyInstance, sourceType: string) {
+  const rows = await app.prisma.searchProjection.findMany({
+    where: {
+      sourceType,
+      visibility: { not: 'PUBLIC' }
+    },
+    select: { sourceId: true }
+  }).catch(() => [])
+
+  return rows.map((row) => row.sourceId)
+}
+
+async function ensureResourceVisible(app: FastifyInstance, sourceType: string, sourceId: string) {
+  const projection = await app.prisma.searchProjection.findUnique({
+    where: { sourceType_sourceId: { sourceType, sourceId } },
+    select: { visibility: true }
+  }).catch(() => null)
+
+  if (projection?.visibility && projection.visibility !== 'PUBLIC') {
+    throw app.httpErrors.notFound()
+  }
+}
+
 async function buildToolReviewPayload(app: FastifyInstance, toolId: string, currentUserId?: string) {
   const reviews = await app.prisma.toolReview.findMany({
     where: { toolId },
@@ -91,6 +114,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/models', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'model')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     if (q.tag) where.tags = { has: q.tag }
     if (q.kw) {
       where.OR = [
@@ -142,6 +167,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const model = await app.prisma.model.findUnique({ where: { id }, include: { author: true } })
     if (!model) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'model', model.id)
 
     return {
       id: model.id,
@@ -182,6 +208,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/datasets', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'dataset')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -230,6 +258,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const dataset = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
     if (!dataset) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'dataset', dataset.id)
     const fields = inferDatasetFields(dataset.tags)
     return {
       id: dataset.id,
@@ -274,6 +303,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/tools', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'tool')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     const params = req.query as Record<string, unknown>
     if (params.category && params.category !== 'all') where.category = params.category
     if (params.pricing && params.pricing !== 'all') where.pricing = params.pricing
@@ -331,6 +362,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       }
     })
     if (!tool) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'tool', tool.id)
     const reviewPayload = await buildToolReviewPayload(app, tool.id)
     return {
       id: tool.id,
@@ -395,6 +427,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/skills', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'skill')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -442,6 +476,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
     if (!skill) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'skill', skill.id)
     return {
       id: skill.id,
       name: skill.name,
@@ -470,6 +505,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/mcp', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
+    const hiddenIds = await loadHiddenResourceIds(app, 'mcp')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     if (q.kw) {
       where.OR = [
         { name: { contains: q.kw, mode: 'insensitive' } },
@@ -514,6 +551,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: true } })
     if (!server) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'mcp', server.id)
     return {
       id: server.id,
       name: server.name,
@@ -536,7 +574,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/videos', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
-    const where: any = {}
+    const where: any = { publishedAt: { not: null } }
+    const hiddenIds = await loadHiddenResourceIds(app, 'video')
+    if (hiddenIds.length) where.id = { notIn: hiddenIds }
     if (q.kw) {
       where.OR = [
         { title: { contains: q.kw, mode: 'insensitive' } },
@@ -584,7 +624,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/videos/:id', async (req) => {
     const id = (req.params as { id: string }).id
     const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
-    if (!video) throw app.httpErrors.notFound()
+    if (!video || !video.publishedAt) throw app.httpErrors.notFound()
+    await ensureResourceVisible(app, 'video', video.id)
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
     return video
   })

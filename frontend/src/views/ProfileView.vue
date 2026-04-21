@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useInboxStore } from '@/stores/inbox'
-import { PostApi, UserApi, WalletApi } from '@/api/endpoints'
+import { PostApi, ServiceApi, UserApi, WalletApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -18,7 +18,8 @@ import type {
   WalletApiKey,
   UserProfile,
   BankAccountProfile,
-  UserVerificationProfile
+  UserVerificationProfile,
+  ServiceOrderDetail
 } from '@/types'
 
 const route = useRoute()
@@ -853,6 +854,9 @@ const messages = computed(() => inbox.notifications.map((item: any) => ({
 
 const msgTab = ref<'system' | 'official' | 'interaction'>('system')
 const filteredMessages = computed(() => messages.value.filter((message) => message.type === msgTab.value))
+const recentOrdersLoading = ref(false)
+const recentOrders = ref<ServiceOrderDetail[]>([])
+const recentOrderCount = computed(() => recentOrders.value.length)
 
 async function handleAvatarChange(event: Event) {
   const target = event.target as HTMLInputElement
@@ -1328,6 +1332,51 @@ async function openMessage(msg: any) {
   }
 }
 
+function orderRoleLabel(order: ServiceOrderDetail) {
+  return auth.user?.id === order.sellerId ? '卖家视角' : '买家视角'
+}
+
+function openOrderDetail(orderId: string) {
+  router.push(`/orders/${orderId}`)
+}
+
+function openOrderList() {
+  router.push('/orders')
+}
+
+async function loadRecentOrders() {
+  if (!auth.isLoggedIn) return
+  recentOrdersLoading.value = true
+  try {
+    const [buyerResult, sellerResult] = await Promise.allSettled([
+      ServiceApi.orderList({ role: 'buyer', take: 6 }),
+      ServiceApi.orderList({ role: 'seller', take: 6 })
+    ])
+
+    const merged = new Map<string, ServiceOrderDetail>()
+    if (buyerResult.status === 'fulfilled') {
+      buyerResult.value.items.forEach((item) => merged.set(item.id, item))
+    }
+    if (sellerResult.status === 'fulfilled') {
+      sellerResult.value.items.forEach((item) => merged.set(item.id, item))
+    }
+
+    recentOrders.value = [...merged.values()]
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .slice(0, 6)
+
+    if (buyerResult.status === 'rejected' && sellerResult.status === 'rejected' && !isMissingApi(buyerResult.reason)) {
+      ui.toast((buyerResult.reason as any)?.message || '订单状态加载失败', 'warning')
+    }
+  } catch (error: any) {
+    if (!isMissingApi(error)) {
+      ui.toast(error?.message || '订单状态加载失败', 'warning')
+    }
+  } finally {
+    recentOrdersLoading.value = false
+  }
+}
+
 function openProfileRef(refUrl: string) {
   if (!refUrl) return
   if (refUrl.startsWith('/')) {
@@ -1363,6 +1412,7 @@ async function loadProfileCenter() {
     loadWalletData(),
     loadFollows(),
     loadProfileCollections(),
+    loadRecentOrders(),
     loadSubscriptions(),
     loadApiData(),
     inbox.hydrate()
@@ -2303,6 +2353,32 @@ onMounted(() => {
           <button class="btn btn-sm" :class="msgTab === 'system' ? 'btn-p' : 'btn-g'" @click="msgTab = 'system'">系统通知</button>
           <button class="btn btn-sm" :class="msgTab === 'official' ? 'btn-p' : 'btn-g'" @click="msgTab = 'official'">官方公告</button>
           <button class="btn btn-sm" :class="msgTab === 'interaction' ? 'btn-p' : 'btn-g'" @click="msgTab = 'interaction'">互动消息</button>
+        </div>
+        <div class="soft-card order-inline-card">
+          <div class="panel-header panel-header-tight">
+            <div>
+              <div class="section-title">我的订单 / 服务履约</div>
+              <div class="wallet-caption">最近 {{ recentOrderCount }} 条订单状态，可直接进入订单页查看交付与确认，也可进入完整订单列表按状态筛选。</div>
+            </div>
+            <div class="profile-order-actions">
+              <button class="btn btn-g btn-sm" @click="openOrderList()">查看全部</button>
+              <button class="btn btn-g btn-sm" @click="recentOrders[0] ? openOrderDetail(recentOrders[0].id) : ui.toast('暂无可查看订单', 'info')">查看最新</button>
+            </div>
+          </div>
+          <div v-if="recentOrdersLoading" class="empty-inline">正在同步订单状态…</div>
+          <div v-else-if="recentOrders.length" class="order-inline-list">
+            <button v-for="order in recentOrders" :key="order.id" class="order-inline-row" @click="openOrderDetail(order.id)">
+              <div class="order-inline-copy">
+                <div class="order-inline-title">{{ order.service.title }}</div>
+                <div class="order-inline-meta">{{ orderRoleLabel(order) }} · 对方：{{ order.counterpart.name }} · {{ formatRelativeTime(order.updatedAt) }}</div>
+              </div>
+              <div class="order-inline-side">
+                <span class="api-state-pill" :class="order.canConfirm ? 'warn' : order.canDeliver ? 'on' : ''">{{ order.statusLabel }}</span>
+                <span class="order-inline-amount">¥{{ order.amount }}</span>
+              </div>
+            </button>
+          </div>
+          <div v-else class="empty-inline">暂无订单，后续下单或接单后会在这里汇总显示。</div>
         </div>
         <div v-for="msg in filteredMessages" :key="msg.id" class="msg-row" :class="{ unread: !msg.read }" @click="openMessage(msg)">
           <div class="msg-icon">{{ msg.icon }}</div>
@@ -3515,9 +3591,83 @@ onMounted(() => {
   right: 8px;
 }
 
+.order-inline-card {
+  margin: 12px 0 14px;
+}
+
+.panel-header-tight {
+  margin-bottom: 10px;
+}
+
+.profile-order-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.order-inline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-inline-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--bd);
+  background: var(--s2);
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.order-inline-row:hover {
+  border-color: var(--amber);
+  transform: translateY(-1px);
+  background: rgba(239, 143, 107, 0.05);
+}
+
+.order-inline-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.order-inline-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tx);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.order-inline-meta {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.order-inline-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.order-inline-amount {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--al);
+}
+
 .msg-row {
   display: flex;
-  align-items: flex-start;
   gap: 12px;
   padding: 12px;
   margin-bottom: 10px;

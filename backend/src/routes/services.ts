@@ -104,6 +104,85 @@ function getServicePreset(service: { title: string, category: string, author?: {
   }
 }
 
+function getServiceOrderStatusLabel(status: string) {
+  switch (status) {
+    case 'PENDING':
+      return '待确认'
+    case 'CONFIRMED':
+      return '已确认'
+    case 'IN_PROGRESS':
+      return '待收货'
+    case 'COMPLETED':
+      return '已完成'
+    case 'CANCELLED':
+      return '已取消'
+    case 'REFUNDED':
+      return '已退款'
+    default:
+      return status
+  }
+}
+
+function serializeServiceOrder(
+  order: {
+    id: string
+    status: string
+    amount: Prisma.Decimal | number
+    requirement: string | null
+    deliverable: string | null
+    createdAt: Date
+    updatedAt: Date
+    completedAt?: Date | null
+    buyerId: string
+    sellerId: string
+    service: { id: string; title: string; cover: string | null; category: string; price: Prisma.Decimal | number; status: string }
+    buyer: { id: string; nickname: string | null; username: string | null; avatar: string | null }
+    seller: { id: string; nickname: string | null; username: string | null; avatar: string | null }
+  },
+  currentUserId: string
+) {
+  const isBuyer = order.buyerId === currentUserId
+  const counterpart = isBuyer ? order.seller : order.buyer
+  return {
+    id: order.id,
+    status: order.status.toLowerCase(),
+    statusLabel: getServiceOrderStatusLabel(order.status),
+    amount: Number(order.amount),
+    requirement: order.requirement,
+    deliverable: order.deliverable,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    completedAt: order.completedAt ?? null,
+    buyerId: order.buyerId,
+    sellerId: order.sellerId,
+    service: {
+      id: order.service.id,
+      title: order.service.title,
+      cover: order.service.cover,
+      category: order.service.category,
+      price: Number(order.service.price),
+      status: order.service.status.toLowerCase(),
+    },
+    buyer: {
+      id: order.buyer.id,
+      name: order.buyer.nickname || order.buyer.username || '买家',
+      avatar: order.buyer.avatar,
+    },
+    seller: {
+      id: order.seller.id,
+      name: order.seller.nickname || order.seller.username || '服务商',
+      avatar: order.seller.avatar,
+    },
+    counterpart: {
+      id: counterpart.id,
+      name: counterpart.nickname || counterpart.username || (isBuyer ? '服务商' : '买家'),
+      avatar: counterpart.avatar,
+    },
+    canDeliver: !isBuyer && ['PENDING', 'CONFIRMED', 'IN_PROGRESS'].includes(order.status),
+    canConfirm: isBuyer && ['CONFIRMED', 'IN_PROGRESS'].includes(order.status),
+  }
+}
+
 export function registerServiceRoutes(app: FastifyInstance) {
 
   // ── 服务列表 ──────────────────────────────────────────────────────────────
@@ -335,6 +414,66 @@ export function registerServiceRoutes(app: FastifyInstance) {
     ])
 
     return { orderId: order.id, status: order.status }
+  })
+
+  // ── 我的订单列表 ──────────────────────────────────────────────────────────
+  app.get('/services/orders', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const query = z.object({
+      role: z.enum(['buyer', 'seller', 'all']).default('all'),
+      status: z.string().trim().optional(),
+      take: z.coerce.number().int().min(1).max(50).default(20)
+    }).parse(req.query)
+
+    const where: Prisma.ServiceOrderWhereInput = {
+      ...(query.role === 'buyer'
+        ? { buyerId: userId }
+        : query.role === 'seller'
+          ? { sellerId: userId }
+          : { OR: [{ buyerId: userId }, { sellerId: userId }] })
+    }
+
+    const normalizedStatus = query.status?.toUpperCase()
+    if (normalizedStatus) where.status = normalizedStatus as any
+
+    const orders = await app.prisma.serviceOrder.findMany({
+      where,
+      take: query.take,
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        service: { select: { id: true, title: true, cover: true, category: true, price: true, status: true } },
+        buyer: { select: { id: true, nickname: true, username: true, avatar: true } },
+        seller: { select: { id: true, nickname: true, username: true, avatar: true } }
+      }
+    })
+
+    return {
+      items: orders.map((order) => serializeServiceOrder(order, userId))
+    }
+  })
+
+  // ── 订单详情 ──────────────────────────────────────────────────────────────
+  app.get('/services/orders/:orderId', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const { orderId } = req.params as { orderId: string }
+
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: {
+        id: orderId,
+        OR: [{ buyerId: userId }, { sellerId: userId }]
+      },
+      include: {
+        service: { select: { id: true, title: true, cover: true, category: true, price: true, status: true } },
+        buyer: { select: { id: true, nickname: true, username: true, avatar: true } },
+        seller: { select: { id: true, nickname: true, username: true, avatar: true } }
+      }
+    })
+
+    if (!order) throw app.httpErrors.notFound('订单不存在')
+
+    return {
+      order: serializeServiceOrder(order, userId)
+    }
   })
 
   // ── 确认完成订单（买家确认）──────────────────────────────────────────────

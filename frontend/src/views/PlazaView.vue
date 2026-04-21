@@ -317,7 +317,7 @@ onMounted(() => {
     <div v-show="tab === 'services'" class="pl-panel column-panel">
       <div class="service-filter-row">
         <span v-for="cat in serviceCategories" :key="cat.key" class="pso" :class="{ on: serviceCategory === cat.key }" @click="serviceCategory = cat.key">{{ cat.label }}</span>
-        <button class="btn btn-p btn-xs" style="margin-left:auto" @click="ui.toast('服务发布功能即将上线', 'info')">＋ 发布服务</button>
+        <button class="btn btn-p btn-xs" style="margin-left:auto" @click="ui.openPublish('service')">＋ 发布服务</button>
       </div>
       <div class="pl-scroll">
         <div class="svc-grid">

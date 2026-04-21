@@ -772,6 +772,49 @@ export interface MessageCenterBootstrap {
   dmThreads: MessageCenterItem[]
 }
 
+export interface ServiceOrderDetail {
+  id: Id
+  status: string
+  statusLabel: string
+  amount: number
+  requirement?: string | null
+  deliverable?: string | null
+  createdAt: ISODate
+  updatedAt: ISODate
+  completedAt?: ISODate | null
+  buyerId: Id
+  sellerId: Id
+  service: {
+    id: Id
+    title: string
+    cover?: string | null
+    category: string
+    price: number
+    status: string
+  }
+  buyer: {
+    id: Id
+    name: string
+    avatar?: string | null
+  }
+  seller: {
+    id: Id
+    name: string
+    avatar?: string | null
+  }
+  counterpart: {
+    id: Id
+    name: string
+    avatar?: string | null
+  }
+  canDeliver: boolean
+  canConfirm: boolean
+}
+
+export interface ServiceOrderListResponse {
+  items: ServiceOrderDetail[]
+}
+
 export interface Service extends RewardStats {
   id: Id
   title: string

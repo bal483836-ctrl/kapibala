@@ -122,6 +122,40 @@ export async function reviewNote(session: AdminSession, noteId: string, action: 
   })
 }
 
+export async function getResources(session: AdminSession, query = '', type = 'all', status = 'all') {
+  const url = `/admin/content/resources?page=1&pageSize=18&type=${type}&status=${status}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function reviewResource(session: AdminSession, type: string, resourceId: string, action: 'approve' | 'reject' | 'pause' | 'publish', reason?: string) {
+  return request<{ item: any }>(`/admin/content/resources/${type}/${resourceId}/review`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ action, reason }),
+  })
+}
+
+export async function getReports(session: AdminSession, query = '', status = 'all', targetType = 'all') {
+  const url = `/admin/reports?page=1&pageSize=18&status=${status}&targetType=${targetType}${query ? `&query=${encodeURIComponent(query)}` : ''}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function resolveReport(session: AdminSession, reportId: string, action: 'accept' | 'dismiss' | 'reviewing', reason?: string) {
+  return request<{ item: any }>(`/admin/reports/${reportId}/resolve`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ action, reason }),
+  })
+}
+
 export async function getVerifications(session: AdminSession, status = 'all') {
   return request<AdminListResult<any>>(`/admin/finance/verifications?page=1&pageSize=16&status=${status}`, {
     apiBase: session.apiBase,
@@ -149,6 +183,15 @@ export async function batchReviewWithdrawals(session: AdminSession, ids: string[
     accessToken: session.accessToken,
     method: 'POST',
     body: JSON.stringify({ ids, decision, reason }),
+  })
+}
+
+export async function createTestTopup(session: AdminSession, body: { userId?: string; keyword?: string; amount: number; note?: string; channel?: 'mock' | 'alipay' | 'wechat' | 'stripe' }) {
+  return request<{ ok: boolean; item: any }>('/admin/finance/topups/test-credit', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }
 

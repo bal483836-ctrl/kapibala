@@ -307,6 +307,182 @@ function serializeOrder(order: any) {
   }
 }
 
+function moderationStatusFromProjection(projection?: { visibility?: string | null; payload?: unknown } | null) {
+  const payload = (projection?.payload && typeof projection.payload === 'object') ? projection.payload as Record<string, unknown> : null
+  const action = String(payload?.moderationAction || '').toLowerCase()
+  if (action === 'reject') return 'rejected'
+  if (action === 'pause') return 'paused'
+  if (projection?.visibility && String(projection.visibility).toUpperCase() !== 'PUBLIC') return 'paused'
+  return null
+}
+
+async function loadResourceModerationMap(app: FastifyInstance, sourceType: string, ids: string[]) {
+  if (!ids.length) return new Map<string, { status: string | null }>()
+  const rows = await app.prisma.searchProjection.findMany({
+    where: { sourceType, sourceId: { in: ids } },
+    select: { sourceId: true, visibility: true, payload: true },
+  }).catch(() => [])
+
+  return new Map(rows.map((row) => [row.sourceId, { status: moderationStatusFromProjection(row) }]))
+}
+
+function serializeResource(item: any, sourceType: string, moderation?: { status: string | null } | null) {
+  const title = item.displayName || item.title || item.name || '未命名资源'
+  const subtitle = item.description || item.tagline || ''
+  const derivedStatus = sourceType === 'service'
+    ? String(item.status || '').toLowerCase()
+    : sourceType === 'video'
+      ? (item.publishedAt ? 'published' : 'draft')
+      : 'published'
+  const baseStatus = moderation?.status || derivedStatus
+
+  return {
+    id: item.id,
+    sourceType,
+    title,
+    subtitle,
+    category: item.category || item.license || item.modality || item.format || item.status || null,
+    tags: item.tags || [],
+    status: baseStatus,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    metrics: {
+      downloads: item.downloadsCount || 0,
+      likes: item.likesCount || 0,
+      views: item.viewsCount || 0,
+      orders: item.ordersCount || 0,
+      rewards: item.rewardPoints || 0,
+      price: Number(item.price || 0),
+    },
+    author: item.author
+      ? {
+          id: item.author.id,
+          username: item.author.username,
+          nickname: item.author.nickname,
+          avatar: item.author.avatar,
+        }
+      : null,
+  }
+}
+
+async function upsertResourceProjection(app: FastifyInstance, input: {
+  sourceType: string
+  sourceId: string
+  ownerId?: string | null
+  title: string
+  excerpt?: string | null
+  tags?: string[]
+  visibility: 'PUBLIC' | 'PRIVATE'
+  moderationAction: 'approve' | 'reject' | 'pause' | 'publish'
+  reason?: string
+}) {
+  await app.prisma.searchProjection.upsert({
+    where: { sourceType_sourceId: { sourceType: input.sourceType, sourceId: input.sourceId } },
+    create: {
+      sourceType: input.sourceType,
+      sourceId: input.sourceId,
+      ownerId: input.ownerId || null,
+      title: input.title,
+      excerpt: input.excerpt || null,
+      tags: input.tags || [],
+      visibility: input.visibility,
+      payload: {
+        moderationAction: input.moderationAction,
+        moderationReason: input.reason || null,
+        moderatedAt: new Date().toISOString(),
+      },
+    },
+    update: {
+      ownerId: input.ownerId || null,
+      title: input.title,
+      excerpt: input.excerpt || null,
+      tags: input.tags || [],
+      visibility: input.visibility,
+      payload: {
+        moderationAction: input.moderationAction,
+        moderationReason: input.reason || null,
+        moderatedAt: new Date().toISOString(),
+      },
+    },
+  })
+}
+
+function buildResourcePath(type: string, item: any) {
+  if (type === 'tool') return `/plaza/tools/${item.slug || item.id}`
+  if (type === 'mcp') return `/plaza/mcp/${item.slug || item.id}`
+  return `/plaza/${type}s/${item.id}`
+}
+
+async function loadModeratableResource(app: FastifyInstance, type: string, id: string) {
+  if (type === 'model') return app.prisma.model.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'dataset') return app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'tool') return app.prisma.tool.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'skill') return app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'mcp') return app.prisma.mcpServer.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'video') return app.prisma.video.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'service') return app.prisma.service.findUnique({ where: { id }, include: { author: true } })
+  return null
+}
+
+async function updateModeratableVideo(app: FastifyInstance, id: string, publish: boolean) {
+  return app.prisma.video.update({
+    where: { id },
+    data: { publishedAt: publish ? new Date() : null },
+    include: { author: true },
+  })
+}
+
+function normalizeResourceReviewStatus(action: 'approve' | 'reject' | 'pause' | 'publish') {
+  if (action === 'reject') return 'rejected'
+  if (action === 'pause') return 'paused'
+  return 'published'
+}
+
+function normalizeResourceProjectionVisibility(action: 'approve' | 'reject' | 'pause' | 'publish'): 'PUBLIC' | 'PRIVATE' {
+  return action === 'approve' || action === 'publish' ? 'PUBLIC' : 'PRIVATE'
+}
+
+function matchesResourceStatus(status: string, filter: string) {
+  if (filter === 'all') return true
+  return status === filter
+}
+
+function resourceListBucket<T extends { id: string }>(app: FastifyInstance, sourceType: string, items: T[], mapper: (item: T, moderation?: { status: string | null } | null) => any) {
+  return loadResourceModerationMap(app, sourceType, items.map((item) => item.id)).then((moderationMap) => items.map((item) => mapper(item, moderationMap.get(item.id))))
+}
+
+function serializeAbuseReport(report: any) {
+  return {
+    id: report.id,
+    targetType: String(report.targetType || '').toLowerCase(),
+    targetId: report.targetId,
+    reason: report.reason,
+    detail: report.detail,
+    status: String(report.status || '').toLowerCase(),
+    resolutionNote: report.resolutionNote,
+    createdAt: report.createdAt,
+    updatedAt: report.updatedAt,
+    handledAt: report.handledAt,
+    reporter: report.reporter
+      ? {
+          id: report.reporter.id,
+          username: report.reporter.username,
+          nickname: report.reporter.nickname,
+          avatar: report.reporter.avatar,
+        }
+      : null,
+    reviewer: report.reviewer
+      ? {
+          id: report.reviewer.id,
+          username: report.reviewer.username,
+          nickname: report.reviewer.nickname,
+          avatar: report.reviewer.avatar,
+        }
+      : null,
+    target: report.target || null,
+  }
+}
+
 async function createAuditLog(app: FastifyInstance, payload: {
   actorId?: string
   entityType: string
@@ -794,24 +970,230 @@ export function registerAdminRoutes(app: FastifyInstance) {
 
     const updated = await app.prisma.note.update({ where: { id }, data, include: { owner: true, publishLinks: { orderBy: { createdAt: 'desc' }, take: 3 } } })
 
-    await createAuditLog(app, {
-      actorId: req.user?.sub,
-      entityType: 'note',
-      entityId: id,
-      action: `ADMIN_NOTE_${body.action.toUpperCase()}`,
-      payload: { reason: body.reason || null }
-    })
-
-    await notifyUser(
-      app,
-      note.ownerId,
-      `你的笔记《${note.title}》状态已更新`,
-      body.reason || `后台已对你的笔记执行 ${body.action} 处理。`,
-      '/note',
-      { action: body.action, sourceType: 'note' }
-    )
+    await Promise.all([
+      createAuditLog(app, {
+        actorId: req.user!.sub,
+        entityType: 'note',
+        entityId: id,
+        action: `admin.content.note.${body.action}`,
+        payload: { reason: body.reason }
+      }),
+      updated.ownerId
+        ? notifyUser(app, updated.ownerId, '笔记可见性已调整', body.reason || `平台已对你的笔记执行 ${body.action} 操作。`, `/notes/${id}`)
+        : Promise.resolve(),
+    ])
 
     return { item: serializeNote(updated) }
+  })
+
+  app.get('/admin/content/resources', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(24),
+      query: z.string().trim().optional(),
+      type: z.enum(['all', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service']).default('all'),
+      status: z.enum(['all', 'published', 'draft', 'pending', 'active', 'paused', 'rejected']).default('all'),
+    }).parse(req.query || {})
+
+    const tasks: Array<Promise<{ total: number; items: any[] }>> = []
+    const shouldLoad = (type: string) => q.type === 'all' || q.type === type
+
+    if (shouldLoad('model')) {
+      const where: Prisma.ModelWhereInput = q.query ? { OR: [{ name: { contains: q.query, mode: 'insensitive' } }, { displayName: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }] } : {}
+      tasks.push(Promise.all([
+        app.prisma.model.count({ where }),
+        app.prisma.model.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'model', items, (item, moderation) => serializeResource(item, 'model', moderation)) })))
+    }
+    if (shouldLoad('dataset')) {
+      const where: Prisma.DatasetWhereInput = q.query ? { OR: [{ name: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }] } : {}
+      tasks.push(Promise.all([
+        app.prisma.dataset.count({ where }),
+        app.prisma.dataset.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'dataset', items, (item, moderation) => serializeResource(item, 'dataset', moderation)) })))
+    }
+    if (shouldLoad('tool')) {
+      const where: Prisma.ToolWhereInput = q.query ? { OR: [{ name: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }, { tagline: { contains: q.query, mode: 'insensitive' } }] } : {}
+      tasks.push(Promise.all([
+        app.prisma.tool.count({ where }),
+        app.prisma.tool.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'tool', items, (item, moderation) => serializeResource(item, 'tool', moderation)) })))
+    }
+    if (shouldLoad('skill')) {
+      const where: Prisma.SkillWhereInput = q.query ? { OR: [{ name: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }] } : {}
+      tasks.push(Promise.all([
+        app.prisma.skill.count({ where }),
+        app.prisma.skill.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'skill', items, (item, moderation) => serializeResource(item, 'skill', moderation)) })))
+    }
+    if (shouldLoad('mcp')) {
+      const where: Prisma.McpServerWhereInput = q.query ? { OR: [{ name: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }] } : {}
+      tasks.push(Promise.all([
+        app.prisma.mcpServer.count({ where }),
+        app.prisma.mcpServer.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'mcp', items, (item, moderation) => serializeResource(item, 'mcp', moderation)) })))
+    }
+    if (shouldLoad('video')) {
+      const where: Prisma.VideoWhereInput = {}
+      if (q.query) where.OR = [{ title: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }]
+      if (q.status === 'draft') where.publishedAt = null
+      tasks.push(Promise.all([
+        app.prisma.video.count({ where }),
+        app.prisma.video.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'video', items, (item, moderation) => serializeResource(item, 'video', moderation)) })))
+    }
+    if (shouldLoad('service')) {
+      const where: Prisma.ServiceWhereInput = {}
+      if (q.query) where.OR = [{ title: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }]
+      if (q.status !== 'all' && ['pending', 'active', 'paused', 'rejected'].includes(q.status)) where.status = q.status.toUpperCase() as any
+      tasks.push(Promise.all([
+        app.prisma.service.count({ where }),
+        app.prisma.service.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(([total, items]) => ({ total, items: items.map((item) => serializeResource(item, 'service')) })))
+    }
+
+    const buckets = await Promise.all(tasks)
+    const merged = buckets.flatMap((bucket) => bucket.items)
+      .filter((item) => matchesResourceStatus(item.status, q.status))
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    const total = merged.length
+    const start = (q.page - 1) * q.pageSize
+    const items = merged.slice(start, start + q.pageSize)
+    return { total, page: q.page, pageSize: q.pageSize, hasMore: start + q.pageSize < total, items }
+  })
+
+  app.post('/admin/content/resources/:type/:id/review', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { type, id } = req.params as { type: string; id: string }
+    const body = z.object({ action: z.enum(['approve', 'reject', 'pause', 'publish']), reason: z.string().max(300).optional() }).parse(req.body)
+    const actorId = req.user!.sub
+
+    if (type === 'service') {
+      const record = await app.prisma.service.findUnique({ where: { id }, include: { author: true } })
+      if (!record) throw app.httpErrors.notFound('服务不存在')
+      const nextStatus = body.action === 'approve' || body.action === 'publish' ? 'ACTIVE' : body.action === 'pause' ? 'PAUSED' : 'REJECTED'
+      const updated = await app.prisma.service.update({ where: { id }, data: { status: nextStatus as any }, include: { author: true } })
+      await Promise.all([
+        createAuditLog(app, { actorId, entityType: 'service', entityId: id, action: `admin.content.resource.${body.action}`, payload: { reason: body.reason, type } }),
+        notifyUser(app, record.authorId, '服务上架状态已调整', body.reason || `平台已对你的服务执行 ${body.action} 操作。`, `/plaza/services/${id}`),
+      ])
+      return { item: serializeResource(updated, 'service') }
+    }
+
+    const record = await loadModeratableResource(app, type, id)
+    if (!record) throw app.httpErrors.notFound('资源不存在')
+
+    const visibility = normalizeResourceProjectionVisibility(body.action)
+    const status = normalizeResourceReviewStatus(body.action)
+    const resourceRecord = record as Record<string, any>
+    const title = resourceRecord.displayName || resourceRecord.title || resourceRecord.name || '未命名资源'
+    const subtitle = resourceRecord.description || resourceRecord.tagline || ''
+    const updated = type === 'video'
+      ? await updateModeratableVideo(app, id, visibility === 'PUBLIC')
+      : record
+
+    await Promise.all([
+      upsertResourceProjection(app, {
+        sourceType: type,
+        sourceId: id,
+        ownerId: resourceRecord.authorId || null,
+        title,
+        excerpt: subtitle,
+        tags: Array.isArray(resourceRecord.tags) ? resourceRecord.tags.map((tag: unknown) => String(tag)) : [],
+        visibility,
+        moderationAction: body.action,
+        reason: body.reason,
+      }),
+      createAuditLog(app, { actorId, entityType: type, entityId: id, action: `admin.content.resource.${body.action}`, payload: { reason: body.reason, type } }),
+      resourceRecord.authorId
+        ? notifyUser(app, resourceRecord.authorId, '资源上架状态已调整', body.reason || `平台已对你的${title}执行 ${body.action} 操作。`, buildResourcePath(type, updated))
+        : Promise.resolve(),
+    ])
+
+    return { item: serializeResource(updated, type, { status }) }
+  })
+
+  app.get('/admin/reports', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(20),
+      status: z.enum(['all', 'pending', 'in_review', 'action_taken', 'rejected']).default('all'),
+      targetType: z.enum(['all', 'post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service']).default('all'),
+      query: z.string().trim().optional(),
+    }).parse(req.query || {})
+
+    const where: Prisma.AbuseReportWhereInput = {}
+    if (q.status !== 'all') where.status = q.status.toUpperCase() as any
+    if (q.targetType !== 'all') where.targetType = q.targetType.toUpperCase() as any
+    if (q.query) {
+      where.OR = [
+        { reason: { contains: q.query, mode: 'insensitive' } },
+        { detail: { contains: q.query, mode: 'insensitive' } },
+        { targetId: { contains: q.query, mode: 'insensitive' } },
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.abuseReport.count({ where }),
+      app.prisma.abuseReport.findMany({
+        where,
+        include: { reporter: true, reviewer: true },
+        orderBy: { createdAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+    ])
+
+    const targets = await Promise.all(items.map(async (item) => {
+      if (item.targetType === 'POST') {
+        const post = await app.prisma.post.findUnique({ where: { id: item.targetId }, include: { author: true } })
+        return serializeAbuseReport({ ...item, target: post ? { id: post.id, title: post.title, sourceType: 'post', author: post.author ? publicUser(post.author) : null } : null })
+      }
+      if (item.targetType === 'SERVICE') {
+        const service = await app.prisma.service.findUnique({ where: { id: item.targetId }, include: { author: true } })
+        return serializeAbuseReport({ ...item, target: service ? { id: service.id, title: service.title, sourceType: 'service', author: service.author ? publicUser(service.author) : null, status: String(service.status || '').toLowerCase() } : null })
+      }
+      const projection = await app.prisma.searchProjection.findUnique({ where: { sourceType_sourceId: { sourceType: item.targetType.toLowerCase(), sourceId: item.targetId } } }).catch(() => null)
+      return serializeAbuseReport({ ...item, target: projection ? { id: item.targetId, title: projection.title, sourceType: projection.sourceType, excerpt: projection.excerpt } : null })
+    }))
+
+    return { total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total, items: targets }
+  })
+
+  app.post('/admin/reports/:id/resolve', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = z.object({ action: z.enum(['accept', 'dismiss', 'reviewing']), reason: z.string().max(300).optional() }).parse(req.body)
+    const record = await app.prisma.abuseReport.findUnique({ where: { id }, include: { reporter: true } })
+    if (!record) throw app.httpErrors.notFound('举报不存在')
+
+    const nextStatus = body.action === 'accept' ? 'ACTION_TAKEN' : body.action === 'dismiss' ? 'REJECTED' : 'IN_REVIEW'
+    const updated = await app.prisma.abuseReport.update({
+      where: { id },
+      data: {
+        status: nextStatus as any,
+        reviewerId: req.user!.sub,
+        resolutionNote: body.reason,
+        handledAt: body.action === 'reviewing' ? null : new Date(),
+      },
+      include: { reporter: true, reviewer: true },
+    })
+
+    if (body.action === 'accept' && record.targetType === 'POST') {
+      await app.prisma.post.update({ where: { id: record.targetId }, data: { deletedAt: new Date(), visibility: 'PRIVATE' } }).catch(() => null)
+    }
+    if (body.action === 'accept' && record.targetType === 'SERVICE') {
+      await app.prisma.service.update({ where: { id: record.targetId }, data: { status: 'PAUSED' } }).catch(() => null)
+    }
+
+    await Promise.all([
+      createAuditLog(app, { actorId: req.user!.sub, entityType: 'abuse-report', entityId: id, action: `admin.report.${body.action}`, payload: { reason: body.reason, targetType: record.targetType, targetId: record.targetId } }),
+      notifyUser(app, record.reporterId, '举报处理进度已更新', body.reason || `你提交的举报已进入 ${nextStatus.toLowerCase()} 状态。`, undefined, { reportId: id, status: nextStatus.toLowerCase() }),
+    ])
+
+    return { item: serializeAbuseReport(updated) }
   })
 
   app.get('/admin/finance/verifications', { preHandler: app.authenticate }, async (req) => {
@@ -938,6 +1320,97 @@ export function registerAdminRoutes(app: FastifyInstance) {
       processed: updatedItems.length,
       decision: body.decision,
       items: updatedItems.map(serializeWithdrawal)
+    }
+  })
+
+  app.post('/admin/finance/topups/test-credit', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    if (process.env.NODE_ENV === 'production') {
+      throw app.httpErrors.forbidden('生产环境不允许使用测试充值入口')
+    }
+
+    const body = z.object({
+      userId: z.string().min(1).optional(),
+      keyword: z.string().trim().min(1).optional(),
+      amount: z.coerce.number().positive().max(50000),
+      note: z.string().max(300).optional(),
+      channel: z.enum(['mock', 'alipay', 'wechat', 'stripe']).default('mock'),
+    }).parse(req.body)
+
+    const user = body.userId
+      ? await app.prisma.user.findUnique({ where: { id: body.userId }, include: { wallet: true } })
+      : await app.prisma.user.findFirst({
+          where: body.keyword
+            ? {
+                OR: [
+                  { username: { equals: body.keyword, mode: 'insensitive' } },
+                  { nickname: { equals: body.keyword, mode: 'insensitive' } },
+                  { email: { equals: body.keyword, mode: 'insensitive' } },
+                ]
+              }
+            : undefined,
+          include: { wallet: true }
+        })
+
+    if (!user) throw app.httpErrors.notFound('未找到待充值用户')
+
+    const note = body.note?.trim() || '管理员测试充值'
+    const reference = `admin_test_topup_${Date.now().toString(36)}`
+    const transaction = await app.prisma.$transaction(async (prismaTx) => {
+      const created = await prismaTx.transaction.create({
+        data: {
+          userId: user.id,
+          kind: 'TOPUP',
+          amount: body.amount,
+          status: 'SUCCESS',
+          description: `${note}（${body.channel}）`,
+          reference,
+          metadata: {
+            source: 'admin_test_topup',
+            operatorId: req.user!.sub,
+            channel: body.channel,
+            note,
+          }
+        }
+      })
+
+      await prismaTx.wallet.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, cashCny: body.amount },
+        update: { cashCny: { increment: body.amount } }
+      })
+
+      await createAuditLog(app, {
+        actorId: req.user?.sub,
+        entityType: 'transaction',
+        entityId: created.id,
+        action: 'admin.finance.test_topup',
+        payload: { userId: user.id, amount: body.amount, channel: body.channel, note }
+      })
+
+      return created
+    })
+
+    const wallet = await app.prisma.wallet.findUnique({ where: { userId: user.id } })
+    await notifyUser(app, user.id, '测试充值已到账', `平台已补入测试余额 ${body.amount} 元，可继续完成本地联调。`, '/profile?tab=wallet')
+
+    return {
+      ok: true,
+      item: {
+        transactionId: transaction.id,
+        userId: user.id,
+        userLabel: user.nickname || user.username || user.email || user.id,
+        amount: Number(body.amount),
+        channel: body.channel,
+        reference,
+        note,
+        wallet: {
+          cash: Number(wallet?.cashCny || 0),
+          frozen: Number(wallet?.frozenCny || 0),
+          available: Number(wallet?.cashCny || 0) - Number(wallet?.frozenCny || 0),
+        },
+        createdAt: transaction.createdAt,
+      }
     }
   })
 

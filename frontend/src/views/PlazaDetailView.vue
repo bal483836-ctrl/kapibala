@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi, UserApi } from '@/api/endpoints'
+import { DatasetApi, McpApi, ModelApi, ReportApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
@@ -40,6 +40,9 @@ const auth = useAuthStore()
 
 const loading = ref(false)
 const detail = ref<DetailLike | null>(null)
+const detailUnavailable = ref(false)
+const detailUnavailableTitle = ref('该资源已下线或暂不可用')
+const detailUnavailableDesc = ref('该内容可能因审核暂停、作者主动下线或链接失效而暂时无法访问。')
 const activeTab = ref('overview')
 const servicePanel = ref<'empty' | 'order' | 'chat'>('empty')
 const orderStep = ref<1 | 2 | 3>(1)
@@ -52,6 +55,9 @@ const followed = ref(false)
 const { rewarding, rewarded: coined, resetRewardState, submitReward } = useRewardAction()
 const showCoinModal = ref(false)
 const following = ref(false)
+const walletBalance = ref<{ cash: number; frozen: number } | null>(null)
+const orderSubmitting = ref(false)
+const createdOrderId = ref('')
 
 const kind = computed(() => (route.params.kind as PlazaDetailKind) || 'models')
 const id = computed(() => String(route.params.id || ''))
@@ -585,11 +591,29 @@ function resetServicePanels() {
   payMethod.value = 'wallet'
   orderNote.value = ''
   chatDraft.value = ''
+  createdOrderId.value = ''
+  orderSubmitting.value = false
   chatMessages.value = [{
     role: 'seller',
     text: `你好！我是 ${authorName(detail.value)}，欢迎咨询 ${titleOf(detail.value)} 相关需求。`,
     time: '系统自动回复',
   }]
+}
+
+async function loadWalletBalance() {
+  if (!auth.isLoggedIn) {
+    walletBalance.value = null
+    return
+  }
+  try {
+    const balance = await WalletApi.balance()
+    walletBalance.value = {
+      cash: Number(balance.cash ?? 0),
+      frozen: Number(balance.frozen ?? 0),
+    }
+  } catch {
+    walletBalance.value = null
+  }
 }
 
 function openServiceChat(prefill?: string) {
@@ -601,14 +625,48 @@ function openServiceChat(prefill?: string) {
   }
 }
 
-function openServiceOrder() {
+async function openServiceOrder() {
   if (!isService.value) return
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
   servicePanel.value = 'order'
   orderStep.value = 1
+  await loadWalletBalance()
 }
 
 function closeServicePanel() {
   servicePanel.value = 'empty'
+}
+
+async function reportCurrentDetail() {
+  if (!detail.value) return
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
+  const typeMap: Record<PlazaDetailKind, 'model' | 'dataset' | 'skill' | 'mcp' | 'service'> = {
+    models: 'model',
+    datasets: 'dataset',
+    skills: 'skill',
+    mcp: 'mcp',
+    services: 'service',
+  }
+  const reason = window.prompt(`请输入对当前${kindLabel.value}的举报原因`, '违规内容')?.trim()
+  if (!reason) return
+  const detailText = window.prompt('可补充更多说明，帮助平台更快处理（选填）', '')?.trim() || undefined
+  try {
+    const result = await ReportApi.submit({
+      targetType: typeMap[kind.value],
+      targetId: String((detail.value as any).id || id.value),
+      reason,
+      detail: detailText,
+    })
+    ui.toast(result.duplicated ? '你已提交过该对象的待处理举报' : `${kindLabel.value}举报已提交`, 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '举报提交失败，请稍后重试', 'error')
+  }
 }
 
 function sendChat() {
@@ -621,13 +679,38 @@ function sendChat() {
   }, 200)
 }
 
-function nextOrderStep() {
+async function nextOrderStep() {
+  if (!detail.value || !isService.value) return
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
   if (orderStep.value === 1) {
     orderStep.value = 2
+    await loadWalletBalance()
     return
   }
   if (orderStep.value === 2) {
-    orderStep.value = 3
+    if (payMethod.value !== 'wallet') {
+      ui.toast('当前已接通平台余额支付，下单前请先充值到钱包', 'warning')
+      router.push('/profile/wallet')
+      return
+    }
+    if (orderSubmitting.value) return
+    orderSubmitting.value = true
+    try {
+      const created = await ServiceApi.order(String((detail.value as any).id || id.value), {
+        requirement: orderNote.value.trim() || undefined,
+      })
+      createdOrderId.value = created.orderId
+      orderStep.value = 3
+      await loadWalletBalance()
+      ui.toast('订单已创建，资金已进入平台托管', 'success')
+    } catch (error: any) {
+      ui.toast(error?.message || '订单创建失败，请稍后再试', 'error')
+    } finally {
+      orderSubmitting.value = false
+    }
     return
   }
   closeServicePanel()
@@ -637,6 +720,9 @@ async function loadDetail() {
   if (!id.value) return
   loading.value = true
   detail.value = null
+  detailUnavailable.value = false
+  detailUnavailableTitle.value = '该资源已下线或暂不可用'
+  detailUnavailableDesc.value = '该内容可能因审核暂停、作者主动下线或链接失效而暂时无法访问。'
   activeTab.value = 'overview'
   try {
     liked.value = false
@@ -647,6 +733,19 @@ async function loadDetail() {
     else if (kind.value === 'skills') detail.value = await SkillApi.detail(id.value) as SkillCard
     else if (kind.value === 'mcp') detail.value = await McpApi.detail(id.value) as McpServer
     else detail.value = await ServiceApi.detail(id.value) as ServiceDetail
+  } catch (error: any) {
+    const status = Number(error?.response?.status || error?.status || 0)
+    const message = error?.response?.data?.message || error?.message || ''
+    detail.value = null
+    detailUnavailable.value = true
+    if (status === 404) {
+      detailUnavailableTitle.value = `${kindLabel.value}已下线或不可访问`
+      detailUnavailableDesc.value = '该内容可能已被平台暂停、审核驳回或由发布者主动下线。你可以返回广场继续浏览其他可用内容。'
+      return
+    }
+    detailUnavailableTitle.value = '当前内容暂时无法加载'
+    detailUnavailableDesc.value = '可能是网络波动或服务暂时繁忙，请稍后重试；如问题持续存在，可返回广场重新进入。'
+    ui.toast(message || '详情加载失败，请稍后再试', 'warning')
   } finally {
     if (kind.value === 'services') resetServicePanels()
     else activeTab.value = resourceTabs.value[0]?.key || 'overview'
@@ -660,12 +759,22 @@ watch(() => route.fullPath, () => {
 
 onMounted(() => {
   loadDetail()
+  loadWalletBalance()
 })
 </script>
 
 <template>
   <div class="plaza-detail-page">
     <div v-if="loading" class="pd-loading">正在加载详情…</div>
+    <div v-else-if="detailUnavailable" class="pd-empty-state">
+      <div class="pd-empty-icon">🛑</div>
+      <div class="pd-empty-title">{{ detailUnavailableTitle }}</div>
+      <div class="pd-empty-copy">{{ detailUnavailableDesc }}</div>
+      <div class="pd-empty-actions">
+        <button class="pd-empty-btn primary" @click="backToPlaza()">返回广场</button>
+        <button class="pd-empty-btn" @click="loadDetail()">重新尝试</button>
+      </div>
+    </div>
     <div v-else-if="detail" class="dp-wrap" :class="{ 'service-detail': isService }">
       <div class="dp-header">
         <button class="dp-back" @click="backToPlaza()">← 返回广场</button>
@@ -692,12 +801,14 @@ onMounted(() => {
           <div v-if="isService" class="dp-actions svc-top-actions">
             <button class="svc-top-btn svc-top-btn-secondary" @click="openServiceChat()">💬 咨询卖家</button>
             <button class="svc-top-btn svc-top-btn-secondary" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
+            <button class="svc-top-btn svc-top-btn-secondary" @click="reportCurrentDetail()">🚩 举报</button>
             <button class="svc-top-btn svc-top-btn-primary" @click="openServiceOrder()">立即购买 <span class="svc-top-price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></button>
           </div>
           <div v-else class="dp-actions">
             <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
             <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
             <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
+            <button class="btn btn-sm btn-g" @click="reportCurrentDetail()">🚩 举报</button>
             <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ Follow' }}</button>
           </div>
         </div>
@@ -821,31 +932,32 @@ onMounted(() => {
                   <div v-else-if="orderStep === 2">
                     <div class="svc-section-title">选择支付方式</div>
                     <div class="svc-pay-methods">
-                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wallet' }" @click="payMethod = 'wallet'"><div class="pay-icon">💳</div><div>平台余额</div><div class="pay-tip">余额: ¥1,280</div></button>
-                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wechat' }" @click="payMethod = 'wechat'"><div class="pay-icon">📱</div><div>微信支付</div></button>
-                      <button class="svc-pay-method" :class="{ selected: payMethod === 'alipay' }" @click="payMethod = 'alipay'"><div class="pay-icon">🔵</div><div>支付宝</div></button>
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wallet' }" @click="payMethod = 'wallet'"><div class="pay-icon">💳</div><div>平台余额</div><div class="pay-tip">可用: ¥{{ Math.max(0, Number(walletBalance?.cash || 0) - Number(walletBalance?.frozen || 0)).toLocaleString() }}</div></button>
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'wechat' }" @click="payMethod = 'wechat'"><div class="pay-icon">📱</div><div>微信支付</div><div class="pay-tip">暂引导至钱包充值</div></button>
+                      <button class="svc-pay-method" :class="{ selected: payMethod === 'alipay' }" @click="payMethod = 'alipay'"><div class="pay-icon">🔵</div><div>支付宝</div><div class="pay-tip">暂引导至钱包充值</div></button>
                     </div>
                     <div class="svc-order-total"><span>支付金额</span><span class="price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></div>
                     <div class="svc-pay-tips">
-                      <div>· 支付后资金将由平台托管，服务完成后转给服务商</div>
-                      <div>· 如对服务不满意，可在 7 天内申请全额退款</div>
-                      <div>· 订单编号将在支付成功后生成</div>
+                      <div>· 当前已接通平台余额托管支付，订单创建后资金先冻结到平台</div>
+                      <div>· 如需使用微信或支付宝，请先在钱包中完成充值</div>
+                      <div>· 创建订单后，服务商将在消息中心与订单卡片中收到处理提醒</div>
                     </div>
                   </div>
 
                   <div v-else class="svc-order-success">
                     <div class="success-icon">✅</div>
-                    <div class="success-title">支付成功</div>
-                    <div class="success-sub">订单编号: KPB-2026041012345</div>
-                    <div class="success-sub">服务商将在 {{ (detail as any).responseTime || '1 小时' }} 内与您联系</div>
+                    <div class="success-title">订单已创建</div>
+                    <div class="success-sub">订单编号: {{ createdOrderId || '生成中' }}</div>
+                    <div class="success-sub">服务商将在 {{ (detail as any).responseTime || '1 小时' }} 内收到处理提醒并与你联系</div>
                     <div class="success-actions">
                       <button class="btn btn-g btn-sm" @click="closeServicePanel()">返回服务页</button>
+                      <button class="btn btn-g btn-sm" @click="router.push('/profile/wallet')">查看钱包</button>
                       <button class="btn btn-p btn-sm" @click="servicePanel = 'chat'">联系卖家</button>
                     </div>
                   </div>
                 </div>
                 <div v-if="orderStep < 3" class="svc-order-footer">
-                  <button class="btn btn-p" style="width:100%;justify-content:center" @click="nextOrderStep()">{{ orderStep === 1 ? '确认订单并支付' : '确认支付' }}</button>
+                  <button class="btn btn-p" style="width:100%;justify-content:center" :disabled="orderSubmitting" @click="nextOrderStep()">{{ orderStep === 1 ? '确认订单并进入支付' : orderSubmitting ? '创建中...' : '确认支付并创建订单' }}</button>
                 </div>
               </div>
 
@@ -1007,6 +1119,15 @@ onMounted(() => {
 <style scoped>
 .plaza-detail-page{flex:1;min-width:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 .pd-loading{padding:48px 20px;color:var(--tx3);text-align:center}
+.pd-empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:48px 24px;text-align:center;gap:14px;background:radial-gradient(circle at top,rgba(255,179,71,.08),transparent 38%),var(--bg)}
+.pd-empty-icon{width:72px;height:72px;border-radius:24px;display:grid;place-items:center;font-size:34px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 30px rgba(0,0,0,.18)}
+.pd-empty-title{font-size:24px;font-weight:700;color:var(--tx)}
+.pd-empty-copy{max-width:520px;line-height:1.8;color:var(--tx3)}
+.pd-empty-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.pd-empty-btn{border:none;border-radius:999px;padding:12px 18px;background:rgba(255,255,255,.06);color:var(--tx);cursor:pointer;transition:transform .18s ease,background .18s ease}
+.pd-empty-btn.primary{background:linear-gradient(135deg,#7dd3fc,#a78bfa);color:#111827;font-weight:700}
+.pd-empty-btn:hover{transform:translateY(-1px);background:rgba(255,255,255,.1)}
+.pd-empty-btn.primary:hover{background:linear-gradient(135deg,#93c5fd,#c4b5fd)}
 .dp-wrap{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;width:100%;overflow-y:auto;background:var(--bg)}
 .dp-wrap.service-detail{overflow:hidden}
 .dp-header{padding:20px 28px 0;flex-shrink:0}

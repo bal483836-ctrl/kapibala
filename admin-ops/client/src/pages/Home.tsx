@@ -36,20 +36,25 @@ import {
   DEFAULT_API_BASE,
   type AdminSession,
   batchReviewWithdrawals,
+  createTestTopup,
   getAuditLogs,
   getBankAccounts,
   getNotes,
   getOrders,
   getOverview,
   getPosts,
+  getReports,
+  getResources,
   getSystemMonitor,
   getUsers,
   getVerifications,
   getWithdrawals,
   loginAdmin,
   resolveOrderDispute,
+  resolveReport,
   reviewNote,
   reviewPost,
+  reviewResource,
   updateUserStatus,
 } from '@/lib/admin-api'
 import { toast } from 'sonner'
@@ -61,6 +66,8 @@ type DashboardPayload = {
   users: any[]
   posts: any[]
   notes: any[]
+  resources: any[]
+  reports: any[]
   verifications: any[]
   bankAccounts: any[]
   withdrawals: any[]
@@ -197,11 +204,16 @@ function Home() {
   const [loading, setLoading] = useState(false)
   const [query, setQuery] = useState('')
   const [withdrawSelection, setWithdrawSelection] = useState<string[]>([])
+  const [testTopupKeyword, setTestTopupKeyword] = useState('buyer_demo@kapibala.com')
+  const [testTopupAmount, setTestTopupAmount] = useState('200')
+  const [testTopupNote, setTestTopupNote] = useState('商业化联调测试充值')
   const [dashboard, setDashboard] = useState<DashboardPayload>({
     overview: null,
     users: [],
     posts: [],
     notes: [],
+    resources: [],
+    reports: [],
     verifications: [],
     bankAccounts: [],
     withdrawals: [],
@@ -209,6 +221,23 @@ function Home() {
     logs: [],
     system: null,
   })
+
+  const resetDashboard = useCallback(() => {
+    setDashboard({
+      overview: null,
+      users: [],
+      posts: [],
+      notes: [],
+      resources: [],
+      reports: [],
+      verifications: [],
+      bankAccounts: [],
+      withdrawals: [],
+      orders: [],
+      logs: [],
+      system: null,
+    })
+  }, [])
 
   const saveSession = useCallback((next: AdminSession | null) => {
     setSession(next)
@@ -220,15 +249,37 @@ function Home() {
     window.localStorage.setItem(sessionStorageKey, JSON.stringify(next))
   }, [])
 
+  const logout = useCallback((reason?: string) => {
+    saveSession(null)
+    resetDashboard()
+    if (reason) {
+      toast.error(reason)
+      return
+    }
+    toast.success('已断开后台连接')
+  }, [resetDashboard, saveSession])
+
+  const handleSessionError = useCallback((error: unknown, fallback: string) => {
+    const message = error instanceof Error ? error.message : fallback
+    if (/unauthorized|401|token/i.test(String(message).toLowerCase())) {
+      logout('管理员会话已过期，请重新登录')
+      return true
+    }
+    toast.error(message)
+    return false
+  }, [logout])
+
   const refreshDashboard = useCallback(async (nextSession = session, nextQuery = query) => {
     if (!nextSession) return
     setLoading(true)
     try {
-      const [overview, users, posts, notes, verifications, bankAccounts, withdrawals, orders, logs, system] = await Promise.all([
+      const [overview, users, posts, notes, resources, reports, verifications, bankAccounts, withdrawals, orders, logs, system] = await Promise.all([
         getOverview(nextSession),
         getUsers(nextSession, nextQuery),
         getPosts(nextSession, nextQuery),
         getNotes(nextSession, nextQuery),
+        getResources(nextSession, nextQuery),
+        getReports(nextSession, nextQuery),
         getVerifications(nextSession, 'all'),
         getBankAccounts(nextSession, 'all'),
         getWithdrawals(nextSession, 'all'),
@@ -242,6 +293,8 @@ function Home() {
         users: users.items,
         posts: posts.items,
         notes: notes.items,
+        resources: resources.items,
+        reports: reports.items,
         verifications: verifications.items,
         bankAccounts: bankAccounts.items,
         withdrawals: withdrawals.items,
@@ -250,12 +303,11 @@ function Home() {
         system,
       })
     } catch (error) {
-      const message = error instanceof Error ? error.message : '数据拉取失败'
-      toast.error(message)
+      handleSessionError(error, '数据拉取失败')
     } finally {
       setLoading(false)
     }
-  }, [query, session])
+  }, [handleSessionError, query, session])
 
   useEffect(() => {
     if (!session) return
@@ -296,7 +348,7 @@ function Home() {
       toast.success(action === 'suspend' ? '账号已冻结' : '账号已恢复')
       await refreshDashboard(session)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '用户状态更新失败')
+      handleSessionError(error, '用户状态更新失败')
     }
   }
 
@@ -308,7 +360,7 @@ function Home() {
       toast.success(`帖子已执行 ${action}`)
       await refreshDashboard(session)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '帖子处理失败')
+      handleSessionError(error, '帖子处理失败')
     }
   }
 
@@ -320,7 +372,31 @@ function Home() {
       toast.success(`笔记已执行 ${action}`)
       await refreshDashboard(session)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '笔记处理失败')
+      handleSessionError(error, '笔记处理失败')
+    }
+  }
+
+  const handleResourceReview = async (resource: any, action: Parameters<typeof reviewResource>[3]) => {
+    if (!session) return
+    const reason = window.prompt('请输入资源治理说明（可选）') || undefined
+    try {
+      await reviewResource(session, resource.sourceType, resource.id, action, reason)
+      toast.success('资源状态已更新')
+      await refreshDashboard(session)
+    } catch (error) {
+      handleSessionError(error, '资源治理失败')
+    }
+  }
+
+  const handleReportResolve = async (id: string, action: Parameters<typeof resolveReport>[2]) => {
+    if (!session) return
+    const reason = window.prompt(action === 'accept' ? '请输入处置说明' : '请输入处理备注（可选）') || undefined
+    try {
+      await resolveReport(session, id, action, reason)
+      toast.success(action === 'accept' ? '举报已处置并已联动目标对象' : action === 'reviewing' ? '举报已标记为跟进中' : '举报已驳回')
+      await refreshDashboard(session)
+    } catch (error) {
+      handleSessionError(error, '举报处置失败')
     }
   }
 
@@ -336,7 +412,32 @@ function Home() {
       setWithdrawSelection([])
       await refreshDashboard(session)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '提现批处理失败')
+      handleSessionError(error, '提现批处理失败')
+    }
+  }
+
+  const handleTestTopup = async () => {
+    if (!session) return
+    const amount = Number(testTopupAmount)
+    if (!testTopupKeyword.trim()) {
+      toast.error('请输入待充值用户的邮箱、昵称或用户名')
+      return
+    }
+    if (!amount || amount <= 0) {
+      toast.error('请输入有效充值金额')
+      return
+    }
+    try {
+      const result = await createTestTopup(session, {
+        keyword: testTopupKeyword.trim(),
+        amount,
+        note: testTopupNote.trim() || undefined,
+        channel: 'mock',
+      })
+      toast.success(`测试充值已到账：${result.item.userLabel} +${formatCurrency(result.item.amount)}`)
+      await refreshDashboard(session)
+    } catch (error) {
+      handleSessionError(error, '测试充值失败')
     }
   }
 
@@ -348,25 +449,8 @@ function Home() {
       toast.success(`订单已执行 ${action}`)
       await refreshDashboard(session)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '订单处置失败')
+      handleSessionError(error, '订单处置失败')
     }
-  }
-
-  const logout = () => {
-    saveSession(null)
-    setDashboard({
-      overview: null,
-      users: [],
-      posts: [],
-      notes: [],
-      verifications: [],
-      bankAccounts: [],
-      withdrawals: [],
-      orders: [],
-      logs: [],
-      system: null,
-    })
-    toast.success('已断开后台连接')
   }
 
   const overviewCards = useMemo(() => {
@@ -569,7 +653,7 @@ function Home() {
                 <Button className="obsidian-secondary" onClick={() => refreshDashboard(session)} disabled={loading}>
                   {loading ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}刷新
                 </Button>
-                <Button variant="outline" className="obsidian-ghost" onClick={logout}>
+                <Button variant="outline" className="obsidian-ghost" onClick={() => logout()}>
                   <LogOut className="mr-2 h-4 w-4" />断开
                 </Button>
               </div>
@@ -675,7 +759,7 @@ function Home() {
                   <SectionHeader
                     kicker="Content Governance"
                     title="内容审核工作台"
-                    summary="帖子和笔记共用一套治理逻辑：先快速识别状态，再执行下架、恢复、隐藏、公开或置顶。所有动作会同步通知内容作者。"
+                    summary="帖子、笔记、资源与举报现在共用一个真实治理台：先识别对象状态，再执行下架、公开、暂停、驳回或联动处置。所有动作都会写入审计并尽量通知对应用户。"
                   />
                   <div className="grid gap-6 xl:grid-cols-[1.12fr_0.88fr]">
                     <div className="space-y-4">
@@ -738,6 +822,77 @@ function Home() {
                       ))}
                     </div>
                   </div>
+
+                  <div className="grid gap-6 xl:grid-cols-[0.92fr_1.08fr]">
+                    <Card className="obsidian-card">
+                      <CardContent className="space-y-4 p-5">
+                        <div className="flex items-center gap-3">
+                          <FileWarning className="h-5 w-5 text-amber-300" />
+                          <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">资源治理</div>
+                        </div>
+                        <div className="space-y-3">
+                          {dashboard.resources.map((resource) => (
+                            <div key={`${resource.sourceType}-${resource.id}`} className="rounded-[20px] border border-white/10 bg-black/20 p-4">
+                              <div className="flex items-start justify-between gap-4">
+                                <div>
+                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{resource.title}</div>
+                                  <div className="mt-1 text-sm text-slate-400">{resource.sourceType} · {resource.author?.nickname || resource.author?.username || '官方'} · {formatDate(resource.updatedAt)}</div>
+                                </div>
+                                <StatusPill label={resource.status} />
+                              </div>
+                              <p className="mt-3 line-clamp-3 text-sm leading-7 text-slate-400">{resource.subtitle || '暂无描述。'}</p>
+                              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">分类</span><span className="obsidian-mini-panel__value">{resource.category || '—'}</span></div>
+                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">下载 / 订单</span><span className="obsidian-mini-panel__value">{resource.metrics?.downloads || 0} / {resource.metrics?.orders || 0}</span></div>
+                                <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">金额 / 投币</span><span className="obsidian-mini-panel__value">{resource.metrics?.price ? formatCurrency(resource.metrics.price) : '—'} / {resource.metrics?.rewards || 0}</span></div>
+                              </div>
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                <Button className="obsidian-primary" onClick={() => handleResourceReview(resource, resource.sourceType === 'video' ? 'publish' : 'approve')}>
+                                  {resource.sourceType === 'service' ? '通过服务' : resource.sourceType === 'video' ? '发布资源' : '通过资源'}
+                                </Button>
+                                <Button className="obsidian-secondary" onClick={() => handleResourceReview(resource, 'pause')}>
+                                  {resource.sourceType === 'service' ? '暂停服务' : '暂停公开'}
+                                </Button>
+                                <Button className="obsidian-danger" onClick={() => handleResourceReview(resource, 'reject')}>
+                                  {resource.sourceType === 'service' ? '驳回服务' : '驳回资源'}
+                                </Button>
+                                <Badge className="obsidian-badge">已接入后台真实审核状态</Badge>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="obsidian-card">
+                      <CardContent className="space-y-4 p-5">
+                        <div className="flex items-center gap-3">
+                          <Siren className="h-5 w-5 text-rose-300" />
+                          <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">举报处置队列</div>
+                        </div>
+                        <div className="space-y-3">
+                          {dashboard.reports.map((report) => (
+                            <div key={report.id} className="rounded-[20px] border border-white/10 bg-black/20 p-4">
+                              <div className="flex items-start justify-between gap-4">
+                                <div>
+                                  <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{report.target?.title || report.targetId}</div>
+                                  <div className="mt-1 text-sm text-slate-400">{report.targetType} · 举报人 {report.reporter?.nickname || report.reporter?.username || '匿名'} · {formatDate(report.createdAt)}</div>
+                                </div>
+                                <StatusPill label={report.status} />
+                              </div>
+                              <div className="mt-3 text-sm leading-7 text-slate-300">主因：{report.reason}</div>
+                              <div className="mt-2 text-sm leading-7 text-slate-400">{report.detail || '无补充说明。'}</div>
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                <Button className="obsidian-primary" onClick={() => handleReportResolve(report.id, 'reviewing')}>标记跟进</Button>
+                                <Button className="obsidian-secondary" onClick={() => handleReportResolve(report.id, 'dismiss')}>驳回举报</Button>
+                                <Button className="obsidian-danger" onClick={() => handleReportResolve(report.id, 'accept')}>执行处置</Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
                 </section>
               )}
 
@@ -749,7 +904,10 @@ function Home() {
                     summary="这里直连实名认证、银行卡与提现审核接口。可通过复选后批量推进提现队列，减少重复操作。"
                     action={
                       <div className="flex flex-wrap gap-2">
-                        <Button className="obsidian-primary" onClick={() => handleWithdrawalBatch('approve')}>批量通过提现</Button>
+                        <Button className="obsidian-primary" onClick={() => handleWithdrawalBatch('approve')}>批量初审通过</Button>
+                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('process')}>推进到处理中</Button>
+                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('success')}>标记已打款</Button>
+                        <Button className="obsidian-secondary" onClick={() => handleWithdrawalBatch('risk_block')}>批量风控拦截</Button>
                         <Button className="obsidian-danger" onClick={() => handleWithdrawalBatch('reject')}>批量驳回提现</Button>
                       </div>
                     }
@@ -766,6 +924,27 @@ function Home() {
                           </div>
                         </div>
                       </div>
+
+                      <Card className="obsidian-card">
+                        <CardContent className="space-y-4 p-5">
+                          <div className="flex items-center gap-3">
+                            <ArrowRight className="h-5 w-5 text-emerald-300" />
+                            <div className="font-display text-2xl uppercase tracking-[0.12em] text-white">测试充值入口</div>
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Input value={testTopupKeyword} onChange={(event) => setTestTopupKeyword(event.target.value)} placeholder="买家邮箱 / 昵称 / 用户名" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
+                            <Input value={testTopupAmount} onChange={(event) => setTestTopupAmount(event.target.value)} placeholder="充值金额（元）" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
+                          </div>
+                          <Input value={testTopupNote} onChange={(event) => setTestTopupNote(event.target.value)} placeholder="联调备注" className="obsidian-input border-white/10 bg-white/5 text-white placeholder:text-slate-500" />
+                          <div className="rounded-[18px] border border-emerald-300/15 bg-emerald-400/5 p-4 text-sm leading-7 text-slate-300">
+                            该入口只用于本地或测试环境联调，会直接为目标用户补入可用余额，并写入交易记录与后台审计日志，便于继续验证下单、退款与钱包回写链路。
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button className="obsidian-primary" onClick={handleTestTopup}>立即补入测试余额</Button>
+                            <Badge className="obsidian-badge">默认建议：buyer_demo@kapibala.com / ¥200</Badge>
+                          </div>
+                        </CardContent>
+                      </Card>
 
                       <Card className="obsidian-card">
                         <CardContent className="p-5">
@@ -834,6 +1013,10 @@ function Home() {
                                     <div>
                                       <div className="font-display text-xl uppercase tracking-[0.1em] text-white">{item.user?.nickname || item.user?.username}</div>
                                       <div className="text-sm text-slate-400">{item.bankAccount?.bankName} · {item.bankAccount?.cardMasked}</div>
+                                      <div className="mt-2 flex flex-wrap gap-2 text-[11px] uppercase tracking-[0.24em] text-slate-500">
+                                        <span>工单阶段</span>
+                                        <span>{String(item.status || '').replaceAll('_', ' ')}</span>
+                                      </div>
                                     </div>
                                   </div>
                                   <div className="text-right">
@@ -873,6 +1056,11 @@ function Home() {
                             <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">订单金额</span><span className="obsidian-mini-panel__value">{formatCurrency(order.amount)}</span></div>
                             <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">创建时间</span><span className="obsidian-mini-panel__value">{formatDate(order.createdAt)}</span></div>
                             <div className="obsidian-mini-panel"><span className="obsidian-mini-panel__label">交付状态</span><span className="obsidian-mini-panel__value">{order.deliverable ? '已上传' : '待交付'}</span></div>
+                          </div>
+                          <div className="rounded-[18px] border border-white/10 bg-black/20 p-4 text-sm leading-7 text-slate-300">
+                            <div><span className="text-slate-500">工单阶段：</span>{order.status === 'pending' ? '等待卖家确认需求' : order.status === 'confirmed' ? '等待卖家交付' : order.status === 'in_progress' ? '等待买家确认收货' : order.status === 'completed' ? '已完成结算' : order.status === 'refunded' ? '已退款闭环' : '已取消或需人工复核'}</div>
+                            <div className="mt-2"><span className="text-slate-500">需求说明：</span>{order.requirement || '买家未补充更多要求。'}</div>
+                            <div className="mt-2"><span className="text-slate-500">交付说明：</span>{order.deliverable || '卖家暂未上传交付内容。'}</div>
                           </div>
                           <div className="flex flex-wrap gap-2">
                             <Button className="obsidian-danger" onClick={() => handleOrderDispute(order.id, 'refund')}>直接退款</Button>

@@ -86,6 +86,24 @@ enum SettlementKind {
   WITHDRAW_REVERT
 }
 
+enum ReportTargetType {
+  POST
+  MODEL
+  DATASET
+  TOOL
+  SKILL
+  MCP
+  VIDEO
+  SERVICE
+}
+
+enum ReportStatus {
+  PENDING
+  IN_REVIEW
+  ACTION_TAKEN
+  REJECTED
+}
+
 model User {
   id           String   @id @default(cuid())
   username     String   @unique
@@ -140,6 +158,8 @@ model User {
   sentMessages DirectMessage[]  @relation("DMAuthor")
   inboxMessages DirectMessage[] @relation("DMRecipient")
   auditLogs    AuditLog[]       @relation("AuditActor")
+  submittedReports AbuseReport[] @relation("ReportReporter")
+  reviewedReports  AbuseReport[] @relation("ReportReviewer")
   models       Model[]
   datasets     Dataset[]
   tools        Tool[]
@@ -981,6 +1001,28 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([entityType, entityId, createdAt])
   @@index([action, createdAt])
+}
+
+model AbuseReport {
+  id             String           @id @default(cuid())
+  reporterId     String
+  reviewerId     String?
+  targetType     ReportTargetType
+  targetId       String
+  reason         String
+  detail         String?
+  status         ReportStatus     @default(PENDING)
+  resolutionNote String?
+  handledAt      DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  reporter User  @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("ReportReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([reporterId, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@index([status, createdAt])
 }
 
 model SearchProjection {

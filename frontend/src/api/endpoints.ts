@@ -3,7 +3,7 @@ import type {
   AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
-  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, SearchResponse,
+  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, ServiceOrderDetail, ServiceOrderListResponse, SearchResponse,
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
   RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
   ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
@@ -190,7 +190,10 @@ export const SearchApi = {
 export const ServiceApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
   detail: (id: string) => apiGet<Service>(`/services/${id}`),
-  create: (body: { title: string; description: string; category?: string; price: number; cover?: string; tags?: string[]; responseTime?: string }) => apiPost<{ id: string; status: string }>('/services', body)
+  create: (body: { title: string; description: string; category?: string; price: number; cover?: string; tags?: string[]; responseTime?: string }) => apiPost<{ id: string; status: string }>('/services', body),
+  order: (id: string, body: { requirement?: string } = {}) => apiPost<{ orderId: string; status: string }>(`/services/${id}/order`, body),
+  orderList: (q: { role?: 'buyer' | 'seller' | 'all'; status?: string; take?: number } = {}) => apiGet<ServiceOrderListResponse>('/services/orders', q),
+  orderDetail: (orderId: string) => apiGet<{ order: ServiceOrderDetail }>(`/services/orders/${orderId}`)
 }
 
 // -------- Notifications / Inbox --------
@@ -216,6 +219,13 @@ export const MessageCenterApi = {
   markOrderRead: (orderId: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/read`),
   deliverOrder: (orderId: string, deliverable: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary; order: { id: string; status: string; statusLabel: string; deliverable?: string; updatedAt: string } }>(`/message-center/orders/${orderId}/deliver`, { deliverable }),
   confirmOrder: (orderId: string, body: { rating?: number; review?: string } = {}) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/confirm`, body)
+}
+
+export const ReportApi = {
+  submit: (body: { targetType: 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service'; targetId: string; reason: string; detail?: string }) =>
+    apiPost<{ ok: boolean; id: string; status: string; duplicated?: boolean }>('/reports', body),
+  mine: (q: { page?: number; pageSize?: number } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; targetType: string; targetId: string; reason: string; detail?: string; status: string; resolutionNote?: string; handledAt?: string; createdAt: string }> }>('/reports/mine', q)
 }
 
 // -------- AI proxy --------

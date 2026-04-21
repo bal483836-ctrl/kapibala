@@ -26,7 +26,7 @@ function applyThemeToDocument(mode: ThemeMode) {
 interface UiState {
   loginOpen: boolean
   publishOpen: boolean
-  publishKind: 'article' | 'video' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | null
+  publishKind: 'article' | 'video' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'service' | null
   searchOpen: boolean
   searchScope: 'community' | 'web'
   msgDrawerOpen: boolean

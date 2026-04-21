@@ -50,6 +50,13 @@ export async function settleCompletedServiceOrder(prisma: DbClient, input: Servi
   const normalizedPlatformFee = Math.round(amount * 0.1 * 100) / 100
   const sellerAmount = Math.round((amount - normalizedPlatformFee) * 100) / 100
 
+  const buyerWallet = await prisma.wallet.upsert({
+    where: { userId: input.buyerId },
+    create: { userId: input.buyerId },
+    update: {}
+  })
+  const releasableFrozen = Math.min(Math.max(Number(buyerWallet.frozenCny || 0), 0), amount)
+
   await prisma.serviceOrder.update({
     where: { id: input.orderId },
     data: {
@@ -62,7 +69,7 @@ export async function settleCompletedServiceOrder(prisma: DbClient, input: Servi
   await prisma.wallet.update({
     where: { userId: input.buyerId },
     data: {
-      frozenCny: { decrement: amount },
+      frozenCny: { decrement: releasableFrozen },
       cashCny: { decrement: amount }
     }
   })

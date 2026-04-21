@@ -18,7 +18,7 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 })
 
 let refreshing = false
-let waiters: Array<() => void> = []
+let waiters: Array<{ resolve: (value: unknown) => void; reject: (reason?: unknown) => void; retry: () => Promise<unknown> }> = []
 
 http.interceptors.response.use(
   (r) => r,
@@ -33,18 +33,28 @@ http.interceptors.response.use(
         try {
           const r = await axios.post(`${http.defaults.baseURL}/auth/refresh`, {}, { withCredentials: true })
           localStorage.setItem('kapibala.accessToken', r.data.accessToken)
-          waiters.forEach((fn) => fn())
+          const queued = waiters
           waiters = []
+          queued.forEach(({ resolve, reject, retry }) => {
+            retry().then(resolve).catch(reject)
+          })
+          return http.request(config)
         } catch (e) {
           localStorage.removeItem('kapibala.accessToken')
+          const queued = waiters
           waiters = []
+          queued.forEach(({ reject }) => reject(e))
           return Promise.reject(e)
         } finally {
           refreshing = false
         }
       }
-      return new Promise((resolve) => {
-        waiters.push(() => resolve(http.request(config)))
+      return new Promise((resolve, reject) => {
+        waiters.push({
+          resolve,
+          reject,
+          retry: () => http.request(config)
+        })
       })
     }
     return Promise.reject(error)

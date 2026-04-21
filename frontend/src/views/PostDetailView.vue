@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PostApi, UserApi } from '@/api/endpoints'
+import { PostApi, ReportApi, UserApi } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import type { Post, Comment } from '@/types'
@@ -361,6 +361,28 @@ async function toggleAuthorFollow() {
 }
 
 // 分享
+async function reportPost() {
+  if (!post.value) return
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
+  const reason = window.prompt('请输入举报原因（如：垃圾广告、侵权、违规内容）', '违规内容')?.trim()
+  if (!reason) return
+  const detail = window.prompt('可补充更多说明，帮助平台更快处理（选填）', '')?.trim() || undefined
+  try {
+    const result = await ReportApi.submit({
+      targetType: 'post',
+      targetId: post.value.id,
+      reason,
+      detail,
+    })
+    ui.toast(result.duplicated ? '你已提交过该内容的待处理举报' : '举报已提交，平台会尽快处理', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '举报提交失败，请稍后重试', 'error')
+  }
+}
+
 function share() {
   if (navigator.clipboard) {
     navigator.clipboard.writeText(window.location.href)
@@ -746,7 +768,7 @@ function authorColor(name: string): string {
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
         <div class="pdact-lbl">{{ rewarding ? '处理中...' : rewarded ? `已投币 ${post.rewardPoints || 0}` : `投币 ${post.rewardPoints || 0}` }}</div>
       </div>
-      <div class="pdact" @click="ui.toast('举报已提交，感谢反馈')">
+      <div class="pdact" @click="reportPost">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg></div>
         <div class="pdact-lbl">举报</div>
       </div>
