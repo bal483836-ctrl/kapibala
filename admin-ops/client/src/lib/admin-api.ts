@@ -255,6 +255,52 @@ export async function resolveOrderDispute(session: AdminSession, orderId: string
   })
 }
 
+/* ===== 公告管理（公告 = type=announcement 的帖子） ===== */
+export async function getAnnouncements(session: AdminSession, params: { page?: number; pageSize?: number; status?: string } = {}) {
+  const { page = 1, pageSize = 20, status = 'all' } = params
+  return getPosts(session, { page, pageSize, status, type: 'announcement' })
+}
+
+export async function createAnnouncement(session: AdminSession, body: { title: string; content: string; visibility?: 'public' | 'unlisted' | 'private' }) {
+  return request<any>('/posts', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({
+      title: body.title,
+      contentMarkdown: body.content,
+      excerpt: body.content.replace(/[#*_`>]/g, '').slice(0, 180),
+      type: 'announcement',
+      visibility: body.visibility || 'public',
+      tags: ['公告'],
+    }),
+  })
+}
+
+export async function updateAnnouncement(session: AdminSession, postId: string, body: { title?: string; content?: string; visibility?: 'public' | 'unlisted' | 'private' }) {
+  const data: any = {}
+  if (body.title) data.title = body.title
+  if (body.content) {
+    data.contentMarkdown = body.content
+    data.excerpt = body.content.replace(/[#*_`>]/g, '').slice(0, 180)
+  }
+  if (body.visibility) data.visibility = body.visibility
+  return request<any>(`/posts/${postId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(data),
+  })
+}
+
+export async function deleteAnnouncement(session: AdminSession, postId: string) {
+  return request<{ ok: boolean }>(`/posts/${postId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'DELETE',
+  })
+}
+
 /* ===== 系统 ===== */
 export async function getAuditLogs(session: AdminSession, params: { page?: number; pageSize?: number; entityType?: string; action?: string } = {}) {
   const { page = 1, pageSize = 20, entityType, action } = params

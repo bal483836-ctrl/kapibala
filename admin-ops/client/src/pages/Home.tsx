@@ -38,6 +38,10 @@ import {
   getAuditLogs,
   getSystemMonitor,
   resolveApiBase,
+  getAnnouncements,
+  createAnnouncement,
+  updateAnnouncement,
+  deleteAnnouncement,
 } from '@/lib/admin-api'
 
 /* ===== Toast ===== */
@@ -355,12 +359,81 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
 
 
 /* ============================================================
-   运营管理 · 公告管理（使用帖子API模拟公告）
+   运营管理 · 公告管理（真实API，公告 = type=announcement 的帖子）
    ============================================================ */
 function OpsNotice({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getPosts(session, { pageSize: 10, type: 'all' }), [session])
+  const { data, loading, error, reload } = useApi(() => getAnnouncements(session, { pageSize: 20 }), [session])
   const [title, setTitle] = useState('')
-  const [schedule, setSchedule] = useState('立即发布')
+  const [content, setContent] = useState('')
+  const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public')
+  const [submitting, setSubmitting] = useState(false)
+  const [editingId, setEditingId] = useState('')
+  const [editTitle, setEditTitle] = useState('')
+  const [editContent, setEditContent] = useState('')
+
+  const handleCreate = async () => {
+    if (!title.trim()) { showToast('请输入公告标题'); return }
+    if (!content.trim()) { showToast('请输入公告内容'); return }
+    setSubmitting(true)
+    try {
+      await createAnnouncement(session, { title: title.trim(), content: content.trim(), visibility })
+      showToast('公告发布成功')
+      setTitle(''); setContent(''); setVisibility('public')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '发布失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleUpdate = async (id: string) => {
+    if (!editTitle.trim()) { showToast('标题不能为空'); return }
+    try {
+      await updateAnnouncement(session, id, { title: editTitle.trim(), content: editContent.trim() || undefined })
+      showToast('公告已更新')
+      setEditingId('')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '更新失败')
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteAnnouncement(session, id)
+      showToast('公告已删除')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '删除失败')
+    }
+  }
+
+  const handleTakedown = async (id: string) => {
+    try {
+      await reviewPost(session, id, 'hide', '公告下架')
+      showToast('公告已下架')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '下架失败')
+    }
+  }
+
+  const handleRestore = async (id: string) => {
+    try {
+      await reviewPost(session, id, 'publish', '重新发布')
+      showToast('公告已重新发布')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '发布失败')
+    }
+  }
+
+  const startEdit = (p: any) => {
+    setEditingId(p.id)
+    setEditTitle(p.title || '')
+    setEditContent(p.contentMarkdown || p.excerpt || '')
+  }
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -369,45 +442,79 @@ function OpsNotice({ session }: { session: AdminSession }) {
     <div style={{ display: 'grid', gap: 16 }}>
       {/* 新建公告 */}
       <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">支持即时发布与定时投放</div></div></div>
+        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">发布后将在社区全站展示，支持公开/不列出/草稿三种状态</div></div></div>
         <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
           <div><label className="fl">公告标题</label><input className="fi" value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入公告标题" /></div>
           <div className="admin-grid-2">
-            <div><label className="fl">发布方式</label>
-              <select className="fi" value={schedule} onChange={e => setSchedule(e.target.value)}>
-                <option>立即发布</option><option>定时投放</option><option>保存草稿</option>
+            <div><label className="fl">发布状态</label>
+              <select className="fi" value={visibility} onChange={e => setVisibility(e.target.value as any)}>
+                <option value="public">立即发布（公开）</option>
+                <option value="unlisted">不列出（仅链接可访问）</option>
+                <option value="private">草稿（仅自己可见）</option>
               </select>
             </div>
-            <div><label className="fl">覆盖范围</label>
-              <select className="fi"><option>全站用户</option><option>视频频道</option><option>模型市场</option></select>
+            <div><label className="fl">类型</label>
+              <input className="fi" value="全站公告" disabled style={{ opacity: 0.6 }} />
             </div>
           </div>
-          <div><label className="fl">公告内容</label><textarea className="fi" rows={3} placeholder="请输入公告正文..." /></div>
+          <div><label className="fl">公告内容（支持 Markdown）</label><textarea className="fi" rows={4} value={content} onChange={e => setContent(e.target.value)} placeholder="请输入公告正文，支持 Markdown 格式..." /></div>
           <div className="admin-inline-actions">
-            <button className="btn btn-p" onClick={() => { showToast('公告功能需要后端公告接口支持'); }}>发布公告</button>
+            <button className="btn btn-p" disabled={submitting} onClick={handleCreate}>{submitting ? '发布中...' : '发布公告'}</button>
           </div>
         </div>
       </div>
 
-      {/* 帖子列表（作为公告参考） */}
+      {/* 公告列表 */}
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">内容列表</div>
-          <div className="admin-card-sub">当前帖子内容（共 {data?.total ?? 0} 条）</div>
+          <div className="admin-card-title">公告列表</div>
+          <div className="admin-card-sub">已发布的公告（共 {data?.total ?? 0} 条）</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>标题</th><th>作者</th><th>状态</th><th>创建时间</th></tr></thead>
+            <thead><tr><th>标题</th><th>发布者</th><th>状态</th><th>浏览</th><th>点赞</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
               {(data?.items || []).map((p: any) => (
                 <tr key={p.id}>
-                  <td><strong>{p.title || '无标题'}</strong></td>
+                  <td>
+                    {editingId === p.id ? (
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        <input className="fi" value={editTitle} onChange={e => setEditTitle(e.target.value)} />
+                        <textarea className="fi" rows={2} value={editContent} onChange={e => setEditContent(e.target.value)} />
+                        <div className="admin-inline-actions">
+                          <button className="btn btn-xs btn-p" onClick={() => handleUpdate(p.id)}>保存</button>
+                          <button className="btn btn-xs" onClick={() => setEditingId('')}>取消</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <strong>{p.title || '无标题'}</strong>
+                        {p.excerpt && <p style={{ fontSize: 11, color: '#6b7280', marginTop: 3, lineHeight: 1.6 }}>{p.excerpt.slice(0, 80)}{p.excerpt.length > 80 ? '...' : ''}</p>}
+                      </div>
+                    )}
+                  </td>
                   <td>{p.author?.nickname || p.author?.username || '-'}</td>
-                  <td><Tag text={p.status} /></td>
+                  <td><Tag text={p.status || 'published'} /></td>
+                  <td>{p.views ?? 0}</td>
+                  <td>{p.likes ?? 0}</td>
                   <td>{formatTime(p.createdAt)}</td>
+                  <td>
+                    {editingId !== p.id && (
+                      <div className="admin-inline-actions">
+                        <button className="btn btn-xs" onClick={() => startEdit(p)}>编辑</button>
+                        {(p.status === 'published' || p.status === 'active') && (
+                          <button className="btn btn-xs" onClick={() => handleTakedown(p.id)}>下架</button>
+                        )}
+                        {(p.status === 'hidden' || p.status === 'taken_down') && (
+                          <button className="btn btn-xs btn-p" onClick={() => handleRestore(p.id)}>重新发布</button>
+                        )}
+                        <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => handleDelete(p.id)}>删除</button>
+                      </div>
+                    )}
+                  </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={4} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无数据</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无公告，请在上方发布新公告</td></tr>}
             </tbody>
           </table>
         </div>
