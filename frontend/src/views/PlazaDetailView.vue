@@ -508,11 +508,24 @@ const nonServiceComments = computed(() => {
   ]
 })
 
-async function copyText(text: string) {
+async function copyText(text: string, label = '内容') {
   if (!text) return
   try {
     await navigator.clipboard?.writeText(text)
-    ui.toast('已复制标题', 'success')
+    ui.toast(`已复制${label}`, 'success')
+  } catch {
+    ui.toast('复制失败，请手动复制', 'warning')
+  }
+}
+
+const codeCopied = ref<Record<string, boolean>>({})
+async function copyCode(text: string, key: string, label = '代码') {
+  if (!text) return
+  try {
+    await navigator.clipboard?.writeText(text)
+    codeCopied.value[key] = true
+    ui.toast(`已复制${label}`, 'success')
+    setTimeout(() => { codeCopied.value[key] = false }, 2000)
   } catch {
     ui.toast('复制失败，请手动复制', 'warning')
   }
@@ -1026,7 +1039,13 @@ onMounted(() => {
                         </tbody>
                       </table>
                     </div>
-                    <pre v-if="section.code" class="dp-code"><code>{{ section.code }}</code></pre>
+                    <pre v-if="section.code" class="dp-code">
+                      <button class="code-copy-btn" :title="codeCopied[`code-${sIdx}`] ? '已复制' : '复制代码'" @click="copyCode(section.code, `code-${sIdx}`, '代码')">
+                        <svg v-if="!codeCopied[`code-${sIdx}`]" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                      </button>
+                      <code>{{ section.code }}</code>
+                    </pre>
                   </section>
                 </div>
               </div>
@@ -1080,7 +1099,13 @@ onMounted(() => {
             <div class="dp-main dp-main-full">
               <div class="dp-card wide-card">
                 <div class="dp-card-title"><span class="icon">📁</span>{{ kind === 'mcp' ? '配置示例' : '文件版本' }}</div>
-                <div class="install-box">{{ installCommand }}</div>
+                <div class="install-box">
+                  <button class="code-copy-btn" :title="codeCopied['install'] ? '已复制' : '复制命令'" @click="copyCode(installCommand, 'install', '安装命令')">
+                    <svg v-if="!codeCopied['install']" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </button>
+                  <span>{{ installCommand }}</span>
+                </div>
                 <div class="file-list">
                   <div v-for="file in fileRows" :key="file.name" class="dp-file-row"><span class="f-icon">{{ file.icon }}</span><span class="f-name">{{ file.name }}</span><span class="f-size">{{ file.size }}</span></div>
                 </div>
@@ -1173,7 +1198,7 @@ onMounted(() => {
 .dp-markdown{font-size:13px;color:var(--tx2);line-height:1.8}
 .dp-copy{font-size:12px;color:var(--tx2);line-height:1.8}
 .detail-list{padding-left:18px;margin:10px 0;color:var(--tx2);font-size:12px;line-height:1.8}
-.dp-code{margin-top:12px;padding:14px;border-radius:12px;background:#0f1115;border:.5px solid rgba(255,255,255,.05);color:#d7e6ff;font-size:12px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+.dp-code{margin-top:12px;padding:14px;border-radius:12px;background:#0f1115;border:.5px solid rgba(255,255,255,.05);color:#d7e6ff;font-size:12px;line-height:1.75;white-space:pre-wrap;word-break:break-word;position:relative}
 .dp-stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .dp-stat-card{background:var(--s2);border-radius:10px;padding:14px 16px}
 .dp-stat-num{font-size:22px;font-weight:700;color:var(--tx);line-height:1.1}
@@ -1194,7 +1219,10 @@ onMounted(() => {
 .dp-table{width:100%;border-collapse:collapse;min-width:520px}
 .dp-table th,.dp-table td{padding:10px 12px;font-size:12px;text-align:left;border-bottom:.5px solid var(--bd)}
 .dp-table th{color:var(--tx);font-weight:500;background:rgba(255,255,255,.02)}
-.install-box{padding:12px 14px;border-radius:10px;background:#0f1115;border:.5px solid rgba(255,255,255,.05);color:#d7e6ff;font-size:12px;line-height:1.75;word-break:break-word;margin-bottom:14px}
+.install-box{padding:12px 14px;border-radius:10px;background:#0f1115;border:.5px solid rgba(255,255,255,.05);color:#d7e6ff;font-size:12px;line-height:1.75;word-break:break-word;margin-bottom:14px;position:relative}
+.code-copy-btn{position:absolute;top:8px;right:8px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;border:.5px solid rgba(255,255,255,.10);background:rgba(255,255,255,.06);color:rgba(255,255,255,.45);cursor:pointer;transition:all .2s;z-index:1}
+.code-copy-btn:hover{background:rgba(255,255,255,.12);color:rgba(255,255,255,.80);border-color:rgba(255,255,255,.18)}
+.code-copy-btn svg{display:block}
 .file-list{display:flex;flex-direction:column}
 .dp-file-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:.5px solid var(--bd)}
 .dp-file-row:last-child{border-bottom:none}
@@ -1382,15 +1410,18 @@ onMounted(() => {
   color: #3f342d;
 }
 
-:root[data-theme='light'] .dp-code .copy-code {
+:root[data-theme='light'] .dp-code .copy-code,
+:root[data-theme='light'] .code-copy-btn {
   background: rgba(245, 238, 230, .88);
-  color: var(--tx2);
-  border-color: rgba(112, 101, 89, .10);
+  color: #6b5e54;
+  border-color: rgba(112, 101, 89, .12);
 }
 
-:root[data-theme='light'] .dp-code .copy-code:hover {
+:root[data-theme='light'] .dp-code .copy-code:hover,
+:root[data-theme='light'] .code-copy-btn:hover {
   background: rgba(201, 120, 82, .14);
   color: var(--amber);
+  border-color: rgba(201, 120, 82, .24);
 }
 
 :root[data-theme='light'] .dp-table th {
