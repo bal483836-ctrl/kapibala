@@ -3,8 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { useInboxStore } from '@/stores/inbox'
-import { PostApi, ServiceApi, UserApi, WalletApi } from '@/api/endpoints'
+import { PostApi, UserApi, WalletApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -19,16 +18,13 @@ import type {
   UserProfile,
   BankAccountProfile,
   UserVerificationProfile,
-  ServiceOrderDetail
 } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
-const inbox = useInboxStore()
-
-type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'messages'
+type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api'
 type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns'
 type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
 type FollowTab = 'following' | 'followers' | 'subscriptions'
@@ -156,7 +152,6 @@ const latestCreatedKey = ref('')
 const visibleKeyIds = ref<string[]>([])
 const codeTab = ref<'python' | 'js' | 'curl'>('python')
 
-const profileBadgeCount = computed(() => filteredMessages.value.filter((item) => !item.read).length)
 const activeBankAccounts = computed(() => walletBankAccounts.value.filter((item) => item.status === 'active' && item.verified))
 const selectedBankAccount = computed(() => activeBankAccounts.value.find((item) => item.id === withdrawAccount.value) || null)
 const hasVerifiedIdentity = computed(() => walletVerification.value?.status === 'verified' && walletVerification.value?.reviewStatus === 'approved')
@@ -841,22 +836,7 @@ const filteredApiMarketItems = computed(() => apiMarketItems.value.filter((item)
   return providerMatch && capabilityMatch && billingMatch && keywordMatch
 }))
 
-const messages = computed(() => inbox.notifications.map((item: any) => ({
-  id: item.id,
-  type: item.badgeLabel === '通知' ? 'system' : (item.sourceTitle ? 'interaction' : 'official'),
-  icon: item.sourceTitle ? '💬' : '🔔',
-  title: item.title,
-  text: item.summary,
-  time: formatRelativeTime(item.createdAt),
-  read: !item.unread,
-  rawId: item.id
-})))
 
-const msgTab = ref<'system' | 'official' | 'interaction'>('system')
-const filteredMessages = computed(() => messages.value.filter((message) => message.type === msgTab.value))
-const recentOrdersLoading = ref(false)
-const recentOrders = ref<ServiceOrderDetail[]>([])
-const recentOrderCount = computed(() => recentOrders.value.length)
 
 async function handleAvatarChange(event: Event) {
   const target = event.target as HTMLInputElement
@@ -1317,65 +1297,7 @@ async function deleteApiKey(key: WalletApiKey) {
   }
 }
 
-async function markAllRead() {
-  try {
-    await inbox.markAll('notification')
-    ui.toast('全部已读', 'success')
-  } catch (error: any) {
-    ui.toast(error?.message || '操作失败', 'error')
-  }
-}
 
-async function openMessage(msg: any) {
-  if (!msg.read) {
-    await inbox.select(msg.rawId, 'notification')
-  }
-}
-
-function orderRoleLabel(order: ServiceOrderDetail) {
-  return auth.user?.id === order.sellerId ? '卖家视角' : '买家视角'
-}
-
-function openOrderDetail(orderId: string) {
-  router.push(`/orders/${orderId}`)
-}
-
-function openOrderList() {
-  router.push('/orders')
-}
-
-async function loadRecentOrders() {
-  if (!auth.isLoggedIn) return
-  recentOrdersLoading.value = true
-  try {
-    const [buyerResult, sellerResult] = await Promise.allSettled([
-      ServiceApi.orderList({ role: 'buyer', take: 6 }),
-      ServiceApi.orderList({ role: 'seller', take: 6 })
-    ])
-
-    const merged = new Map<string, ServiceOrderDetail>()
-    if (buyerResult.status === 'fulfilled') {
-      buyerResult.value.items.forEach((item) => merged.set(item.id, item))
-    }
-    if (sellerResult.status === 'fulfilled') {
-      sellerResult.value.items.forEach((item) => merged.set(item.id, item))
-    }
-
-    recentOrders.value = [...merged.values()]
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .slice(0, 6)
-
-    if (buyerResult.status === 'rejected' && sellerResult.status === 'rejected' && !isMissingApi(buyerResult.reason)) {
-      ui.toast((buyerResult.reason as any)?.message || '订单状态加载失败', 'warning')
-    }
-  } catch (error: any) {
-    if (!isMissingApi(error)) {
-      ui.toast(error?.message || '订单状态加载失败', 'warning')
-    }
-  } finally {
-    recentOrdersLoading.value = false
-  }
-}
 
 function openProfileRef(refUrl: string) {
   if (!refUrl) return
@@ -1412,10 +1334,8 @@ async function loadProfileCenter() {
     loadWalletData(),
     loadFollows(),
     loadProfileCollections(),
-    loadRecentOrders(),
     loadSubscriptions(),
-    loadApiData(),
-    inbox.hydrate()
+    loadApiData()
   ])
 }
 
@@ -1481,8 +1401,7 @@ onMounted(() => {
           { id: 'history', icon: '🕐', label: '历史记录' },
           { id: 'follows', icon: '👥', label: '关注/粉丝' },
           { id: 'create', icon: '✏️', label: '创作中心' },
-          { id: 'api', icon: '🔑', label: 'API 管理' },
-          { id: 'messages', icon: '🔔', label: '消息通知' }
+          { id: 'api', icon: '🔑', label: 'API 管理' }
         ]"
         :key="item.id"
         class="pnavi"
@@ -1491,7 +1410,6 @@ onMounted(() => {
       >
         <span class="pnavico">{{ item.icon }}</span>
         <span>{{ item.label }}</span>
-        <span v-if="item.id === 'messages' && profileBadgeCount > 0" class="pnav-badge">{{ profileBadgeCount }}</span>
       </div>
       <div class="pnav-spacer"></div>
       <div class="pnavi pnavi-danger" @click="logout()">
@@ -2466,53 +2384,7 @@ onMounted(() => {
         </template>
       </section>
 
-      <section v-else-if="activePanel === 'messages'" class="ppanel panel-scroll">
-        <div class="panel-header">
-          <div class="ppanel-title">消息通知</div>
-          <button class="btn btn-g btn-sm" @click="markAllRead()">全部已读</button>
-        </div>
-        <div class="seg-tabs wrap-gap">
-          <button class="btn btn-sm" :class="msgTab === 'system' ? 'btn-p' : 'btn-g'" @click="msgTab = 'system'">系统通知</button>
-          <button class="btn btn-sm" :class="msgTab === 'official' ? 'btn-p' : 'btn-g'" @click="msgTab = 'official'">官方公告</button>
-          <button class="btn btn-sm" :class="msgTab === 'interaction' ? 'btn-p' : 'btn-g'" @click="msgTab = 'interaction'">互动消息</button>
-        </div>
-        <div class="soft-card order-inline-card">
-          <div class="panel-header panel-header-tight">
-            <div>
-              <div class="section-title">我的订单 / 服务履约</div>
-              <div class="wallet-caption">最近 {{ recentOrderCount }} 条订单状态，可直接进入订单页查看交付与确认，也可进入完整订单列表按状态筛选。</div>
-            </div>
-            <div class="profile-order-actions">
-              <button class="btn btn-g btn-sm" @click="openOrderList()">查看全部</button>
-              <button class="btn btn-g btn-sm" @click="recentOrders[0] ? openOrderDetail(recentOrders[0].id) : ui.toast('暂无可查看订单', 'info')">查看最新</button>
-            </div>
-          </div>
-          <div v-if="recentOrdersLoading" class="empty-inline">正在同步订单状态…</div>
-          <div v-else-if="recentOrders.length" class="order-inline-list">
-            <button v-for="order in recentOrders" :key="order.id" class="order-inline-row" @click="openOrderDetail(order.id)">
-              <div class="order-inline-copy">
-                <div class="order-inline-title">{{ order.service.title }}</div>
-                <div class="order-inline-meta">{{ orderRoleLabel(order) }} · 对方：{{ order.counterpart.name }} · {{ formatRelativeTime(order.updatedAt) }}</div>
-              </div>
-              <div class="order-inline-side">
-                <span class="api-state-pill" :class="order.canConfirm ? 'warn' : order.canDeliver ? 'on' : ''">{{ order.statusLabel }}</span>
-                <span class="order-inline-amount">¥{{ order.amount }}</span>
-              </div>
-            </button>
-          </div>
-          <div v-else class="empty-inline">暂无订单，后续下单或接单后会在这里汇总显示。</div>
-        </div>
-        <div v-for="msg in filteredMessages" :key="msg.id" class="msg-row" :class="{ unread: !msg.read }" @click="openMessage(msg)">
-          <div class="msg-icon">{{ msg.icon }}</div>
-          <div class="msg-copy">
-            <div class="msg-title">{{ msg.title }}</div>
-            <div class="msg-text">{{ msg.text }}</div>
-            <div class="msg-time">{{ msg.time }}</div>
-          </div>
-          <div v-if="!msg.read" class="msg-dot"></div>
-        </div>
-        <div v-if="!filteredMessages.length" class="profile-empty">暂无消息</div>
-      </section>
+
     </div>
 
     <div v-if="showWalletModal" class="modal-overlay" @click.self="showWalletModal = false">

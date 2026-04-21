@@ -12,7 +12,6 @@ const auth = useAuthStore()
 const inbox = useInboxStore()
 
 const pubMenuOpen = ref(false)
-const avatarMenuOpen = ref(false)
 
 function navIs(name: string): boolean {
   if (name === 'home') return route.name === 'home'
@@ -35,23 +34,19 @@ function publishAs(kind: Parameters<typeof ui.openPublish>[0]) {
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   ui.openPublish(kind)
 }
-function openAvatar() { avatarMenuOpen.value = !avatarMenuOpen.value }
-function goProfile(tab: string) {
-  avatarMenuOpen.value = false
-  router.push({ name: 'profile', params: { tab } })
+
+/** 点击头像直接跳转个人中心（概览页） */
+function goProfile() {
+  router.push({ name: 'profile', params: { tab: 'info' } })
 }
+
 async function openInbox(tab: 'notification' | 'dm' | 'order' | 'reply' = 'notification') {
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   await inbox.hydrate()
   inbox.ensureActive(tab)
   ui.openMsgDrawer(tab)
 }
-function onLogout() {
-  avatarMenuOpen.value = false
-  inbox.reset()
-  auth.logout()
-  router.push({ name: 'home' })
-}
+
 function toggleTheme() {
   const next = ui.toggleTheme()
   ui.toast(next === 'dark' ? '已切换到夜间模式' : '已切换到日间模式', 'success')
@@ -133,13 +128,8 @@ function initials(text?: string) {
 
       <!-- 登录/头像 -->
       <template v-if="auth.isLoggedIn">
-        <div class="avb" @click="openAvatar">{{ initials(auth.user?.nickname) }}</div>
-        <div class="pmenu" :class="{ open: avatarMenuOpen }" style="right:8px; top:44px">
-          <div class="pmi" @click="goProfile('overview')">👤 个人主页</div>
-          <div class="pmi" @click="goProfile('wallet')">💰 钱包</div>
-          <div class="pmi" @click="goProfile('settings')">⚙️ 设置</div>
-          <div class="pmi" @click="onLogout" style="color:var(--red)">🚪 退出登录</div>
-        </div>
+        <!-- 点击头像直接跳转个人中心 -->
+        <div class="avb" title="个人中心" @click="goProfile">{{ initials(auth.user?.nickname) }}</div>
       </template>
       <template v-else>
         <button id="nav-login-btn" class="btn btn-p btn-sm" style="height:28px;padding:0 12px;font-size:12px" @click="ui.openLogin()">登录</button>
