@@ -52,7 +52,8 @@ type TreeMenuAction =
   | "delete-folder"
   | "move-folder-root"
   | "open-note"
-  | "delete-note";
+  | "delete-note"
+  | "export-note";
 type TreeContextMenuState = {
   visible: boolean;
   x: number;
@@ -1505,6 +1506,30 @@ async function executeTreeMenuAction(action: TreeMenuAction) {
     );
   if (action === "open-note" && n) return openNote(n);
   if (action === "delete-note" && n) return deleteNote(n);
+  if (action === "export-note" && n) return exportNote(n);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Export note
+   ═══════════════════════════════════════════════════════════ */
+function exportNote(note: Note) {
+  const isLatex = (note.tags || []).includes("__type:latex");
+  const ext = isLatex ? ".tex" : ".md";
+  const mimeType = isLatex ? "application/x-tex" : "text/markdown";
+  const content = note.contentMarkdown || "";
+  const fileName = (note.title || "无标题").replace(/[/\\:*?"<>|]/g, "_") + ext;
+
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+
+  ui.toast(`已导出 ${fileName}`, "success");
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -3221,6 +3246,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="tcm-item" @click="executeTreeMenuAction('rename-note')">
           ✏️ 重命名
+        </div>
+        <div class="tcm-item" @click="executeTreeMenuAction('export-note')">
+          📤 导出{{ (treeMenu.note?.tags || []).includes('__type:latex') ? ' .tex' : ' .md' }}
         </div>
         <div class="tcm-sep"></div>
         <div
