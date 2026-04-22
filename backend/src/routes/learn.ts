@@ -16,6 +16,34 @@ const generateBranchBody = z.object({
   prompt: z.string().trim().max(300).optional()
 })
 
+const chatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(2000)
+})
+
+const proposeTrackBody = z.object({
+  prompt: z.string().trim().min(1).max(300).optional(),
+  messages: z.array(chatMessageSchema).max(20).optional()
+}).refine((value) => {
+  const hasPrompt = typeof value.prompt === 'string' && value.prompt.length > 0
+  const hasMessages = Array.isArray(value.messages) && value.messages.length > 0
+  return hasPrompt || hasMessages
+}, { message: 'prompt 或 messages 至少需要提供一个' })
+
+const confirmTrackBody = z.object({
+  originalPrompt: z.string().trim().min(1).max(500),
+  plan: z.object({
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(500).optional().default(''),
+    nodes: z.array(z.object({
+      title: z.string().trim().min(1).max(80),
+      description: z.string().trim().max(500).optional().default(''),
+      kind: z.string().trim().max(32).optional(),
+      level: z.number().int().min(1).max(5).optional()
+    })).min(1).max(12)
+  })
+})
+
 type PlannedNode = {
   title: string
   description: string
@@ -27,6 +55,10 @@ type PlannedTrack = {
   title: string
   description: string
   nodes: PlannedNode[]
+}
+
+type ProposedTrack = PlannedTrack & {
+  reply: string
 }
 
 export function parseJsonBlock<T>(raw: string): T | null {
@@ -173,6 +205,115 @@ async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: stri
   }
 }
 
+const PROPOSE_SYSTEM_PROMPT =
+  '你是 Kapibala 学习路径规划助手，通过多轮对话帮助用户确定学习目标并规划学习路径。请遵循以下要求：\n' +
+  '1. 仔细理解用户描述的学习目标、动机和已有基础，如有关键信息缺失，可在 reply 中自然地追问一次（最多一个问题）。\n' +
+  '2. 每一轮都必须给出一份学习路径初稿，即使你还在询问细节，也先根据当前信息提出可调整的草案。\n' +
+  '3. title 必须是你对用户学习目标的精炼中文概括（10 到 24 个字），不能直接复用用户的原始文本，要像书名/专栏标题一样清晰。\n' +
+  '4. nodes 为 5 到 8 个中文主线节点，顺序体现学习进阶，title 简洁（不超过 16 字），description 必须可执行。\n' +
+  '5. 如果用户在后续轮次提出修改（如加节点、换顺序、改方向），请在 nodes 中直接反映这些修改，并在 reply 中说明你做了什么调整。\n' +
+  '6. 只输出 JSON，不要有任何额外说明文字。JSON 结构必须为：\n' +
+  '{"reply":"给用户的一句话自然语言回复，告诉他当前方案以及可以如何继续调整","title":"AI 总结后的主题标题","description":"路径一句话描述","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}'
+
+function buildProposeMessages(messages: Array<{ role: 'user' | 'assistant'; content: string }>) {
+  return [
+    { role: 'system' as const, content: PROPOSE_SYSTEM_PROMPT },
+    ...messages.map((message) => ({ role: message.role, content: message.content }))
+  ]
+}
+
+function fallbackProposeTrack(lastUserMessage: string): ProposedTrack {
+  const base = fallbackTrackPlan(lastUserMessage)
+  return {
+    ...base,
+    reply: `我先根据「${lastUserMessage.trim().slice(0, 40) || '你的目标'}」给出一版学习路径草案，你可以直接确认，也可以告诉我想强化、删除或调整哪一步。`
+  }
+}
+
+async function buildProposedTrack(
+  app: FastifyInstance,
+  userId: string,
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+): Promise<ProposedTrack> {
+  const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.content?.trim() || ''
+  const fallback = fallbackProposeTrack(lastUser)
+
+  const chatMessages = buildProposeMessages(messages)
+  const expectedRoute = resolveModelRoute({
+    scene: 'chat',
+    taskInput: chatMessages.map((message) => message.content).join('\n')
+  })
+  const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+  const startedAt = Date.now()
+
+  await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
+
+  try {
+    const result = await routeChatResult(chatMessages, undefined, 'chat')
+    const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
+
+    await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: result.route.providerId,
+      model: result.route.model,
+      messages: chatMessages,
+      responseText: result.text,
+      scene: 'chat',
+      source: 'learn.track.propose',
+      latencyMs: Date.now() - startedAt,
+      status: 'success',
+      metadata: {
+        routeSource: result.route.source,
+        routeReason: result.route.reason,
+        complexity: result.route.complexity
+      }
+    }).catch(() => undefined)
+
+    const parsed = parseJsonBlock<any>(result.text)
+    const nodes = Array.isArray(parsed?.nodes)
+      ? parsed.nodes.map(normalizeNode).filter((node: PlannedNode) => node.title)
+      : []
+
+    if (!nodes.length) {
+      const reply = String(parsed?.reply || '').trim() || fallback.reply
+      return { ...fallback, reply }
+    }
+
+    const title = String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title
+    const description = String(parsed?.description || fallback.description).trim().slice(0, 500) || fallback.description
+    const reply = String(parsed?.reply || '').trim().slice(0, 500)
+      || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`
+
+    return {
+      reply,
+      title,
+      description,
+      nodes: nodes.slice(0, 8)
+    }
+  } catch (error) {
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: expectedRoute.providerId,
+      model: expectedRoute.model,
+      messages: chatMessages,
+      scene: 'chat',
+      source: 'learn.track.propose',
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: (error as Error).message,
+      metadata: {
+        routeSource: expectedRoute.source,
+        routeReason: expectedRoute.reason,
+        complexity: expectedRoute.complexity
+      }
+    }).catch(() => undefined)
+    return fallback
+  }
+}
+
 async function buildBranchPlan(app: FastifyInstance, userId: string, trackTitle: string, nodeTitle: string, prompt?: string): Promise<PlannedNode[]> {
   const fallback = fallbackBranchPlan(nodeTitle, prompt)
   const messages = [
@@ -259,6 +400,7 @@ function mapTrackWithProgress(track: any, progressMap: Map<string, { done: boole
     title: track.title,
     description: track.description,
     color: track.color,
+    originalPrompt: track.originalPrompt ?? null,
     progress: nodes.length ? doneCount / nodes.length : 0,
     nodes
   }
@@ -317,6 +459,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         description: plan.description,
         color: '#d4844a',
         orderIndex: (maxOrder._max.orderIndex || 0) + 1,
+        originalPrompt: body.prompt,
         nodes: {
           create: plan.nodes.map((node, index) => ({
             title: node.title,
@@ -337,9 +480,75 @@ export function registerLearnRoutes(app: FastifyInstance) {
         description: track.description,
         color: track.color,
         progress: 0,
+        originalPrompt: track.originalPrompt,
         nodes: track.nodes.map((node) => ({ ...node, done: false }))
       },
       route: body.prompt
+    }
+  })
+
+  app.post('/learn/tracks/propose', { preHandler: app.authenticate }, async (req) => {
+    const body = proposeTrackBody.parse(req.body)
+    const history = body.messages || []
+    const messages = [...history]
+    if (body.prompt) {
+      const last = messages[messages.length - 1]
+      if (!last || last.role !== 'user' || last.content.trim() !== body.prompt.trim()) {
+        messages.push({ role: 'user', content: body.prompt })
+      }
+    }
+    if (!messages.length) {
+      throw app.httpErrors.badRequest('至少需要一条用户消息')
+    }
+
+    const originalPrompt = messages.find((message) => message.role === 'user')?.content?.trim() || body.prompt || ''
+    const proposal = await buildProposedTrack(app, req.user!.sub, messages)
+
+    return {
+      originalPrompt,
+      reply: proposal.reply,
+      plan: {
+        title: proposal.title,
+        description: proposal.description,
+        nodes: proposal.nodes
+      }
+    }
+  })
+
+  app.post('/learn/tracks/confirm', { preHandler: app.authenticate }, async (req) => {
+    const body = confirmTrackBody.parse(req.body)
+    const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
+
+    const track = await app.prisma.learnTrack.create({
+      data: {
+        title: body.plan.title,
+        description: body.plan.description,
+        color: '#d4844a',
+        orderIndex: (maxOrder._max.orderIndex || 0) + 1,
+        originalPrompt: body.originalPrompt,
+        nodes: {
+          create: body.plan.nodes.map((node, index) => ({
+            title: node.title,
+            description: node.description || '',
+            kind: node.kind || 'concept',
+            level: node.level || 1,
+            orderIndex: index + 1
+          }))
+        }
+      },
+      include: { nodes: { orderBy: { orderIndex: 'asc' } } }
+    })
+
+    return {
+      track: {
+        id: track.id,
+        title: track.title,
+        description: track.description,
+        color: track.color,
+        progress: 0,
+        originalPrompt: track.originalPrompt,
+        nodes: track.nodes.map((node) => ({ ...node, done: false }))
+      }
     }
   })
 

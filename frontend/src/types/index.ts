@@ -355,7 +355,27 @@ export interface LearnTrack {
   description?: string
   color?: string
   progress: number
+  originalPrompt?: string | null
   nodes: LearnNode[]
+}
+
+export interface LearnPlanNodeDraft {
+  title: string
+  description?: string
+  kind?: string
+  level?: number
+}
+
+export interface LearnPlanDraft {
+  title: string
+  description?: string
+  nodes: LearnPlanNodeDraft[]
+}
+
+export interface LearnProposeResponse {
+  originalPrompt: string
+  reply: string
+  plan: LearnPlanDraft
 }
 export interface LearnNode {
   id: Id

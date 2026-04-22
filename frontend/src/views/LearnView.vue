@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { AiApi, LearnApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import type { LearnNode as ApiLearnNode, LearnTrack as ApiLearnTrack } from '@/types'
+import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
 
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -69,6 +69,7 @@ const sidebarCollapsed = ref(false)
 const aiCollapsed = ref(false)
 const loading = ref(false)
 const generatingTrack = ref(false)
+const confirmingTrack = ref(false)
 const generatingBranch = ref(false)
 const aiSending = ref(false)
 const chatInput = ref('')
@@ -90,6 +91,11 @@ const tracks = ref<ApiLearnTrack[]>([])
 const pathCards = ref<PathCard[]>([])
 const restartedTrackIds = ref<string[]>([])
 const deletedTrackIds = ref<string[]>([])
+
+type PlanMessage = { role: 'user' | 'assistant'; content: string }
+const planMessages = ref<PlanMessage[]>([])
+const planOriginalPrompt = ref<string>('')
+const planDraft = ref<LearnPlanDraft | null>(null)
 
 const treeScale = ref(1)
 const treeOffset = ref({ x: 0, y: 0 })
@@ -750,22 +756,66 @@ async function completeNode(nodeId?: string) {
   }
 }
 
-async function generateTrack() {
-  const prompt = chatInput.value.trim()
-  if (!prompt) return
+function resetPlanConversation() {
+  planMessages.value = []
+  planOriginalPrompt.value = ''
+  planDraft.value = null
+  chatInput.value = ''
+}
+
+async function sendPlanMessage() {
+  const content = chatInput.value.trim()
+  if (!content || generatingTrack.value || confirmingTrack.value) return
+  const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content }]
+  planMessages.value = nextMessages
+  chatInput.value = ''
   generatingTrack.value = true
-  aiMessages.value.push({ role: 'user', content: prompt })
   try {
-    const result = await LearnApi.generateTrack(prompt)
-    chatInput.value = ''
-    aiMessages.value.push({ role: 'assistant', content: `已为你生成新的学习主线「${result.track.title}」，现在可以进入知识树开始学习。` })
+    const result = await LearnApi.proposeTrack({ messages: nextMessages })
+    if (!planOriginalPrompt.value) planOriginalPrompt.value = result.originalPrompt || content
+    planDraft.value = result.plan
+    planMessages.value = [...nextMessages, { role: 'assistant', content: result.reply }]
+  } catch (error: any) {
+    planMessages.value = [...nextMessages, { role: 'assistant', content: '抱歉，这一轮规划没能顺利生成，你可以换个描述再试一次，或重新开启对话。' }]
+    ui.toast(error?.message || '学习路径规划失败', 'error')
+  } finally {
+    generatingTrack.value = false
+  }
+}
+
+async function refinePlan(hint: string) {
+  if (!hint.trim()) return
+  chatInput.value = hint
+  await sendPlanMessage()
+}
+
+async function confirmPlan() {
+  if (!planDraft.value || !planOriginalPrompt.value || confirmingTrack.value) return
+  confirmingTrack.value = true
+  const draft = planDraft.value
+  try {
+    const result = await LearnApi.confirmTrack({
+      originalPrompt: planOriginalPrompt.value,
+      plan: {
+        title: draft.title,
+        description: draft.description,
+        nodes: draft.nodes.map((node) => ({
+          title: node.title,
+          description: node.description,
+          kind: node.kind,
+          level: node.level
+        }))
+      }
+    })
+    ui.toast(`已生成学习主线「${result.track.title}」`, 'success')
+    resetPlanConversation()
     await loadTracks(result.track.id)
     previewVisible.value = true
     viewMode.value = 'tree'
   } catch (error: any) {
-    ui.toast(error?.message || '生成学习路径失败', 'error')
+    ui.toast(error?.message || '学习路径保存失败', 'error')
   } finally {
-    generatingTrack.value = false
+    confirmingTrack.value = false
   }
 }
 
@@ -994,16 +1044,61 @@ onUnmounted(() => {
         <div class="learn-chat-hero">
           <div class="mark">✦</div>
           <h2>告诉我你想学什么</h2>
-          <p>AI 会生成主线，并先帮你在任意节点处接好学习支线。</p>
+          <p>AI 会和你多轮对话确认目标，你确认后才会生成真正的学习主线。</p>
         </div>
 
         <div class="learn-chat-msgs">
-          <div v-for="(message, index) in aiMessages.slice(0, 2)" :key="`hero-msg-${index}`" class="learn-chat-msg bot">{{ message.content }}</div>
+          <template v-if="!planMessages.length">
+            <div v-for="(message, index) in aiMessages.slice(0, 2)" :key="`hero-msg-${index}`" class="learn-chat-msg bot">{{ message.content }}</div>
+          </template>
+          <template v-else>
+            <div
+              v-for="(message, index) in planMessages"
+              :key="`plan-msg-${index}`"
+              class="learn-chat-msg"
+              :class="message.role === 'user' ? 'user' : 'bot'"
+            >{{ message.content }}</div>
+            <div v-if="generatingTrack" class="learn-chat-msg bot">正在根据你的目标整理新的学习路径…</div>
+          </template>
+        </div>
+
+        <div v-if="planDraft" class="learn-plan-draft">
+          <div class="learn-plan-draft-head">
+            <div class="learn-plan-draft-kicker">AI 总结的学习主题</div>
+            <div class="learn-plan-draft-title">{{ planDraft.title }}</div>
+            <div v-if="planDraft.description" class="learn-plan-draft-desc">{{ planDraft.description }}</div>
+            <div v-if="planOriginalPrompt" class="learn-plan-draft-origin">你的原始目标：{{ planOriginalPrompt }}</div>
+          </div>
+          <ol class="learn-plan-draft-nodes">
+            <li v-for="(node, index) in planDraft.nodes" :key="`plan-node-${index}`" class="learn-plan-draft-node">
+              <span class="learn-plan-draft-node-index">{{ index + 1 }}</span>
+              <div class="learn-plan-draft-node-body">
+                <div class="learn-plan-draft-node-title">{{ node.title }}</div>
+                <div v-if="node.description" class="learn-plan-draft-node-desc">{{ node.description }}</div>
+              </div>
+            </li>
+          </ol>
+          <div class="learn-plan-draft-actions">
+            <button class="btn btn-p btn-sm" :disabled="confirmingTrack || generatingTrack" @click="confirmPlan">
+              {{ confirmingTrack ? '生成中…' : '确认生成主线' }}
+            </button>
+            <button class="btn btn-g btn-sm" :disabled="generatingTrack || confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
+            <button class="btn btn-g btn-sm" :disabled="generatingTrack || confirmingTrack" @click="resetPlanConversation">重新开始</button>
+          </div>
+          <div class="learn-plan-draft-hint">不满意可以继续对话，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“顺序调整成先实践再理论”。</div>
         </div>
 
         <div class="learn-chat-input">
-          <input v-model="chatInput" class="input" placeholder="例：我想从零学 Transformer 工程化…" @keydown.enter.prevent="generateTrack" />
-          <button class="btn btn-p btn-sm" :disabled="generatingTrack" @click="generateTrack">{{ generatingTrack ? '生成中…' : '发送' }}</button>
+          <input
+            v-model="chatInput"
+            class="input"
+            :placeholder="planDraft ? '继续告诉我想调整哪里…' : '例：我想从零学 Transformer 工程化…'"
+            :disabled="generatingTrack || confirmingTrack"
+            @keydown.enter.prevent="sendPlanMessage"
+          />
+          <button class="btn btn-p btn-sm" :disabled="generatingTrack || confirmingTrack || !chatInput.trim()" @click="sendPlanMessage">
+            {{ generatingTrack ? '思考中…' : (planDraft ? '继续完善' : '发送') }}
+          </button>
         </div>
       </section>
 
@@ -1479,7 +1574,7 @@ onUnmounted(() => {
 
 .learn-chat-hero h2 { margin: 0; font-size: 42px; line-height: 1.25; }
 .learn-chat-hero p { margin: 12px 0 0; color: var(--tx3); font-size: 14px; }
-.learn-chat-msgs { flex: 1; display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+.learn-chat-msgs { flex: 1; display: flex; flex-direction: column; gap: 10px; justify-content: flex-start; padding: 8px 0; }
 .learn-chat-msg {
   max-width: 78%;
   padding: 12px 14px;
@@ -1489,7 +1584,64 @@ onUnmounted(() => {
   background: var(--s2);
   color: var(--tx2);
 }
+.learn-chat-msg.bot { align-self: flex-start; }
+.learn-chat-msg.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, rgba(212, 132, 74, 0.22), rgba(241, 191, 119, 0.16));
+  color: var(--tx);
+  border: 0.5px solid rgba(212, 132, 74, 0.35);
+}
 .learn-chat-input { display: flex; gap: 10px; padding: 12px 0 0; }
+
+.learn-plan-draft {
+  margin-top: 14px;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(212, 132, 74, 0.08), rgba(18, 16, 14, 0.6));
+  border: 0.5px solid rgba(212, 132, 74, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.learn-plan-draft-head { display: flex; flex-direction: column; gap: 4px; }
+.learn-plan-draft-kicker { font-size: 11px; letter-spacing: .08em; color: var(--al); text-transform: uppercase; }
+.learn-plan-draft-title { font-size: 18px; font-weight: 700; color: var(--tx); line-height: 1.35; }
+.learn-plan-draft-desc { font-size: 12px; color: var(--tx2); line-height: 1.7; }
+.learn-plan-draft-origin { font-size: 11px; color: var(--tx3); margin-top: 4px; }
+.learn-plan-draft-nodes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.learn-plan-draft-node {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(14, 13, 11, 0.55);
+  border: 0.5px solid rgba(255, 255, 255, 0.05);
+}
+.learn-plan-draft-node-index {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(212, 132, 74, 0.18);
+  color: var(--al);
+}
+.learn-plan-draft-node-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.learn-plan-draft-node-title { font-size: 13px; font-weight: 600; color: var(--tx); }
+.learn-plan-draft-node-desc { font-size: 11.5px; color: var(--tx2); line-height: 1.65; }
+.learn-plan-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.learn-plan-draft-hint { font-size: 11px; color: var(--tx3); line-height: 1.6; }
 
 .learn-tree-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .learn-canvas-shell { flex: 1; padding: 14px 16px 16px; display: flex; flex-direction: column; min-height: 0; }

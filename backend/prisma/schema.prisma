@@ -678,13 +678,14 @@ model McpServer {
 // ===== Learning =====
 
 model LearnTrack {
-  id          String   @id @default(cuid())
-  title       String
-  description String?
-  color       String?
-  orderIndex  Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String   @id @default(cuid())
+  title          String
+  description    String?
+  color          String?
+  orderIndex     Int      @default(0)
+  originalPrompt String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   nodes LearnNode[]
 }

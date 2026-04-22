@@ -3,7 +3,7 @@ import type {
   AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
-  Tool, Video, LearnTrack, LearnNode, SkillCard, McpServer, Service, ServiceOrderDetail, ServiceOrderListResponse, SearchResponse,
+  Tool, Video, LearnTrack, LearnNode, LearnPlanDraft, LearnProposeResponse, SkillCard, McpServer, Service, ServiceOrderDetail, ServiceOrderListResponse, SearchResponse,
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
   RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
   ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
@@ -158,6 +158,10 @@ export const LearnApi = {
   track: (id: string) => apiGet<LearnTrack>(`/learn/tracks/${id}`),
   node: (id: string) => apiGet<LearnNode>(`/learn/nodes/${id}`),
   generateTrack: (prompt: string) => apiPost<{ track: LearnTrack; route: string }>('/learn/tracks/generate', { prompt }),
+  proposeTrack: (body: { prompt?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }> }) =>
+    apiPost<LearnProposeResponse>('/learn/tracks/propose', body),
+  confirmTrack: (body: { originalPrompt: string; plan: LearnPlanDraft }) =>
+    apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`)
 }
