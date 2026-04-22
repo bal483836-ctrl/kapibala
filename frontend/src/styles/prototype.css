@@ -19,6 +19,8 @@
 :root[data-theme='light'] .hljs-built_in,:root[data-theme='light'] .hljs-type,:root[data-theme='light'] .hljs-class .hljs-title{color:#b46b28 !important}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;font-family:var(--fn);background:var(--bg);color:var(--tx);overflow:hidden;transition:background-color .22s ease,color .22s ease}
+::selection{background:var(--ad2);color:var(--tx)}
+::-moz-selection{background:var(--ad2);color:var(--tx)}
 ::-webkit-scrollbar{width:3px;height:3px}::-webkit-scrollbar-thumb{background:var(--s4);border-radius:2px}
 #app{display:flex;flex-direction:column;height:100vh;overflow:hidden}
 /* NAV */
