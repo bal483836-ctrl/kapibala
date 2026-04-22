@@ -21,9 +21,19 @@ interface IdeaFile {
   name: string
   size: string
   url?: string
-  accessMode: 'free' | 'apply' | 'paid'
-  price?: number
   description?: string
+  lastCommit?: string
+  updatedAt?: string
+}
+
+interface IdeaComment {
+  id: string
+  author: { id: string; nickname: string; avatar: string | null }
+  content: string
+  likes: number
+  isLiked?: boolean
+  createdAt: string
+  replies?: IdeaComment[]
 }
 
 interface IdeaCard {
@@ -56,6 +66,8 @@ interface IdeaDetail extends IdeaCard {
   features: Array<{ icon: string; label: string; desc?: string }> | null
   usageSections: Array<{ title: string; body: string }> | null
   files: IdeaFile[]
+  fileAccessMode: 'free' | 'apply' | 'paid'
+  filePrice?: number
   rewardsCount: number
   rewardPoints: number
   rewardAmount: number
@@ -80,6 +92,13 @@ const loading = ref(false)
 const totalCount = ref(0)
 const currentPage = ref(1)
 
+// 评论相关
+const comments = ref<IdeaComment[]>([])
+const commentDraft = ref('')
+const commentSubmitting = ref(false)
+const replyTo = ref<IdeaComment | null>(null)
+const replyDraft = ref('')
+
 // ── SDK / Status 配置 ──────────────────────────────────────────────────────────
 
 const sdkOptions = ['全部', 'Gradio', 'Streamlit', 'Docker', 'Static', 'Custom']
@@ -101,12 +120,6 @@ const categoryIcons: Record<string, string> = {
   'AI 应用': '🤖', '图像生成': '🎨', '自然语言处理': '💬', '音频处理': '🎵',
   '视频处理': '🎬', '数据分析': '📊', '开发工具': '🛠', '教育': '📚',
   '游戏': '🎮', '其他': '📦'
-}
-
-const accessModeLabels: Record<string, { label: string; icon: string; color: string; bg: string }> = {
-  free: { label: '免费下载', icon: '✓', color: '#10b981', bg: 'rgba(16,185,129,.12)' },
-  apply: { label: '需申请', icon: '📋', color: '#f59e0b', bg: 'rgba(245,158,11,.12)' },
-  paid: { label: '付费下载', icon: '💰', color: '#ef4444', bg: 'rgba(239,68,68,.12)' },
 }
 
 function getIconForIdea(idea: IdeaCard): string {
@@ -163,15 +176,63 @@ function timeAgo(dateStr: string): string {
   return `${Math.floor(months / 12)} 年前`
 }
 
+function authorColor(name: string): string {
+  const colors = [
+    'linear-gradient(135deg,#5a9fd4,#2a5aa0)',
+    'linear-gradient(135deg,#d4844a,#a86024)',
+    'linear-gradient(135deg,#9b5cda,#5a2a8a)',
+    'linear-gradient(135deg,#22c55e,#15803d)',
+    'linear-gradient(135deg,var(--teal),#0d6e55)',
+  ]
+  const idx = (name.charCodeAt(0) || 0) % colors.length
+  return colors[idx]
+}
+
+function fileIcon(name: string): string {
+  if (name.endsWith('.safetensors') || name.endsWith('.bin') || name.endsWith('.pt') || name.endsWith('.pth')) return '🧠'
+  if (name.endsWith('.json') || name.endsWith('.yaml') || name.endsWith('.yml') || name.endsWith('.toml')) return '📋'
+  if (name.endsWith('.zip') || name.endsWith('.tar') || name.endsWith('.gz') || name.endsWith('.rar')) return '📦'
+  if (name.endsWith('.md') || name.endsWith('.txt') || name.endsWith('.rst')) return '📝'
+  if (name.endsWith('.py') || name.endsWith('.js') || name.endsWith('.ts')) return '💻'
+  if (name.endsWith('.csv') || name.endsWith('.parquet') || name.endsWith('.arrow')) return '📊'
+  return '📄'
+}
+
 // ── Fallback 数据 ──────────────────────────────────────────────────────────────
 
 const fallbackFiles: IdeaFile[] = [
-  { id: 'f1', name: 'model_weights.safetensors', size: '4831838208', accessMode: 'free', description: '模型权重文件' },
-  { id: 'f2', name: 'config.json', size: '1024', accessMode: 'free', description: '模型配置文件' },
-  { id: 'f3', name: 'training_data.zip', size: '2147483648', accessMode: 'apply', description: '训练数据集（需申请后下载）' },
-  { id: 'f4', name: 'premium_checkpoint.bin', size: '8589934592', accessMode: 'paid', price: 9.9, description: '高级微调检查点' },
-  { id: 'f5', name: 'README.md', size: '4096', accessMode: 'free', description: '项目说明文档' },
-  { id: 'f6', name: 'examples.zip', size: '52428800', accessMode: 'free', description: '示例文件合集' },
+  { id: 'f1', name: '.gitattributes', size: '1557', lastCommit: 'initial commit', updatedAt: '2026-04-08T00:00:00Z' },
+  { id: 'f2', name: 'README.md', size: '4096', lastCommit: 'initial commit', updatedAt: '2026-04-08T00:00:00Z' },
+  { id: 'f3', name: 'app.py', size: '10444', lastCommit: 'Update app.py', updatedAt: '2026-04-15T00:00:00Z' },
+  { id: 'f4', name: 'requirements.txt', size: '256', lastCommit: 'Create requirements.txt', updatedAt: '2026-04-14T00:00:00Z' },
+  { id: 'f5', name: 'config.json', size: '1024', lastCommit: 'Add model config', updatedAt: '2026-04-12T00:00:00Z' },
+  { id: 'f6', name: 'model_weights.safetensors', size: '4831838208', lastCommit: 'Upload model weights', updatedAt: '2026-04-10T00:00:00Z' },
+]
+
+const fallbackComments: IdeaComment[] = [
+  {
+    id: 'c1',
+    author: { id: 'u10', nickname: 'ml_explorer', avatar: null },
+    content: '这个项目非常棒！生成效果很好，请问支持自定义训练吗？',
+    likes: 12, isLiked: false, createdAt: '2026-04-18T10:30:00Z',
+    replies: [
+      { id: 'c1r1', author: { id: 'u1', nickname: 'AI Lab', avatar: null }, content: '感谢支持！目前正在开发自定义训练功能，预计下个版本上线。', likes: 5, isLiked: false, createdAt: '2026-04-18T11:00:00Z' }
+    ]
+  },
+  {
+    id: 'c2',
+    author: { id: 'u11', nickname: 'dev_student', avatar: null },
+    content: '请问对硬件配置有什么要求吗？我本地跑需要多大显存？',
+    likes: 8, isLiked: false, createdAt: '2026-04-17T14:20:00Z',
+    replies: []
+  },
+  {
+    id: 'c3',
+    author: { id: 'u12', nickname: 'creative_ai', avatar: null },
+    content: '用了一下午，效果超出预期。分享一下我的使用心得：建议先用低分辨率测试参数，确认效果后再切高分辨率。',
+    likes: 23, isLiked: false, createdAt: '2026-04-16T09:15:00Z',
+    replies: []
+  }
 ]
 
 const fallbackIdeas: IdeaCard[] = [
@@ -286,6 +347,7 @@ const currentIdea = computed<IdeaDetail | null>(() => {
   if (card) return {
     ...card, repoUrl: null, license: null, introHeading: null, introParagraphs: [],
     features: null, usageSections: null, files: fallbackFiles,
+    fileAccessMode: 'free' as const, filePrice: undefined,
     rewardsCount: 0, rewardPoints: 0, rewardAmount: 0, publishedAt: null
   } as IdeaDetail
   return null
@@ -293,6 +355,11 @@ const currentIdea = computed<IdeaDetail | null>(() => {
 
 const ideaFiles = computed<IdeaFile[]>(() => {
   return currentIdea.value?.files?.length ? currentIdea.value.files : fallbackFiles
+})
+
+const totalFileSize = computed(() => {
+  const total = ideaFiles.value.reduce((sum, f) => sum + (Number(f.size) || 0), 0)
+  return formatFileSize(String(total))
 })
 
 // ── 数据加载 ──────────────────────────────────────────────────────────────────
@@ -325,6 +392,8 @@ async function loadIdeaDetail(id: string) {
     const bySlug = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(item => item.slug === id || item.id === id)
     if (bySlug) ideaDetailCache.value = { ...ideaDetailCache.value, [id]: bySlug }
   }
+  // 加载评论（fallback）
+  comments.value = fallbackComments
 }
 
 // ── 导航 ──────────────────────────────────────────────────────────────────────
@@ -336,6 +405,9 @@ function openIdeaDetail(id: string) {
   liked.value = false
   headerCollapsed.value = false
   resetRewardState()
+  commentDraft.value = ''
+  replyTo.value = null
+  replyDraft.value = ''
   router.replace({ path: `/idea/${id}` }).catch(() => undefined)
   void loadIdeaDetail(id)
   nextTick(() => {
@@ -373,23 +445,6 @@ async function toggleLike() {
   } catch (error: any) {
     ui.toast(error?.message || '操作失败', 'warning')
   }
-}
-
-async function forkIdea() {
-  if (!currentIdeaId.value || !ensureAuth()) return
-  try {
-    const result = await IdeaApi.fork(currentIdeaId.value)
-    ui.toast('Fork 成功！', 'success')
-    openIdeaDetail(result.id)
-  } catch (error: any) {
-    ui.toast(error?.message || 'Fork 失败', 'error')
-  }
-}
-
-function shareIdea() {
-  const text = `${currentIdea.value?.name || 'Idea'} · ${window.location.href}`
-  navigator.clipboard?.writeText(text).catch(() => {})
-  ui.toast('已复制分享链接', 'success')
 }
 
 function openEmbedUrl() {
@@ -441,20 +496,76 @@ async function tipCoin(payload: { points: number; amount: number; message: strin
 
 // ── 文件下载 ──────────────────────────────────────────────────────────────────
 
-function handleFileAction(file: IdeaFile) {
-  if (file.accessMode === 'free') {
+function downloadFile(file: IdeaFile) {
+  const mode = currentIdea.value?.fileAccessMode || 'free'
+  if (mode === 'free') {
     if (file.url) {
       window.open(file.url, '_blank', 'noopener,noreferrer')
     } else {
       ui.toast('文件下载链接暂未提供', 'info')
     }
-  } else if (file.accessMode === 'apply') {
+  } else if (mode === 'apply') {
+    if (!ensureAuth()) return
+    ui.toast('该项目文件需申请后下载，请先提交申请', 'info')
+  } else if (mode === 'paid') {
+    if (!ensureAuth()) return
+    ui.toast(`该项目文件需付费后下载（¥${currentIdea.value?.filePrice || 0}）`, 'info')
+  }
+}
+
+function handleFileAccess() {
+  const mode = currentIdea.value?.fileAccessMode || 'free'
+  if (mode === 'apply') {
     if (!ensureAuth()) return
     ui.toast('已提交下载申请，请等待作者审核', 'success')
-  } else if (file.accessMode === 'paid') {
+  } else if (mode === 'paid') {
     if (!ensureAuth()) return
-    ui.toast(`该文件需要支付 ¥${file.price || 0} 后下载`, 'info')
+    ui.toast(`需支付 ¥${currentIdea.value?.filePrice || 0} 后下载全部文件`, 'info')
   }
+}
+
+// ── 评论 ──────────────────────────────────────────────────────────────────────
+
+function submitComment() {
+  if (!commentDraft.value.trim() || !ensureAuth()) return
+  commentSubmitting.value = true
+  const newComment: IdeaComment = {
+    id: `local-${Date.now()}`,
+    author: { id: auth.user?.id || 'me', nickname: auth.user?.nickname || '我', avatar: null },
+    content: commentDraft.value,
+    likes: 0, isLiked: false, createdAt: new Date().toISOString(),
+    replies: []
+  }
+  comments.value.unshift(newComment)
+  commentDraft.value = ''
+  commentSubmitting.value = false
+  ui.toast('评论已发布', 'success')
+}
+
+function openReply(comment: IdeaComment) {
+  replyTo.value = replyTo.value?.id === comment.id ? null : comment
+  replyDraft.value = ''
+}
+
+function submitReply(parent: IdeaComment) {
+  if (!replyDraft.value.trim() || !ensureAuth()) return
+  const newReply: IdeaComment = {
+    id: `local-r-${Date.now()}`,
+    author: { id: auth.user?.id || 'me', nickname: auth.user?.nickname || '我', avatar: null },
+    content: replyDraft.value,
+    likes: 0, isLiked: false, createdAt: new Date().toISOString()
+  }
+  if (!parent.replies) parent.replies = []
+  parent.replies.push(newReply)
+  replyTo.value = null
+  replyDraft.value = ''
+  ui.toast('回复已发布', 'success')
+}
+
+function likeComment(comment: IdeaComment) {
+  if (!ensureAuth()) return
+  comment.isLiked = !comment.isLiked
+  comment.likes += comment.isLiked ? 1 : -1
 }
 
 function authorInitial(author: IdeaCard['author']): string {
@@ -489,7 +600,6 @@ watch(() => route.params.id, (id) => {
     <!-- ═══════════════ 列表页 ═══════════════ -->
     <template v-if="!showDetail">
       <div class="idea-main">
-        <!-- 顶部筛选栏 -->
         <div class="idea-hd">
           <div class="idea-hd-top">
             <div class="idea-title-row">
@@ -499,13 +609,7 @@ watch(() => route.params.id, (id) => {
             </div>
             <div class="idea-hd-actions">
               <div class="idea-sort">
-                <span
-                  v-for="opt in sortOptions"
-                  :key="opt.key"
-                  class="sort-chip"
-                  :class="{ on: sortBy === opt.key }"
-                  @click="sortBy = opt.key"
-                >{{ opt.label }}</span>
+                <span v-for="opt in sortOptions" :key="opt.key" class="sort-chip" :class="{ on: sortBy === opt.key }" @click="sortBy = opt.key">{{ opt.label }}</span>
               </div>
               <div class="mini-srch" style="width:180px">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
@@ -515,27 +619,14 @@ watch(() => route.params.id, (id) => {
           </div>
           <div class="idea-filter-row">
             <div class="idea-cats">
-              <span
-                v-for="cat in categories"
-                :key="cat"
-                class="icat"
-                :class="{ on: activeCategory === cat }"
-                @click="activeCategory = cat"
-              >{{ cat }}</span>
+              <span v-for="cat in categories" :key="cat" class="icat" :class="{ on: activeCategory === cat }" @click="activeCategory = cat">{{ cat }}</span>
             </div>
             <div class="idea-sdk-filter">
-              <span
-                v-for="sdk in sdkOptions"
-                :key="sdk"
-                class="sdk-chip"
-                :class="{ on: activeSdk === sdk }"
-                @click="activeSdk = sdk"
-              >{{ sdk }}</span>
+              <span v-for="sdk in sdkOptions" :key="sdk" class="sdk-chip" :class="{ on: activeSdk === sdk }" @click="activeSdk = sdk">{{ sdk }}</span>
             </div>
           </div>
         </div>
 
-        <!-- 卡片网格 -->
         <div class="idea-body">
           <div class="igrid">
             <div v-for="idea in filteredIdeas" :key="idea.id" class="icrd" @click="openIdeaDetail(idea.id)">
@@ -559,7 +650,6 @@ watch(() => route.params.id, (id) => {
                   </div>
                   <div class="icrd-stats">
                     <span title="点赞">❤ {{ formatNumber(idea.likes) }}</span>
-                    <span title="Fork">🔀 {{ formatNumber(idea.forks) }}</span>
                   </div>
                 </div>
                 <div class="icrd-tags" v-if="idea.tags.length">
@@ -584,10 +674,8 @@ watch(() => route.params.id, (id) => {
     <!-- ═══════════════ 详情页 ═══════════════ -->
     <template v-else-if="currentIdea">
       <div class="dp-wrap">
-        <!-- 顶部 Header -->
         <div class="dp-header idea-dp-header" :class="{ collapsed: headerCollapsed }">
           <div class="idea-header-full">
-            <!-- 面包屑 -->
             <div class="idea-breadcrumb">
               <span class="bc-link" @click="backToList()">Idea</span>
               <span class="bc-sep">/</span>
@@ -595,7 +683,6 @@ watch(() => route.params.id, (id) => {
               <span class="bc-sep" v-if="currentIdea.author">/</span>
               <span class="bc-current">{{ currentIdea.name }}</span>
             </div>
-            <!-- 主信息行 -->
             <div class="idea-hero-row">
               <div class="idea-hero-left">
                 <div class="idea-hero-icon" :style="{ background: getIconBg(currentIdea) }">{{ getIconForIdea(currentIdea) }}</div>
@@ -613,17 +700,14 @@ watch(() => route.params.id, (id) => {
                 <div class="idea-hw-badge" v-if="currentIdea.hardware">⚡ {{ currentIdea.hardware }}</div>
               </div>
             </div>
-            <!-- 操作按钮 -->
             <div class="idea-hero-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
               <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${currentIdea.rewardPoints || 0}` : `投币 ${currentIdea.rewardPoints || 0}` }}</button>
-              <button class="btn btn-g btn-sm" @click="forkIdea()">🔀 Fork {{ formatNumber(currentIdea.forks) }}</button>
               <button class="btn btn-g btn-sm" @click="openRepoUrl()" v-if="currentIdea.repoUrl">📂 代码</button>
             </div>
           </div>
 
-          <!-- 收缩 Header -->
           <div class="idea-header-mini">
             <button class="dp-back dp-back-mini" @click="backToList()">←</button>
             <div class="idea-mini-icon" :style="{ background: getIconBg(currentIdea) }">{{ getIconForIdea(currentIdea) }}</div>
@@ -638,7 +722,6 @@ watch(() => route.params.id, (id) => {
             </div>
           </div>
 
-          <!-- Tab 栏 -->
           <div class="idea-tabs">
             <button class="idea-tab" :class="{ on: activeTab === 'intro' }" @click="activeTab = 'intro'">介绍</button>
             <button class="idea-tab" :class="{ on: activeTab === 'app' }" @click="activeTab = 'app'">App</button>
@@ -647,7 +730,6 @@ watch(() => route.params.id, (id) => {
           </div>
         </div>
 
-        <!-- 内容区域 -->
         <div ref="detailScrollEl" class="idea-scroll" @scroll="handleDetailScroll">
           <!-- 介绍 Tab (首页) -->
           <div v-show="activeTab === 'intro'" class="idea-intro-area">
@@ -687,6 +769,80 @@ watch(() => route.params.id, (id) => {
                     <p>{{ currentIdea.description }}</p>
                   </div>
                 </section>
+
+                <!-- 评论区 -->
+                <div class="cmt-sec">
+                  <div class="cmt-sec-title">评论 ({{ comments.length }})</div>
+
+                  <div class="cmtia">
+                    <div class="ava a28" :style="{ background: auth.user ? authorColor(auth.user.nickname) : 'var(--s3)' }">
+                      {{ auth.user?.nickname?.[0]?.toUpperCase() || '?' }}
+                    </div>
+                    <div style="flex:1">
+                      <textarea
+                        class="cmti"
+                        v-model="commentDraft"
+                        placeholder="写下你的见解... 支持 Markdown"
+                        @keydown.ctrl.enter="submitComment"
+                      ></textarea>
+                      <div class="cmtacts">
+                        <span style="font-size:10.5px;color:var(--tx3)">Ctrl+Enter 快速发布</span>
+                        <button class="btn btn-p btn-xs" :disabled="commentSubmitting || !commentDraft.trim()" @click="submitComment">
+                          {{ commentSubmitting ? '发布中...' : '发布' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="comments.length === 0" class="cmt-empty">
+                    暂无评论，快来抢沙发吧 🛋️
+                  </div>
+
+                  <div v-for="comment in comments" :key="comment.id" class="cmtitem">
+                    <div class="cmtmeta">
+                      <div class="ava a22" :style="{ background: authorColor(comment.author.nickname) }">
+                        {{ comment.author.nickname[0].toUpperCase() }}
+                      </div>
+                      <span style="font-size:12px;color:var(--tx);margin-left:5px;font-weight:500">{{ comment.author.nickname }}</span>
+                      <span style="font-size:10.5px;color:var(--tx3);margin-left:4px">{{ timeAgo(comment.createdAt) }}</span>
+                    </div>
+                    <div class="cmttxt">{{ comment.content }}</div>
+                    <div class="cmtba">
+                      <span class="cmtba-btn" :class="{ 'cmtba-liked': comment.isLiked }" @click="likeComment(comment)">👍 {{ comment.likes }}</span>
+                      <span class="cmtba-btn" @click="openReply(comment)">回复</span>
+                    </div>
+
+                    <div v-if="replyTo?.id === comment.id" class="cmt-reply-input">
+                      <textarea
+                        class="cmti"
+                        v-model="replyDraft"
+                        :placeholder="`回复 @${comment.author.nickname}...`"
+                        rows="2"
+                        @keydown.ctrl.enter="submitReply(comment)"
+                      ></textarea>
+                      <div class="cmtacts">
+                        <button class="btn btn-g btn-xs" @click="replyTo = null">取消</button>
+                        <button class="btn btn-p btn-xs" :disabled="!replyDraft.trim()" @click="submitReply(comment)">回复</button>
+                      </div>
+                    </div>
+
+                    <div v-if="comment.replies?.length" class="cmt-replies">
+                      <div v-for="reply in comment.replies" :key="reply.id" class="cmtitem cmtitem-reply">
+                        <div class="cmtmeta">
+                          <div class="ava a20" :style="{ background: authorColor(reply.author.nickname) }">
+                            {{ reply.author.nickname[0].toUpperCase() }}
+                          </div>
+                          <span style="font-size:11.5px;color:var(--tx);margin-left:5px;font-weight:500">{{ reply.author.nickname }}</span>
+                          <span style="font-size:10px;color:var(--tx3);margin-left:4px">{{ timeAgo(reply.createdAt) }}</span>
+                        </div>
+                        <div class="cmttxt" style="font-size:12px">{{ reply.content }}</div>
+                        <div class="cmtba">
+                          <span class="cmtba-btn" :class="{ 'cmtba-liked': reply.isLiked }" @click="likeComment(reply)">👍 {{ reply.likes }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <!-- 侧边信息 -->
@@ -741,8 +897,8 @@ watch(() => route.params.id, (id) => {
                       <div class="idea-stat-label">浏览</div>
                     </div>
                     <div class="idea-stat-item">
-                      <div class="idea-stat-num">{{ formatNumber(currentIdea.forks) }}</div>
-                      <div class="idea-stat-label">Fork</div>
+                      <div class="idea-stat-num">{{ formatNumber(currentIdea.rewardPoints || 0) }}</div>
+                      <div class="idea-stat-label">投币</div>
                     </div>
                   </div>
                 </div>
@@ -750,16 +906,10 @@ watch(() => route.params.id, (id) => {
             </div>
           </div>
 
-          <!-- App Tab: 嵌入应用 -->
+          <!-- App Tab -->
           <div v-show="activeTab === 'app'" class="idea-app-area">
             <div v-if="currentIdea.embedUrl" class="idea-embed-wrap">
-              <iframe
-                :src="currentIdea.embedUrl"
-                class="idea-embed-iframe"
-                frameborder="0"
-                allow="accelerometer; camera; encrypted-media; gyroscope; microphone"
-                allowfullscreen
-              ></iframe>
+              <iframe :src="currentIdea.embedUrl" class="idea-embed-iframe" frameborder="0" allow="accelerometer; camera; encrypted-media; gyroscope; microphone" allowfullscreen></iframe>
             </div>
             <div v-else class="idea-embed-placeholder">
               <div class="embed-ph-icon">{{ getIconForIdea(currentIdea) }}</div>
@@ -777,42 +927,53 @@ watch(() => route.params.id, (id) => {
             </div>
           </div>
 
-          <!-- 文件 Tab -->
+          <!-- 文件 Tab (GitHub 风格) -->
           <div v-show="activeTab === 'files'" class="idea-files-area">
-            <div class="idea-files-header">
-              <div class="idea-files-title">📁 文件列表</div>
-              <div class="idea-files-count">{{ ideaFiles.length }} 个文件</div>
-            </div>
-            <div class="idea-files-list">
-              <div v-for="file in ideaFiles" :key="file.id" class="idea-file-row">
-                <div class="idea-file-icon">
-                  {{ file.name.endsWith('.safetensors') || file.name.endsWith('.bin') ? '🧠' :
-                     file.name.endsWith('.json') ? '📋' :
-                     file.name.endsWith('.zip') ? '📦' :
-                     file.name.endsWith('.md') ? '📝' : '📄' }}
+            <!-- 文件浏览器头部 -->
+            <div class="fb-header">
+              <div class="fb-header-left">
+                <span class="fb-branch">🔀 main</span>
+                <span class="fb-name">{{ currentIdea.name }}</span>
+                <span class="fb-size">{{ totalFileSize }}</span>
+              </div>
+              <div class="fb-header-right">
+                <div class="mini-srch" style="width:140px">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+                  <input placeholder="Go to file" />
                 </div>
-                <div class="idea-file-info">
-                  <div class="idea-file-name">{{ file.name }}</div>
-                  <div class="idea-file-meta">
-                    <span class="idea-file-size">{{ formatFileSize(file.size) }}</span>
-                    <span v-if="file.description" class="idea-file-desc">{{ file.description }}</span>
-                  </div>
-                </div>
-                <div class="idea-file-access">
-                  <span class="idea-file-badge" :style="{ background: accessModeLabels[file.accessMode].bg, color: accessModeLabels[file.accessMode].color }">
-                    {{ accessModeLabels[file.accessMode].icon }} {{ accessModeLabels[file.accessMode].label }}
-                  </span>
-                  <span v-if="file.accessMode === 'paid' && file.price" class="idea-file-price">¥{{ file.price }}</span>
-                </div>
-                <button class="btn btn-sm idea-file-btn" :class="{
-                  'btn-p': file.accessMode === 'free',
-                  'btn-g': file.accessMode === 'apply',
-                  'btn-w': file.accessMode === 'paid'
-                }" @click="handleFileAction(file)">
-                  {{ file.accessMode === 'free' ? '下载' : file.accessMode === 'apply' ? '申请下载' : '购买' }}
-                </button>
+                <template v-if="currentIdea.fileAccessMode === 'apply'">
+                  <button class="btn btn-g btn-sm" @click="handleFileAccess()">📋 申请下载</button>
+                </template>
+                <template v-else-if="currentIdea.fileAccessMode === 'paid'">
+                  <button class="btn btn-sm coin-btn" @click="handleFileAccess()">💰 付费下载 ¥{{ currentIdea.filePrice || 0 }}</button>
+                </template>
               </div>
             </div>
+
+            <!-- 最新提交信息行 -->
+            <div class="fb-commit-row" v-if="ideaFiles.length">
+              <div class="fb-commit-ava" v-if="currentIdea.author">
+                <div class="ava a20" :style="{ background: authorColor(currentIdea.author.nickname || currentIdea.author.name) }">
+                  {{ authorInitial(currentIdea.author) }}
+                </div>
+              </div>
+              <span class="fb-commit-author">{{ currentIdea.author?.nickname || currentIdea.author?.name || '匿名' }}</span>
+              <span class="fb-commit-msg">{{ ideaFiles[0]?.lastCommit || 'Update files' }}</span>
+              <span class="fb-commit-time">{{ timeAgo(ideaFiles[0]?.updatedAt || currentIdea.updatedAt) }}</span>
+            </div>
+
+            <!-- 文件列表 -->
+            <div class="fb-file-list">
+              <div v-for="file in ideaFiles" :key="file.id" class="fb-file-row" @click="downloadFile(file)">
+                <span class="fb-file-icon">{{ fileIcon(file.name) }}</span>
+                <span class="fb-file-name">{{ file.name }}</span>
+                <span class="fb-file-size">{{ formatFileSize(file.size) }}</span>
+                <span class="fb-file-dl" title="下载">⬇</span>
+                <span class="fb-file-commit">{{ file.lastCommit || '' }}</span>
+                <span class="fb-file-time">{{ file.updatedAt ? timeAgo(file.updatedAt) : '' }}</span>
+              </div>
+            </div>
+
             <div v-if="!ideaFiles.length" class="idea-files-empty">
               <div style="font-size:36px; margin-bottom:12px">📁</div>
               <div style="font-size:14px; color:var(--tx2)">暂无文件</div>
@@ -898,14 +1059,12 @@ watch(() => route.params.id, (id) => {
 .dp-wrap{display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg)}
 .dp-header{flex-shrink:0;background:var(--nav-bg)}
 .idea-dp-header{padding:10px 20px 0;transition:all .35s cubic-bezier(.4,0,.2,1);border-bottom:.5px solid var(--bd)}
-
 .idea-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:300px}
 .idea-header-mini{display:none;align-items:center;gap:10px;padding:6px 0;opacity:0;transition:all .35s}
 .idea-dp-header.collapsed .idea-header-full{opacity:0;max-height:0;pointer-events:none;overflow:hidden}
 .idea-dp-header.collapsed .idea-header-mini{display:flex;opacity:1}
 .idea-dp-header.collapsed{padding:6px 20px 0}
 
-/* 面包屑 */
 .idea-breadcrumb{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx3);margin-bottom:10px}
 .bc-link{cursor:pointer;color:var(--al);transition:color .2s}
 .bc-link:hover{color:var(--amber)}
@@ -913,7 +1072,6 @@ watch(() => route.params.id, (id) => {
 .bc-author{color:var(--tx2)}
 .bc-current{color:var(--tx);font-weight:500}
 
-/* Hero 行 */
 .idea-hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:10px;flex-wrap:wrap}
 .idea-hero-left{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .idea-hero-icon{width:52px;height:52px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:28px;flex-shrink:0}
@@ -925,15 +1083,11 @@ watch(() => route.params.id, (id) => {
 .idea-sdk-badge{background:var(--s2);color:var(--tx2)}
 .idea-hw-badge{background:var(--s2);color:var(--tx2)}
 
-/* 操作按钮 */
 .idea-hero-actions{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .idea-hero-actions .btn{min-height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;border-radius:6px;gap:4px}
-
-/* 投币按钮 - 与社区其他部分一致 */
 .coin-btn{border-color:rgba(255,196,0,.25);color:#f8d36b}
 .coin-btn-active{background:rgba(212,132,74,.14);border:.5px solid rgba(212,132,74,.34);color:var(--amber)}
 
-/* Mini header */
 .idea-mini-icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
 .idea-mini-copy{min-width:0;flex:1}
 .idea-mini-name{font-size:13px;font-weight:600;color:var(--tx)}
@@ -943,13 +1097,11 @@ watch(() => route.params.id, (id) => {
 .dp-back:hover{color:var(--tx);background:var(--s2)}
 .dp-back-mini{padding:2px 6px;font-size:10px}
 
-/* Tab 栏 */
 .idea-tabs{display:flex;gap:0;border-top:.5px solid var(--bd);margin:0 -20px;padding:0 20px}
 .idea-tab{padding:10px 16px;font-size:12px;font-weight:500;color:var(--tx3);cursor:pointer;border:none;background:none;border-bottom:2px solid transparent;transition:all .2s;font-family:var(--fn)}
 .idea-tab.on{color:var(--tx);border-bottom-color:var(--amber)}
 .idea-tab:hover:not(.on){color:var(--tx2)}
 
-/* 滚动区域 */
 .idea-scroll{flex:1;overflow-y:auto;overflow-x:hidden}
 
 /* App 区域 */
@@ -995,27 +1147,57 @@ watch(() => route.params.id, (id) => {
 .idea-stat-num{font-size:16px;font-weight:700;color:var(--tx)}
 .idea-stat-label{font-size:10px;color:var(--tx3);margin-top:2px}
 
-/* ═══════════════ 文件区域 ═══════════════ */
-.idea-files-area{padding:20px}
-.idea-files-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
-.idea-files-title{font-size:15px;font-weight:600;color:var(--tx);display:flex;align-items:center;gap:6px}
-.idea-files-count{font-size:11px;color:var(--tx3);background:var(--s2);padding:2px 8px;border-radius:10px}
+/* ═══════════════ 评论区（与社区一致） ═══════════════ */
+.cmt-sec{margin-top:32px;padding-top:24px;border-top:.5px solid var(--bd)}
+.cmt-sec-title{font-size:13.5px;font-weight:500;color:var(--tx);margin-bottom:13px}
+.cmtia{display:flex;gap:10px;margin-bottom:20px;align-items:flex-start}
+.cmti{width:100%;min-height:72px;background:var(--s1);border:.5px solid var(--bd);border-radius:8px;padding:10px 12px;font-size:12.5px;color:var(--tx);resize:vertical;font-family:inherit;transition:border-color .15s;display:block}
+.cmti:focus{outline:none;border-color:var(--amber)}
+.cmtacts{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.cmtitem{padding:12px 0;border-bottom:.5px solid var(--bd)}
+.cmtitem:last-child{border-bottom:none}
+.cmtitem-reply{padding:8px 0 8px 12px;border-bottom:none;border-left:2px solid var(--bd);margin-left:8px}
+.cmtmeta{display:flex;align-items:center;margin-bottom:5px}
+.cmttxt{font-size:12.5px;color:var(--tx2);line-height:1.65;margin-bottom:6px}
+.cmtba{display:flex;gap:12px;font-size:11px;color:var(--tx3)}
+.cmtba-btn{font-size:11px;color:var(--tx3);cursor:pointer;transition:color .12s;user-select:none}
+.cmtba-btn:hover{color:var(--tx2)}
+.cmtba-liked{color:var(--al) !important}
+.cmt-reply-input{margin:8px 0 4px 27px}
+.cmt-replies{margin-top:8px}
+.cmt-empty{text-align:center;padding:32px;color:var(--tx3);font-size:13px}
+.ava{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff;flex-shrink:0}
+.a20{width:20px;height:20px;font-size:9px}
+.a22{width:22px;height:22px;font-size:10px}
+.a28{width:28px;height:28px;font-size:12px}
 
-.idea-files-list{display:flex;flex-direction:column;gap:1px;background:var(--bd);border:.5px solid var(--bd);border-radius:10px;overflow:hidden}
-.idea-file-row{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--s1);transition:background .15s}
-.idea-file-row:hover{background:var(--s2)}
-.idea-file-icon{font-size:20px;flex-shrink:0;width:32px;text-align:center}
-.idea-file-info{flex:1;min-width:0}
-.idea-file-name{font-size:13px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.idea-file-meta{display:flex;align-items:center;gap:8px;margin-top:2px}
-.idea-file-size{font-size:11px;color:var(--tx3)}
-.idea-file-desc{font-size:11px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.idea-file-access{display:flex;align-items:center;gap:8px;flex-shrink:0}
-.idea-file-badge{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:500}
-.idea-file-price{font-size:12px;font-weight:600;color:var(--amber)}
-.idea-file-btn{min-width:72px;padding:0 12px;min-height:28px;font-size:11px}
-.btn-w{background:none;border:.5px solid var(--amber);color:var(--amber)}
-.btn-w:hover{background:rgba(212,132,74,.1)}
+/* ═══════════════ 文件浏览器（GitHub 风格） ═══════════════ */
+.idea-files-area{padding:20px}
+.fb-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:var(--s2);border:.5px solid var(--bd);border-radius:10px 10px 0 0;flex-wrap:wrap}
+.fb-header-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fb-branch{font-size:11px;color:var(--tx2);background:var(--s3);padding:3px 8px;border-radius:5px;border:.5px solid var(--bd2)}
+.fb-name{font-size:13px;font-weight:600;color:var(--tx)}
+.fb-size{font-size:11px;color:var(--tx3)}
+.fb-header-right{display:flex;align-items:center;gap:8px}
+
+.fb-commit-row{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--s1);border-left:.5px solid var(--bd);border-right:.5px solid var(--bd);font-size:11px}
+.fb-commit-ava{flex-shrink:0}
+.fb-commit-author{color:var(--tx);font-weight:500;flex-shrink:0}
+.fb-commit-msg{color:var(--tx2);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-commit-time{color:var(--tx3);flex-shrink:0}
+
+.fb-file-list{border:.5px solid var(--bd);border-top:none;border-radius:0 0 10px 10px;overflow:hidden}
+.fb-file-row{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:.5px solid var(--bd);cursor:pointer;transition:background .12s}
+.fb-file-row:last-child{border-bottom:none}
+.fb-file-row:hover{background:var(--s2)}
+.fb-file-icon{width:20px;text-align:center;font-size:14px;flex-shrink:0}
+.fb-file-name{font-size:13px;color:var(--al);font-weight:400;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-file-name:hover{text-decoration:underline}
+.fb-file-size{font-size:11px;color:var(--tx3);flex-shrink:0;min-width:60px;text-align:right}
+.fb-file-dl{font-size:12px;color:var(--tx3);cursor:pointer;flex-shrink:0;opacity:.5;transition:opacity .15s}
+.fb-file-row:hover .fb-file-dl{opacity:1}
+.fb-file-commit{font-size:11px;color:var(--tx3);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.fb-file-time{font-size:11px;color:var(--tx3);flex-shrink:0;min-width:70px;text-align:right}
 
 .idea-files-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center}
 
@@ -1049,7 +1231,7 @@ watch(() => route.params.id, (id) => {
   .idea-tabs{margin:0 -14px;padding:0 14px}
   .idea-mini-actions{display:none}
   .idea-sdk-filter{display:none}
-  .idea-file-desc{display:none}
-  .idea-file-access{flex-direction:column;align-items:flex-end;gap:4px}
+  .fb-file-commit,.fb-file-time{display:none}
+  .fb-header{flex-direction:column;align-items:flex-start;gap:8px}
 }
 </style>
