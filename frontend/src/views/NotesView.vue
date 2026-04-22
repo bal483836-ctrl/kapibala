@@ -633,7 +633,7 @@ function renderLatexPreview(input: string) {
   if (header.length) md = `${header.join("\n\n")}\n\n${md}`;
 
   // Re-inject math/verbatim slots using the forms renderMarkdown understands
-  md = md.replace(/ MATH(\d+) /g, (_m, idxStr: string) => {
+  md = md.replace(/ MATH(\d+)(?= |\n|$)/gm, (_m, idxStr: string) => {
     const s = slots[Number(idxStr)];
     if (!s) return "";
     if (s.kind === "display") return `\n\n$$\n${s.content}\n$$\n\n`;
@@ -2820,7 +2820,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Dual column: left=source, right=preview -->
-            <template v-if="editorLayout === 'dual'">
+            <div v-if="editorLayout === 'dual'" class="dual-container">
               <div class="escr dual-source">
                 <div class="ein">
                   <div class="source-editor-shell" :class="{ 'with-lines': showLineNumbers }">
@@ -2856,7 +2856,7 @@ onBeforeUnmount(() => {
                   <div class="md-body" v-html="renderedPreview"></div>
                 </div>
               </div>
-            </template>
+            </div>
           </div>
 
           <!-- Status bar -->
@@ -3444,12 +3444,27 @@ onBeforeUnmount(() => {
 }
 
 /* ═══ Dual column mode ═══ */
+.dual-container {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
 .dual-source {
   flex: 1;
   border-right: 0.5px solid var(--bd);
+  overflow: auto;
 }
 .dual-preview {
   flex: 1;
+  overflow: auto;
+  min-width: 0;
+}
+.dual-preview .ein {
+  overflow: auto;
+  height: 100%;
 }
 .dual-divider {
   width: 0;
@@ -3526,6 +3541,12 @@ onBeforeUnmount(() => {
 }
 
 /* ═══ Markdown rendered body ═══ */
+.md-body {
+  padding: 2px 14px 28px 14px;
+  box-sizing: border-box;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
 .md-body :deep(h1) {
   font-size: 26px;
   font-weight: 700;
@@ -3769,6 +3790,8 @@ onBeforeUnmount(() => {
 .ework {
   flex: 1 1 auto;
   width: 100%;
+  display: flex;
+  flex-direction: column;
 }
 .ntoc {
   flex: 0 0 176px;
