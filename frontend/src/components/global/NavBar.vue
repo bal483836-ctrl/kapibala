@@ -21,6 +21,7 @@ function navIs(name: string): boolean {
   if (name === 'tools') return route.name === 'tools'
   if (name === 'learn') return route.name === 'learn'
   if (name === 'video') return route.name === 'video'
+  if (name === 'idea') return route.name === 'idea' || route.name === 'idea-detail'
   return false
 }
 
@@ -76,6 +77,7 @@ function initials(text?: string) {
     <button class="nl" :class="{ on: navIs('tools') }" @click="go('tools')">AI工具</button>
     <button class="nl" :class="{ on: navIs('learn') }" @click="go('learn')">学习树</button>
     <button class="nl" :class="{ on: navIs('video') }" @click="go('video')">视频</button>
+    <button class="nl" :class="{ on: navIs('idea') }" @click="go('idea')">Idea</button>
 
     <div class="nav-r">
       <!-- 搜索触发器（点击打开浮窗） -->

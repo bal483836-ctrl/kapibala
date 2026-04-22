@@ -506,7 +506,7 @@ export interface WithdrawalRequestItem {
   updatedAt?: ISODate
 }
 
-export type RewardTargetType = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service'
+export type RewardTargetType = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea'
 
 export interface Transaction {
   id: Id

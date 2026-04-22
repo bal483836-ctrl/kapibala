@@ -89,7 +89,7 @@ function serializeWithdrawal(record: any) {
 }
 
 const RewardBodySchema = z.object({
-  targetType: z.enum(['post', 'video', 'model', 'dataset', 'skill', 'mcp', 'service']),
+  targetType: z.enum(['post', 'video', 'model', 'dataset', 'skill', 'mcp', 'service', 'idea']),
   targetId: z.string().min(1),
   points: z.number().int().min(0).max(100000).default(0),
   amount: z.number().min(0).max(100000).default(0),
@@ -98,12 +98,14 @@ const RewardBodySchema = z.object({
   message: '至少需要选择一种投币数值'
 })
 
-function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string) {
+function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string) {
   switch (targetType) {
     case 'post':
       return `/post/${targetId}`
     case 'video':
       return `/video/${targetId}`
+    case 'idea':
+      return `/idea/${targetId}`
     case 'service':
       return `/plaza/service/${targetId}`
     default:
@@ -111,7 +113,7 @@ function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skil
   }
 }
 
-async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string) {
+async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string) {
   switch (targetType) {
     case 'post': {
       const target = await prisma.post.findUnique({ where: { id: targetId }, select: { id: true, title: true, authorId: true } })
@@ -141,10 +143,14 @@ async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | '
       const target = await prisma.service.findUnique({ where: { id: targetId }, select: { id: true, title: true, authorId: true } })
       return target ? { authorId: target.authorId, title: target.title, refUrl: rewardRefUrl(targetType, target.id) } : null
     }
+    case 'idea': {
+      const target = await prisma.idea.findUnique({ where: { id: targetId }, select: { id: true, name: true, authorId: true } })
+      return target ? { authorId: target.authorId, title: target.name, refUrl: rewardRefUrl(targetType, target.id) } : null
+    }
   }
 }
 
-async function incrementRewardStats(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service', targetId: string, points: number, amount: number) {
+async function incrementRewardStats(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string, points: number, amount: number) {
   const data = {
     rewardsCount: { increment: 1 },
     rewardPoints: { increment: points },
@@ -165,6 +171,8 @@ async function incrementRewardStats(prisma: any, targetType: 'post' | 'video' | 
       return prisma.mcpServer.update({ where: { id: targetId }, data })
     case 'service':
       return prisma.service.update({ where: { id: targetId }, data })
+    case 'idea':
+      return prisma.idea.update({ where: { id: targetId }, data })
   }
 }
 

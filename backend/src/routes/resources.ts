@@ -911,18 +911,252 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return { id: video.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
-  // ── 获取用户发布的资源列表 ────────────────────────────────────────────────
+  // ── 获取用户发布的资源列表 ────────────────────────────────────────────────────────────────────
   app.get('/resources/mine', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
-    const [models, datasets, skills, mcps, tools, videos] = await Promise.all([
+    const [models, datasets, skills, mcps, tools, videos, ideas] = await Promise.all([
       app.prisma.model.count({ where: { authorId: userId } }),
       app.prisma.dataset.count({ where: { authorId: userId } }),
       app.prisma.skill.count({ where: { authorId: userId } }),
       app.prisma.mcpServer.count({ where: { authorId: userId } }),
       app.prisma.tool.count({ where: { authorId: userId } }),
       app.prisma.video.count({ where: { authorId: userId } }),
+      app.prisma.idea.count({ where: { authorId: userId } }),
     ])
-    return { models, datasets, skills, mcps, tools, videos }
+    return { models, datasets, skills, mcps, tools, videos, ideas }
+  })
+
+  // ── Ideas (HuggingFace Spaces-like) ──────────────────────────────────────────────────────
+
+  app.get('/ideas', async (req) => {
+    const q = paginated(req.query as Record<string, unknown>)
+    const query = req.query as Record<string, unknown>
+    const where: any = {}
+
+    const approvedIds = await loadApprovedResourceIds(app, 'idea')
+    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
+
+    if (q.tag) where.tags = { has: q.tag }
+    if (q.kw) {
+      where.OR = [
+        { name: { contains: q.kw, mode: 'insensitive' } },
+        { description: { contains: q.kw, mode: 'insensitive' } },
+        { tagline: { contains: q.kw, mode: 'insensitive' } }
+      ]
+    }
+    if (query.category && query.category !== '全部') {
+      where.category = query.category as string
+    }
+    if (query.status) {
+      where.status = query.status as string
+    }
+    if (query.sdk) {
+      where.sdk = query.sdk as string
+    }
+
+    const sortField = (query.sort as string) || 'trending'
+    let orderBy: any = { createdAt: 'desc' }
+    if (sortField === 'likes') orderBy = { likesCount: 'desc' }
+    else if (sortField === 'views') orderBy = { viewsCount: 'desc' }
+    else if (sortField === 'recent') orderBy = { createdAt: 'desc' }
+    else if (sortField === 'trending') orderBy = [{ likesCount: 'desc' }, { viewsCount: 'desc' }]
+
+    const [total, items] = await Promise.all([
+      app.prisma.idea.count({ where }),
+      app.prisma.idea.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: { select: { id: true, nickname: true, avatar: true, username: true } } },
+        orderBy
+      })
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((idea: (typeof items)[number]) => ({
+        id: idea.id,
+        name: idea.name,
+        slug: idea.slug,
+        tagline: idea.tagline,
+        description: idea.description,
+        category: idea.category,
+        tags: idea.tags,
+        status: idea.status,
+        sdk: idea.sdk,
+        embedUrl: idea.embedUrl,
+        cover: idea.cover,
+        icon: idea.icon,
+        hardware: idea.hardware,
+        likes: idea.likesCount,
+        views: idea.viewsCount,
+        forks: idea.forksCount,
+        rewardsCount: idea.rewardsCount,
+        rewardPoints: idea.rewardPoints,
+        rewardAmount: Number(idea.rewardAmount),
+        author: normalizeAuthor(idea.author),
+        createdAt: idea.createdAt,
+        updatedAt: idea.updatedAt,
+        publishedAt: idea.publishedAt
+      }))
+    }
+  })
+
+  app.get('/ideas/categories', async () => {
+    const ideas = await app.prisma.idea.groupBy({
+      by: ['category'],
+      _count: { id: true },
+      orderBy: { _count: { id: 'desc' } }
+    })
+    return ideas.map((item: (typeof ideas)[number]) => ({
+      key: item.category,
+      name: item.category,
+      count: item._count.id
+    }))
+  })
+
+  app.get('/ideas/:id', async (req) => {
+    const { id } = req.params as { id: string }
+    await ensureResourceVisible(app, 'idea', id)
+
+    const idea = await app.prisma.idea.findUnique({
+      where: { id },
+      include: { author: { select: { id: true, nickname: true, avatar: true, username: true } } }
+    })
+    if (!idea) throw app.httpErrors.notFound()
+
+    // 更新浏览数
+    await app.prisma.idea.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => {})
+
+    return {
+      id: idea.id,
+      name: idea.name,
+      slug: idea.slug,
+      tagline: idea.tagline,
+      description: idea.description,
+      category: idea.category,
+      tags: idea.tags,
+      status: idea.status,
+      sdk: idea.sdk,
+      embedUrl: idea.embedUrl,
+      repoUrl: idea.repoUrl,
+      cover: idea.cover,
+      icon: idea.icon,
+      license: idea.license,
+      hardware: idea.hardware,
+      introHeading: idea.introHeading,
+      introParagraphs: idea.introParagraphs,
+      features: idea.features,
+      usageSections: idea.usageSections,
+      likes: idea.likesCount,
+      views: idea.viewsCount + 1,
+      forks: idea.forksCount,
+      rewardsCount: idea.rewardsCount,
+      rewardPoints: idea.rewardPoints,
+      rewardAmount: Number(idea.rewardAmount),
+      author: normalizeAuthor(idea.author),
+      createdAt: idea.createdAt,
+      updatedAt: idea.updatedAt,
+      publishedAt: idea.publishedAt
+    }
+  })
+
+  app.post('/ideas', { preHandler: app.authenticate }, async (req) => {
+    const body = req.body as {
+      name: string
+      slug?: string
+      tagline?: string
+      description: string
+      category?: string
+      tags?: string[]
+      sdk?: string
+      embedUrl?: string
+      repoUrl?: string
+      cover?: string
+      icon?: string
+      license?: string
+      hardware?: string
+      introHeading?: string
+      introParagraphs?: string[]
+      features?: any
+      usageSections?: any
+    }
+    const slug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    const idea = await app.prisma.idea.create({
+      data: {
+        authorId: req.user!.sub,
+        name: body.name,
+        slug,
+        tagline: body.tagline || null,
+        description: body.description,
+        category: body.category || 'AI 应用',
+        tags: body.tags || [],
+        sdk: (body.sdk as any) || 'GRADIO',
+        embedUrl: body.embedUrl || null,
+        repoUrl: body.repoUrl || null,
+        cover: body.cover || null,
+        icon: body.icon || null,
+        license: body.license || null,
+        hardware: body.hardware || null,
+        introHeading: body.introHeading || null,
+        introParagraphs: body.introParagraphs || [],
+        features: body.features || null,
+        usageSections: body.usageSections || null,
+        status: 'BUILDING',
+      }
+    })
+    await createPendingProjection(app, {
+      sourceType: 'idea',
+      sourceId: idea.id,
+      ownerId: req.user!.sub,
+      title: body.name,
+      excerpt: body.tagline || body.description?.slice(0, 200),
+      tags: body.tags,
+    })
+    return { id: idea.id, slug: idea.slug, status: 'pending', message: 'Idea 已提交，等待管理员审核后将在社区展示' }
+  })
+
+  app.post('/ideas/:id/like', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const idea = await app.prisma.idea.findUnique({ where: { id } })
+    if (!idea) throw app.httpErrors.notFound()
+    await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+    return { liked: true }
+  })
+
+  app.post('/ideas/:id/fork', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const original = await app.prisma.idea.findUnique({ where: { id } })
+    if (!original) throw app.httpErrors.notFound()
+    const slug = `${original.slug}-fork-${Date.now().toString(36)}`
+    const forked = await app.prisma.idea.create({
+      data: {
+        authorId: req.user!.sub,
+        name: `${original.name} (Fork)`,
+        slug,
+        tagline: original.tagline,
+        description: original.description,
+        category: original.category,
+        tags: original.tags,
+        sdk: original.sdk,
+        embedUrl: original.embedUrl,
+        repoUrl: original.repoUrl,
+        cover: original.cover,
+        icon: original.icon,
+        license: original.license,
+        hardware: original.hardware,
+        introHeading: original.introHeading,
+        introParagraphs: original.introParagraphs,
+        features: original.features as any,
+        usageSections: original.usageSections as any,
+        status: 'BUILDING',
+      }
+    })
+    await app.prisma.idea.update({ where: { id }, data: { forksCount: { increment: 1 } } })
+    return { id: forked.id, slug: forked.slug }
   })
 
 }
