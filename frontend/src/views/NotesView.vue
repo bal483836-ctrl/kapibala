@@ -153,6 +153,19 @@ const inlineBusy = ref(false);
 const inlineStyle = ref<Record<string, string>>({});
 let savedSelectionRange: Range | null = null;
 const inlineIsSelectionMode = ref(false);
+const inlineStage = ref<"input" | "result">("input");
+const inlineResult = ref("");
+const inlineErr = ref("");
+/** Cursor position snapshot for no-selection mode */
+interface InlineCursorSnapshot {
+  kind: "source" | "rich" | "none";
+  selStart?: number;
+  selEnd?: number;
+  blockIndex?: number;
+  blockOffset?: number;
+  lineNumber?: number;
+}
+let inlineCursorSnap: InlineCursorSnapshot = { kind: "none" };
 
 /* Focused block (Typora-style: focused block shows source) */
 const focusedBlockIndex = ref<number | null>(null);
@@ -222,6 +235,7 @@ let ghostTimer: ReturnType<typeof setTimeout> | null = null;
 let blockRenderTimer: ReturnType<typeof setTimeout> | null = null;
 let outsideClickHandler: ((e: MouseEvent) => void) | null = null;
 let cleanupResize: (() => void) | null = null;
+let suppressAutoSave = false;
 
 /* ═══════════════════════════════════════════════════════════
    Helpers
@@ -961,6 +975,15 @@ async function loadNotes() {
 }
 
 async function openNote(note: Note) {
+  // Flush any pending debounced save for the outgoing note so typed changes aren't lost
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (active.value && active.value.id !== note.id) {
+      await autoSave();
+    }
+  }
+  suppressAutoSave = true;
   active.value = note;
   selectedFolderId.value = note.folderId || "";
   title.value = note.title;
@@ -971,6 +994,12 @@ async function openNote(note: Note) {
   aiMessages.value = [];
   aiInput.value = "";
   uploadedFiles.value = [];
+  await nextTick();
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  suppressAutoSave = false;
   // Do NOT use router.replace here — it causes component remount and state loss
   // URL is only updated on initial load via loadNotes
   nextTick(() => {
@@ -1492,6 +1521,7 @@ async function autoSave() {
 
 watch([title, content], () => {
   if (!active.value) return;
+  if (suppressAutoSave) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(autoSave, 900);
 });
@@ -1574,85 +1604,380 @@ function closeInlinePopup() {
   savedSelectionRange = null;
   inlineIsSelectionMode.value = false;
   inlineBusy.value = false;
+  inlineStage.value = "input";
+  inlineResult.value = "";
+  inlineErr.value = "";
+  inlineCursorSnap = { kind: "none" };
+}
+
+/** Build a simplified summary of the article for low-weight context */
+function buildArticleSummary(exclude?: string) {
+  let src = content.value || "";
+  if (exclude && exclude.trim()) {
+    src = src.replace(exclude, "…〔选区〕…");
+  }
+  return src
+    .replace(/```[\s\S]*?```/g, "〔代码块〕")
+    .replace(/!\[[^\]]*\]\([^\)]*\)/g, "〔图片〕")
+    .replace(/\[([^\]]+)\]\([^\)]*\)/g, "$1")
+    .replace(/[#>*`_~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 1500);
+}
+
+function computePositionHint(): string {
+  if (inlineCursorSnap.kind === "source" && inlineCursorSnap.lineNumber) {
+    return `第 ${inlineCursorSnap.lineNumber} 行`;
+  }
+  if (
+    inlineCursorSnap.kind === "rich" &&
+    typeof inlineCursorSnap.blockIndex === "number"
+  ) {
+    const block = editorBlocks.value[inlineCursorSnap.blockIndex];
+    return `第 ${inlineCursorSnap.blockIndex + 1} 个段落 (${block?.type || "paragraph"})`;
+  }
+  if (inlineIsSelectionMode.value) {
+    const idx = content.value.indexOf(inlineSelection.value);
+    if (idx >= 0) {
+      const before = content.value.slice(0, idx);
+      const line = before.split("\n").length;
+      return `第 ${line} 行（选区）`;
+    }
+  }
+  return "文章末尾";
+}
+
+function captureCursorSnapshot() {
+  // Prefer source-textarea cursor if it has focus
+  const ta = sourceEditorRef.value;
+  if (ta && document.activeElement === ta) {
+    const selStart = ta.selectionStart ?? 0;
+    const selEnd = ta.selectionEnd ?? selStart;
+    const before = ta.value.slice(0, selStart);
+    inlineCursorSnap = {
+      kind: "source",
+      selStart,
+      selEnd,
+      lineNumber: before.split("\n").length,
+    };
+    return;
+  }
+  if (focusedBlockIndex.value !== null) {
+    const blockIdx = focusedBlockIndex.value;
+    const el = editorRef.value?.querySelector(
+      `[data-block-index="${blockIdx}"] .block-source`,
+    ) as HTMLElement | null;
+    let offset = 0;
+    if (el) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        if (el.contains(range.startContainer)) {
+          const pre = document.createRange();
+          pre.selectNodeContents(el);
+          pre.setEnd(range.startContainer, range.startOffset);
+          offset = pre.toString().length;
+        }
+      }
+    }
+    inlineCursorSnap = {
+      kind: "rich",
+      blockIndex: blockIdx,
+      blockOffset: offset,
+    };
+    return;
+  }
+  inlineCursorSnap = { kind: "none" };
 }
 
 function openInlinePopup() {
-  const sel = window.getSelection();
-  const selected = sel?.toString().trim() || "";
+  // Close any already-open popup first (defensive)
+  if (inlinePopupVisible.value) return;
 
-  if (sel && sel.rangeCount > 0 && selected) {
-    savedSelectionRange = sel.getRangeAt(0).cloneRange();
-    inlineIsSelectionMode.value = true;
-    inlineSelection.value = selected;
-  } else {
-    savedSelectionRange = null;
-    inlineIsSelectionMode.value = false;
-    inlineSelection.value = "";
+  savedSelectionRange = null;
+  inlineIsSelectionMode.value = false;
+  inlineSelection.value = "";
+
+  // Case 1: source textarea selection
+  const ta = sourceEditorRef.value;
+  if (ta && document.activeElement === ta) {
+    const start = ta.selectionStart ?? 0;
+    const end = ta.selectionEnd ?? start;
+    if (end > start) {
+      inlineIsSelectionMode.value = true;
+      inlineSelection.value = ta.value.slice(start, end);
+    }
   }
 
-  // Position near selection or center
+  // Case 2: contenteditable (rich) selection
+  if (!inlineIsSelectionMode.value) {
+    const sel = window.getSelection();
+    const selected = sel?.toString() || "";
+    if (sel && sel.rangeCount > 0 && selected.trim()) {
+      const range = sel.getRangeAt(0);
+      const editorRoot = editorWrapRef.value;
+      if (editorRoot && editorRoot.contains(range.commonAncestorContainer)) {
+        savedSelectionRange = range.cloneRange();
+        inlineIsSelectionMode.value = true;
+        inlineSelection.value = selected;
+      }
+    }
+  }
+
+  captureCursorSnapshot();
+
+  // Position under selection or near cursor, centred horizontally when needed
   const editorEl = editorWrapRef.value || document.querySelector(".escr");
+  const POPUP_WIDTH = 560;
+  const POPUP_EST_HEIGHT = 120;
+  let top = 160;
+  let left = 120;
   if (editorEl) {
     const rect = editorEl.getBoundingClientRect();
-    let top = rect.top + 120;
-    let left = rect.left + 80;
-    if (savedSelectionRange) {
-      const selRect = savedSelectionRange.getBoundingClientRect();
-      top = Math.max(
-        rect.top,
-        Math.min(window.innerHeight - 200, selRect.bottom + 8),
-      );
-      left = Math.max(
-        rect.left,
-        Math.min(window.innerWidth - 500, selRect.left),
-      );
+    top = rect.top + 80;
+    left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
+    const anchorRect = savedSelectionRange
+      ? savedSelectionRange.getBoundingClientRect()
+      : null;
+    if (anchorRect && anchorRect.width > 0) {
+      top = anchorRect.bottom + 10;
+      left = anchorRect.left;
+    } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
+      const taRect = sourceEditorRef.value.getBoundingClientRect();
+      top = taRect.top + 32;
+      left = taRect.left + 40;
+    } else if (inlineCursorSnap.kind === "rich") {
+      const el = editorRef.value?.querySelector(
+        `[data-block-index="${inlineCursorSnap.blockIndex}"]`,
+      ) as HTMLElement | null;
+      if (el) {
+        const blockRect = el.getBoundingClientRect();
+        top = blockRect.bottom + 8;
+        left = blockRect.left;
+      }
     }
-    inlineStyle.value = { top: `${top}px`, left: `${left}px` };
   }
+  top = Math.max(12, Math.min(window.innerHeight - POPUP_EST_HEIGHT - 12, top));
+  left = Math.max(12, Math.min(window.innerWidth - POPUP_WIDTH - 12, left));
+  inlineStyle.value = {
+    top: `${top}px`,
+    left: `${left}px`,
+    width: `${POPUP_WIDTH}px`,
+  };
 
+  inlineStage.value = "input";
+  inlineResult.value = "";
+  inlineErr.value = "";
   inlinePopupVisible.value = true;
-  nextTick(() => inlineTextareaRef.value?.focus());
+  nextTick(() => {
+    inlineTextareaRef.value?.focus();
+    autoResizeInline();
+  });
 }
 
 function autoResizeInline() {
   const el = inlineTextareaRef.value;
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, 110) + "px"; // ~5 lines
+  el.style.height = Math.min(el.scrollHeight, 120) + "px";
 }
 
 async function submitInlineAi() {
   if (!inlinePrompt.value.trim() || inlineBusy.value) return;
   inlineBusy.value = true;
+  inlineErr.value = "";
 
-  const contextText = inlineIsSelectionMode.value
-    ? inlineSelection.value
-    : content.value;
+  const positionHint = computePositionHint();
+  const articleSummary = buildArticleSummary(
+    inlineIsSelectionMode.value ? inlineSelection.value : undefined,
+  );
+
+  let beforeCursor = "";
+  let afterCursor = "";
+  if (!inlineIsSelectionMode.value) {
+    if (inlineCursorSnap.kind === "source") {
+      beforeCursor = content.value.slice(0, inlineCursorSnap.selStart || 0);
+      afterCursor = content.value.slice(inlineCursorSnap.selStart || 0);
+    } else if (
+      inlineCursorSnap.kind === "rich" &&
+      typeof inlineCursorSnap.blockIndex === "number"
+    ) {
+      const before = editorBlocks.value
+        .slice(0, inlineCursorSnap.blockIndex)
+        .map((b) => b.raw)
+        .join("\n");
+      const current = editorBlocks.value[inlineCursorSnap.blockIndex]?.raw || "";
+      const off = inlineCursorSnap.blockOffset || 0;
+      beforeCursor = before + (before ? "\n" : "") + current.slice(0, off);
+      afterCursor =
+        current.slice(off) +
+        "\n" +
+        editorBlocks.value
+          .slice(inlineCursorSnap.blockIndex + 1)
+          .map((b) => b.raw)
+          .join("\n");
+    } else {
+      beforeCursor = content.value;
+    }
+  }
 
   try {
     const result = await aiInline(
-      inlineIsSelectionMode.value ? inlineSelection.value : "",
       inlinePrompt.value,
-      contextText.slice(0, 2000),
+      {
+        selection: inlineIsSelectionMode.value ? inlineSelection.value : "",
+        articleSummary,
+        positionHint,
+        beforeCursor,
+        afterCursor,
+        noteTitle: active.value?.title || title.value,
+      },
       selectedModel.value,
     );
-    // Insert result as ghost text at cursor/selection position
-    applyInlineGhost(result.text);
-  } catch {
-    ui.toast("AI 处理失败，请重试", "error");
+    inlineResult.value = (result.text || "").trim();
+    if (!inlineResult.value) {
+      inlineErr.value = "AI 未返回内容";
+    }
+    inlineStage.value = "result";
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "AI 处理失败，请重试";
+    inlineErr.value = msg;
+    inlineStage.value = "result";
+    ui.toast(msg, "error");
   } finally {
     inlineBusy.value = false;
-    closeInlinePopup();
   }
 }
 
-function applyInlineGhost(text: string) {
-  if (!ghostEnabled) return;
-  // Show as ghost text (different color from auto-ghost)
-  ghostText.value = text;
-  ghostVisible.value = true;
-  ghostStreaming.value = false;
-  // User can Tab to accept, Esc to dismiss
+/** Insert text at the tracked cursor snapshot location */
+function insertAtCursor(text: string) {
+  if (inlineCursorSnap.kind === "source") {
+    const start = inlineCursorSnap.selStart ?? content.value.length;
+    const end = inlineCursorSnap.selEnd ?? start;
+    const next =
+      content.value.slice(0, start) + text + content.value.slice(end);
+    content.value = next;
+    nextTick(() => {
+      const ta = sourceEditorRef.value;
+      if (ta) {
+        ta.value = next;
+        const caret = start + text.length;
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+    return;
+  }
+  if (
+    inlineCursorSnap.kind === "rich" &&
+    typeof inlineCursorSnap.blockIndex === "number"
+  ) {
+    const idx = inlineCursorSnap.blockIndex;
+    const block = editorBlocks.value[idx];
+    if (block) {
+      const off = inlineCursorSnap.blockOffset || block.raw.length;
+      const nextRaw = block.raw.slice(0, off) + text + block.raw.slice(off);
+      editorBlocks.value[idx] = {
+        ...block,
+        raw: nextRaw,
+        rendered: renderMarkdown(nextRaw),
+      };
+      content.value = blocksToMarkdown(editorBlocks.value);
+      return;
+    }
+  }
+  // Fallback: append
+  const sep = content.value.endsWith("\n") || !content.value ? "" : "\n\n";
+  content.value = content.value + sep + text;
+}
+
+function replaceSelection(text: string) {
+  if (!inlineSelection.value) return;
+  // Prefer textarea's exact range when the snapshot recorded one
+  if (
+    inlineCursorSnap.kind === "source" &&
+    typeof inlineCursorSnap.selStart === "number" &&
+    typeof inlineCursorSnap.selEnd === "number" &&
+    inlineCursorSnap.selEnd > inlineCursorSnap.selStart
+  ) {
+    const start = inlineCursorSnap.selStart;
+    const end = inlineCursorSnap.selEnd;
+    content.value =
+      content.value.slice(0, start) + text + content.value.slice(end);
+    nextTick(() => {
+      const ta = sourceEditorRef.value;
+      if (ta) {
+        ta.value = content.value;
+        const caret = start + text.length;
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+    return;
+  }
+  const idx = content.value.indexOf(inlineSelection.value);
+  if (idx >= 0) {
+    content.value =
+      content.value.slice(0, idx) +
+      text +
+      content.value.slice(idx + inlineSelection.value.length);
+  } else {
+    insertAtCursor(text);
+  }
+}
+
+function acceptInlineResult() {
+  if (!inlineResult.value) {
+    closeInlinePopup();
+    return;
+  }
+  if (inlineIsSelectionMode.value) {
+    replaceSelection(inlineResult.value);
+  } else {
+    insertAtCursor(inlineResult.value);
+  }
+  if (editorLayout.value === "dual" && sourceEditorRef.value) {
+    sourceEditorRef.value.value = content.value;
+  }
+  ui.toast("已插入 AI 结果", "success", 1200);
+  closeInlinePopup();
+}
+
+function backToInput() {
+  inlineStage.value = "input";
+  inlineErr.value = "";
+  nextTick(() => {
+    inlineTextareaRef.value?.focus();
+    autoResizeInline();
+  });
+}
+
+/** Handle key events inside the popup (capture Tab/Esc/Enter) */
+function onInlinePopupKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeInlinePopup();
+    return;
+  }
+  if (inlineStage.value === "input") {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      submitInlineAi();
+    }
+    return;
+  }
+  // Result stage
+  if (event.key === "Tab") {
+    event.preventDefault();
+    acceptInlineResult();
+    return;
+  }
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    acceptInlineResult();
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1896,6 +2221,30 @@ function bindOutsideClick() {
 
 function bindGlobalHotkeys() {
   const handler = (event: KeyboardEvent) => {
+    // When the inline popup is visible, it owns Tab/Esc/Enter.
+    if (inlinePopupVisible.value) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeInlinePopup();
+        return;
+      }
+      if (event.key === "Tab" && inlineStage.value === "result" && inlineResult.value) {
+        event.preventDefault();
+        acceptInlineResult();
+        return;
+      }
+      if (
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        inlineStage.value === "result" &&
+        inlineResult.value
+      ) {
+        event.preventDefault();
+        acceptInlineResult();
+        return;
+      }
+    }
     // Ctrl+Esc: toggle focus between editor and AI input
     if ((event.ctrlKey || event.metaKey) && event.key === "Escape") {
       event.preventDefault();
@@ -1915,8 +2264,8 @@ function bindGlobalHotkeys() {
       openInlinePopup();
     }
   };
-  window.addEventListener("keydown", handler);
-  return () => window.removeEventListener("keydown", handler);
+  window.addEventListener("keydown", handler, true);
+  return () => window.removeEventListener("keydown", handler, true);
 }
 
 let unbindGlobalHotkeys: (() => void) | null = null;
@@ -1935,7 +2284,14 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  if (saveTimer) clearTimeout(saveTimer);
+  // Flush any pending debounced save so user typing isn't lost on route change
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (active.value) {
+      void autoSave();
+    }
+  }
   if (ghostTimer) clearTimeout(ghostTimer);
   if (blockRenderTimer) clearTimeout(blockRenderTimer);
   if (ghostAbort) ghostAbort.abort();
@@ -2500,45 +2856,69 @@ onBeforeUnmount(() => {
 
     <!-- ═══ INLINE AI POPUP ═══ -->
     <div
+      v-show="inlinePopupVisible"
       class="inline-ai-popup"
-      :class="{ show: inlinePopupVisible }"
+      :class="{ show: inlinePopupVisible, 'stage-result': inlineStage === 'result' }"
       :style="inlineStyle"
+      @keydown="onInlinePopupKeydown"
+      @click.stop
     >
-      <div class="iap-hint" v-if="inlineIsSelectionMode">
-        <span style="color: var(--amber)">●</span> 选区模式 — AI
-        修改将锁定在选中文本内
+      <!-- Context preview (selection chip) -->
+      <div v-if="inlineIsSelectionMode && inlineSelection" class="iap-ctx">
+        <span class="iap-ctx-label">选区</span>
+        <span class="iap-ctx-text">{{ inlineSelection.length > 140 ? inlineSelection.slice(0, 140) + "…" : inlineSelection }}</span>
       </div>
-      <div class="iap-hint" v-else>
-        <span style="color: var(--tx3)">●</span> 全局模式 — AI 将读取全篇上下文
+
+      <!-- Stage: result preview -->
+      <div v-if="inlineStage === 'result'" class="iap-result">
+        <div v-if="inlineErr" class="iap-err">{{ inlineErr }}</div>
+        <div v-else class="iap-result-text">{{ inlineResult }}</div>
       </div>
-      <div class="iap-bar">
+
+      <!-- Stage: input -->
+      <div v-else class="iap-bar">
         <textarea
           ref="inlineTextareaRef"
           class="iap-inp"
           rows="1"
           v-model="inlinePrompt"
           :placeholder="
-            inlineIsSelectionMode ? '对选中内容执行操作...' : '输入 AI 指令...'
+            inlineIsSelectionMode
+              ? '告诉 AI 如何处理选中的文本（例如：将这段话进行扩写）'
+              : '告诉 AI 要在光标处插入什么内容...'
           "
-          @keydown.enter.exact.prevent="submitInlineAi"
-          @keydown.escape.prevent="closeInlinePopup"
           @input="autoResizeInline"
-          style="
-            resize: none;
-            overflow: hidden;
-            min-height: 22px;
-            max-height: 110px;
-            line-height: 1.55;
-          "
         ></textarea>
-        <span v-if="inlineBusy" class="iap-tok">处理中...</span>
-        <span
-          v-else
-          class="iap-tok"
-          style="cursor: pointer"
+        <button
+          class="iap-send"
+          :disabled="inlineBusy || !inlinePrompt.trim()"
           @click="submitInlineAi"
-          >↵</span
+          :title="inlineBusy ? '处理中' : '发送 (Enter)'"
         >
+          <span v-if="inlineBusy" class="iap-spin">◐</span>
+          <span v-else>▲</span>
+        </button>
+      </div>
+
+      <!-- Footer hints -->
+      <div class="iap-foot">
+        <span class="iap-mode">
+          <span class="iap-dot" :class="{ on: inlineIsSelectionMode }"></span>
+          {{ inlineIsSelectionMode ? "选区模式" : "全文模式" }}
+        </span>
+        <div class="iap-keys" v-if="inlineStage === 'input'">
+          <span><span class="iap-kbd">Enter</span> 发送</span>
+          <span><span class="iap-kbd">Esc</span> 取消</span>
+        </div>
+        <div class="iap-keys" v-else-if="inlineErr">
+          <button class="iap-lnk" @click="backToInput">重新编辑</button>
+          <span><span class="iap-kbd">Esc</span> 关闭</span>
+        </div>
+        <div class="iap-keys" v-else>
+          <span><span class="iap-kbd">Tab</span> 采用</span>
+          <span><span class="iap-kbd">Esc</span> 放弃</span>
+          <button class="iap-lnk" @click="backToInput">再问</button>
+        </div>
       </div>
     </div>
 
@@ -3237,4 +3617,194 @@ onBeforeUnmount(() => {
 }
 
 /* ═══ AI auto-resize ═══ */
+
+/* ═══ Inline AI Popup (Alt+I) ═══ */
+.inline-ai-popup {
+  position: fixed;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--s1, #1e1e22);
+  border: 0.5px solid var(--bd2, rgba(255, 255, 255, 0.1));
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+  pointer-events: none;
+}
+.inline-ai-popup.show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.iap-ctx {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(212, 132, 74, 0.08);
+  border-left: 2px solid var(--amber, #d4844a);
+  border-radius: 4px 6px 6px 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tx2, rgba(255, 255, 255, 0.72));
+  max-height: 72px;
+  overflow: hidden;
+}
+.iap-ctx-label {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--amber, #d4844a);
+  color: #1b1b1e;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.iap-ctx-text {
+  flex: 1 1 auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--tx2, rgba(255, 255, 255, 0.75));
+}
+
+.iap-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--s2, rgba(255, 255, 255, 0.04));
+  border: 0.5px solid var(--bd, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.iap-bar:focus-within {
+  border-color: var(--amber, #d4844a);
+  box-shadow: 0 0 0 2px rgba(212, 132, 74, 0.18);
+}
+.iap-inp {
+  flex: 1 1 auto;
+  min-height: 22px;
+  max-height: 120px;
+  padding: 3px 2px;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--tx, rgba(255, 255, 255, 0.92));
+}
+.iap-inp::placeholder {
+  color: var(--tx3, rgba(255, 255, 255, 0.4));
+}
+.iap-send {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--amber, #d4844a);
+  border: none;
+  border-radius: 50%;
+  color: #1b1b1e;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s, opacity 0.12s, background 0.16s;
+}
+.iap-send:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+.iap-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.iap-spin {
+  display: inline-block;
+  animation: iap-spin 0.9s linear infinite;
+}
+@keyframes iap-spin {
+  to { transform: rotate(360deg); }
+}
+
+.iap-result {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--s2, rgba(255, 255, 255, 0.04));
+  border: 0.5px solid var(--bd, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--tx, rgba(255, 255, 255, 0.92));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.iap-result-text {
+  color: var(--tx, rgba(255, 255, 255, 0.92));
+}
+.iap-err {
+  color: #e85b4d;
+}
+
+.iap-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 10.5px;
+  color: var(--tx3, rgba(255, 255, 255, 0.45));
+}
+.iap-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.iap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tx3, rgba(255, 255, 255, 0.4));
+}
+.iap-dot.on {
+  background: var(--amber, #d4844a);
+  box-shadow: 0 0 6px rgba(212, 132, 74, 0.6);
+}
+.iap-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.iap-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 3px;
+  border-radius: 4px;
+  background: var(--s2, rgba(255, 255, 255, 0.08));
+  border: 0.5px solid var(--bd2, rgba(255, 255, 255, 0.12));
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: var(--tx2, rgba(255, 255, 255, 0.7));
+}
+.iap-lnk {
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--amber, #d4844a);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.iap-lnk:hover {
+  text-decoration: underline;
+}
 </style>
