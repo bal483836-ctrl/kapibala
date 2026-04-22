@@ -313,6 +313,7 @@ interface TocItem {
   level: number;
   text: string;
   index: number;
+  line: number;
 }
 function normalizeTocText(text: string) {
   return (text || "")
@@ -346,6 +347,29 @@ function extractHeadingFromLine(line: string) {
     };
   }
 
+  // LaTeX: \title{...} → level 1 (document title)
+  const latexTitle = line.match(/\\title\*?\s*\{([^{}]+)\}/);
+  if (latexTitle) {
+    return { level: 1, text: normalizeTocText(latexTitle[1]) };
+  }
+  // LaTeX: \section{...} / \subsection{...} / \subsubsection{...}
+  const latexSection = line.match(
+    /\\(section|subsection|subsubsection|chapter|part)\*?\s*\{([^{}]+)\}/,
+  );
+  if (latexSection) {
+    const levelMap: Record<string, number> = {
+      part: 1,
+      chapter: 1,
+      section: 1,
+      subsection: 2,
+      subsubsection: 3,
+    };
+    return {
+      level: levelMap[latexSection[1]] || 2,
+      text: normalizeTocText(latexSection[2]),
+    };
+  }
+
   return null;
 }
 
@@ -353,7 +377,7 @@ const tocItems = computed<TocItem[]>(() => {
   const items: TocItem[] = [];
   const lines = content.value.split("\n");
 
-  lines.forEach((line) => {
+  lines.forEach((line, lineIdx) => {
     const heading = extractHeadingFromLine(line);
     if (!heading?.text) return;
     items.push({
@@ -361,67 +385,264 @@ const tocItems = computed<TocItem[]>(() => {
       level: heading.level,
       text: heading.text,
       index: items.length,
+      line: lineIdx,
     });
   });
 
   return items;
 });
 
+function scrollTextareaToLine(ta: HTMLTextAreaElement, lineNumber: number) {
+  const lineHeight = 13 * 1.7; // matches .source-textarea line-height (13px font, 1.7)
+  const targetTop = Math.max(0, lineNumber * lineHeight - ta.clientHeight / 3);
+  ta.scrollTop = targetTop;
+  // Place caret at the start of that line for visual feedback
+  const lines = ta.value.split("\n");
+  const offset = lines.slice(0, lineNumber).reduce((sum, l) => sum + l.length + 1, 0);
+  ta.focus();
+  ta.setSelectionRange(offset, offset);
+  sourceScrollTop.value = ta.scrollTop;
+}
+
 function scrollToHeading(item: TocItem) {
   tocActiveId.value = item.id;
-  const container =
-    editorLayout.value === "dual" ? previewRef.value : editorRef.value;
-  if (!container) return;
 
-  const escapedId =
-    typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id;
-  const targetById = container.querySelector(`#${escapedId}`);
-  if (targetById) {
-    targetById.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+  // Dual mode: try the rendered preview on the right
+  if (editorLayout.value === "dual") {
+    const container = previewRef.value;
+    if (container) {
+      const escapedId =
+        typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id;
+      const targetById = container.querySelector(`#${escapedId}`);
+      if (targetById) {
+        targetById.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        const headings = container.querySelectorAll("h1, h2, h3");
+        if (item.index >= 0 && headings[item.index]) {
+          headings[item.index].scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+      }
+    }
+    // Also scroll the source textarea so both sides stay aligned
+    if (sourceEditorRef.value) {
+      scrollTextareaToLine(sourceEditorRef.value, item.line);
+    }
     return;
   }
 
-  const headings = container.querySelectorAll("h1, h2, h3");
-  if (item.index >= 0 && headings[item.index]) {
-    headings[item.index].scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+  // Single mode – rich markdown (block editor)
+  if (isRichSingleMode.value) {
+    const container = editorRef.value;
+    if (!container) return;
+    const escapedId =
+      typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id;
+    const targetById = container.querySelector(`#${escapedId}`);
+    if (targetById) {
+      targetById.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const headings = container.querySelectorAll("h1, h2, h3");
+    if (item.index >= 0 && headings[item.index]) {
+      headings[item.index].scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+    return;
+  }
+
+  // Single mode – source textarea (LaTeX or markdown source view)
+  if (sourceEditorRef.value) {
+    scrollTextareaToLine(sourceEditorRef.value, item.line);
   }
 }
 
 /* ═══════════════════════════════════════════════════════════
    Markdown / LaTeX Rendering
    ═══════════════════════════════════════════════════════════ */
+/**
+ * Convert a LaTeX document into Markdown-with-math that renderMarkdown()
+ * (marked + KaTeX) can handle. Preserves math integrity by replacing
+ * math environments BEFORE collapsing general LaTeX syntax.
+ */
 function renderLatexPreview(input: string) {
-  const documentBody =
-    input.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/)?.[1] || input;
+  const raw = input || "";
 
-  const normalized = documentBody
-    .replace(/\\title\{([^{}]+)\}/g, "\n# $1\n")
-    .replace(/\\author\{([^{}]+)\}/g, "\n$1\n")
-    .replace(/\\date\{([^{}]+)\}/g, "")
+  // Extract title/author/date from preamble for rendering above the body
+  const preamble = raw.split(/\\begin\{document\}/)[0] || "";
+  const bodyMatch = raw.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/);
+  let body = bodyMatch ? bodyMatch[1] : raw;
+
+  const titleFromPreamble =
+    preamble.match(/\\title\*?\s*\{([^{}]+)\}/)?.[1] || "";
+  const authorFromPreamble =
+    preamble.match(/\\author\*?\s*\{([^{}]+)\}/)?.[1] || "";
+  const dateFromPreamble =
+    preamble.match(/\\date\*?\s*\{([^{}]+)\}/)?.[1] || "";
+
+  // Protect math environments & display math BEFORE any other transformation
+  interface Slot { kind: "display" | "inline" | "verbatim"; content: string }
+  const slots: Slot[] = [];
+  const slot = (kind: Slot["kind"], content: string) => {
+    const idx = slots.length;
+    slots.push({ kind, content });
+    return ` MATH${idx} `;
+  };
+
+  // \begin{equation}...\end{equation} and common display-math environments
+  body = body.replace(
+    /\\begin\{(equation\*?|align\*?|aligned|gather\*?|multline\*?|displaymath|split|cases)\}([\s\S]*?)\\end\{\1\}/g,
+    (_m, env: string, inner: string) => {
+      const normalized = env.replace(/\*$/, "");
+      // Some envs map to KaTeX-supported "aligned" context
+      const body = inner.trim();
+      let texSrc: string;
+      switch (normalized) {
+        case "equation":
+          texSrc = body;
+          break;
+        case "displaymath":
+          texSrc = body;
+          break;
+        case "align":
+        case "aligned":
+          texSrc = `\\begin{aligned}${body}\\end{aligned}`;
+          break;
+        case "gather":
+          texSrc = `\\begin{gathered}${body}\\end{gathered}`;
+          break;
+        case "multline":
+          texSrc = `\\begin{aligned}${body}\\end{aligned}`;
+          break;
+        case "cases":
+          texSrc = `\\begin{cases}${body}\\end{cases}`;
+          break;
+        case "split":
+          texSrc = `\\begin{aligned}${body}\\end{aligned}`;
+          break;
+        default:
+          texSrc = body;
+      }
+      return slot("display", texSrc);
+    },
+  );
+
+  // \[ ... \] display math
+  body = body.replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) =>
+    slot("display", inner.trim()),
+  );
+  // $$ ... $$ display math
+  body = body.replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner: string) =>
+    slot("display", inner.trim()),
+  );
+  // \( ... \) inline math
+  body = body.replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) =>
+    slot("inline", inner.trim()),
+  );
+  // $...$ inline math (single-line, unescaped)
+  body = body.replace(/(^|[^\\])\$([^$\n]+?)\$/g, (_m, pre: string, inner: string) =>
+    pre + slot("inline", inner.trim()),
+  );
+
+  // Protect verbatim / lstlisting
+  body = body.replace(
+    /\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g,
+    (_m, _env: string, inner: string) => slot("verbatim", inner),
+  );
+
+  // Now safe to transform the text portion
+  let md = body
+    // Structural commands
     .replace(/\\maketitle/g, "")
-    .replace(/\\section\*?\{([^{}]+)\}/g, "\n# $1\n")
-    .replace(/\\subsection\*?\{([^{}]+)\}/g, "\n## $1\n")
-    .replace(/\\subsubsection\*?\{([^{}]+)\}/g, "\n### $1\n")
-    .replace(/\\paragraph\*?\{([^{}]+)\}/g, "\n**$1**\n")
-    .replace(/\\textbf\{([^{}]+)\}/g, "**$1**")
-    .replace(/\\emph\{([^{}]+)\}/g, "*$1*")
-    .replace(/\\begin\{(equation\*?|align\*?|gather\*?|displaymath)\}/g, "\n$$\n")
-    .replace(/\\end\{(equation\*?|align\*?|gather\*?|displaymath)\}/g, "\n$$\n")
-    .replace(/\\\[/g, "$$")
-    .replace(/\\\]/g, "$$")
-    .replace(/\\begin\{itemize\}|\\end\{itemize\}|\\begin\{enumerate\}|\\end\{enumerate\}/g, "")
-    .replace(/\\item\s+/g, "- ")
-    .replace(/\\\\/g, "  \n")
+    .replace(/\\tableofcontents/g, "")
+    .replace(/\\newpage|\\clearpage|\\pagebreak/g, "\n\n")
+    .replace(/\\noindent/g, "")
+    .replace(/\\par\b/g, "\n\n")
+    .replace(/\\label\s*\{[^{}]*\}/g, "")
+    // Headings
+    .replace(/\\(?:part|chapter)\*?\s*\{([^{}]+)\}/g, "\n# $1\n")
+    .replace(/\\section\*?\s*\{([^{}]+)\}/g, "\n# $1\n")
+    .replace(/\\subsection\*?\s*\{([^{}]+)\}/g, "\n## $1\n")
+    .replace(/\\subsubsection\*?\s*\{([^{}]+)\}/g, "\n### $1\n")
+    .replace(/\\paragraph\*?\s*\{([^{}]+)\}/g, "\n**$1**\n")
+    .replace(/\\subparagraph\*?\s*\{([^{}]+)\}/g, "\n**$1**\n")
+    // Typography
+    .replace(/\\textbf\s*\{([^{}]+)\}/g, "**$1**")
+    .replace(/\\textit\s*\{([^{}]+)\}/g, "*$1*")
+    .replace(/\\emph\s*\{([^{}]+)\}/g, "*$1*")
+    .replace(/\\underline\s*\{([^{}]+)\}/g, "<u>$1</u>")
+    .replace(/\\texttt\s*\{([^{}]+)\}/g, "`$1`")
+    .replace(/\\textsc\s*\{([^{}]+)\}/g, "$1")
+    .replace(/\\textsuperscript\s*\{([^{}]+)\}/g, "<sup>$1</sup>")
+    .replace(/\\textsubscript\s*\{([^{}]+)\}/g, "<sub>$1</sub>")
+    // Links
+    .replace(/\\href\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "[$2]($1)")
+    .replace(/\\url\s*\{([^{}]+)\}/g, "<$1>")
+    // References (render as plain text placeholders)
+    .replace(/\\(?:eqref|ref|pageref)\s*\{([^{}]+)\}/g, "[$1]")
+    .replace(/\\cite(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, "[$1]")
+    .replace(/\\footnote\s*\{([^{}]+)\}/g, " _($1)_ ")
+    // Lists
+    .replace(/\\begin\{itemize\}/g, "\n")
+    .replace(/\\end\{itemize\}/g, "\n")
+    .replace(/\\begin\{enumerate\}/g, "\n")
+    .replace(/\\end\{enumerate\}/g, "\n")
+    .replace(/\\begin\{description\}/g, "\n")
+    .replace(/\\end\{description\}/g, "\n")
+    .replace(/\\item\s*\[([^\]]+)\]\s*/g, "\n- **$1** ")
+    .replace(/\\item\s+/g, "\n- ")
+    // Figure/table captions → blockquote
+    .replace(/\\begin\{figure\}\[?[^\]]*\]?/g, "\n")
+    .replace(/\\end\{figure\}/g, "\n")
+    .replace(/\\begin\{table\}\[?[^\]]*\]?/g, "\n")
+    .replace(/\\end\{table\}/g, "\n")
+    .replace(/\\centering/g, "")
+    .replace(/\\caption\s*\{([^{}]+)\}/g, "\n> **图表：** $1\n")
+    .replace(/\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, "_（图片：$1）_")
+    // Quote / abstract
+    .replace(/\\begin\{(quote|quotation|abstract)\}/g, "\n> ")
+    .replace(/\\end\{(quote|quotation|abstract)\}/g, "\n")
+    // Spacing / line breaks
+    .replace(/\\\\(?:\[[^\]]*\])?/g, "  \n")
+    .replace(/\\vspace\s*\{[^{}]*\}/g, "")
+    .replace(/\\hspace\s*\{[^{}]*\}/g, " ")
+    .replace(/\\hfill/g, " ")
+    .replace(/\\smallskip|\\medskip|\\bigskip/g, "\n\n")
+    // Remove remaining unknown preamble/pkg commands (conservative: only one-arg form)
+    .replace(/\\(usepackage|documentclass|setlength|renewcommand|newcommand|providecommand|setcounter|pagestyle|thispagestyle|bibliographystyle|bibliography|input|include|AtBeginDocument|AtEndDocument|geometry)(\[[^\]]*\])?\s*\{[^{}]*\}/g, "")
+    // Escapes
+    .replace(/\\&/g, "&")
+    .replace(/\\%/g, "%")
+    .replace(/\\_/g, "_")
+    .replace(/\\#/g, "#")
+    .replace(/\\\$/g, "$")
+    .replace(/\\\{/g, "{")
+    .replace(/\\\}/g, "}")
+    .replace(/~/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  return renderMarkdown(normalized || input);
+  // Prepend title / author / date from preamble
+  const header: string[] = [];
+  if (titleFromPreamble) header.push(`# ${titleFromPreamble.trim()}`);
+  if (authorFromPreamble) header.push(`*${authorFromPreamble.trim()}*`);
+  if (dateFromPreamble) header.push(`${dateFromPreamble.trim()}`);
+  if (header.length) md = `${header.join("\n\n")}\n\n${md}`;
+
+  // Re-inject math/verbatim slots using the forms renderMarkdown understands
+  md = md.replace(/ MATH(\d+) /g, (_m, idxStr: string) => {
+    const s = slots[Number(idxStr)];
+    if (!s) return "";
+    if (s.kind === "display") return `\n\n$$\n${s.content}\n$$\n\n`;
+    if (s.kind === "inline") return `$${s.content}$`;
+    // verbatim
+    return `\n\n\`\`\`\n${s.content}\n\`\`\`\n\n`;
+  });
+
+  return renderMarkdown(md || input);
 }
 
 const renderedPreview = computed(() => {
@@ -2457,9 +2678,28 @@ onBeforeUnmount(() => {
     <div class="notes-body">
       <div class="notes-row">
         <!-- ═══ TOC SIDEBAR ═══ -->
-        <div class="ntoc" :class="{ show: showToc && tocItems.length > 0 }">
-          <div class="ntoc-head">目录</div>
-          <div class="ntoc-body">
+        <div
+          class="ntoc"
+          :class="{
+            show: showToc && tocItems.length > 0,
+            collapsed: !showToc,
+            empty: tocItems.length === 0,
+          }"
+        >
+          <div class="ntoc-head">
+            <span class="ntoc-title">目录</span>
+            <button
+              class="ntoc-toggle"
+              :title="showToc ? '折叠目录' : '展开目录'"
+              @click="showToc = !showToc"
+            >
+              {{ showToc ? "‹" : "›" }}
+            </button>
+          </div>
+          <div class="ntoc-body" v-show="showToc">
+            <div v-if="tocItems.length === 0" class="ntoc-empty">
+              暂无标题
+            </div>
             <div
               v-for="item in tocItems"
               :key="item.id"
@@ -2475,6 +2715,14 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+
+        <!-- TOC expand strip when collapsed -->
+        <div
+          v-if="!showToc"
+          class="ntoc-expand-strip"
+          title="展开目录"
+          @click="showToc = true"
+        ></div>
 
         <!-- ═══ EDITOR CENTER ═══ -->
         <div class="ecent" ref="editorWrapRef">
@@ -3528,6 +3776,87 @@ onBeforeUnmount(() => {
   min-width: 176px;
   padding: 8px 0 8px 6px;
   box-sizing: border-box;
+  transition: width 0.18s ease, min-width 0.18s ease, flex-basis 0.18s ease, padding 0.18s ease;
+}
+.ntoc.collapsed {
+  flex: 0 0 24px;
+  width: 24px;
+  min-width: 24px;
+  padding: 8px 0 8px 4px;
+}
+.ntoc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px 6px;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  color: var(--tx3);
+  text-transform: uppercase;
+}
+.ntoc.collapsed .ntoc-head {
+  justify-content: center;
+  padding: 2px 0 6px 0;
+}
+.ntoc.collapsed .ntoc-title {
+  display: none;
+}
+.ntoc-title {
+  font-weight: 600;
+}
+.ntoc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0.5px solid var(--bd2, rgba(255, 255, 255, 0.12));
+  border-radius: 4px;
+  color: var(--tx3);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.ntoc-toggle:hover {
+  color: var(--amber, #d4844a);
+  border-color: var(--amber, #d4844a);
+}
+.ntoc-expand-strip {
+  position: relative;
+  flex: 0 0 4px;
+  width: 4px;
+  cursor: pointer;
+  background: transparent;
+  transition: background 0.12s;
+}
+.ntoc-expand-strip::after {
+  content: "›";
+  position: absolute;
+  top: 12px;
+  left: -2px;
+  width: 12px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--tx3);
+  opacity: 0.6;
+  transition: opacity 0.12s;
+}
+.ntoc-expand-strip:hover {
+  background: rgba(212, 132, 74, 0.12);
+}
+.ntoc-expand-strip:hover::after {
+  opacity: 1;
+  color: var(--amber, #d4844a);
+}
+.ntoc-empty {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--tx3);
+  opacity: 0.7;
+  font-style: italic;
 }
 .ntoc-body {
   display: flex;
