@@ -4,13 +4,27 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { IdeaApi } from '@/api/endpoints'
+import { useRewardAction } from '@/composables/useRewardAction'
+import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
+const { rewarding, rewarded: coined, resetRewardState, submitReward } = useRewardAction()
+const showCoinModal = ref(false)
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
+
+interface IdeaFile {
+  id: string
+  name: string
+  size: string
+  url?: string
+  accessMode: 'free' | 'apply' | 'paid'
+  price?: number
+  description?: string
+}
 
 interface IdeaCard {
   id: string
@@ -41,6 +55,7 @@ interface IdeaDetail extends IdeaCard {
   introParagraphs: string[]
   features: Array<{ icon: string; label: string; desc?: string }> | null
   usageSections: Array<{ title: string; body: string }> | null
+  files: IdeaFile[]
   rewardsCount: number
   rewardPoints: number
   rewardAmount: number
@@ -54,7 +69,7 @@ const categoryMeta = ref<Array<{ key: string; name: string; count: number }>>([]
 const activeCategory = ref('全部')
 const keyword = ref('')
 const sortBy = ref('trending')
-const activeTab = ref<'app' | 'intro' | 'community'>('app')
+const activeTab = ref<'intro' | 'app' | 'files' | 'community'>('intro')
 const currentIdeaId = ref<string | null>(null)
 const showDetail = ref(false)
 const ideaDetailCache = ref<Record<string, any>>({})
@@ -88,6 +103,12 @@ const categoryIcons: Record<string, string> = {
   '游戏': '🎮', '其他': '📦'
 }
 
+const accessModeLabels: Record<string, { label: string; icon: string; color: string; bg: string }> = {
+  free: { label: '免费下载', icon: '✓', color: '#10b981', bg: 'rgba(16,185,129,.12)' },
+  apply: { label: '需申请', icon: '📋', color: '#f59e0b', bg: 'rgba(245,158,11,.12)' },
+  paid: { label: '付费下载', icon: '💰', color: '#ef4444', bg: 'rgba(239,68,68,.12)' },
+}
+
 function getIconForIdea(idea: IdeaCard): string {
   if (idea.icon) return idea.icon
   return categoryIcons[idea.category] || sdkIcons[idea.sdk] || '💡'
@@ -118,6 +139,15 @@ function formatNumber(n: number): string {
   return String(n)
 }
 
+function formatFileSize(size: string): string {
+  const n = Number(size)
+  if (isNaN(n)) return size
+  if (n >= 1073741824) return `${(n / 1073741824).toFixed(1)} GB`
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${n} B`
+}
+
 function timeAgo(dateStr: string): string {
   const now = Date.now()
   const diff = now - new Date(dateStr).getTime()
@@ -134,6 +164,15 @@ function timeAgo(dateStr: string): string {
 }
 
 // ── Fallback 数据 ──────────────────────────────────────────────────────────────
+
+const fallbackFiles: IdeaFile[] = [
+  { id: 'f1', name: 'model_weights.safetensors', size: '4831838208', accessMode: 'free', description: '模型权重文件' },
+  { id: 'f2', name: 'config.json', size: '1024', accessMode: 'free', description: '模型配置文件' },
+  { id: 'f3', name: 'training_data.zip', size: '2147483648', accessMode: 'apply', description: '训练数据集（需申请后下载）' },
+  { id: 'f4', name: 'premium_checkpoint.bin', size: '8589934592', accessMode: 'paid', price: 9.9, description: '高级微调检查点' },
+  { id: 'f5', name: 'README.md', size: '4096', accessMode: 'free', description: '项目说明文档' },
+  { id: 'f6', name: 'examples.zip', size: '52428800', accessMode: 'free', description: '示例文件合集' },
+]
 
 const fallbackIdeas: IdeaCard[] = [
   {
@@ -244,8 +283,16 @@ const currentIdea = computed<IdeaDetail | null>(() => {
   const card = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(
     item => item.id === currentIdeaId.value || item.slug === currentIdeaId.value
   )
-  if (card) return { ...card, repoUrl: null, license: null, introHeading: null, introParagraphs: [], features: null, usageSections: null, rewardsCount: 0, rewardPoints: 0, rewardAmount: 0, publishedAt: null } as IdeaDetail
+  if (card) return {
+    ...card, repoUrl: null, license: null, introHeading: null, introParagraphs: [],
+    features: null, usageSections: null, files: fallbackFiles,
+    rewardsCount: 0, rewardPoints: 0, rewardAmount: 0, publishedAt: null
+  } as IdeaDetail
   return null
+})
+
+const ideaFiles = computed<IdeaFile[]>(() => {
+  return currentIdea.value?.files?.length ? currentIdea.value.files : fallbackFiles
 })
 
 // ── 数据加载 ──────────────────────────────────────────────────────────────────
@@ -285,9 +332,10 @@ async function loadIdeaDetail(id: string) {
 function openIdeaDetail(id: string) {
   currentIdeaId.value = id
   showDetail.value = true
-  activeTab.value = 'app'
+  activeTab.value = 'intro'
   liked.value = false
   headerCollapsed.value = false
+  resetRewardState()
   router.replace({ path: `/idea/${id}` }).catch(() => undefined)
   void loadIdeaDetail(id)
   nextTick(() => {
@@ -358,6 +406,55 @@ function openRepoUrl() {
     return
   }
   window.open(currentIdea.value.repoUrl, '_blank', 'noopener,noreferrer')
+}
+
+// ── 投币 ──────────────────────────────────────────────────────────────────────
+
+function openCoinModal() {
+  if (!currentIdea.value) return
+  if (!ensureAuth()) return
+  showCoinModal.value = true
+}
+
+async function tipCoin(payload: { points: number; amount: number; message: string }) {
+  if (!currentIdea.value || !currentIdeaId.value) return
+  const ok = await submitReward({
+    targetType: 'idea',
+    targetId: currentIdeaId.value,
+    points: payload.points,
+    amount: payload.amount,
+    message: payload.message,
+    actionLabel: '投币',
+    successLabel: '投币成功',
+    onApplied: () => {
+      if (!currentIdea.value) return
+      const cached = ideaDetailCache.value[currentIdeaId.value!]
+      if (cached) {
+        cached.rewardPoints = Number(cached.rewardPoints || 0) + payload.points
+        cached.rewardAmount = Number(cached.rewardAmount || 0) + payload.amount
+        cached.rewardsCount = Number(cached.rewardsCount || 0) + 1
+      }
+    }
+  })
+  if (ok) showCoinModal.value = false
+}
+
+// ── 文件下载 ──────────────────────────────────────────────────────────────────
+
+function handleFileAction(file: IdeaFile) {
+  if (file.accessMode === 'free') {
+    if (file.url) {
+      window.open(file.url, '_blank', 'noopener,noreferrer')
+    } else {
+      ui.toast('文件下载链接暂未提供', 'info')
+    }
+  } else if (file.accessMode === 'apply') {
+    if (!ensureAuth()) return
+    ui.toast('已提交下载申请，请等待作者审核', 'success')
+  } else if (file.accessMode === 'paid') {
+    if (!ensureAuth()) return
+    ui.toast(`该文件需要支付 ¥${file.price || 0} 后下载`, 'info')
+  }
 }
 
 function authorInitial(author: IdeaCard['author']): string {
@@ -442,7 +539,6 @@ watch(() => route.params.id, (id) => {
         <div class="idea-body">
           <div class="igrid">
             <div v-for="idea in filteredIdeas" :key="idea.id" class="icrd" @click="openIdeaDetail(idea.id)">
-              <!-- 卡片封面 / 图标区域 -->
               <div class="icrd-cover" :style="{ background: idea.cover ? `url(${idea.cover}) center/cover` : getIconBg(idea) }">
                 <div v-if="!idea.cover" class="icrd-icon-overlay">{{ getIconForIdea(idea) }}</div>
                 <div class="icrd-status" :style="{ background: getStatusMeta(idea.status).bg, color: getStatusMeta(idea.status).color }">
@@ -450,7 +546,6 @@ watch(() => route.params.id, (id) => {
                   {{ getStatusMeta(idea.status).label }}
                 </div>
               </div>
-              <!-- 卡片信息 -->
               <div class="icrd-body">
                 <div class="icrd-head">
                   <div class="icrd-name">{{ idea.name }}</div>
@@ -521,9 +616,9 @@ watch(() => route.params.id, (id) => {
             <!-- 操作按钮 -->
             <div class="idea-hero-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
-              <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ currentIdea.likes }}</button>
-              <button class="btn btn-g btn-sm" @click="forkIdea()">🔀 Fork {{ currentIdea.forks }}</button>
-              <button class="btn btn-g btn-sm" @click="shareIdea()">↗ 分享</button>
+              <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
+              <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${currentIdea.rewardPoints || 0}` : `投币 ${currentIdea.rewardPoints || 0}` }}</button>
+              <button class="btn btn-g btn-sm" @click="forkIdea()">🔀 Fork {{ formatNumber(currentIdea.forks) }}</button>
               <button class="btn btn-g btn-sm" @click="openRepoUrl()" v-if="currentIdea.repoUrl">📂 代码</button>
             </div>
           </div>
@@ -538,52 +633,26 @@ watch(() => route.params.id, (id) => {
             </div>
             <div class="idea-mini-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
+              <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰</button>
               <button class="btn btn-g btn-sm" @click="toggleLike()">{{ liked ? '❤' : '♡' }}</button>
             </div>
           </div>
 
           <!-- Tab 栏 -->
           <div class="idea-tabs">
-            <button class="idea-tab" :class="{ on: activeTab === 'app' }" @click="activeTab = 'app'">App</button>
             <button class="idea-tab" :class="{ on: activeTab === 'intro' }" @click="activeTab = 'intro'">介绍</button>
+            <button class="idea-tab" :class="{ on: activeTab === 'app' }" @click="activeTab = 'app'">App</button>
+            <button class="idea-tab" :class="{ on: activeTab === 'files' }" @click="activeTab = 'files'">文件</button>
             <button class="idea-tab" :class="{ on: activeTab === 'community' }" @click="activeTab = 'community'">Community</button>
           </div>
         </div>
 
         <!-- 内容区域 -->
         <div ref="detailScrollEl" class="idea-scroll" @scroll="handleDetailScroll">
-          <!-- App Tab: 嵌入应用 -->
-          <div v-show="activeTab === 'app'" class="idea-app-area">
-            <div v-if="currentIdea.embedUrl" class="idea-embed-wrap">
-              <iframe
-                :src="currentIdea.embedUrl"
-                class="idea-embed-iframe"
-                frameborder="0"
-                allow="accelerometer; camera; encrypted-media; gyroscope; microphone"
-                allowfullscreen
-              ></iframe>
-            </div>
-            <div v-else class="idea-embed-placeholder">
-              <div class="embed-ph-icon">{{ getIconForIdea(currentIdea) }}</div>
-              <div class="embed-ph-title">{{ currentIdea.name }}</div>
-              <div class="embed-ph-desc">{{ currentIdea.tagline || currentIdea.description }}</div>
-              <div class="embed-ph-status">
-                <span class="idea-status-badge" :style="{ background: getStatusMeta(currentIdea.status).bg, color: getStatusMeta(currentIdea.status).color }">
-                  <span class="status-dot" :style="{ background: getStatusMeta(currentIdea.status).dot }"></span>
-                  {{ getStatusMeta(currentIdea.status).label }}
-                </span>
-              </div>
-              <div class="embed-ph-hint" v-if="currentIdea.status === 'BUILDING'">应用正在构建中，请稍后再来...</div>
-              <div class="embed-ph-hint" v-else-if="currentIdea.status === 'ERROR'">应用遇到错误，请联系作者</div>
-              <div class="embed-ph-hint" v-else>应用暂未提供在线体验</div>
-            </div>
-          </div>
-
-          <!-- 介绍 Tab -->
+          <!-- 介绍 Tab (首页) -->
           <div v-show="activeTab === 'intro'" class="idea-intro-area">
             <div class="idea-intro-layout">
               <div class="idea-intro-main">
-                <!-- 介绍标题 -->
                 <section class="idea-section" v-if="currentIdea.introHeading || currentIdea.introParagraphs?.length">
                   <div class="idea-section-title">📖 {{ currentIdea.introHeading || '关于 ' + currentIdea.name }}</div>
                   <div class="idea-markdown">
@@ -591,7 +660,6 @@ watch(() => route.params.id, (id) => {
                   </div>
                 </section>
 
-                <!-- 功能特性 -->
                 <section class="idea-section" v-if="currentIdea.features?.length">
                   <div class="idea-section-title">⚡ 功能特性</div>
                   <div class="idea-feature-grid">
@@ -603,7 +671,6 @@ watch(() => route.params.id, (id) => {
                   </div>
                 </section>
 
-                <!-- 使用方法 -->
                 <section class="idea-section" v-if="currentIdea.usageSections?.length">
                   <div class="idea-section-title">📘 使用方法</div>
                   <div class="idea-markdown">
@@ -614,7 +681,6 @@ watch(() => route.params.id, (id) => {
                   </div>
                 </section>
 
-                <!-- 默认介绍（当没有自定义介绍时） -->
                 <section class="idea-section" v-if="!currentIdea.introHeading && !currentIdea.introParagraphs?.length && !currentIdea.features?.length">
                   <div class="idea-section-title">📖 关于 {{ currentIdea.name }}</div>
                   <div class="idea-markdown">
@@ -684,6 +750,76 @@ watch(() => route.params.id, (id) => {
             </div>
           </div>
 
+          <!-- App Tab: 嵌入应用 -->
+          <div v-show="activeTab === 'app'" class="idea-app-area">
+            <div v-if="currentIdea.embedUrl" class="idea-embed-wrap">
+              <iframe
+                :src="currentIdea.embedUrl"
+                class="idea-embed-iframe"
+                frameborder="0"
+                allow="accelerometer; camera; encrypted-media; gyroscope; microphone"
+                allowfullscreen
+              ></iframe>
+            </div>
+            <div v-else class="idea-embed-placeholder">
+              <div class="embed-ph-icon">{{ getIconForIdea(currentIdea) }}</div>
+              <div class="embed-ph-title">{{ currentIdea.name }}</div>
+              <div class="embed-ph-desc">{{ currentIdea.tagline || currentIdea.description }}</div>
+              <div class="embed-ph-status">
+                <span class="idea-status-badge" :style="{ background: getStatusMeta(currentIdea.status).bg, color: getStatusMeta(currentIdea.status).color }">
+                  <span class="status-dot" :style="{ background: getStatusMeta(currentIdea.status).dot }"></span>
+                  {{ getStatusMeta(currentIdea.status).label }}
+                </span>
+              </div>
+              <div class="embed-ph-hint" v-if="currentIdea.status === 'BUILDING'">应用正在构建中，请稍后再来...</div>
+              <div class="embed-ph-hint" v-else-if="currentIdea.status === 'ERROR'">应用遇到错误，请联系作者</div>
+              <div class="embed-ph-hint" v-else>应用暂未提供在线体验</div>
+            </div>
+          </div>
+
+          <!-- 文件 Tab -->
+          <div v-show="activeTab === 'files'" class="idea-files-area">
+            <div class="idea-files-header">
+              <div class="idea-files-title">📁 文件列表</div>
+              <div class="idea-files-count">{{ ideaFiles.length }} 个文件</div>
+            </div>
+            <div class="idea-files-list">
+              <div v-for="file in ideaFiles" :key="file.id" class="idea-file-row">
+                <div class="idea-file-icon">
+                  {{ file.name.endsWith('.safetensors') || file.name.endsWith('.bin') ? '🧠' :
+                     file.name.endsWith('.json') ? '📋' :
+                     file.name.endsWith('.zip') ? '📦' :
+                     file.name.endsWith('.md') ? '📝' : '📄' }}
+                </div>
+                <div class="idea-file-info">
+                  <div class="idea-file-name">{{ file.name }}</div>
+                  <div class="idea-file-meta">
+                    <span class="idea-file-size">{{ formatFileSize(file.size) }}</span>
+                    <span v-if="file.description" class="idea-file-desc">{{ file.description }}</span>
+                  </div>
+                </div>
+                <div class="idea-file-access">
+                  <span class="idea-file-badge" :style="{ background: accessModeLabels[file.accessMode].bg, color: accessModeLabels[file.accessMode].color }">
+                    {{ accessModeLabels[file.accessMode].icon }} {{ accessModeLabels[file.accessMode].label }}
+                  </span>
+                  <span v-if="file.accessMode === 'paid' && file.price" class="idea-file-price">¥{{ file.price }}</span>
+                </div>
+                <button class="btn btn-sm idea-file-btn" :class="{
+                  'btn-p': file.accessMode === 'free',
+                  'btn-g': file.accessMode === 'apply',
+                  'btn-w': file.accessMode === 'paid'
+                }" @click="handleFileAction(file)">
+                  {{ file.accessMode === 'free' ? '下载' : file.accessMode === 'apply' ? '申请下载' : '购买' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="!ideaFiles.length" class="idea-files-empty">
+              <div style="font-size:36px; margin-bottom:12px">📁</div>
+              <div style="font-size:14px; color:var(--tx2)">暂无文件</div>
+              <div style="font-size:12px; color:var(--tx3); margin-top:6px">作者尚未上传任何文件</div>
+            </div>
+          </div>
+
           <!-- Community Tab -->
           <div v-show="activeTab === 'community'" class="idea-community-area">
             <div class="idea-community-placeholder">
@@ -694,6 +830,18 @@ watch(() => route.params.id, (id) => {
           </div>
         </div>
       </div>
+
+      <!-- 投币弹窗 -->
+      <CoinRewardModal
+        :model-value="showCoinModal"
+        :loading="rewarding"
+        :target-title="currentIdea.name"
+        :target-subtitle="`Idea · ${currentIdea.author?.nickname || currentIdea.author?.name || '匿名'}`"
+        :target-icon="getIconForIdea(currentIdea)"
+        :target-accent="getIconBg(currentIdea)"
+        @update:model-value="showCoinModal = $event"
+        @confirm="tipCoin"
+      />
     </template>
   </div>
 </template>
@@ -781,6 +929,10 @@ watch(() => route.params.id, (id) => {
 .idea-hero-actions{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .idea-hero-actions .btn{min-height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;border-radius:6px;gap:4px}
 
+/* 投币按钮 - 与社区其他部分一致 */
+.coin-btn{border-color:rgba(255,196,0,.25);color:#f8d36b}
+.coin-btn-active{background:rgba(212,132,74,.14);border:.5px solid rgba(212,132,74,.34);color:var(--amber)}
+
 /* Mini header */
 .idea-mini-icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
 .idea-mini-copy{min-width:0;flex:1}
@@ -843,6 +995,30 @@ watch(() => route.params.id, (id) => {
 .idea-stat-num{font-size:16px;font-weight:700;color:var(--tx)}
 .idea-stat-label{font-size:10px;color:var(--tx3);margin-top:2px}
 
+/* ═══════════════ 文件区域 ═══════════════ */
+.idea-files-area{padding:20px}
+.idea-files-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.idea-files-title{font-size:15px;font-weight:600;color:var(--tx);display:flex;align-items:center;gap:6px}
+.idea-files-count{font-size:11px;color:var(--tx3);background:var(--s2);padding:2px 8px;border-radius:10px}
+
+.idea-files-list{display:flex;flex-direction:column;gap:1px;background:var(--bd);border:.5px solid var(--bd);border-radius:10px;overflow:hidden}
+.idea-file-row{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--s1);transition:background .15s}
+.idea-file-row:hover{background:var(--s2)}
+.idea-file-icon{font-size:20px;flex-shrink:0;width:32px;text-align:center}
+.idea-file-info{flex:1;min-width:0}
+.idea-file-name{font-size:13px;font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.idea-file-meta{display:flex;align-items:center;gap:8px;margin-top:2px}
+.idea-file-size{font-size:11px;color:var(--tx3)}
+.idea-file-desc{font-size:11px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.idea-file-access{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.idea-file-badge{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:500}
+.idea-file-price{font-size:12px;font-weight:600;color:var(--amber)}
+.idea-file-btn{min-width:72px;padding:0 12px;min-height:28px;font-size:11px}
+.btn-w{background:none;border:.5px solid var(--amber);color:var(--amber)}
+.btn-w:hover{background:rgba(212,132,74,.1)}
+
+.idea-files-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center}
+
 /* Community 区域 */
 .idea-community-area{padding:40px 20px}
 .idea-community-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center}
@@ -868,9 +1044,12 @@ watch(() => route.params.id, (id) => {
   .idea-hero-right{flex-wrap:wrap}
   .idea-scroll{padding:0}
   .idea-intro-area{padding:14px}
+  .idea-files-area{padding:14px}
   .idea-dp-header,.idea-dp-header.collapsed{padding-left:14px;padding-right:14px}
   .idea-tabs{margin:0 -14px;padding:0 14px}
   .idea-mini-actions{display:none}
   .idea-sdk-filter{display:none}
+  .idea-file-desc{display:none}
+  .idea-file-access{flex-direction:column;align-items:flex-end;gap:4px}
 }
 </style>
