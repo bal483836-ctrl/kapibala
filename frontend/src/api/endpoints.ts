@@ -137,6 +137,20 @@ export const VideoApi = {
   create: (body: { title: string; description?: string; cover?: string; videoUrl: string; durationSec?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
 }
+export const IdeaApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/ideas', q),
+  detail: (id: string) => apiGet<any>(`/ideas/${id}`),
+  categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/ideas/categories'),
+  create: (body: {
+    name: string; slug?: string; tagline?: string; description: string;
+    category?: string; tags?: string[]; sdk?: string; embedUrl?: string;
+    repoUrl?: string; cover?: string; icon?: string; license?: string;
+    hardware?: string; introHeading?: string; introParagraphs?: string[];
+    features?: any; usageSections?: any
+  }) => apiPost<{ id: string; slug: string }>('/ideas', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/ideas/${id}/like`),
+  fork: (id: string) => apiPost<{ id: string; slug: string }>(`/ideas/${id}/fork`)
+}
 
 // -------- Learning / Knowledge Tree --------
 export const LearnApi = {

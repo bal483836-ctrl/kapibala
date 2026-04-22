@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-export type DetailKind = 'model' | 'dataset' | 'skill' | 'mcp' | 'svc' | 'tool' | 'video' | 'post'
+export type DetailKind = 'model' | 'dataset' | 'skill' | 'mcp' | 'svc' | 'tool' | 'video' | 'post' | 'idea'
 
 export type ThemeMode = 'light' | 'dark'
 
@@ -26,7 +26,7 @@ function applyThemeToDocument(mode: ThemeMode) {
 interface UiState {
   loginOpen: boolean
   publishOpen: boolean
-  publishKind: 'article' | 'video' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'service' | null
+  publishKind: 'article' | 'video' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'service' | 'idea' | null
   searchOpen: boolean
   searchScope: 'community' | 'web'
   msgDrawerOpen: boolean

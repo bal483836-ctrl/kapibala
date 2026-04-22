@@ -95,6 +95,7 @@ enum ReportTargetType {
   MCP
   VIDEO
   SERVICE
+  IDEA
 }
 
 enum ReportStatus {
@@ -176,6 +177,7 @@ model User {
   columns      Column[]           @relation("ColumnAuthor")
   columnSubs   ColumnSubscription[]
   resPurchases ResourcePurchase[]
+  ideas        Idea[]
 
   @@index([phone])
   @@index([email])
@@ -1181,4 +1183,70 @@ model ResourcePurchase {
   user         User     @relation(fields: [userId], references: [id])
   @@unique([userId, resourceId, resourceType])
   @@index([userId])
+}
+
+
+// ===== Idea (HuggingFace Spaces-like) =====
+
+enum IdeaStatus {
+  BUILDING
+  RUNNING
+  PAUSED
+  ERROR
+  STOPPED
+}
+
+enum IdeaSdk {
+  GRADIO
+  STREAMLIT
+  DOCKER
+  STATIC
+  CUSTOM
+}
+
+model Idea {
+  id            String     @id @default(cuid())
+  authorId      String
+  name          String
+  slug          String     @unique
+  tagline       String?
+  description   String
+  category      String
+  tags          String[]
+  status        IdeaStatus @default(BUILDING)
+  sdk           IdeaSdk    @default(GRADIO)
+  embedUrl      String?
+  repoUrl       String?
+  cover         String?
+  icon          String?
+  license       String?
+
+  // 介绍部分
+  introHeading    String?
+  introParagraphs String[]   @default([])
+  features        Json?
+  usageSections   Json?
+
+  // 统计
+  likesCount   Int      @default(0)
+  viewsCount   Int      @default(0)
+  forksCount   Int      @default(0)
+  rewardsCount Int      @default(0)
+  rewardPoints Int      @default(0)
+  rewardAmount Decimal  @default(0) @db.Decimal(14,2)
+
+  // 硬件配置
+  hardware     String?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  publishedAt  DateTime?
+
+  author       User     @relation(fields: [authorId], references: [id])
+
+  @@index([category])
+  @@index([tags], type: Gin)
+  @@index([status])
+  @@index([authorId])
+  @@index([slug])
 }

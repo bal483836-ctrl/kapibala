@@ -411,6 +411,7 @@ async function upsertResourceProjection(app: FastifyInstance, input: {
 function buildResourcePath(type: string, item: any) {
   if (type === 'tool') return `/plaza/tools/${item.slug || item.id}`
   if (type === 'mcp') return `/plaza/mcp/${item.slug || item.id}`
+  if (type === 'idea') return `/idea/${item.slug || item.id}`
   return `/plaza/${type}s/${item.id}`
 }
 
@@ -422,6 +423,7 @@ async function loadModeratableResource(app: FastifyInstance, type: string, id: s
   if (type === 'mcp') return app.prisma.mcpServer.findUnique({ where: { id }, include: { author: true } })
   if (type === 'video') return app.prisma.video.findUnique({ where: { id }, include: { author: true } })
   if (type === 'service') return app.prisma.service.findUnique({ where: { id }, include: { author: true } })
+  if (type === 'idea') return app.prisma.idea.findUnique({ where: { id }, include: { author: true } })
   return null
 }
 
@@ -1069,6 +1071,14 @@ export function registerAdminRoutes(app: FastifyInstance) {
         app.prisma.service.count({ where }),
         app.prisma.service.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
       ]).then(([total, items]) => ({ total, items: items.map((item) => serializeResource(item, 'service')) })))
+    }
+    if (shouldLoad('idea')) {
+      const where: any = {}
+      if (q.query) where.OR = [{ name: { contains: q.query, mode: 'insensitive' } }, { description: { contains: q.query, mode: 'insensitive' } }]
+      tasks.push(Promise.all([
+        app.prisma.idea.count({ where }),
+        app.prisma.idea.findMany({ where, include: { author: true }, take: q.pageSize, orderBy: { createdAt: 'desc' } }),
+      ]).then(async ([total, items]) => ({ total, items: await resourceListBucket(app, 'idea', items, (item, moderation) => serializeResource(item, 'idea', moderation)) })))
     }
 
     const buckets = await Promise.all(tasks)
