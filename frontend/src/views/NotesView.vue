@@ -642,7 +642,15 @@ function renderLatexPreview(input: string) {
     return `\n\n\`\`\`\n${s.content}\n\`\`\`\n\n`;
   });
 
-  return renderMarkdown(md || input);
+  // When md is empty after processing, show a helpful hint instead of
+  // falling back to the raw input (which would display preamble commands).
+  if (!md) {
+    const hint = bodyMatch
+      ? "文档内容为空\uff0c请在 `\\begin{document}` 和 `\\end{document}` 之间添加内容"
+      : "请添加 `\\begin{document}` ... `\\end{document}` 并在其中编写内容";
+    return `<p style="color:var(--tx3);font-style:italic">${hint}</p>`;
+  }
+  return renderMarkdown(md);
 }
 
 const renderedPreview = computed(() => {
