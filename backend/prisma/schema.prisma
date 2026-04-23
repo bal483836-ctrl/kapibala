@@ -178,6 +178,8 @@ model User {
   columnSubs   ColumnSubscription[]
   resPurchases ResourcePurchase[]
   ideas        Idea[]
+  ideaComments IdeaComment[]
+  ideaCommentLikes IdeaCommentLike[]
 
   @@index([phone])
   @@index([email])
@@ -1235,6 +1237,7 @@ model Idea {
   rewardsCount Int      @default(0)
   rewardPoints Int      @default(0)
   rewardAmount Decimal  @default(0) @db.Decimal(14,2)
+  commentsCount Int     @default(0)
 
   // 硬件配置
   hardware     String?
@@ -1244,10 +1247,45 @@ model Idea {
   publishedAt  DateTime?
 
   author       User     @relation(fields: [authorId], references: [id])
+  comments     IdeaComment[]
 
   @@index([category])
   @@index([tags], type: Gin)
   @@index([status])
   @@index([authorId])
   @@index([slug])
+}
+
+model IdeaComment {
+  id         String    @id @default(cuid())
+  ideaId     String
+  authorId   String
+  parentId   String?
+  content    String
+  likesCount Int       @default(0)
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  idea    Idea          @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  author  User          @relation(fields: [authorId], references: [id])
+  parent  IdeaComment?  @relation("IdeaCommentReplies", fields: [parentId], references: [id])
+  replies IdeaComment[] @relation("IdeaCommentReplies")
+  likes   IdeaCommentLike[]
+
+  @@index([ideaId, createdAt])
+  @@index([authorId])
+}
+
+model IdeaCommentLike {
+  id        String   @id @default(cuid())
+  commentId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  comment IdeaComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([userId])
 }

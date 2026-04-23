@@ -994,6 +994,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         likes: idea.likesCount,
         views: idea.viewsCount,
         forks: idea.forksCount,
+        comments: idea.commentsCount,
         rewardsCount: idea.rewardsCount,
         rewardPoints: idea.rewardPoints,
         rewardAmount: Number(idea.rewardAmount),
@@ -1054,6 +1055,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       likes: idea.likesCount,
       views: idea.viewsCount + 1,
       forks: idea.forksCount,
+      comments: idea.commentsCount,
       rewardsCount: idea.rewardsCount,
       rewardPoints: idea.rewardPoints,
       rewardAmount: Number(idea.rewardAmount),
@@ -1157,6 +1159,142 @@ export function registerResourceRoutes(app: FastifyInstance) {
     })
     await app.prisma.idea.update({ where: { id }, data: { forksCount: { increment: 1 } } })
     return { id: forked.id, slug: forked.slug }
+  })
+
+  // ── Idea Comments ────────────────────────────────────────────────────────────
+
+  app.get('/ideas/:id/comments', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    await ensureResourceVisible(app, 'idea', id)
+
+    const list = await app.prisma.ideaComment.findMany({
+      where: { ideaId: id, deletedAt: null, parentId: null },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        author: { select: { id: true, nickname: true, username: true, avatar: true } },
+        replies: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          include: { author: { select: { id: true, nickname: true, username: true, avatar: true } } }
+        }
+      }
+    })
+
+    const userId = req.user?.sub
+    const commentIds = list.flatMap((comment) => [comment.id, ...comment.replies.map((reply) => reply.id)])
+    const likedSet = new Set<string>()
+    if (userId && commentIds.length) {
+      const likedRows = await app.prisma.ideaCommentLike.findMany({
+        where: { userId, commentId: { in: commentIds } },
+        select: { commentId: true }
+      })
+      likedRows.forEach((row) => likedSet.add(row.commentId))
+    }
+
+    const mapAuthor = (author: { id: string; nickname: string; username: string; avatar: string | null } | null) =>
+      author ? { id: author.id, nickname: author.nickname, username: author.username, avatar: author.avatar } : null
+
+    return list.map((comment) => ({
+      id: comment.id,
+      ideaId: comment.ideaId,
+      content: comment.content,
+      likes: comment.likesCount,
+      isLiked: likedSet.has(comment.id),
+      createdAt: comment.createdAt,
+      author: mapAuthor(comment.author),
+      replies: comment.replies.map((reply) => ({
+        id: reply.id,
+        ideaId: reply.ideaId,
+        content: reply.content,
+        likes: reply.likesCount,
+        isLiked: likedSet.has(reply.id),
+        createdAt: reply.createdAt,
+        author: mapAuthor(reply.author),
+        parentId: reply.parentId
+      }))
+    }))
+  })
+
+  app.post('/ideas/:id/comments', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    await ensureResourceVisible(app, 'idea', id)
+
+    const body = z.object({
+      content: z.string().trim().min(1).max(2000),
+      parentId: z.string().trim().min(1).optional()
+    }).parse(req.body)
+
+    if (body.parentId) {
+      const parent = await app.prisma.ideaComment.findUnique({
+        where: { id: body.parentId },
+        select: { id: true, ideaId: true, deletedAt: true }
+      })
+      if (!parent || parent.ideaId !== id || parent.deletedAt) {
+        throw app.httpErrors.badRequest('回复目标不存在')
+      }
+    }
+
+    const created = await app.prisma.ideaComment.create({
+      data: {
+        ideaId: id,
+        authorId: req.user!.sub,
+        content: body.content,
+        parentId: body.parentId || null
+      },
+      include: { author: { select: { id: true, nickname: true, username: true, avatar: true } } }
+    })
+    await app.prisma.idea.update({ where: { id }, data: { commentsCount: { increment: 1 } } }).catch(() => undefined)
+
+    return {
+      id: created.id,
+      ideaId: created.ideaId,
+      content: created.content,
+      likes: created.likesCount,
+      isLiked: false,
+      createdAt: created.createdAt,
+      parentId: created.parentId,
+      author: created.author
+        ? { id: created.author.id, nickname: created.author.nickname, username: created.author.username, avatar: created.author.avatar }
+        : null,
+      replies: []
+    }
+  })
+
+  app.post('/ideas/:ideaId/comments/:commentId/like', { preHandler: app.authenticate }, async (req) => {
+    const { ideaId, commentId } = req.params as { ideaId: string; commentId: string }
+
+    const comment = await app.prisma.ideaComment.findUnique({
+      where: { id: commentId },
+      select: { id: true, ideaId: true, deletedAt: true, likesCount: true }
+    })
+    if (!comment || comment.ideaId !== ideaId || comment.deletedAt) {
+      throw app.httpErrors.notFound('评论不存在')
+    }
+
+    const userId = req.user!.sub
+    const existing = await app.prisma.ideaCommentLike.findUnique({
+      where: { commentId_userId: { commentId, userId } }
+    })
+
+    if (existing) {
+      await app.prisma.$transaction([
+        app.prisma.ideaCommentLike.delete({ where: { id: existing.id } }),
+        app.prisma.ideaComment.update({
+          where: { id: commentId },
+          data: { likesCount: { decrement: 1 } }
+        })
+      ])
+      return { liked: false, likes: Math.max(0, comment.likesCount - 1) }
+    }
+
+    await app.prisma.$transaction([
+      app.prisma.ideaCommentLike.create({ data: { commentId, userId } }),
+      app.prisma.ideaComment.update({
+        where: { id: commentId },
+        data: { likesCount: { increment: 1 } }
+      })
+    ])
+    return { liked: true, likes: comment.likesCount + 1 }
   })
 
 }

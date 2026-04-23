@@ -3,7 +3,7 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { IdeaApi } from '@/api/endpoints'
+import { IdeaApi, type IdeaCommentItem } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 
@@ -28,11 +28,12 @@ interface IdeaFile {
 
 interface IdeaComment {
   id: string
-  author: { id: string; nickname: string; avatar: string | null }
+  author: { id: string; nickname: string; avatar: string | null } | null
   content: string
   likes: number
   isLiked?: boolean
   createdAt: string
+  parentId?: string | null
   replies?: IdeaComment[]
 }
 
@@ -89,15 +90,23 @@ const detailScrollEl = ref<HTMLElement | null>(null)
 const headerCollapsed = ref(false)
 const liked = ref(false)
 const loading = ref(false)
+const loadingMore = ref(false)
+const listError = ref<string>('')
 const totalCount = ref(0)
 const currentPage = ref(1)
+const pageSize = 24
+const hasMore = computed(() => ideaItems.value.length < totalCount.value)
 
 // 评论相关
 const comments = ref<IdeaComment[]>([])
 const commentDraft = ref('')
 const commentSubmitting = ref(false)
+const commentsLoading = ref(false)
+const commentsError = ref<string>('')
 const replyTo = ref<IdeaComment | null>(null)
 const replyDraft = ref('')
+const replySubmitting = ref(false)
+const pendingCommentLike = ref<Set<string>>(new Set())
 
 // ── SDK / Status 配置 ──────────────────────────────────────────────────────────
 
@@ -327,9 +336,12 @@ const sortOptions = [
   { key: 'recent', label: 'Recently Updated' }
 ]
 
+const usingFallback = computed(() => !ideaItems.value.length)
+
 const filteredIdeas = computed<IdeaCard[]>(() => {
-  const source = ideaItems.value.length ? ideaItems.value : fallbackIdeas
-  return source.filter(item => {
+  if (!usingFallback.value) return ideaItems.value
+  // fallback 数据仍然提供本地筛选，保持离线开发体验一致
+  return fallbackIdeas.filter(item => {
     if (activeCategory.value !== '全部' && item.category !== activeCategory.value) return false
     if (activeSdk.value !== '全部' && item.sdk !== activeSdk.value.toUpperCase()) return false
     if (keyword.value && !`${item.name} ${item.tagline || ''} ${item.description}`.toLowerCase().includes(keyword.value.toLowerCase())) return false
@@ -364,36 +376,123 @@ const totalFileSize = computed(() => {
 
 // ── 数据加载 ──────────────────────────────────────────────────────────────────
 
-async function loadCatalog() {
-  loading.value = true
+function buildListQuery(page: number) {
+  const query: Record<string, unknown> = {
+    page,
+    pageSize,
+    sort: sortBy.value
+  }
+  if (keyword.value.trim()) query.q = keyword.value.trim()
+  if (activeCategory.value && activeCategory.value !== '全部') query.category = activeCategory.value
+  if (activeSdk.value && activeSdk.value !== '全部') query.sdk = activeSdk.value.toUpperCase()
+  return query
+}
+
+async function loadCategories() {
   try {
-    const [cats, list] = await Promise.all([
-      IdeaApi.categories().catch(() => []),
-      IdeaApi.list({ page: currentPage.value, pageSize: 24, sort: sortBy.value }).catch(() => ({ items: [], total: 0 }))
-    ])
+    const cats = await IdeaApi.categories()
     if (Array.isArray(cats) && cats.length) categoryMeta.value = cats
-    if (list?.items?.length) {
-      ideaItems.value = list.items
-      totalCount.value = list.total || 0
-    }
   } catch {
-    // 使用 fallback 数据
-  } finally {
-    loading.value = false
+    // 分类拉不到时安静降级，使用 fallback 里分类
   }
 }
 
-async function loadIdeaDetail(id: string) {
-  if (ideaDetailCache.value[id]) return
-  try {
-    const detail = await IdeaApi.detail(id)
-    ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
-  } catch {
-    const bySlug = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(item => item.slug === id || item.id === id)
-    if (bySlug) ideaDetailCache.value = { ...ideaDetailCache.value, [id]: bySlug }
+async function loadIdeasPage(page: number, { append = false } = {}) {
+  if (page === 1) {
+    loading.value = true
+    listError.value = ''
+  } else {
+    loadingMore.value = true
   }
-  // 加载评论（fallback）
-  comments.value = fallbackComments
+
+  try {
+    const list = await IdeaApi.list(buildListQuery(page))
+    const items = Array.isArray(list?.items) ? list.items : []
+    totalCount.value = Number(list?.total) || 0
+    currentPage.value = page
+    if (append) {
+      const existingIds = new Set(ideaItems.value.map((item) => item.id))
+      const merged = ideaItems.value.slice()
+      for (const item of items) {
+        if (!existingIds.has(item.id)) merged.push(item)
+      }
+      ideaItems.value = merged
+    } else {
+      ideaItems.value = items
+    }
+  } catch (error: any) {
+    listError.value = error?.message || '加载 Idea 列表失败'
+    if (page === 1 && !append) {
+      totalCount.value = 0
+      ideaItems.value = []
+    }
+    ui.toast(listError.value, 'warning')
+  } finally {
+    loading.value = false
+    loadingMore.value = false
+  }
+}
+
+async function reloadIdeas() {
+  currentPage.value = 1
+  await loadIdeasPage(1)
+}
+
+async function loadMoreIdeas() {
+  if (loading.value || loadingMore.value) return
+  if (!hasMore.value) return
+  await loadIdeasPage(currentPage.value + 1, { append: true })
+}
+
+let keywordDebounce: number | null = null
+function scheduleKeywordReload() {
+  if (keywordDebounce) window.clearTimeout(keywordDebounce)
+  keywordDebounce = window.setTimeout(() => {
+    keywordDebounce = null
+    void reloadIdeas()
+  }, 300)
+}
+
+async function loadIdeaDetail(id: string) {
+  if (!ideaDetailCache.value[id]) {
+    try {
+      const detail = await IdeaApi.detail(id)
+      ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
+    } catch {
+      const bySlug = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(item => item.slug === id || item.id === id)
+      if (bySlug) ideaDetailCache.value = { ...ideaDetailCache.value, [id]: bySlug }
+    }
+  }
+  await loadComments(id)
+}
+
+function normalizeComment(raw: IdeaCommentItem): IdeaComment {
+  return {
+    id: raw.id,
+    content: raw.content,
+    likes: raw.likes ?? 0,
+    isLiked: !!raw.isLiked,
+    createdAt: raw.createdAt,
+    parentId: raw.parentId ?? null,
+    author: raw.author
+      ? { id: raw.author.id, nickname: raw.author.nickname || raw.author.username || '匿名', avatar: raw.author.avatar ?? null }
+      : null,
+    replies: Array.isArray(raw.replies) ? raw.replies.map(normalizeComment) : []
+  }
+}
+
+async function loadComments(id: string) {
+  commentsLoading.value = true
+  commentsError.value = ''
+  try {
+    const list = await IdeaApi.comments(id)
+    comments.value = Array.isArray(list) ? list.map(normalizeComment) : []
+  } catch (error: any) {
+    commentsError.value = error?.message || '评论加载失败'
+    comments.value = []
+  } finally {
+    commentsLoading.value = false
+  }
 }
 
 // ── 导航 ──────────────────────────────────────────────────────────────────────
@@ -526,20 +625,21 @@ function handleFileAccess() {
 
 // ── 评论 ──────────────────────────────────────────────────────────────────────
 
-function submitComment() {
-  if (!commentDraft.value.trim() || !ensureAuth()) return
+async function submitComment() {
+  const ideaId = currentIdeaId.value
+  if (!ideaId || !commentDraft.value.trim() || !ensureAuth()) return
+  const content = commentDraft.value.trim()
   commentSubmitting.value = true
-  const newComment: IdeaComment = {
-    id: `local-${Date.now()}`,
-    author: { id: auth.user?.id || 'me', nickname: auth.user?.nickname || '我', avatar: null },
-    content: commentDraft.value,
-    likes: 0, isLiked: false, createdAt: new Date().toISOString(),
-    replies: []
+  try {
+    const created = await IdeaApi.addComment(ideaId, content)
+    comments.value = [normalizeComment(created), ...comments.value]
+    commentDraft.value = ''
+    ui.toast('评论已发布', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '评论发布失败', 'warning')
+  } finally {
+    commentSubmitting.value = false
   }
-  comments.value.unshift(newComment)
-  commentDraft.value = ''
-  commentSubmitting.value = false
-  ui.toast('评论已发布', 'success')
 }
 
 function openReply(comment: IdeaComment) {
@@ -547,38 +647,75 @@ function openReply(comment: IdeaComment) {
   replyDraft.value = ''
 }
 
-function submitReply(parent: IdeaComment) {
-  if (!replyDraft.value.trim() || !ensureAuth()) return
-  const newReply: IdeaComment = {
-    id: `local-r-${Date.now()}`,
-    author: { id: auth.user?.id || 'me', nickname: auth.user?.nickname || '我', avatar: null },
-    content: replyDraft.value,
-    likes: 0, isLiked: false, createdAt: new Date().toISOString()
+async function submitReply(parent: IdeaComment) {
+  const ideaId = currentIdeaId.value
+  if (!ideaId || !replyDraft.value.trim() || !ensureAuth()) return
+  const content = replyDraft.value.trim()
+  replySubmitting.value = true
+  try {
+    const created = await IdeaApi.addComment(ideaId, content, parent.id)
+    const normalized = normalizeComment(created)
+    comments.value = comments.value.map((comment) => {
+      if (comment.id !== parent.id) return comment
+      return { ...comment, replies: [...(comment.replies || []), normalized] }
+    })
+    replyTo.value = null
+    replyDraft.value = ''
+    ui.toast('回复已发布', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '回复发布失败', 'warning')
+  } finally {
+    replySubmitting.value = false
   }
-  if (!parent.replies) parent.replies = []
-  parent.replies.push(newReply)
-  replyTo.value = null
-  replyDraft.value = ''
-  ui.toast('回复已发布', 'success')
 }
 
-function likeComment(comment: IdeaComment) {
-  if (!ensureAuth()) return
-  comment.isLiked = !comment.isLiked
-  comment.likes += comment.isLiked ? 1 : -1
+async function likeComment(comment: IdeaComment) {
+  const ideaId = currentIdeaId.value
+  if (!ideaId || !ensureAuth()) return
+  if (pendingCommentLike.value.has(comment.id)) return
+  pendingCommentLike.value.add(comment.id)
+  try {
+    const result = await IdeaApi.likeComment(ideaId, comment.id)
+    const updater = (target: IdeaComment): IdeaComment => ({
+      ...target,
+      isLiked: result.liked,
+      likes: result.likes,
+      replies: target.replies?.map(updater)
+    })
+    comments.value = comments.value.map((item) => {
+      if (item.id === comment.id) return updater(item)
+      if (item.replies?.some((reply) => reply.id === comment.id)) {
+        return { ...item, replies: item.replies.map((reply) => reply.id === comment.id ? updater(reply) : reply) }
+      }
+      return item
+    })
+  } catch (error: any) {
+    ui.toast(error?.message || '操作失败', 'warning')
+  } finally {
+    pendingCommentLike.value.delete(comment.id)
+  }
 }
 
-function authorInitial(author: IdeaCard['author']): string {
+function authorInitial(author: IdeaCard['author'] | IdeaComment['author']): string {
   if (!author) return '?'
-  return (author.nickname || author.name || '?').slice(0, 1).toUpperCase()
+  const name = ('nickname' in author && author.nickname) || ('name' in author && author.name) || ''
+  return (name || '?').slice(0, 1).toUpperCase()
 }
 
 // ── 生命周期 ──────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  await loadCatalog()
+  await Promise.all([loadCategories(), loadIdeasPage(1)])
   const routeId = route.params.id as string | undefined
   if (routeId) void openIdeaDetail(routeId)
+})
+
+watch([activeCategory, activeSdk, sortBy], () => {
+  void reloadIdeas()
+})
+
+watch(keyword, () => {
+  scheduleKeywordReload()
 })
 
 watch(() => route.params.id, (id) => {
@@ -660,12 +797,22 @@ watch(() => route.params.id, (id) => {
           </div>
           <div v-if="!filteredIdeas.length && !loading" class="idea-empty">
             <div style="font-size:36px; margin-bottom:12px">💡</div>
-            <div style="font-size:14px; color:var(--tx2)">暂无匹配的 Idea</div>
-            <div style="font-size:12px; color:var(--tx3); margin-top:6px">试试调整筛选条件或搜索关键词</div>
+            <div style="font-size:14px; color:var(--tx2)">
+              {{ listError ? '加载失败' : '暂无匹配的 Idea' }}
+            </div>
+            <div style="font-size:12px; color:var(--tx3); margin-top:6px">
+              {{ listError || '试试调整筛选条件或搜索关键词' }}
+            </div>
+            <button v-if="listError" class="btn btn-g btn-sm" style="margin-top:12px" @click="reloadIdeas()">重试</button>
           </div>
           <div v-if="loading" class="idea-loading">
             <div class="idea-spinner"></div>
             <span>加载中...</span>
+          </div>
+          <div v-if="!usingFallback && filteredIdeas.length && hasMore && !loading" class="idea-load-more">
+            <button class="btn btn-g btn-sm" :disabled="loadingMore" @click="loadMoreIdeas()">
+              {{ loadingMore ? '加载中…' : `加载更多（还有 ${Math.max(0, totalCount - ideaItems.length)} 条）` }}
+            </button>
           </div>
         </div>
       </div>
@@ -794,16 +941,23 @@ watch(() => route.params.id, (id) => {
                     </div>
                   </div>
 
-                  <div v-if="comments.length === 0" class="cmt-empty">
+                  <div v-if="commentsLoading" class="cmt-empty">
+                    评论加载中...
+                  </div>
+                  <div v-else-if="commentsError" class="cmt-empty">
+                    {{ commentsError }}
+                    <button class="btn btn-g btn-xs" style="margin-left:8px" @click="currentIdeaId && loadComments(currentIdeaId)">重试</button>
+                  </div>
+                  <div v-else-if="comments.length === 0" class="cmt-empty">
                     暂无评论，快来抢沙发吧 🛋️
                   </div>
 
                   <div v-for="comment in comments" :key="comment.id" class="cmtitem">
                     <div class="cmtmeta">
-                      <div class="ava a22" :style="{ background: authorColor(comment.author.nickname) }">
-                        {{ comment.author.nickname[0].toUpperCase() }}
+                      <div class="ava a22" :style="{ background: authorColor(comment.author?.nickname || '匿名') }">
+                        {{ (comment.author?.nickname || '?')[0].toUpperCase() }}
                       </div>
-                      <span style="font-size:12px;color:var(--tx);margin-left:5px;font-weight:500">{{ comment.author.nickname }}</span>
+                      <span style="font-size:12px;color:var(--tx);margin-left:5px;font-weight:500">{{ comment.author?.nickname || '匿名' }}</span>
                       <span style="font-size:10.5px;color:var(--tx3);margin-left:4px">{{ timeAgo(comment.createdAt) }}</span>
                     </div>
                     <div class="cmttxt">{{ comment.content }}</div>
@@ -816,23 +970,25 @@ watch(() => route.params.id, (id) => {
                       <textarea
                         class="cmti"
                         v-model="replyDraft"
-                        :placeholder="`回复 @${comment.author.nickname}...`"
+                        :placeholder="`回复 @${comment.author?.nickname || '匿名'}...`"
                         rows="2"
                         @keydown.ctrl.enter="submitReply(comment)"
                       ></textarea>
                       <div class="cmtacts">
                         <button class="btn btn-g btn-xs" @click="replyTo = null">取消</button>
-                        <button class="btn btn-p btn-xs" :disabled="!replyDraft.trim()" @click="submitReply(comment)">回复</button>
+                        <button class="btn btn-p btn-xs" :disabled="replySubmitting || !replyDraft.trim()" @click="submitReply(comment)">
+                          {{ replySubmitting ? '发布中...' : '回复' }}
+                        </button>
                       </div>
                     </div>
 
                     <div v-if="comment.replies?.length" class="cmt-replies">
                       <div v-for="reply in comment.replies" :key="reply.id" class="cmtitem cmtitem-reply">
                         <div class="cmtmeta">
-                          <div class="ava a20" :style="{ background: authorColor(reply.author.nickname) }">
-                            {{ reply.author.nickname[0].toUpperCase() }}
+                          <div class="ava a20" :style="{ background: authorColor(reply.author?.nickname || '匿名') }">
+                            {{ (reply.author?.nickname || '?')[0].toUpperCase() }}
                           </div>
-                          <span style="font-size:11.5px;color:var(--tx);margin-left:5px;font-weight:500">{{ reply.author.nickname }}</span>
+                          <span style="font-size:11.5px;color:var(--tx);margin-left:5px;font-weight:500">{{ reply.author?.nickname || '匿名' }}</span>
                           <span style="font-size:10px;color:var(--tx3);margin-left:4px">{{ timeAgo(reply.createdAt) }}</span>
                         </div>
                         <div class="cmttxt" style="font-size:12px">{{ reply.content }}</div>
@@ -1053,6 +1209,7 @@ watch(() => route.params.id, (id) => {
 
 .idea-empty,.idea-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center}
 .idea-spinner{width:24px;height:24px;border:2px solid var(--bd);border-top-color:var(--amber);border-radius:50%;animation:spin .8s linear infinite;margin-bottom:8px}
+.idea-load-more{display:flex;justify-content:center;padding:18px 0 32px}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ═══════════════ 详情页 ═══════════════ */
