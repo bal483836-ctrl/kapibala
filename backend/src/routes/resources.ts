@@ -1,5 +1,12 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { rateLimitCheck } from '../db/redis.js'
+
+export const IdeaCommentsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+  repliesPerComment: z.coerce.number().int().min(0).max(50).default(20)
+})
 
 function normalizeAuthor(user?: { id: string; nickname: string; avatar: string | null }) {
   if (!user) return undefined
@@ -1167,14 +1174,19 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string }
     await ensureResourceVisible(app, 'idea', id)
 
+    const query = IdeaCommentsQuerySchema.parse(req.query ?? {})
+
     const list = await app.prisma.ideaComment.findMany({
       where: { ideaId: id, deletedAt: null, parentId: null },
       orderBy: { createdAt: 'desc' },
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
       include: {
         author: { select: { id: true, nickname: true, username: true, avatar: true } },
         replies: {
           where: { deletedAt: null },
           orderBy: { createdAt: 'asc' },
+          take: query.repliesPerComment,
           include: { author: { select: { id: true, nickname: true, username: true, avatar: true } } }
         }
       }
@@ -1218,6 +1230,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.post('/ideas/:id/comments', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     await ensureResourceVisible(app, 'idea', id)
+
+    const userId = req.user!.sub
+    const gate = await rateLimitCheck(`rl:idea-comment:${userId}`, 10, 60).catch(() => ({ allowed: true, current: 0 }))
+    if (!gate.allowed) {
+      throw app.httpErrors.tooManyRequests('评论过于频繁，请稍后再试')
+    }
 
     const body = z.object({
       content: z.string().trim().min(1).max(2000),

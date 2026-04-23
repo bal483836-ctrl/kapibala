@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import crypto from 'node:crypto'
+import { rateLimitCheck, redis } from '../db/redis.js'
 
 function hashKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex')
@@ -88,7 +89,7 @@ function serializeWithdrawal(record: any) {
   }
 }
 
-const RewardBodySchema = z.object({
+export const RewardBodySchema = z.object({
   targetType: z.enum(['post', 'video', 'model', 'dataset', 'skill', 'mcp', 'service', 'idea']),
   targetId: z.string().min(1),
   points: z.number().int().min(0).max(100000).default(0),
@@ -504,6 +505,19 @@ export function registerWalletRoutes(app: FastifyInstance) {
     const target = await resolveRewardTarget(app.prisma, body.targetType, body.targetId)
     if (!target) throw app.httpErrors.notFound('目标内容不存在')
     if (target.authorId === senderId) throw app.httpErrors.badRequest('不能给自己投币')
+
+    // Per-user rate limit (防止短时间连点刷屏扣钱)
+    const globalGate = await rateLimitCheck(`rl:reward:user:${senderId}`, 20, 60).catch(() => ({ allowed: true, current: 0 }))
+    if (!globalGate.allowed) {
+      throw app.httpErrors.tooManyRequests('操作过于频繁，请稍后再试')
+    }
+
+    // Same-target de-dup: 同一用户向同一目标 3 秒内只能投一次，防止双击
+    const dupKey = `rl:reward:pair:${senderId}:${body.targetType}:${body.targetId}`
+    const setResult = await redis.set(dupKey, '1', 'EX', 3, 'NX').catch(() => 'OK')
+    if (setResult !== 'OK') {
+      throw app.httpErrors.tooManyRequests('请勿重复投币')
+    }
 
     const rewardSummary = await app.prisma.$transaction(async (prismaTx) => {
       const senderWallet = await prismaTx.wallet.upsert({
