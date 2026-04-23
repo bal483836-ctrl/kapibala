@@ -18,6 +18,11 @@ dist/
 coverage/
 .stats.html
 
+# Sub-projects (admin-ops / kapibala-control-center) are pnpm-managed;
+# ignore the npm lockfile that gets generated when `npm install` is used as a fallback.
+admin-ops/package-lock.json
+kapibala-control-center/package-lock.json
+
 # Database volume mounts (if dev runs them as host-bind)
 pgdata/
 redisdata/
