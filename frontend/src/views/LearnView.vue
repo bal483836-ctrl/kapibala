@@ -96,6 +96,12 @@ type PlanMessage = { role: 'user' | 'assistant'; content: string }
 const planMessages = ref<PlanMessage[]>([])
 const planOriginalPrompt = ref<string>('')
 const planDraft = ref<LearnPlanDraft | null>(null)
+const chatMsgsRef = ref<HTMLElement | null>(null)
+const streamingReply = ref<string>('')
+const isStreaming = ref(false)
+const nodeContentCache = ref<Map<string, StudyDoc>>(new Map())
+const nodeContentLoading = ref(false)
+const aiNodeDoc = ref<StudyDoc | null>(null)
 
 const treeScale = ref(1)
 const treeOffset = ref({ x: 0, y: 0 })
@@ -407,7 +413,7 @@ const currentTrackDescription = computed(() => activeTrack.value?.description ||
 const focusNode = computed(() => displayNodes.value.find((node) => node.id === (previewNodeId.value || learningNodeId.value)) || null)
 const currentStudyNode = computed(() => displayNodes.value.find((node) => node.id === learningNodeId.value) || focusNode.value || mainNodes.value[0] || null)
 const previewNode = computed(() => displayNodes.value.find((node) => node.id === previewNodeId.value) || mainNodes.value[0] || null)
-const studyDoc = computed(() => buildNodeDoc(currentStudyNode.value))
+const studyDoc = computed(() => aiNodeDoc.value || buildNodeDoc(currentStudyNode.value))
 
 const sidebarContinueCards = computed(() => {
   const current = currentStudyNode.value
@@ -728,6 +734,84 @@ async function switchTrack(card: PathCard) {
   centerTree()
 }
 
+async function fetchNodeContent(nodeId: string) {
+  if (nodeContentCache.value.has(nodeId)) {
+    aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
+    return
+  }
+  nodeContentLoading.value = true
+  aiNodeDoc.value = null
+  const token = localStorage.getItem('kapibala.accessToken') || ''
+  const baseUrl = (import.meta.env.VITE_API_BASE || '/api')
+  const url = `${baseUrl.endsWith('/api') ? baseUrl : baseUrl + '/api'}/learn/nodes/${nodeId}/content`
+  const summary = planMessages.value.length
+    ? planMessages.value.map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`).join('\n').slice(0, 600)
+    : ''
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ conversationSummary: summary }),
+      credentials: 'include'
+    })
+    if (!response.ok || !response.body) throw new Error('内容生成失败')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let rawText = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        try {
+          const event = JSON.parse(line.slice(6))
+          if (event.delta) rawText += event.delta
+          if (event.error) throw new Error(event.error)
+        } catch (e) { /* ignore */ }
+      }
+    }
+    // parse JSON block from rawText
+    let parsed: any = null
+    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) || rawText.match(/\{[\s\S]*\}/)
+    if (jsonMatch) {
+      try { parsed = JSON.parse(jsonMatch[1] || jsonMatch[0]) } catch { /* ignore */ }
+    }
+    if (!parsed) {
+      try { parsed = JSON.parse(rawText.trim()) } catch { /* ignore */ }
+    }
+    if (parsed && parsed.subtitle) {
+      const doc: StudyDoc = {
+        subtitle: parsed.subtitle || '',
+        paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : [],
+        bullets: Array.isArray(parsed.bullets) ? parsed.bullets : [],
+        steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+        note: parsed.note || '',
+        videos: [],
+        posts: [],
+        assistantHints: [
+          `帮我总结${displayNodes.value.find((n) => n.id === nodeId)?.title || '本节点'}`,
+          `为本节点生成测验题`,
+          `扩展支线`
+        ]
+      }
+      nodeContentCache.value.set(nodeId, doc)
+      aiNodeDoc.value = doc
+    }
+  } catch (error: any) {
+    // fall back to generic doc
+    aiNodeDoc.value = null
+  } finally {
+    nodeContentLoading.value = false
+  }
+}
+
 async function startLearning(nodeId?: string) {
   const targetId = nodeId || previewNode.value?.id || focusNode.value?.id
   if (!targetId) return
@@ -735,6 +819,8 @@ async function startLearning(nodeId?: string) {
   previewNodeId.value = targetId
   viewMode.value = 'study'
   previewVisible.value = false
+  // fetch AI-generated content for this node
+  fetchNodeContent(targetId)
 }
 
 function exitStudy() {
@@ -763,23 +849,79 @@ function resetPlanConversation() {
   chatInput.value = ''
 }
 
+function scrollChatToBottom() {
+  nextTick(() => {
+    if (chatMsgsRef.value) {
+      chatMsgsRef.value.scrollTop = chatMsgsRef.value.scrollHeight
+    }
+  })
+}
+
 async function sendPlanMessage() {
   const content = chatInput.value.trim()
-  if (!content || generatingTrack.value || confirmingTrack.value) return
+  if (!content || generatingTrack.value || confirmingTrack.value || isStreaming.value) return
   const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content }]
   planMessages.value = nextMessages
   chatInput.value = ''
   generatingTrack.value = true
+  isStreaming.value = true
+  streamingReply.value = ''
+  scrollChatToBottom()
+  const token = localStorage.getItem('kapibala.accessToken') || ''
+  const baseUrl = (import.meta.env.VITE_API_BASE || '/api')
+  const url = `${baseUrl.endsWith('/api') ? baseUrl : baseUrl + '/api'}/learn/tracks/propose/stream`
   try {
-    const result = await LearnApi.proposeTrack({ messages: nextMessages })
-    if (!planOriginalPrompt.value) planOriginalPrompt.value = result.originalPrompt || content
-    planDraft.value = result.plan
-    planMessages.value = [...nextMessages, { role: 'assistant', content: result.reply }]
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ messages: nextMessages }),
+      credentials: 'include'
+    })
+    if (!response.ok || !response.body) throw new Error(`请求失败: ${response.status}`)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finalPlan: LearnPlanDraft | null = null
+    let finalReply = ''
+    let finalOriginalPrompt = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        try {
+          const event = JSON.parse(line.slice(6))
+          if (event.delta) {
+            streamingReply.value += event.delta
+            scrollChatToBottom()
+          }
+          if (event.done) {
+            finalPlan = event.plan || null
+            finalReply = event.reply || streamingReply.value
+            finalOriginalPrompt = event.originalPrompt || ''
+          }
+          if (event.error) throw new Error(event.error)
+        } catch (e) { /* ignore parse errors */ }
+      }
+    }
+    if (!planOriginalPrompt.value) planOriginalPrompt.value = finalOriginalPrompt || nextMessages[0]?.content || ''
+    planDraft.value = finalPlan
+    planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || streamingReply.value }]
+    streamingReply.value = ''
   } catch (error: any) {
     planMessages.value = [...nextMessages, { role: 'assistant', content: '抱歉，这一轮规划没能顺利生成，你可以换个描述再试一次，或重新开启对话。' }]
+    streamingReply.value = ''
     ui.toast(error?.message || '学习路径规划失败', 'error')
   } finally {
     generatingTrack.value = false
+    isStreaming.value = false
+    scrollChatToBottom()
   }
 }
 
@@ -893,6 +1035,17 @@ function keyboardHandler(event: KeyboardEvent) {
 
 watch(currentTrackId, () => {
   syncPreviewAndLearning()
+})
+
+watch(learningNodeId, (newId, oldId) => {
+  if (newId !== oldId) {
+    // Clear AI doc when switching nodes (will be refetched by startLearning)
+    if (!nodeContentCache.value.has(newId)) {
+      aiNodeDoc.value = null
+    } else {
+      aiNodeDoc.value = nodeContentCache.value.get(newId)!
+    }
+  }
 })
 
 onMounted(async () => {
@@ -1041,15 +1194,21 @@ onUnmounted(() => {
 
     <main class="learn-main">
       <section v-show="viewMode === 'chat'" class="learn-chat-view">
-        <div class="learn-chat-hero">
+        <!-- 顶部标题区（无消息时显示） -->
+        <div v-if="!planMessages.length" class="learn-chat-hero">
           <div class="mark">✦</div>
           <h2>告诉我你想学什么</h2>
           <p>AI 会和你多轮对话确认目标，你确认后才会生成真正的学习主线。</p>
         </div>
 
-        <div class="learn-chat-msgs">
+        <!-- 消息滚动区 -->
+        <div ref="chatMsgsRef" class="learn-chat-msgs" :class="{ 'has-messages': planMessages.length > 0 }">
           <template v-if="!planMessages.length">
-            <div v-for="(message, index) in aiMessages.slice(0, 2)" :key="`hero-msg-${index}`" class="learn-chat-msg bot">{{ message.content }}</div>
+            <div class="learn-chat-welcome-hints">
+              <div class="learn-chat-hint-chip" @click="chatInput = '我想从零学 Python 编程'; sendPlanMessage()">我想从零学 Python 编程</div>
+              <div class="learn-chat-hint-chip" @click="chatInput = '帮我规划 Transformer 工程化学习路径'; sendPlanMessage()">帮我规划 Transformer 工程化</div>
+              <div class="learn-chat-hint-chip" @click="chatInput = '我想系统学习产品设计'; sendPlanMessage()">我想系统学习产品设计</div>
+            </div>
           </template>
           <template v-else>
             <div
@@ -1057,48 +1216,75 @@ onUnmounted(() => {
               :key="`plan-msg-${index}`"
               class="learn-chat-msg"
               :class="message.role === 'user' ? 'user' : 'bot'"
-            >{{ message.content }}</div>
-            <div v-if="generatingTrack" class="learn-chat-msg bot">正在根据你的目标整理新的学习路径…</div>
-          </template>
-        </div>
-
-        <div v-if="planDraft" class="learn-plan-draft">
-          <div class="learn-plan-draft-head">
-            <div class="learn-plan-draft-kicker">AI 总结的学习主题</div>
-            <div class="learn-plan-draft-title">{{ planDraft.title }}</div>
-            <div v-if="planDraft.description" class="learn-plan-draft-desc">{{ planDraft.description }}</div>
-            <div v-if="planOriginalPrompt" class="learn-plan-draft-origin">你的原始目标：{{ planOriginalPrompt }}</div>
-          </div>
-          <ol class="learn-plan-draft-nodes">
-            <li v-for="(node, index) in planDraft.nodes" :key="`plan-node-${index}`" class="learn-plan-draft-node">
-              <span class="learn-plan-draft-node-index">{{ index + 1 }}</span>
-              <div class="learn-plan-draft-node-body">
-                <div class="learn-plan-draft-node-title">{{ node.title }}</div>
-                <div v-if="node.description" class="learn-plan-draft-node-desc">{{ node.description }}</div>
+            >
+              <div v-if="message.role === 'assistant'" class="learn-chat-bot-avatar">✦</div>
+              <div class="learn-chat-msg-content">{{ message.content }}</div>
+            </div>
+            <!-- 流式打字中 -->
+            <div v-if="isStreaming && streamingReply" class="learn-chat-msg bot">
+              <div class="learn-chat-bot-avatar">✦</div>
+              <div class="learn-chat-msg-content">{{ streamingReply }}<span class="learn-chat-cursor"></span></div>
+            </div>
+            <!-- 思考中动画 -->
+            <div v-else-if="generatingTrack && !streamingReply" class="learn-chat-msg bot">
+              <div class="learn-chat-bot-avatar">✦</div>
+              <div class="learn-chat-msg-content learn-chat-thinking">
+                <span></span><span></span><span></span>
               </div>
-            </li>
-          </ol>
-          <div class="learn-plan-draft-actions">
-            <button class="btn btn-p btn-sm" :disabled="confirmingTrack || generatingTrack" @click="confirmPlan">
-              {{ confirmingTrack ? '生成中…' : '确认生成主线' }}
-            </button>
-            <button class="btn btn-g btn-sm" :disabled="generatingTrack || confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
-            <button class="btn btn-g btn-sm" :disabled="generatingTrack || confirmingTrack" @click="resetPlanConversation">重新开始</button>
+            </div>
+          </template>
+
+          <!-- 学习路径草案卡片 -->
+          <div v-if="planDraft && !generatingTrack && !isStreaming" class="learn-plan-draft">
+            <div class="learn-plan-draft-head">
+              <div class="learn-plan-draft-kicker">AI 总结的学习主题</div>
+              <div class="learn-plan-draft-title">{{ planDraft.title }}</div>
+              <div v-if="planDraft.description" class="learn-plan-draft-desc">{{ planDraft.description }}</div>
+              <div v-if="planOriginalPrompt" class="learn-plan-draft-origin">你的原始目标：{{ planOriginalPrompt }}</div>
+            </div>
+            <ol class="learn-plan-draft-nodes">
+              <li v-for="(node, index) in planDraft.nodes" :key="`plan-node-${index}`" class="learn-plan-draft-node">
+                <span class="learn-plan-draft-node-index">{{ index + 1 }}</span>
+                <div class="learn-plan-draft-node-body">
+                  <div class="learn-plan-draft-node-title">{{ node.title }}</div>
+                  <div v-if="node.description" class="learn-plan-draft-node-desc">{{ node.description }}</div>
+                </div>
+              </li>
+            </ol>
+            <div class="learn-plan-draft-actions">
+              <button class="btn btn-p btn-sm" :disabled="confirmingTrack" @click="confirmPlan">
+                {{ confirmingTrack ? '生成中…' : '确认生成主线' }}
+              </button>
+              <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
+              <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="resetPlanConversation">重新开始</button>
+            </div>
+            <div class="learn-plan-draft-hint">不满意可以继续对话，例如："第 3 步换成工程实践""加入一节关于评估的内容""顺序调整成先实践再理论"。</div>
           </div>
-          <div class="learn-plan-draft-hint">不满意可以继续对话，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“顺序调整成先实践再理论”。</div>
         </div>
 
-        <div class="learn-chat-input">
-          <input
-            v-model="chatInput"
-            class="input"
-            :placeholder="planDraft ? '继续告诉我想调整哪里…' : '例：我想从零学 Transformer 工程化…'"
-            :disabled="generatingTrack || confirmingTrack"
-            @keydown.enter.prevent="sendPlanMessage"
-          />
-          <button class="btn btn-p btn-sm" :disabled="generatingTrack || confirmingTrack || !chatInput.trim()" @click="sendPlanMessage">
-            {{ generatingTrack ? '思考中…' : (planDraft ? '继续完善' : '发送') }}
-          </button>
+        <!-- 底部固定输入框 -->
+        <div class="learn-chat-input-bar">
+          <div class="learn-chat-input-wrap">
+            <textarea
+              v-model="chatInput"
+              class="learn-chat-textarea"
+              :placeholder="planDraft ? '继续告诉我想调整哪里…' : '告诉我你想学什么，或者描述你的学习目标…'"
+              :disabled="generatingTrack || confirmingTrack || isStreaming"
+              rows="1"
+              @keydown.enter.exact.prevent="sendPlanMessage"
+              @keydown.enter.shift.exact="() => {}"
+              @input="($event.target as HTMLTextAreaElement).style.height = 'auto'; ($event.target as HTMLTextAreaElement).style.height = Math.min(($event.target as HTMLTextAreaElement).scrollHeight, 120) + 'px'"
+            ></textarea>
+            <button
+              class="learn-chat-send-btn"
+              :disabled="generatingTrack || confirmingTrack || isStreaming || !chatInput.trim()"
+              @click="sendPlanMessage"
+            >
+              <svg v-if="!generatingTrack && !isStreaming" viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span v-else class="learn-chat-send-loading"></span>
+            </button>
+          </div>
+          <div class="learn-chat-input-hint">按 Enter 发送，Shift+Enter 换行</div>
         </div>
       </section>
 
@@ -1202,6 +1388,13 @@ onUnmounted(() => {
       </section>
 
       <section v-show="viewMode === 'study'" id="learnStudy" class="learn-study-view">
+        <!-- AI 内容加载中提示 -->
+        <div v-if="nodeContentLoading" class="learn-study-ai-loading">
+          <div class="learn-study-ai-loading-inner">
+            <span class="learn-chat-send-loading" style="width:18px;height:18px;border-color:rgba(212,132,74,0.3);border-top-color:var(--al)"></span>
+            <span>AI 正在为本节点生成专属内容…</span>
+          </div>
+        </div>
         <div v-if="currentStudyNode && studyDoc" class="learn-study-shell">
           <div class="learn-study-header">
             <div class="learn-study-topline">
@@ -1551,13 +1744,14 @@ onUnmounted(() => {
 .learn-chat-view,
 .learn-study-view { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .learn-chat-view {
-  max-width: 760px;
+  max-width: 800px;
   width: 100%;
   margin: 0 auto;
-  padding: 24px;
+  padding: 0;
+  overflow: hidden;
+  position: relative;
 }
-
-.learn-chat-hero { text-align: center; padding: 56px 0 18px; }
+.learn-chat-hero { text-align: center; padding: 56px 24px 18px; flex-shrink: 0; }
 .learn-chat-hero .mark {
   width: 64px;
   height: 64px;
@@ -1571,30 +1765,202 @@ onUnmounted(() => {
   color: var(--al);
   margin-bottom: 16px;
 }
-
 .learn-chat-hero h2 { margin: 0; font-size: 42px; line-height: 1.25; }
 .learn-chat-hero p { margin: 12px 0 0; color: var(--tx3); font-size: 14px; }
-.learn-chat-msgs { flex: 1; display: flex; flex-direction: column; gap: 10px; justify-content: flex-start; padding: 8px 0; }
+
+/* 消息滚动区 */
+.learn-chat-msgs {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 24px 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.learn-chat-msgs.has-messages {
+  padding-top: 24px;
+}
+.learn-chat-msgs::-webkit-scrollbar { width: 4px; }
+.learn-chat-msgs::-webkit-scrollbar-track { background: transparent; }
+.learn-chat-msgs::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+/* 欢迎快捷提示 */
+.learn-chat-welcome-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  padding: 12px 0 8px;
+}
+.learn-chat-hint-chip {
+  padding: 8px 16px;
+  border-radius: 20px;
+  background: var(--s2);
+  border: 0.5px solid rgba(255,255,255,0.08);
+  font-size: 12.5px;
+  color: var(--tx2);
+  cursor: pointer;
+  transition: all 0.15s;
+  user-select: none;
+}
+.learn-chat-hint-chip:hover {
+  background: rgba(212, 132, 74, 0.12);
+  border-color: rgba(212, 132, 74, 0.35);
+  color: var(--tx);
+}
+
+/* 消息气泡 */
 .learn-chat-msg {
-  max-width: 78%;
-  padding: 12px 14px;
-  border-radius: 14px;
-  font-size: 12px;
-  line-height: 1.8;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.learn-chat-msg.user {
+  flex-direction: row-reverse;
+}
+.learn-chat-bot-avatar {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(212, 132, 74, 0.15);
+  border: 0.5px solid rgba(212, 132, 74, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--al);
+  margin-top: 2px;
+}
+.learn-chat-msg-content {
+  max-width: calc(100% - 44px);
+  padding: 12px 16px;
+  border-radius: 16px;
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.learn-chat-msg.bot .learn-chat-msg-content {
   background: var(--s2);
   color: var(--tx2);
+  border-radius: 4px 16px 16px 16px;
 }
-.learn-chat-msg.bot { align-self: flex-start; }
-.learn-chat-msg.user {
-  align-self: flex-end;
+.learn-chat-msg.user .learn-chat-msg-content {
   background: linear-gradient(135deg, rgba(212, 132, 74, 0.22), rgba(241, 191, 119, 0.16));
   color: var(--tx);
   border: 0.5px solid rgba(212, 132, 74, 0.35);
+  border-radius: 16px 4px 16px 16px;
 }
-.learn-chat-input { display: flex; gap: 10px; padding: 12px 0 0; }
 
+/* 打字光标 */
+.learn-chat-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  background: var(--al);
+  margin-left: 2px;
+  vertical-align: middle;
+  animation: blink 0.8s step-end infinite;
+}
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* 思考中动画 */
+.learn-chat-thinking {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 14px 16px !important;
+  min-width: 60px;
+}
+.learn-chat-thinking span {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--al);
+  opacity: 0.5;
+  animation: thinking-bounce 1.2s ease-in-out infinite;
+}
+.learn-chat-thinking span:nth-child(2) { animation-delay: 0.2s; }
+.learn-chat-thinking span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes thinking-bounce {
+  0%, 80%, 100% { transform: scale(0.8); opacity: 0.4; }
+  40% { transform: scale(1.2); opacity: 1; }
+}
+
+/* 底部固定输入框 */
+.learn-chat-input-bar {
+  flex-shrink: 0;
+  padding: 12px 24px 16px;
+  border-top: 0.5px solid rgba(255,255,255,0.06);
+  background: var(--bg);
+}
+.learn-chat-input-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  background: var(--s2);
+  border: 0.5px solid rgba(255,255,255,0.1);
+  border-radius: 16px;
+  padding: 10px 12px 10px 16px;
+  transition: border-color 0.15s;
+}
+.learn-chat-input-wrap:focus-within {
+  border-color: rgba(212, 132, 74, 0.5);
+}
+.learn-chat-textarea {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--tx);
+  font-size: 13.5px;
+  line-height: 1.6;
+  resize: none;
+  min-height: 22px;
+  max-height: 120px;
+  overflow-y: auto;
+  font-family: inherit;
+}
+.learn-chat-textarea::placeholder { color: var(--tx3); }
+.learn-chat-send-btn {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--al);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  transition: all 0.15s;
+  margin-bottom: 1px;
+}
+.learn-chat-send-btn:hover:not(:disabled) { background: var(--al-h, #c97a3a); transform: scale(1.05); }
+.learn-chat-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.learn-chat-send-loading {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255,255,255,0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.learn-chat-input-hint { font-size: 11px; color: var(--tx3); margin-top: 7px; text-align: center; }
+
+/* 学习路径草案卡片 */
 .learn-plan-draft {
-  margin-top: 14px;
+  margin-top: 4px;
   padding: 18px 18px 16px;
   border-radius: 18px;
   background: linear-gradient(160deg, rgba(212, 132, 74, 0.08), rgba(18, 16, 14, 0.6));
@@ -1642,9 +2008,6 @@ onUnmounted(() => {
 .learn-plan-draft-node-desc { font-size: 11.5px; color: var(--tx2); line-height: 1.65; }
 .learn-plan-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .learn-plan-draft-hint { font-size: 11px; color: var(--tx3); line-height: 1.6; }
-
-.learn-tree-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.learn-canvas-shell { flex: 1; padding: 14px 16px 16px; display: flex; flex-direction: column; min-height: 0; }
 .learn-canvas-head { display: flex; align-items: center; padding: 0 2px 12px; }
 .learn-tree-title { font-size: 15px; font-weight: 700; color: var(--tx); line-height: 1.2; }
 
@@ -1765,6 +2128,23 @@ onUnmounted(() => {
 .learn-continue-empty { padding: 14px; border-radius: 15px; background: rgba(255,255,255,.022); border: 0.5px dashed rgba(212,132,74,.16); font-size: 11.5px; color: var(--tx3); line-height: 1.72; }
 
 .learn-study-view { display: none; padding: 22px 36px 28px; overflow-y: auto; }
+.learn-study-ai-loading {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 8px 0 0;
+}
+.learn-study-ai-loading-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(212, 132, 74, 0.1);
+  border: 0.5px solid rgba(212, 132, 74, 0.3);
+  border-radius: 20px;
+  font-size: 12px;
+  color: var(--al);
+}
 .learn-study-shell { max-width: 940px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 18px; }
 .learn-study-header { padding: 10px 2px 0; }
 .learn-study-topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 10px; }

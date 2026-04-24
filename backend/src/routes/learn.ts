@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { resolveModelRoute, routeChatResult } from '../services/ai.js'
+import { resolveModelRoute, routeChatResult, routeChatStream } from '../services/ai.js'
 import {
   assertUserAiQuotaAvailable,
   commitUserAiQuotaUsage,
@@ -10,6 +10,10 @@ import {
 
 const generateTrackBody = z.object({
   prompt: z.string().trim().min(2).max(300)
+})
+
+const nodeContentBody = z.object({
+  conversationSummary: z.string().trim().max(2000).optional()
 })
 
 const generateBranchBody = z.object({
@@ -629,5 +633,182 @@ export function registerLearnRoutes(app: FastifyInstance) {
     ])
 
     return { progress: total ? done / total : 0 }
+  })
+
+  // ── 节点内容 AI 生成（SSE 流式，携带对话摘要作为上下文）──
+  app.post('/learn/nodes/:id/content', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = nodeContentBody.parse(req.body)
+    const node = await app.prisma.learnNode.findUnique({
+      where: { id },
+      include: { track: true }
+    })
+    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const conversationSummary = body.conversationSummary || ''
+    const systemPrompt =
+      '你是 Kapibala 学习内容生成器，请为指定的学习节点生成结构化的学习内容。\n' +
+      '要求：\n' +
+      '1. subtitle：一句话说明本节要解决的核心问题（20-40字）\n' +
+      '2. paragraphs：2-3段深度讲解，每段100-150字，语言清晰、有洞察力\n' +
+      '3. bullets：3-5条本节重点，每条15-30字\n' +
+      '4. steps：3-5步建议学习顺序，每步15-30字\n' +
+      '5. note：一条学习提示或注意事项（30-60字）\n' +
+      '只输出 JSON，格式：{"subtitle":"...","paragraphs":["..."],"bullets":["..."],"steps":["..."],"note":"..."}'
+    const userContent = [
+      `学习路线：${node.track.title}`,
+      `当前节点：${node.title}`,
+      node.description ? `节点说明：${node.description}` : '',
+      conversationSummary ? `用户学习背景（来自对话）：${conversationSummary}` : ''
+    ].filter(Boolean).join('\n')
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      { role: 'user' as const, content: userContent }
+    ]
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: userContent })
+    const estimatedInputTokens = estimateMessagesTokens(messages)
+    const startedAt = Date.now()
+    const abortController = new AbortController()
+    req.raw.on('close', () => abortController.abort())
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    })
+    const send = (event: Record<string, unknown>) => {
+      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
+    }
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
+      const { route, iterator, getText } = routeChatStream(messages, undefined, 'chat', abortController.signal)
+      send({ route })
+      for await (const chunk of iterator) {
+        if (abortController.signal.aborted) break
+        if (chunk.delta) send({ delta: chunk.delta })
+        if (chunk.done) break
+      }
+      const responseText = getText()
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: route.providerId,
+        model: route.model,
+        messages,
+        responseText,
+        scene: 'chat',
+        source: 'learn.node.content',
+        latencyMs: Date.now() - startedAt,
+        status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+      }).catch(() => undefined)
+      send({ done: true })
+    } catch (error) {
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: expectedRoute.providerId,
+        model: expectedRoute.model,
+        messages,
+        scene: 'chat',
+        source: 'learn.node.content',
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: (error as Error).message,
+        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
+      }).catch(() => undefined)
+      send({ error: (error as Error).message })
+    } finally {
+      try { reply.raw.end() } catch { /* ignore */ }
+    }
+  })
+
+  // ── propose 流式接口（SSE，逐字输出 reply，最后推送 plan）──
+  app.post('/learn/tracks/propose/stream', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = proposeTrackBody.parse(req.body)
+    const history = body.messages || []
+    const messages = [...history]
+    if (body.prompt) {
+      const last = messages[messages.length - 1]
+      if (!last || last.role !== 'user' || last.content.trim() !== body.prompt.trim()) {
+        messages.push({ role: 'user', content: body.prompt })
+      }
+    }
+    if (!messages.length) throw app.httpErrors.badRequest('至少需要一条用户消息')
+    const originalPrompt = messages.find((m) => m.role === 'user')?.content?.trim() || body.prompt || ''
+    const abortController = new AbortController()
+    req.raw.on('close', () => abortController.abort())
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    })
+    const send = (event: Record<string, unknown>) => {
+      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
+    }
+    const chatMessages = buildProposeMessages(messages)
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: chatMessages.map((m) => m.content).join('\n') })
+    const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+    const startedAt = Date.now()
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
+      const { route, iterator, getText } = routeChatStream(chatMessages, undefined, 'chat', abortController.signal)
+      for await (const chunk of iterator) {
+        if (abortController.signal.aborted) break
+        if (chunk.delta) send({ delta: chunk.delta })
+        if (chunk.done) break
+      }
+      const responseText = getText()
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: route.providerId,
+        model: route.model,
+        messages: chatMessages,
+        responseText,
+        scene: 'chat',
+        source: 'learn.track.propose.stream',
+        latencyMs: Date.now() - startedAt,
+        status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+      }).catch(() => undefined)
+      // 解析 JSON，推送 plan
+      const parsed = parseJsonBlock<any>(responseText)
+      const nodes = Array.isArray(parsed?.nodes)
+        ? parsed.nodes.map(normalizeNode).filter((n: PlannedNode) => n.title)
+        : []
+      const fallback = fallbackProposeTrack(originalPrompt)
+      const title = String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title
+      const description = String(parsed?.description || fallback.description).trim().slice(0, 500)
+      const replyText = String(parsed?.reply || '').trim().slice(0, 500)
+        || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`
+      send({
+        done: true,
+        originalPrompt,
+        reply: replyText,
+        plan: nodes.length ? { title, description, nodes: nodes.slice(0, 8) } : null
+      })
+    } catch (error) {
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: expectedRoute.providerId,
+        model: expectedRoute.model,
+        messages: chatMessages,
+        scene: 'chat',
+        source: 'learn.track.propose.stream',
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: (error as Error).message,
+        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
+      }).catch(() => undefined)
+      send({ error: (error as Error).message })
+    } finally {
+      try { reply.raw.end() } catch { /* ignore */ }
+    }
   })
 }
