@@ -906,6 +906,9 @@ watch(() => route.params.id, (id) => {
       <div class="dp-wrap">
         <div class="dp-header idea-dp-header" :class="{ collapsed: headerCollapsed }">
           <div class="idea-header-full">
+            <div class="idea-detail-topbar">
+              <button class="dp-back idea-back-btn" @click="backToList()">← 返回</button>
+            </div>
             <div class="idea-breadcrumb">
               <span class="bc-link" @click="backToList()">Idea</span>
               <span class="bc-sep">/</span>
@@ -1335,6 +1338,9 @@ watch(() => route.params.id, (id) => {
 .idea-mini-name{font-size:13px;font-weight:600;color:var(--tx)}
 .idea-mini-sub{font-size:10px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .idea-mini-actions{display:flex;gap:6px;flex-shrink:0}
+.idea-detail-topbar{display:flex;align-items:center;margin-bottom:8px}
+.idea-back-btn{font-size:13px;color:var(--tx2);cursor:pointer;padding:6px 12px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);transition:all .2s;font-family:var(--fn);font-weight:500;display:inline-flex;align-items:center;gap:4px}
+.idea-back-btn:hover{color:var(--tx);background:var(--s2);border-color:var(--tx3)}
 .dp-back{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--tx3);cursor:pointer;padding:4px 8px;border-radius:6px;border:none;background:none;transition:all .2s;font-family:var(--fn)}
 .dp-back:hover{color:var(--tx);background:var(--s2)}
 .dp-back-mini{padding:2px 6px;font-size:10px}
