@@ -1026,9 +1026,10 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }))
   })
 
-  app.get('/ideas/:id', async (req) => {
+  app.get('/ideas/:id', { preHandler: app.optionalAuth }, async (req) => {
     const { id } = req.params as { id: string }
     await ensureResourceVisible(app, 'idea', id)
+    const userId = req.user?.sub
 
     const idea = await app.prisma.idea.findUnique({
       where: { id },
@@ -1038,6 +1039,18 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
     // 更新浏览数
     await app.prisma.idea.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => {})
+
+    // 查询当前用户的点赞和收藏状态
+    let isLiked = false
+    let isBookmarked = false
+    if (userId) {
+      const [likeRow, bmRow] = await Promise.all([
+        app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } }),
+        app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+      ])
+      isLiked = !!likeRow
+      isBookmarked = !!bmRow
+    }
 
     return {
       id: idea.id,
@@ -1066,6 +1079,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
       rewardsCount: idea.rewardsCount,
       rewardPoints: idea.rewardPoints,
       rewardAmount: Number(idea.rewardAmount),
+      isLiked,
+      isBookmarked,
       author: normalizeAuthor(idea.author),
       createdAt: idea.createdAt,
       updatedAt: idea.updatedAt,
@@ -1130,10 +1145,34 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.post('/ideas/:id/like', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
+    const userId = req.user!.sub
     const idea = await app.prisma.idea.findUnique({ where: { id } })
     if (!idea) throw app.httpErrors.notFound()
-    await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } })
-    return { liked: true }
+    const existing = await app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+    if (existing) {
+      await app.prisma.ideaLike.delete({ where: { id: existing.id } })
+      await app.prisma.idea.update({ where: { id }, data: { likesCount: { decrement: 1 } } }).catch(() => {})
+      return { liked: false, likes: Math.max(0, idea.likesCount - 1) }
+    } else {
+      await app.prisma.ideaLike.create({ data: { ideaId: id, userId } })
+      await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } }).catch(() => {})
+      return { liked: true, likes: idea.likesCount + 1 }
+    }
+  })
+
+  app.post('/ideas/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id } })
+    if (!idea) throw app.httpErrors.notFound()
+    const existing = await app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+    if (existing) {
+      await app.prisma.ideaBookmark.delete({ where: { id: existing.id } })
+      return { bookmarked: false }
+    } else {
+      await app.prisma.ideaBookmark.create({ data: { ideaId: id, userId } })
+      return { bookmarked: true }
+    }
   })
 
   app.post('/ideas/:id/fork', { preHandler: app.authenticate }, async (req) => {

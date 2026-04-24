@@ -98,6 +98,8 @@ interface IdeaDetail extends IdeaCard {
   rewardPoints: number
   rewardAmount: number
   publishedAt: string | null
+  isLiked?: boolean
+  isBookmarked?: boolean
 }
 
 // ── 状态 ──────────────────────────────────────────────────────────────────────
@@ -114,6 +116,7 @@ const ideaDetailCache = ref<Record<string, any>>({})
 const detailScrollEl = ref<HTMLElement | null>(null)
 const headerCollapsed = ref(false)
 const liked = ref(false)
+const bookmarked = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const listError = ref<string>('')
@@ -479,11 +482,13 @@ function scheduleKeywordReload() {
 }
 
 async function loadIdeaDetail(id: string) {
-  if (!ideaDetailCache.value[id]) {
-    try {
-      const detail = await IdeaApi.detail(id)
-      ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
-    } catch {
+  try {
+    const detail = await IdeaApi.detail(id)
+    ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
+    liked.value = !!detail.isLiked
+    bookmarked.value = !!detail.isBookmarked
+  } catch {
+    if (!ideaDetailCache.value[id]) {
       const bySlug = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(item => item.slug === id || item.id === id)
       if (bySlug) ideaDetailCache.value = { ...ideaDetailCache.value, [id]: bySlug }
     }
@@ -527,6 +532,7 @@ function openIdeaDetail(id: string) {
   showDetail.value = true
   activeTab.value = 'intro'
   liked.value = false
+  bookmarked.value = false
   headerCollapsed.value = false
   resetRewardState()
   commentDraft.value = ''
@@ -563,9 +569,28 @@ function ensureAuth() {
 async function toggleLike() {
   if (!currentIdeaId.value || !ensureAuth()) return
   try {
-    await IdeaApi.like(currentIdeaId.value)
-    liked.value = !liked.value
-    ui.toast(liked.value ? '已点赞' : '取消点赞', liked.value ? 'success' : 'info')
+    const result = await IdeaApi.like(currentIdeaId.value)
+    liked.value = result.liked
+    // 更新缓存中的 likes 数
+    const cached = ideaDetailCache.value[currentIdeaId.value]
+    if (cached) {
+      cached.likes = result.likes
+      cached.isLiked = result.liked
+    }
+    ui.toast(result.liked ? '已点赞' : '取消点赞', result.liked ? 'success' : 'info')
+  } catch (error: any) {
+    ui.toast(error?.message || '操作失败', 'warning')
+  }
+}
+
+async function toggleBookmark() {
+  if (!currentIdeaId.value || !ensureAuth()) return
+  try {
+    const result = await IdeaApi.bookmark(currentIdeaId.value)
+    bookmarked.value = result.bookmarked
+    const cached = ideaDetailCache.value[currentIdeaId.value]
+    if (cached) cached.isBookmarked = result.bookmarked
+    ui.toast(result.bookmarked ? '已收藏' : '取消收藏', result.bookmarked ? 'success' : 'info')
   } catch (error: any) {
     ui.toast(error?.message || '操作失败', 'warning')
   }
@@ -886,6 +911,7 @@ watch(() => route.params.id, (id) => {
             <div class="idea-hero-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
               <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${currentIdea.rewardPoints || 0}` : `投币 ${currentIdea.rewardPoints || 0}` }}</button>
               <button class="btn btn-g btn-sm" @click="openRepoUrl()" v-if="currentIdea.repoUrl">📂 代码</button>
             </div>
@@ -902,6 +928,7 @@ watch(() => route.params.id, (id) => {
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰</button>
               <button class="btn btn-g btn-sm" @click="toggleLike()">{{ liked ? '❤' : '♡' }}</button>
+              <button class="btn btn-g btn-sm" @click="toggleBookmark()">{{ bookmarked ? '★' : '☆' }}</button>
             </div>
           </div>
 
@@ -1276,6 +1303,8 @@ watch(() => route.params.id, (id) => {
 
 .idea-hero-actions{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .idea-hero-actions .btn{min-height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;border-radius:6px;gap:4px}
+.idea-hero-actions .btn-g.active{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.35);color:var(--al)}
+.idea-mini-actions .btn-g.active{background:rgba(212,132,74,.12);border-color:rgba(212,132,74,.35);color:var(--al)}
 .coin-btn{border-color:rgba(255,196,0,.25);color:#f8d36b}
 .coin-btn-active{background:rgba(212,132,74,.14);border:.5px solid rgba(212,132,74,.34);color:var(--amber)}
 

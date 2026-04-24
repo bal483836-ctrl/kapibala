@@ -167,7 +167,8 @@ export const IdeaApi = {
     hardware?: string; introHeading?: string; introParagraphs?: string[];
     features?: any; usageSections?: any
   }) => apiPost<{ id: string; slug: string }>('/ideas', body),
-  like: (id: string) => apiPost<{ liked: boolean }>(`/ideas/${id}/like`),
+  like: (id: string) => apiPost<{ liked: boolean; likes: number }>(`/ideas/${id}/like`),
+  bookmark: (id: string) => apiPost<{ bookmarked: boolean }>(`/ideas/${id}/bookmark`),
   fork: (id: string) => apiPost<{ id: string; slug: string }>(`/ideas/${id}/fork`),
   comments: (id: string) => apiGet<IdeaCommentItem[]>(`/ideas/${id}/comments`),
   addComment: (id: string, content: string, parentId?: string) =>

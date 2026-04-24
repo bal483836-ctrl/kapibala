@@ -180,6 +180,8 @@ model User {
   ideas        Idea[]
   ideaComments IdeaComment[]
   ideaCommentLikes IdeaCommentLike[]
+  ideaLikes      IdeaLike[]
+  ideaBookmarks  IdeaBookmark[]
 
   @@index([phone])
   @@index([email])
@@ -1248,7 +1250,8 @@ model Idea {
 
   author       User     @relation(fields: [authorId], references: [id])
   comments     IdeaComment[]
-
+  ideaLikes    IdeaLike[]
+  ideaBookmarks IdeaBookmark[]
   @@index([category])
   @@index([tags], type: Gin)
   @@index([status])
@@ -1282,10 +1285,30 @@ model IdeaCommentLike {
   commentId String
   userId    String
   createdAt DateTime @default(now())
-
   comment IdeaComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
   user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-
   @@unique([commentId, userId])
+  @@index([userId])
+}
+
+model IdeaLike {
+  id        String   @id @default(cuid())
+  ideaId    String
+  userId    String
+  createdAt DateTime @default(now())
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([ideaId, userId])
+  @@index([userId])
+}
+
+model IdeaBookmark {
+  id        String   @id @default(cuid())
+  ideaId    String
+  userId    String
+  createdAt DateTime @default(now())
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([ideaId, userId])
   @@index([userId])
 }
