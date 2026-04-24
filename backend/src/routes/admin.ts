@@ -148,6 +148,24 @@ function serializePost(post: any) {
   }
 }
 
+/** Extended serializer that includes the full body + counters — used by single-item detail endpoints */
+function serializePostDetail(post: any) {
+  return {
+    ...serializePost(post),
+    contentMarkdown: post.contentMarkdown ?? '',
+    contentHtml: post.contentHtml ?? '',
+    cover: post.cover ?? null,
+    tags: post.tags || [],
+    commentsCount: post.commentsCount ?? 0,
+    likesCount: post.likesCount ?? 0,
+    collectsCount: post.collectsCount ?? 0,
+    viewsCount: post.viewsCount ?? 0,
+    rewardsCount: post.rewardsCount ?? 0,
+    rewardPoints: post.rewardPoints ?? 0,
+    rewardAmount: post.rewardAmount != null ? Number(post.rewardAmount) : 0,
+  }
+}
+
 function serializeNote(note: any) {
   return {
     id: note.id,
@@ -174,6 +192,15 @@ function serializeNote(note: any) {
       status: item.status,
       createdAt: item.createdAt,
     })),
+  }
+}
+
+/** Extended serializer that includes the full body — used by single-note detail endpoint */
+function serializeNoteDetail(note: any) {
+  return {
+    ...serializeNote(note),
+    contentMarkdown: note.contentMarkdown ?? '',
+    contentHtml: note.contentHtml ?? '',
   }
 }
 
@@ -869,6 +896,21 @@ export function registerAdminRoutes(app: FastifyInstance) {
     }
   })
 
+  /**
+   * Admin 预览 - 返回帖子的完整正文 (contentMarkdown / contentHtml / cover / tags),
+   * 让管理后台可以用与前台一致的 Markdown 渲染管线预览，实现"预览=发布"。
+   */
+  app.get('/admin/content/posts/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const post = await app.prisma.post.findUnique({
+      where: { id },
+      include: { author: true, noteSources: true }
+    })
+    if (!post) throw app.httpErrors.notFound('内容不存在')
+    return { item: serializePostDetail(post) }
+  })
+
   app.post('/admin/content/posts/:id/review', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const { id } = req.params as { id: string }
@@ -972,6 +1014,20 @@ export function registerAdminRoutes(app: FastifyInstance) {
       hasMore: q.page * q.pageSize < total,
       items: items.map(serializeNote)
     }
+  })
+
+  /**
+   * Admin 预览 - 返回笔记的完整正文，让管理后台可以用与前台一致的管线渲染。
+   */
+  app.get('/admin/content/notes/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const note = await app.prisma.note.findUnique({
+      where: { id },
+      include: { owner: true, publishLinks: { orderBy: { createdAt: 'desc' }, take: 3 } }
+    })
+    if (!note) throw app.httpErrors.notFound('笔记不存在')
+    return { item: serializeNoteDetail(note) }
   })
 
   app.post('/admin/content/notes/:id/review', { preHandler: app.authenticate }, async (req) => {

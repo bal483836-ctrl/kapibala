@@ -1,0 +1,229 @@
+/**
+ * LivePreview 样式 — 从 frontend/src/views/PostDetailView.vue 与 styles/base.css 的
+ * `.pd-body` / `.md-body` 规则镜像过来，确保管理后台审核预览与前台发布页视觉 1:1。
+ *
+ * 用法：外层 <div class="lp-host"> 包裹 renderMarkdown 输出。
+ */
+
+/* --- 继承前台 CSS 变量语义，避免无样式闪烁 --- */
+.lp-host {
+  --lp-tx: #1f2937;
+  --lp-tx2: #374151;
+  --lp-bd: rgba(15, 23, 42, 0.08);
+  --lp-s1: #f9fafb;
+  --lp-s2: #f3f4f6;
+  --lp-al: #b08150;
+  --lp-amber: #d4844a;
+  --lp-fs: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  font-family: var(--lp-fs);
+  line-height: 1.85;
+  color: var(--lp-tx);
+  font-size: 14px;
+  word-break: break-word;
+}
+
+.lp-host h1,
+.lp-host h2,
+.lp-host h3,
+.lp-host h4 {
+  font-family: var(--lp-fs);
+  font-weight: 600;
+  color: var(--lp-tx);
+  margin: 28px 0 12px;
+  line-height: 1.4;
+}
+
+.lp-host h1 { font-size: 22px; }
+.lp-host h2 { font-size: 18px; border-bottom: 0.5px solid var(--lp-bd); padding-bottom: 8px; }
+.lp-host h3 { font-size: 15px; }
+.lp-host h4 { font-size: 13.5px; }
+
+.lp-host p {
+  font-size: 14px;
+  color: var(--lp-tx2);
+  margin: 0 0 14px;
+  line-height: 1.85;
+}
+
+.lp-host code {
+  font-family: "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--lp-s2);
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--lp-al);
+}
+
+.lp-host pre {
+  background: var(--lp-s1);
+  border: 0.5px solid var(--lp-bd);
+  border-radius: 8px;
+  padding: 16px;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+.lp-host pre code {
+  background: none;
+  padding: 0;
+  color: var(--lp-tx);
+  font-size: 12.5px;
+}
+
+.lp-host blockquote {
+  border-left: 3px solid var(--lp-amber);
+  padding: 8px 16px;
+  margin: 16px 0;
+  background: rgba(212, 132, 74, 0.06);
+  border-radius: 0 6px 6px 0;
+  color: var(--lp-tx2);
+  font-size: 13.5px;
+}
+
+.lp-host table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+  font-size: 13px;
+}
+
+.lp-host th {
+  background: var(--lp-s2);
+  color: var(--lp-tx);
+  font-weight: 500;
+  padding: 8px 12px;
+  border: 0.5px solid var(--lp-bd);
+  text-align: left;
+}
+
+.lp-host td {
+  padding: 8px 12px;
+  border: 0.5px solid var(--lp-bd);
+  color: var(--lp-tx2);
+}
+
+.lp-host tr:hover td {
+  background: var(--lp-s1);
+}
+
+.lp-host a {
+  color: var(--lp-al);
+  text-decoration: none;
+}
+
+.lp-host a:hover {
+  text-decoration: underline;
+}
+
+.lp-host ul,
+.lp-host ol {
+  padding-left: 20px;
+  margin: 0 0 14px;
+  color: var(--lp-tx2);
+  font-size: 14px;
+  line-height: 1.85;
+}
+
+.lp-host li > p { margin: 0; }
+
+.lp-host strong {
+  color: var(--lp-al);
+  font-weight: 600;
+}
+
+.lp-host hr {
+  border: none;
+  border-top: 0.5px solid var(--lp-bd);
+  margin: 24px 0;
+}
+
+.lp-host img {
+  max-width: 100%;
+  border-radius: 6px;
+  border: 0.5px solid var(--lp-bd);
+}
+
+.lp-host .katex { font-size: 1.04em; }
+.lp-host .katex-display { margin: 16px 0; overflow-x: auto; overflow-y: hidden; }
+
+/* --- 预览外层容器 --- */
+.lp-frame {
+  background: #ffffff;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  padding: 20px 22px;
+  max-height: 560px;
+  overflow: auto;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.02);
+}
+
+.lp-frame-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  padding-bottom: 12px;
+  border-bottom: 0.5px solid #e5e7eb;
+  margin-bottom: 14px;
+}
+
+.lp-frame-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.4;
+  margin: 0 0 4px;
+}
+
+.lp-frame-meta {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.lp-frame-tagrow {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.lp-frame-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(212, 132, 74, 0.1);
+  color: var(--lp-al, #b08150);
+  border: 1px solid rgba(212, 132, 74, 0.25);
+}
+
+.lp-frame-cover {
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin: 0 0 16px;
+}
+
+.lp-frame-empty {
+  color: #9ca3af;
+  font-size: 13px;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.lp-frame-loading {
+  color: #6b7280;
+  font-size: 12px;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.lp-frame-error {
+  color: #dc2626;
+  font-size: 12px;
+  padding: 12px 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+}

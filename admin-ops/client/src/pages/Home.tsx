@@ -22,8 +22,10 @@ import {
   updateUserStatus,
   getPosts,
   reviewPost,
+  getPostDetail,
   getNotes,
   reviewNote,
+  getNoteDetail,
   getResources,
   reviewResource,
   getReports,
@@ -43,6 +45,7 @@ import {
   updateAnnouncement,
   deleteAnnouncement,
 } from '@/lib/admin-api'
+import { LivePreview } from '@/components/LivePreview'
 
 /* ===== Toast ===== */
 function showToast(msg: string) {
@@ -637,13 +640,8 @@ function ContentAudit({ session }: { session: AdminSession }) {
   const reload = tab === 'posts' ? posts.reload : notes.reload
   const selected = items.find((x: any) => x.id === selectedId) || items[0]
 
-  /* 提取预览内容：优先 Markdown > HTML > 摘要 */
-  const previewContent = selected?.contentMarkdown || selected?.contentHtml || selected?.content || selected?.body || selected?.excerpt || selected?.summary || ''
-  /* 提取封面图 */
-  const coverUrl = selected?.cover || selected?.coverUrl || selected?.thumbnail || ''
-  /* 提取视频链接（帖子类型为 video 时） */
-  const videoUrl = selected?.videoUrl || selected?.playUrl || selected?.mediaUrl || ''
-  const isVideoPost = selected?.type === 'video' || !!videoUrl
+  // 注意：正文 / 封面 / 视频 / 标签的展示已经下放给 <LivePreview>，
+  // 由它自己决定从 selected 或远端 detail 拉取，所以这里不再做字段摊平。
 
   const handleReject = () => {
     if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
@@ -679,53 +677,29 @@ function ContentAudit({ session }: { session: AdminSession }) {
           {items.length === 0 && <Empty text="暂无待审核内容" />}
         </div>
         {selected && (
-          <div className="admin-preview">
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-              <div>
-                <div className="admin-card-title">{selected.title || '无标题'}</div>
-                <div className="admin-card-sub">{selected.author?.nickname || selected.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'} {selected.type ? `· ${selected.type}` : ''}</div>
+          <div className="admin-preview" style={{ display: 'grid', gap: 12 }}>
+            {/* 顶栏：状态 + 类型 + 统计数据（管理员专属元信息，不在前台展示） */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div className="admin-card-sub" style={{ fontSize: 11, color: '#6b7280' }}>
+                {tab === 'posts' ? '帖子' : '笔记'} {selected.type ? `· ${selected.type}` : ''}
+                {selected.category ? ` · ${selected.category}` : ''}
               </div>
               <Tag text={selected.status} />
             </div>
 
-            {/* 元信息 */}
-            <div className="admin-meta-grid">
-              <div className="admin-meta-cell"><span>创建时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
-              <div className="admin-meta-cell"><span>更新时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.updatedAt)}</strong></div>
-              {selected.views !== undefined && <div className="admin-meta-cell"><span>浏览量</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.views}</strong></div>}
-              {selected.likes !== undefined && <div className="admin-meta-cell"><span>点赞</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.likes}</strong></div>}
-              {selected.tags && <div className="admin-meta-cell"><span>标签</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{Array.isArray(selected.tags) ? selected.tags.join(', ') : selected.tags}</strong></div>}
-              {selected.category && <div className="admin-meta-cell"><span>分类</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.category}</strong></div>}
-            </div>
+            {/* 1:1 还原前台发布页（Markdown 管线、代码高亮、KaTeX、同款 CSS） */}
+            <LivePreview
+              item={selected}
+              itemId={selected.id}
+              fetchDetail={(id) =>
+                tab === 'posts'
+                  ? getPostDetail(session, id)
+                  : getNoteDetail(session, id)
+              }
+            />
 
-            {/* 封面图预览 */}
-            {coverUrl && (
-              <div style={{ margin: '10px 0' }}>
-                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>封面图</div>
-                <img src={coverUrl} alt="封面" style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 6, border: '1px solid #e5e7eb', objectFit: 'cover' }} />
-              </div>
-            )}
-
-            {/* 视频预览 */}
-            {isVideoPost && videoUrl && (
-              <div style={{ margin: '10px 0' }}>
-                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>视频预览</div>
-                <video src={videoUrl} controls style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 6, background: '#000' }} />
-              </div>
-            )}
-
-            {/* 正文内容预览 */}
-            <div style={{ margin: '10px 0' }}>
-              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>内容预览</div>
-              {selected.contentHtml ? (
-                <div className="admin-preview-copy" dangerouslySetInnerHTML={{ __html: selected.contentHtml }} style={{ maxHeight: 400, overflow: 'auto' }} />
-              ) : (
-                <div className="admin-preview-copy" style={{ maxHeight: 400, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{previewContent || '无内容'}</div>
-              )}
-            </div>
-
-            {/* 操作按钮 */}
-            <div className="admin-inline-actions" style={{ marginTop: 14 }}>
+            {/* 管理员操作条（前台隐藏） */}
+            <div className="admin-inline-actions" style={{ marginTop: 4 }}>
               {tab === 'posts' ? (
                 <>
                   <button className="btn btn-xs btn-p" onClick={() => {
@@ -749,9 +723,8 @@ function ContentAudit({ session }: { session: AdminSession }) {
               )}
             </div>
 
-            {/* 打回理由输入框（必填） */}
             {showRejectInput && (
-              <div style={{ marginTop: 12, padding: 12, background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca' }}>
+              <div style={{ marginTop: 4, padding: 12, background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca' }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
                 <textarea
                   value={rejectReason}

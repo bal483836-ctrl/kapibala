@@ -126,6 +126,14 @@ export async function reviewPost(session: AdminSession, postId: string, action: 
   })
 }
 
+/** 拉取帖子完整正文（contentMarkdown / contentHtml / cover / tags）用于"预览=发布"同款渲染 */
+export async function getPostDetail(session: AdminSession, postId: string) {
+  return request<{ item: any }>(`/admin/content/posts/${postId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
 /* ===== 内容管理 — 笔记 ===== */
 export async function getNotes(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string } = {}) {
   const { page = 1, pageSize = 20, query, status = 'all' } = params
@@ -143,6 +151,14 @@ export async function reviewNote(session: AdminSession, noteId: string, action: 
     accessToken: session.accessToken,
     method: 'POST',
     body: JSON.stringify({ action, reason }),
+  })
+}
+
+/** 拉取笔记完整正文用于"预览=发布"同款渲染 */
+export async function getNoteDetail(session: AdminSession, noteId: string) {
+  return request<{ item: any }>(`/admin/content/notes/${noteId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
   })
 }
 
