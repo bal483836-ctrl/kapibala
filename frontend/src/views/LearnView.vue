@@ -1816,9 +1816,11 @@ onUnmounted(() => {
   gap: 10px;
   align-items: flex-start;
   max-width: 100%;
+  width: 100%;
 }
 .learn-chat-msg.user {
   flex-direction: row-reverse;
+  justify-content: flex-start;
 }
 .learn-chat-bot-avatar {
   flex-shrink: 0;
@@ -1835,13 +1837,14 @@ onUnmounted(() => {
   margin-top: 2px;
 }
 .learn-chat-msg-content {
-  max-width: calc(100% - 44px);
+  max-width: min(72%, 560px);
   padding: 12px 16px;
   border-radius: 16px;
   font-size: 13px;
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: break-word;
 }
 .learn-chat-msg.bot .learn-chat-msg-content {
   background: var(--s2);
@@ -1853,6 +1856,9 @@ onUnmounted(() => {
   color: var(--tx);
   border: 0.5px solid rgba(212, 132, 74, 0.35);
   border-radius: 16px 4px 16px 16px;
+  /* 用户消息：让气泡宽度贴合内容，不强制撑满 */
+  width: fit-content;
+  min-width: 80px;
 }
 
 /* 打字光标 */
@@ -2479,7 +2485,7 @@ onUnmounted(() => {
 }
 
 :root[data-theme='light'] #page-learn .learn-chat-msg {
-  background: rgba(245, 238, 230, .88);
+  background: transparent;
   color: var(--tx2);
 }
 
