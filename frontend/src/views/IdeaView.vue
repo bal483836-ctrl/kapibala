@@ -560,14 +560,22 @@ function handleDetailScroll(event: Event) {
 
 // ── 交互 ──────────────────────────────────────────────────────────────────────
 
+const likingInProgress = ref(false)
+const bookmarkingInProgress = ref(false)
+
 function ensureAuth() {
   if (auth.isLoggedIn) return true
+  ui.toast('请先登录', 'warning')
   ui.openLogin()
   return false
 }
 
 async function toggleLike() {
-  if (!currentIdeaId.value || !ensureAuth()) return
+  if (!currentIdeaId.value || likingInProgress.value) return
+  if (!ensureAuth()) return
+  likingInProgress.value = true
+  // 乐观更新
+  liked.value = !liked.value
   try {
     const result = await IdeaApi.like(currentIdeaId.value)
     liked.value = result.liked
@@ -579,12 +587,21 @@ async function toggleLike() {
     }
     ui.toast(result.liked ? '已点赞' : '取消点赞', result.liked ? 'success' : 'info')
   } catch (error: any) {
-    ui.toast(error?.message || '操作失败', 'warning')
+    // 回滚乐观更新
+    liked.value = !liked.value
+    console.error('[Idea] toggleLike failed:', error?.response?.data || error?.message || error)
+    ui.toast(error?.response?.data?.message || error?.message || '点赞失败，请检查网络或重试', 'warning')
+  } finally {
+    likingInProgress.value = false
   }
 }
 
 async function toggleBookmark() {
-  if (!currentIdeaId.value || !ensureAuth()) return
+  if (!currentIdeaId.value || bookmarkingInProgress.value) return
+  if (!ensureAuth()) return
+  bookmarkingInProgress.value = true
+  // 乐观更新
+  bookmarked.value = !bookmarked.value
   try {
     const result = await IdeaApi.bookmark(currentIdeaId.value)
     bookmarked.value = result.bookmarked
@@ -592,7 +609,12 @@ async function toggleBookmark() {
     if (cached) cached.isBookmarked = result.bookmarked
     ui.toast(result.bookmarked ? '已收藏' : '取消收藏', result.bookmarked ? 'success' : 'info')
   } catch (error: any) {
-    ui.toast(error?.message || '操作失败', 'warning')
+    // 回滚乐观更新
+    bookmarked.value = !bookmarked.value
+    console.error('[Idea] toggleBookmark failed:', error?.response?.data || error?.message || error)
+    ui.toast(error?.response?.data?.message || error?.message || '收藏失败，请检查网络或重试', 'warning')
+  } finally {
+    bookmarkingInProgress.value = false
   }
 }
 
@@ -910,8 +932,8 @@ watch(() => route.params.id, (id) => {
             </div>
             <div class="idea-hero-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
-              <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
-              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: liked }" :disabled="likingInProgress" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" :disabled="bookmarkingInProgress" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${currentIdea.rewardPoints || 0}` : `投币 ${currentIdea.rewardPoints || 0}` }}</button>
               <button class="btn btn-g btn-sm" @click="openRepoUrl()" v-if="currentIdea.repoUrl">📂 代码</button>
             </div>
@@ -927,8 +949,8 @@ watch(() => route.params.id, (id) => {
             <div class="idea-mini-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰</button>
-              <button class="btn btn-g btn-sm" @click="toggleLike()">{{ liked ? '❤' : '♡' }}</button>
-              <button class="btn btn-g btn-sm" @click="toggleBookmark()">{{ bookmarked ? '★' : '☆' }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: liked }" :disabled="likingInProgress" @click="toggleLike()">{{ liked ? '❤' : '♡' }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" :disabled="bookmarkingInProgress" @click="toggleBookmark()">{{ bookmarked ? '★' : '☆' }}</button>
             </div>
           </div>
 
