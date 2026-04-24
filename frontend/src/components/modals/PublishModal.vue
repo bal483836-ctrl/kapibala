@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed, nextTick } from 'vue'
+import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -22,11 +22,11 @@ const loading = ref(false)
 // 文章
 const articleVisibility = ref<'public' | 'followers' | 'paid'>('public')
 const articlePrice = ref('')
-const articleColumn = ref('')  // 选择的专栏 ID
+const articleColumn = ref('')
 
 // 视频
 const videoUrl = ref('')
-const videoColumn = ref('')  // 选择的专栏 ID
+const videoColumn = ref('')
 type UploadedFile = { url: string; id: string; size: number; name: string }
 const videoFile = ref<UploadedFile | null>(null)
 const uploading = ref<'cover' | 'video' | 'svc-img' | null>(null)
@@ -65,9 +65,62 @@ const isUniversalKind = computed(() => {
   return ui.publishOpen && universalKinds.includes(ui.publishKind || '')
 })
 
-// 用户专栏列表（帖子/视频选择用）
+// 用户专栏列表
 const userColumns = ref<Array<{ id: string; title: string }>>([])
 const columnsLoaded = ref(false)
+
+/* ═══════════════════════ 自定义下拉选择器状态 ═══════════════════════ */
+const openPicker = ref<string | null>(null)  // 当前打开的选择器 ID
+
+function togglePicker(id: string) {
+  openPicker.value = openPicker.value === id ? null : id
+}
+function closePickers() { openPicker.value = null }
+
+// 点击外部关闭
+function onDocClick(e: MouseEvent) {
+  const t = e.target as HTMLElement
+  if (!t.closest('.cpk')) closePickers()
+}
+onMounted(() => document.addEventListener('click', onDocClick, true))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick, true))
+
+/* ═══════════════════════ 选择器选项配置 ═══════════════════════ */
+const svcTypeOptions = [
+  { value: '模型部署', icon: '🖥' },
+  { value: 'AI开发', icon: '🤖' },
+  { value: '数据标注', icon: '🏷' },
+  { value: '培训咨询', icon: '🎓' },
+  { value: '代码审查', icon: '🔍' },
+  { value: '设计制作', icon: '🎨' },
+  { value: '内容创作', icon: '✍' },
+  { value: '其他', icon: '📋' },
+]
+
+const svcResponseOptions = [
+  { value: '1小时内', icon: '⚡' },
+  { value: '6小时内', icon: '🕐' },
+  { value: '24小时内', icon: '📅' },
+  { value: '48小时内', icon: '📆' },
+  { value: '1周内', icon: '🗓' },
+]
+
+const columnFreqOptions = [
+  { value: '每周至少1篇', icon: '📝' },
+  { value: '每周至少2篇', icon: '✏' },
+  { value: '不定期更新', icon: '🔄' },
+]
+
+/* ═══════════════════════ 专栏选择器 ═══════════════════════ */
+const columnPickerSearch = ref('')
+const filteredUserColumns = computed(() => {
+  const q = columnPickerSearch.value.toLowerCase()
+  return q ? userColumns.value.filter(c => c.title.toLowerCase().includes(q)) : userColumns.value
+})
+function selectedColumnTitle(colId: string) {
+  if (!colId) return '不加入专栏'
+  return userColumns.value.find(c => c.id === colId)?.title || '未知专栏'
+}
 
 /* ═══════════════════════ 工具函数 ═══════════════════════ */
 async function uploadFile(file: File, slot: 'cover' | 'video' | 'svc-img') {
@@ -75,9 +128,7 @@ async function uploadFile(file: File, slot: 'cover' | 'video' | 'svc-img') {
   try {
     const res = await NoteApi.uploadAttachmentFile(file)
     return { ...res, name: file.name } as UploadedFile
-  } finally {
-    uploading.value = null
-  }
+  } finally { uploading.value = null }
 }
 
 function humanSize(bytes: number) {
@@ -186,7 +237,6 @@ async function uploadSvcImages(files: File[]) {
 }
 
 function removeSvcImage(idx: number) { svcImages.value.splice(idx, 1) }
-
 function onSvcDragOver(e: DragEvent) { e.preventDefault(); svcDragOver.value = true }
 function onSvcDragLeave() { svcDragOver.value = false }
 async function onSvcDrop(e: DragEvent) {
@@ -195,7 +245,6 @@ async function onSvcDrop(e: DragEvent) {
   if (files?.length) await uploadSvcImages(Array.from(files))
 }
 
-// 拖拽排序
 const svcDragIdx = ref(-1)
 function onImgDragStart(idx: number) { svcDragIdx.value = idx }
 function onImgDragOver(e: DragEvent, idx: number) {
@@ -228,9 +277,7 @@ function selectKind(k: string) {
   }
   kind.value = k as any
   step.value = 'form'
-  // 加载专栏列表（帖子/视频用）
   if (k === 'article' || k === 'video') loadUserColumns()
-  // 加载用户内容（专栏用）
   if (k === 'column') loadUserContent()
 }
 
@@ -248,6 +295,7 @@ function reset() {
   columnSearchQ.value = ''; columnContentTab.value = 'posts'
   svcType.value = '模型部署'; svcPrice.value = ''; svcResponseTime.value = '24小时内'
   svcImages.value = []; svcImgUploading.value = false; svcDragOver.value = false
+  openPicker.value = null; columnPickerSearch.value = ''
 }
 
 /* ═══════════════════════ watch ═══════════════════════ */
@@ -263,7 +311,6 @@ watch(() => ui.publishOpen, (v) => {
     step.value = 'form'
     if (pk === 'video') loadUserColumns()
     if (pk === 'column') loadUserContent()
-    if (pk === 'service') { /* service form */ }
   } else {
     step.value = 'selector'
   }
@@ -280,77 +327,48 @@ async function submit() {
 
     if (kind.value === 'article') {
       const payload: any = {
-        type: 'article',
-        title: titleText,
-        contentMarkdown: description,
-        cover: cover.value || undefined,
-        tags: tagList,
-        visibility: resolvePostVisibility()
+        type: 'article', title: titleText, contentMarkdown: description,
+        cover: cover.value || undefined, tags: tagList, visibility: resolvePostVisibility()
       }
       if (articleColumn.value) payload.columnId = articleColumn.value
       const created = await PostApi.create(payload)
       ui.toast('帖子已发布成功', 'success')
-      ui.closePublish()
-      router.push(`/post/${created.id}`)
-      return
+      ui.closePublish(); router.push(`/post/${created.id}`); return
     }
-
     if (kind.value === 'video') {
       if (!videoUrl.value.trim()) { ui.toast('请先填写可访问的视频链接', 'error'); return }
       const payload: any = {
-        title: titleText,
-        description,
-        cover: cover.value || undefined,
-        videoUrl: videoUrl.value.trim(),
-        tags: tagList
+        title: titleText, description, cover: cover.value || undefined,
+        videoUrl: videoUrl.value.trim(), tags: tagList
       }
       if (videoColumn.value) payload.columnId = videoColumn.value
       const created = await VideoApi.create(payload)
       ui.toast('视频已发布，已同步进入社区内容流', 'success')
-      ui.closePublish()
-      router.push(`/video/${created.id}`)
-      return
+      ui.closePublish(); router.push(`/video/${created.id}`); return
     }
-
     if (kind.value === 'column') {
-      // 创建专栏（以帖子形式）
       const payload: any = {
-        type: 'article',
-        title: titleText,
-        contentMarkdown: description,
-        cover: cover.value || undefined,
-        tags: tagList.length ? tagList : ['专栏'],
-        category: 'column',
-        visibility: 'public',
-        linkedPosts: columnSelectedPosts.value,
-        linkedVideos: columnSelectedVideos.value
+        type: 'article', title: titleText, contentMarkdown: description,
+        cover: cover.value || undefined, tags: tagList.length ? tagList : ['专栏'],
+        category: 'column', visibility: 'public',
+        linkedPosts: columnSelectedPosts.value, linkedVideos: columnSelectedVideos.value
       }
       const created = await PostApi.create(payload)
       const linkedCount = columnSelectedPosts.value.length + columnSelectedVideos.value.length
-      const msg = linkedCount > 0
-        ? `专栏已创建，已关联 ${linkedCount} 个内容，将提交审核`
-        : '专栏已创建'
+      const msg = linkedCount > 0 ? `专栏已创建，已关联 ${linkedCount} 个内容，将提交审核` : '专栏已创建'
       ui.toast(msg, 'success')
-      ui.closePublish()
-      router.push(`/post/${created.id}`)
-      return
+      ui.closePublish(); router.push(`/post/${created.id}`); return
     }
-
     if (kind.value === 'service') {
       const created = await ServiceApi.create({
-        title: titleText,
-        description,
-        category: svcType.value,
+        title: titleText, description, category: svcType.value,
         price: Number(svcPrice.value || 0),
         cover: svcImages.value[0]?.url || cover.value || undefined,
-        tags: tagList,
-        responseTime: svcResponseTime.value,
+        tags: tagList, responseTime: svcResponseTime.value,
         images: svcImages.value.map(i => i.url)
       } as any)
       ui.toast('服务已提交审核，审核通过后将在服务市场展示', 'success')
-      ui.closePublish()
-      router.push('/profile?panel=create')
-      return
+      ui.closePublish(); router.push('/profile?panel=create'); return
     }
   } catch (error: any) {
     ui.toast(error?.response?.data?.message || error?.message || '发布失败，请检查字段', 'error')
@@ -359,23 +377,16 @@ async function submit() {
 
 async function saveDraft() {
   if (!title.value.trim()) { ui.toast('请先填写标题', 'error'); return }
-  if (kind.value !== 'article') {
-    ui.toast('该类型暂不支持保存草稿，可直接发布', 'info')
-    return
-  }
+  if (kind.value !== 'article') { ui.toast('该类型暂不支持保存草稿，可直接发布', 'info'); return }
   loading.value = true
   try {
     const created = await PostApi.create({
-      type: 'article',
-      title: title.value.trim(),
+      type: 'article', title: title.value.trim(),
       contentMarkdown: content.value.trim() || '（草稿待续写）',
-      cover: cover.value || undefined,
-      tags: normalizeTags(),
-      visibility: 'private'
+      cover: cover.value || undefined, tags: normalizeTags(), visibility: 'private'
     } as any)
     ui.toast('已保存为草稿（仅自己可见）', 'success')
-    ui.closePublish()
-    router.push(`/post/${created.id}`)
+    ui.closePublish(); router.push(`/post/${created.id}`)
   } catch (err: any) {
     ui.toast(err?.response?.data?.message || err?.message || '草稿保存失败', 'error')
   } finally { loading.value = false }
@@ -446,22 +457,49 @@ function toggleColumnVideo(id: string) {
       </div>
 
       <span class="fl">可见性</span>
-      <div class="opt-row">
-        <div class="vis-opt" :class="{ on: articleVisibility === 'public' }" @click="articleVisibility = 'public'">🌐 公开</div>
-        <div class="vis-opt" :class="{ on: articleVisibility === 'followers' }" @click="articleVisibility = 'followers'">👥 仅粉丝</div>
-        <div class="vis-opt" :class="{ on: articleVisibility === 'paid' }" @click="articleVisibility = 'paid'">💰 付费阅读</div>
+      <div class="chip-row">
+        <div class="chip" :class="{ on: articleVisibility === 'public' }" @click="articleVisibility = 'public'">
+          <span class="chip-icon">🌐</span><span class="chip-text">公开</span>
+        </div>
+        <div class="chip" :class="{ on: articleVisibility === 'followers' }" @click="articleVisibility = 'followers'">
+          <span class="chip-icon">👥</span><span class="chip-text">仅粉丝</span>
+        </div>
+        <div class="chip" :class="{ on: articleVisibility === 'paid' }" @click="articleVisibility = 'paid'">
+          <span class="chip-icon">💰</span><span class="chip-text">付费阅读</span>
+        </div>
       </div>
       <template v-if="articleVisibility === 'paid'">
         <span class="fl">定价（¥）</span>
         <input class="fi" type="number" v-model="articlePrice" placeholder="9.9" style="margin-bottom:10px" />
       </template>
 
-      <!-- 加入专栏 -->
+      <!-- 加入专栏（自定义弹出选择器） -->
       <span class="fl">加入专栏（可选）</span>
-      <select class="fi" v-model="articleColumn" style="-webkit-appearance:none">
-        <option value="">不加入专栏</option>
-        <option v-for="col in userColumns" :key="col.id" :value="col.id">{{ col.title }}</option>
-      </select>
+      <div class="cpk" @click.stop>
+        <div class="cpk-trigger" @click="togglePicker('art-col')">
+          <span class="cpk-icon">📚</span>
+          <span class="cpk-val">{{ selectedColumnTitle(articleColumn) }}</span>
+          <span class="cpk-arrow" :class="{ flip: openPicker === 'art-col' }">▾</span>
+        </div>
+        <transition name="cpk-fade">
+          <div class="cpk-drop" v-if="openPicker === 'art-col'">
+            <input class="cpk-search" v-model="columnPickerSearch" placeholder="搜索专栏..." @click.stop />
+            <div class="cpk-list">
+              <div class="cpk-opt" :class="{ on: !articleColumn }" @click="articleColumn = ''; closePickers()">
+                <span class="cpk-opt-icon">🚫</span><span>不加入专栏</span>
+              </div>
+              <div v-if="!filteredUserColumns.length && columnPickerSearch" class="cpk-empty">未找到匹配的专栏</div>
+              <div v-for="col in filteredUserColumns" :key="col.id"
+                class="cpk-opt" :class="{ on: articleColumn === col.id }"
+                @click="articleColumn = col.id; closePickers()">
+                <span class="cpk-opt-icon">📖</span>
+                <span class="cpk-opt-text">{{ col.title }}</span>
+                <span v-if="articleColumn === col.id" class="cpk-check">✓</span>
+              </div>
+            </div>
+          </div>
+        </transition>
+      </div>
 
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
@@ -512,12 +550,33 @@ function toggleColumnVideo(id: string) {
         <input class="fi" style="flex:1; margin:0" v-model="cover" placeholder="或粘贴封面 URL" />
       </div>
 
-      <!-- 加入专栏 -->
+      <!-- 加入专栏（自定义弹出选择器） -->
       <span class="fl">加入专栏（可选）</span>
-      <select class="fi" v-model="videoColumn" style="-webkit-appearance:none">
-        <option value="">不加入专栏</option>
-        <option v-for="col in userColumns" :key="col.id" :value="col.id">{{ col.title }}</option>
-      </select>
+      <div class="cpk" @click.stop>
+        <div class="cpk-trigger" @click="togglePicker('vid-col')">
+          <span class="cpk-icon">📚</span>
+          <span class="cpk-val">{{ selectedColumnTitle(videoColumn) }}</span>
+          <span class="cpk-arrow" :class="{ flip: openPicker === 'vid-col' }">▾</span>
+        </div>
+        <transition name="cpk-fade">
+          <div class="cpk-drop" v-if="openPicker === 'vid-col'">
+            <input class="cpk-search" v-model="columnPickerSearch" placeholder="搜索专栏..." @click.stop />
+            <div class="cpk-list">
+              <div class="cpk-opt" :class="{ on: !videoColumn }" @click="videoColumn = ''; closePickers()">
+                <span class="cpk-opt-icon">🚫</span><span>不加入专栏</span>
+              </div>
+              <div v-if="!filteredUserColumns.length && columnPickerSearch" class="cpk-empty">未找到匹配的专栏</div>
+              <div v-for="col in filteredUserColumns" :key="col.id"
+                class="cpk-opt" :class="{ on: videoColumn === col.id }"
+                @click="videoColumn = col.id; closePickers()">
+                <span class="cpk-opt-icon">📖</span>
+                <span class="cpk-opt-text">{{ col.title }}</span>
+                <span v-if="videoColumn === col.id" class="cpk-check">✓</span>
+              </div>
+            </div>
+          </div>
+        </transition>
+      </div>
 
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
@@ -548,20 +607,31 @@ function toggleColumnVideo(id: string) {
       </div>
 
       <span class="fl">定价方式</span>
-      <div class="opt-row">
-        <div class="vis-opt" :class="{ on: columnPricing === 'free' }" @click="columnPricing = 'free'">🌐 免费</div>
-        <div class="vis-opt" :class="{ on: columnPricing === 'paid' }" @click="columnPricing = 'paid'">💰 付费订阅</div>
-        <div class="vis-opt" :class="{ on: columnPricing === 'mixed' }" @click="columnPricing = 'mixed'">🔓 混合</div>
+      <div class="chip-row">
+        <div class="chip" :class="{ on: columnPricing === 'free' }" @click="columnPricing = 'free'">
+          <span class="chip-icon">🌐</span><span class="chip-text">免费</span>
+        </div>
+        <div class="chip" :class="{ on: columnPricing === 'paid' }" @click="columnPricing = 'paid'">
+          <span class="chip-icon">💰</span><span class="chip-text">付费订阅</span>
+        </div>
+        <div class="chip" :class="{ on: columnPricing === 'mixed' }" @click="columnPricing = 'mixed'">
+          <span class="chip-icon">🔓</span><span class="chip-text">混合</span>
+        </div>
       </div>
       <template v-if="columnPricing !== 'free'">
         <span class="fl">月订阅价格（¥）</span>
         <input class="fi" type="number" v-model="columnPrice" placeholder="29.9" style="margin-bottom:10px" />
       </template>
 
+      <!-- 更新承诺（自定义 chip 选择器） -->
       <span class="fl">更新承诺</span>
-      <select class="fi" v-model="columnFrequency" style="-webkit-appearance:none">
-        <option>每周至少1篇</option><option>每周至少2篇</option><option>不定期更新</option>
-      </select>
+      <div class="chip-row">
+        <div v-for="opt in columnFreqOptions" :key="opt.value"
+          class="chip" :class="{ on: columnFrequency === opt.value }"
+          @click="columnFrequency = opt.value">
+          <span class="chip-icon">{{ opt.icon }}</span><span class="chip-text">{{ opt.value }}</span>
+        </div>
+      </div>
 
       <span class="fl">标签</span>
       <input class="fi" v-model="tags" placeholder="AI, 教程, 深度学习..." />
@@ -575,14 +645,16 @@ function toggleColumnVideo(id: string) {
 
         <div class="col-tabs">
           <div class="col-tab" :class="{ on: columnContentTab === 'posts' }" @click="columnContentTab = 'posts'">
-            帖子 <span class="col-tab-count" v-if="columnSelectedPosts.length">{{ columnSelectedPosts.length }}</span>
+            📝 帖子 <span class="col-tab-count" v-if="columnSelectedPosts.length">{{ columnSelectedPosts.length }}</span>
           </div>
           <div class="col-tab" :class="{ on: columnContentTab === 'videos' }" @click="columnContentTab = 'videos'">
-            视频 <span class="col-tab-count" v-if="columnSelectedVideos.length">{{ columnSelectedVideos.length }}</span>
+            🎬 视频 <span class="col-tab-count" v-if="columnSelectedVideos.length">{{ columnSelectedVideos.length }}</span>
           </div>
         </div>
 
-        <input class="fi col-search" v-model="columnSearchQ" placeholder="搜索标题..." />
+        <div class="cpk-search-wrap">
+          <input class="cpk-search" v-model="columnSearchQ" placeholder="搜索标题..." />
+        </div>
 
         <div class="col-list" v-if="columnContentLoading">
           <div class="col-list-empty">加载中...</div>
@@ -595,7 +667,9 @@ function toggleColumnVideo(id: string) {
             @click="toggleColumnPost(p.id)"
           >
             <div class="col-item-check">
-              <div class="col-checkbox" :class="{ on: columnSelectedPosts.includes(p.id) }">✓</div>
+              <div class="col-checkbox" :class="{ on: columnSelectedPosts.includes(p.id) }">
+                <svg v-if="columnSelectedPosts.includes(p.id)" width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 3" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
             </div>
             <div class="col-item-info">
               <div class="col-item-title">{{ p.title }}</div>
@@ -611,7 +685,9 @@ function toggleColumnVideo(id: string) {
             @click="toggleColumnVideo(v.id)"
           >
             <div class="col-item-check">
-              <div class="col-checkbox" :class="{ on: columnSelectedVideos.includes(v.id) }">✓</div>
+              <div class="col-checkbox" :class="{ on: columnSelectedVideos.includes(v.id) }">
+                <svg v-if="columnSelectedVideos.includes(v.id)" width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 3" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
             </div>
             <div class="col-item-info">
               <div class="col-item-title">{{ v.title }}</div>
@@ -656,7 +732,6 @@ function toggleColumnVideo(id: string) {
           <button class="svc-img-del" @click.stop="removeSvcImage(idx)">✕</button>
           <div class="svc-img-drag-hint">⠿</div>
         </div>
-        <!-- 添加按钮 -->
         <div
           v-if="svcImages.length < 9"
           class="svc-img-add"
@@ -676,12 +751,15 @@ function toggleColumnVideo(id: string) {
       <input ref="svcImgInputRef" type="file" accept="image/*" multiple hidden @change="pickSvcImages" />
       <div class="svc-img-tip">拖拽可调整顺序 · 支持 PNG / JPG / WebP</div>
 
+      <!-- 服务类型（chip 网格选择器） -->
       <span class="fl">服务类型</span>
-      <select class="fi" v-model="svcType" style="-webkit-appearance:none">
-        <option>模型部署</option><option>AI开发</option><option>数据标注</option>
-        <option>培训咨询</option><option>代码审查</option><option>设计制作</option>
-        <option>内容创作</option><option>其他</option>
-      </select>
+      <div class="chip-grid">
+        <div v-for="opt in svcTypeOptions" :key="opt.value"
+          class="chip" :class="{ on: svcType === opt.value }"
+          @click="svcType = opt.value">
+          <span class="chip-icon">{{ opt.icon }}</span><span class="chip-text">{{ opt.value }}</span>
+        </div>
+      </div>
 
       <span class="fl">标题 *</span>
       <input class="fi" v-model="title" placeholder="例：LLM微调1v1辅导" />
@@ -695,11 +773,28 @@ function toggleColumnVideo(id: string) {
           <input class="fi" type="number" v-model="svcPrice" placeholder="299" />
         </div>
         <div class="svc-price-col">
+          <!-- 响应时间（chip 选择器） -->
           <span class="fl">响应时间</span>
-          <select class="fi" v-model="svcResponseTime" style="-webkit-appearance:none">
-            <option>1小时内</option><option>6小时内</option><option>24小时内</option>
-            <option>48小时内</option><option>1周内</option>
-          </select>
+          <div class="cpk" @click.stop>
+            <div class="cpk-trigger" @click="togglePicker('svc-rt')">
+              <span class="cpk-icon">{{ svcResponseOptions.find(o => o.value === svcResponseTime)?.icon || '📅' }}</span>
+              <span class="cpk-val">{{ svcResponseTime }}</span>
+              <span class="cpk-arrow" :class="{ flip: openPicker === 'svc-rt' }">▾</span>
+            </div>
+            <transition name="cpk-fade">
+              <div class="cpk-drop cpk-drop-up" v-if="openPicker === 'svc-rt'">
+                <div class="cpk-list">
+                  <div v-for="opt in svcResponseOptions" :key="opt.value"
+                    class="cpk-opt" :class="{ on: svcResponseTime === opt.value }"
+                    @click="svcResponseTime = opt.value; closePickers()">
+                    <span class="cpk-opt-icon">{{ opt.icon }}</span>
+                    <span class="cpk-opt-text">{{ opt.value }}</span>
+                    <span v-if="svcResponseTime === opt.value" class="cpk-check">✓</span>
+                  </div>
+                </div>
+              </div>
+            </transition>
+          </div>
         </div>
       </div>
 
@@ -728,71 +823,153 @@ function toggleColumnVideo(id: string) {
 /* ── 通用表单 ── */
 .ta-lg { height: 120px; }
 .cover-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; margin-bottom: 10px; }
-.opt-row { display: flex; gap: 7px; margin-top: 4px; margin-bottom: 12px; }
 .form-actions { display: flex; gap: 7px; margin-top: 16px; justify-content: flex-end; }
-.vis-opt { flex: 1; text-align: center; padding: 8px; border-radius: 8px; background: var(--s1); border: .5px solid var(--bd); font-size: 11px; color: var(--tx2); cursor: pointer; transition: all .12s; }
-.vis-opt.on { background: var(--ad); border-color: rgba(212,132,74,.5); color: var(--al); }
 .upload-zone { border: 2px dashed var(--bd2); border-radius: 9px; padding: 18px; text-align: center; cursor: pointer; margin-top: 4px; margin-bottom: 12px; transition: border-color .15s; }
 .upload-zone:hover { border-color: var(--amber); }
 .upload-zone.uploading { border-color: var(--amber); opacity: .75; cursor: progress; }
 
+/* ═══════════════════════ Chip 选择器（替代原生 select） ═══════════════════════ */
+.chip-row { display: flex; gap: 7px; margin-top: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+.chip-grid { display: flex; gap: 6px; margin-top: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 7px 14px; border-radius: 20px;
+  background: var(--s1); border: 1px solid var(--bd);
+  font-size: 11.5px; color: var(--tx2);
+  cursor: pointer; transition: all .15s;
+  user-select: none; white-space: nowrap;
+}
+.chip:hover { border-color: rgba(212,132,74,.35); background: var(--s2); color: var(--tx); }
+.chip.on {
+  background: var(--ad); border-color: rgba(212,132,74,.6);
+  color: var(--al); font-weight: 500;
+  box-shadow: 0 0 0 1px rgba(212,132,74,.15);
+}
+.chip-icon { font-size: 13px; flex-shrink: 0; }
+.chip-text { line-height: 1; }
+
+/* ═══════════════════════ 自定义弹出选择器 (cpk) ═══════════════════════ */
+.cpk { position: relative; margin-top: 4px; margin-bottom: 12px; }
+.cpk-trigger {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: 10px;
+  background: var(--s1); border: 1px solid var(--bd);
+  cursor: pointer; transition: all .15s;
+  font-size: 12px; color: var(--tx);
+}
+.cpk-trigger:hover { border-color: rgba(212,132,74,.4); background: var(--s2); }
+.cpk-icon { font-size: 14px; flex-shrink: 0; }
+.cpk-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpk-arrow {
+  font-size: 10px; color: var(--tx3); transition: transform .2s;
+  flex-shrink: 0;
+}
+.cpk-arrow.flip { transform: rotate(180deg); }
+
+.cpk-drop {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+  background: var(--s1); border: 1px solid var(--bd2);
+  border-radius: 12px; padding: 6px;
+  z-index: 500; box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  max-height: 260px; display: flex; flex-direction: column;
+}
+.cpk-drop-up { top: auto; bottom: calc(100% + 4px); }
+
+.cpk-search-wrap { margin-bottom: 6px; }
+.cpk-search {
+  width: 100%; padding: 7px 10px; border-radius: 8px;
+  background: var(--s2); border: 1px solid var(--bd);
+  font-size: 11px; color: var(--tx); outline: none;
+  font-family: var(--fn); transition: border-color .15s;
+  box-sizing: border-box;
+}
+.cpk-search:focus { border-color: rgba(212,132,74,.5); }
+.cpk-search::placeholder { color: var(--tx3); }
+
+.cpk-list {
+  overflow-y: auto; flex: 1;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bd2) transparent;
+}
+.cpk-opt {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 8px;
+  font-size: 12px; color: var(--tx2);
+  cursor: pointer; transition: all .12s;
+}
+.cpk-opt:hover { background: var(--s2); color: var(--tx); }
+.cpk-opt.on { background: var(--ad); color: var(--al); font-weight: 500; }
+.cpk-opt-icon { font-size: 14px; flex-shrink: 0; }
+.cpk-opt-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpk-check { font-size: 11px; color: var(--amber); font-weight: 600; flex-shrink: 0; }
+.cpk-empty { padding: 16px; text-align: center; font-size: 11px; color: var(--tx3); }
+
+/* cpk 过渡动画 */
+.cpk-fade-enter-active { animation: cpkIn .15s ease; }
+.cpk-fade-leave-active { animation: cpkIn .1s ease reverse; }
+@keyframes cpkIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
 /* ── 专栏关联内容 ── */
-.col-content-section { margin-top: 12px; border: .5px solid var(--bd); border-radius: 10px; padding: 12px; background: var(--s1); }
+.col-content-section { margin-top: 12px; border: 1px solid var(--bd); border-radius: 12px; padding: 12px; background: var(--s1); }
 .col-content-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .col-content-hint { font-size: 10px; color: var(--tx3); }
 .col-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
-.col-tab { flex: 1; text-align: center; padding: 6px 0; border-radius: 6px; font-size: 11px; color: var(--tx3); cursor: pointer; transition: all .12s; background: var(--s2); display: flex; align-items: center; justify-content: center; gap: 4px; }
-.col-tab.on { background: var(--ad); color: var(--al); }
-.col-tab-count { background: var(--amber); color: #fff; font-size: 9px; padding: 1px 5px; border-radius: 8px; font-weight: 600; }
-.col-search { margin-bottom: 6px !important; }
+.col-tab {
+  flex: 1; text-align: center; padding: 7px 0; border-radius: 8px;
+  font-size: 11.5px; color: var(--tx3); cursor: pointer;
+  transition: all .12s; background: var(--s2);
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+}
+.col-tab.on { background: var(--ad); color: var(--al); font-weight: 500; }
+.col-tab-count {
+  background: var(--amber); color: #fff;
+  font-size: 9px; padding: 1px 6px; border-radius: 10px; font-weight: 600;
+}
 .col-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .col-list-empty { text-align: center; padding: 20px; font-size: 11px; color: var(--tx3); }
-.col-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; cursor: pointer; transition: all .12s; }
+.col-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px;
+  cursor: pointer; transition: all .12s;
+}
 .col-item:hover { background: var(--s2); }
 .col-item.selected { background: var(--ad); }
 .col-item-check { flex-shrink: 0; }
-.col-checkbox { width: 18px; height: 18px; border-radius: 4px; border: 1.5px solid var(--bd2); display: flex; align-items: center; justify-content: center; font-size: 10px; color: transparent; transition: all .12s; }
-.col-checkbox.on { background: var(--amber); border-color: var(--amber); color: #fff; }
+.col-checkbox {
+  width: 20px; height: 20px; border-radius: 6px;
+  border: 1.5px solid var(--bd2);
+  display: flex; align-items: center; justify-content: center;
+  transition: all .12s;
+}
+.col-checkbox.on { background: var(--amber); border-color: var(--amber); }
 .col-item-info { flex: 1; min-width: 0; }
 .col-item-title { font-size: 12px; color: var(--tx); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.col-item-date { font-size: 10px; color: var(--tx3); margin-top: 1px; }
+.col-item-date { font-size: 10px; color: var(--tx3); margin-top: 2px; }
 
 /* ── 服务多图（闲鱼式） ── */
 .svc-img-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 6px;
-  margin-bottom: 4px;
-  padding: 10px;
-  border: 2px dashed var(--bd2);
-  border-radius: 10px;
-  transition: border-color .15s;
-  min-height: 100px;
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 8px; margin-top: 6px; margin-bottom: 4px;
+  padding: 10px; border: 2px dashed var(--bd2);
+  border-radius: 12px; transition: border-color .15s; min-height: 100px;
 }
 .svc-img-grid.drag-over { border-color: var(--amber); background: var(--ad); }
-
 .svc-img-item {
-  position: relative;
-  aspect-ratio: 1;
-  border-radius: 8px;
-  overflow: hidden;
-  cursor: grab;
-  border: 1px solid var(--bd);
-  transition: all .15s;
+  position: relative; aspect-ratio: 1; border-radius: 10px;
+  overflow: hidden; cursor: grab; border: 1px solid var(--bd); transition: all .15s;
 }
 .svc-img-item:hover { border-color: var(--amber); }
 .svc-img-item:active { cursor: grabbing; }
 .svc-img-item img { width: 100%; height: 100%; object-fit: cover; }
 .svc-img-badge {
-  position: absolute; top: 4px; left: 4px;
+  position: absolute; top: 5px; left: 5px;
   background: var(--amber); color: #fff;
   font-size: 9px; font-weight: 600;
-  padding: 1px 6px; border-radius: 4px;
+  padding: 2px 7px; border-radius: 6px;
 }
 .svc-img-del {
-  position: absolute; top: 3px; right: 3px;
-  width: 18px; height: 18px; border-radius: 50%;
+  position: absolute; top: 4px; right: 4px;
+  width: 20px; height: 20px; border-radius: 50%;
   background: rgba(0,0,0,.55); color: #fff;
   font-size: 10px; border: none; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -800,37 +977,30 @@ function toggleColumnVideo(id: string) {
 }
 .svc-img-item:hover .svc-img-del { opacity: 1; }
 .svc-img-drag-hint {
-  position: absolute; bottom: 3px; right: 4px;
+  position: absolute; bottom: 4px; right: 5px;
   font-size: 12px; color: rgba(255,255,255,.6);
   opacity: 0; transition: opacity .12s;
 }
 .svc-img-item:hover .svc-img-drag-hint { opacity: 1; }
-
 .svc-img-add {
-  aspect-ratio: 1;
-  border-radius: 8px;
+  aspect-ratio: 1; border-radius: 10px;
   border: 2px dashed var(--bd2);
   display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  gap: 4px; cursor: pointer;
-  transition: all .15s;
+  gap: 4px; cursor: pointer; transition: all .15s;
   font-size: 11px; color: var(--tx3);
 }
 .svc-img-add:hover { border-color: var(--amber); color: var(--al); }
 .svc-img-add.uploading { border-color: var(--amber); opacity: .7; cursor: progress; }
 .svc-add-icon { font-size: 28px; font-weight: 300; line-height: 1; color: var(--tx3); }
 .svc-img-add:hover .svc-add-icon { color: var(--al); }
-
 .svc-spinner {
   width: 20px; height: 20px;
   border: 2px solid var(--bd2); border-top-color: var(--amber);
-  border-radius: 50%;
-  animation: spin .6s linear infinite;
+  border-radius: 50%; animation: spin .6s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-
 .svc-img-tip { font-size: 10px; color: var(--tx3); margin-bottom: 10px; }
-
 .svc-price-row { display: flex; gap: 10px; }
 .svc-price-col { flex: 1; }
 </style>
