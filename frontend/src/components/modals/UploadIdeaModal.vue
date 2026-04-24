@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { IdeaApi, NoteApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { renderMarkdown } from '@/utils/markdown'
+import katex from 'katex'
 import type { Note } from '@/types'
 
 const emit = defineEmits<{
@@ -14,11 +15,15 @@ const emit = defineEmits<{
 const auth = useAuthStore()
 const ui = useUiStore()
 
+// ── 编辑模式 ──────────────────────────────────────────────────────────────────
+type IntroMode = 'markdown' | 'latex'
+const introMode = ref<IntroMode>('markdown')
+
 // ── 表单字段 ──────────────────────────────────────────────────────────────────
 const name = ref('')
 const tagline = ref('')
 const description = ref('')
-const introMarkdown = ref('')
+const introContent = ref('')          // 统一存储，markdown 或 latex 源码
 const category = ref('')
 const tagsRaw = ref('')
 const sdk = ref('GRADIO')
@@ -31,22 +36,230 @@ const license = ref('')
 // ── 步骤控制 ──────────────────────────────────────────────────────────────────
 const step = ref<'basic' | 'intro' | 'advanced'>('basic')
 
-// ── Markdown 编辑器 ──────────────────────────────────────────────────────────
-const introPreview = ref(false)
-const introHtml = computed(() => introMarkdown.value ? renderMarkdown(introMarkdown.value) : '')
+// ── 预览 ──────────────────────────────────────────────────────────────────────
+const showPreview = ref(false)
+
+// ── LaTeX 渲染（从 NotesView 提取） ──────────────────────────────────────────
+function renderLatexPreview(input: string): string {
+  const raw = input || ''
+  const preamble = raw.split(/\\begin\{document\}/)[0] || ''
+  const bodyMatch = raw.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/)
+  let body = bodyMatch ? bodyMatch[1] : raw
+
+  const titleFromPreamble = preamble.match(/\\title\*?\s*\{([^{}]+)\}/)?.[1] || ''
+  const authorFromPreamble = preamble.match(/\\author\*?\s*\{([^{}]+)\}/)?.[1] || ''
+  const dateFromPreamble = preamble.match(/\\date\*?\s*\{([^{}]+)\}/)?.[1] || ''
+
+  interface Slot { kind: 'display' | 'inline' | 'verbatim'; content: string }
+  const slots: Slot[] = []
+  const slot = (kind: Slot['kind'], content: string) => {
+    const idx = slots.length
+    slots.push({ kind, content })
+    return ` MATH${idx} `
+  }
+
+  body = body.replace(
+    /\\begin\{(equation\*?|align\*?|aligned|gather\*?|multline\*?|displaymath|split|cases)\}([\s\S]*?)\\end\{\1\}/g,
+    (_m, env: string, inner: string) => {
+      const normalized = env.replace(/\*$/, '')
+      const b = inner.trim()
+      let texSrc: string
+      switch (normalized) {
+        case 'align': case 'aligned': texSrc = `\\begin{aligned}${b}\\end{aligned}`; break
+        case 'gather': texSrc = `\\begin{gathered}${b}\\end{gathered}`; break
+        case 'multline': texSrc = `\\begin{aligned}${b}\\end{aligned}`; break
+        case 'cases': texSrc = `\\begin{cases}${b}\\end{cases}`; break
+        case 'split': texSrc = `\\begin{aligned}${b}\\end{aligned}`; break
+        default: texSrc = b
+      }
+      return slot('display', texSrc)
+    }
+  )
+  body = body.replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => slot('display', inner.trim()))
+  body = body.replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner: string) => slot('display', inner.trim()))
+  body = body.replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) => slot('inline', inner.trim()))
+  body = body.replace(/(^|[^\\])\$([^$\n]+?)\$/g, (_m, pre: string, inner: string) => pre + slot('inline', inner.trim()))
+  body = body.replace(
+    /\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g,
+    (_m, _env: string, inner: string) => slot('verbatim', inner)
+  )
+
+  let md = body
+    .replace(/\\maketitle/g, '').replace(/\\tableofcontents/g, '')
+    .replace(/\\newpage|\\clearpage|\\pagebreak/g, '\n\n').replace(/\\noindent/g, '')
+    .replace(/\\par\b/g, '\n\n').replace(/\\label\s*\{[^{}]*\}/g, '')
+    .replace(/\\(?:part|chapter)\*?\s*\{([^{}]+)\}/g, '\n# $1\n')
+    .replace(/\\section\*?\s*\{([^{}]+)\}/g, '\n# $1\n')
+    .replace(/\\subsection\*?\s*\{([^{}]+)\}/g, '\n## $1\n')
+    .replace(/\\subsubsection\*?\s*\{([^{}]+)\}/g, '\n### $1\n')
+    .replace(/\\paragraph\*?\s*\{([^{}]+)\}/g, '\n**$1**\n')
+    .replace(/\\textbf\s*\{([^{}]+)\}/g, '**$1**')
+    .replace(/\\textit\s*\{([^{}]+)\}/g, '*$1*')
+    .replace(/\\emph\s*\{([^{}]+)\}/g, '*$1*')
+    .replace(/\\underline\s*\{([^{}]+)\}/g, '<u>$1</u>')
+    .replace(/\\texttt\s*\{([^{}]+)\}/g, '`$1`')
+    .replace(/\\textsc\s*\{([^{}]+)\}/g, '$1')
+    .replace(/\\textsuperscript\s*\{([^{}]+)\}/g, '<sup>$1</sup>')
+    .replace(/\\textsubscript\s*\{([^{}]+)\}/g, '<sub>$1</sub>')
+    .replace(/\\href\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '[$2]($1)')
+    .replace(/\\url\s*\{([^{}]+)\}/g, '<$1>')
+    .replace(/\\(?:eqref|ref|pageref)\s*\{([^{}]+)\}/g, '[$1]')
+    .replace(/\\cite(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, '[$1]')
+    .replace(/\\footnote\s*\{([^{}]+)\}/g, ' _($1)_ ')
+    .replace(/\\begin\{itemize\}/g, '\n').replace(/\\end\{itemize\}/g, '\n')
+    .replace(/\\begin\{enumerate\}/g, '\n').replace(/\\end\{enumerate\}/g, '\n')
+    .replace(/\\begin\{description\}/g, '\n').replace(/\\end\{description\}/g, '\n')
+    .replace(/\\item\s*\[([^\]]+)\]\s*/g, '\n- **$1** ').replace(/\\item\s+/g, '\n- ')
+    .replace(/\\begin\{figure\}\[?[^\]]*\]?/g, '\n').replace(/\\end\{figure\}/g, '\n')
+    .replace(/\\begin\{table\}\[?[^\]]*\]?/g, '\n').replace(/\\end\{table\}/g, '\n')
+    .replace(/\\centering/g, '')
+    .replace(/\\caption\s*\{([^{}]+)\}/g, '\n> **图表：** $1\n')
+    .replace(/\\includegraphics(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, '_（图片：$1）_')
+    .replace(/\\begin\{(quote|quotation|abstract)\}/g, '\n> ')
+    .replace(/\\end\{(quote|quotation|abstract)\}/g, '\n')
+    .replace(/\\\\(?:\[[^\]]*\])?/g, '  \n')
+    .replace(/\\vspace\s*\{[^{}]*\}/g, '').replace(/\\hspace\s*\{[^{}]*\}/g, ' ')
+    .replace(/\\hfill/g, ' ').replace(/\\smallskip|\\medskip|\\bigskip/g, '\n\n')
+    .replace(/\\(usepackage|documentclass|setlength|renewcommand|newcommand|providecommand|setcounter|pagestyle|thispagestyle|bibliographystyle|bibliography|input|include|AtBeginDocument|AtEndDocument|geometry)(\[[^\]]*\])?\s*\{[^{}]*\}/g, '')
+    .replace(/\\&/g, '&').replace(/\\%/g, '%').replace(/\\_/g, '_')
+    .replace(/\\#/g, '#').replace(/\\\$/g, '$').replace(/\\\{/g, '{')
+    .replace(/\\\}/g, '}').replace(/~/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+
+  const header: string[] = []
+  if (titleFromPreamble) header.push(`# ${titleFromPreamble.trim()}`)
+  if (authorFromPreamble) header.push(`*${authorFromPreamble.trim()}*`)
+  if (dateFromPreamble) header.push(`${dateFromPreamble.trim()}`)
+  if (header.length) md = `${header.join('\n\n')}\n\n${md}`
+
+  md = md.replace(/ MATH(\d+)(?= |\n|$)/gm, (_m, idxStr: string) => {
+    const s = slots[Number(idxStr)]
+    if (!s) return ''
+    if (s.kind === 'display') return `\n\n$$\n${s.content}\n$$\n\n`
+    if (s.kind === 'inline') return `$${s.content}$`
+    return `\n\n\`\`\`\n${s.content}\n\`\`\`\n\n`
+  })
+
+  if (!md) {
+    const hint = bodyMatch
+      ? '文档内容为空，请在 `\\begin{document}` 和 `\\end{document}` 之间添加内容'
+      : '请添加 `\\begin{document}` ... `\\end{document}` 并在其中编写内容'
+    return `<p style="color:var(--tx3);font-style:italic">${hint}</p>`
+  }
+  return renderMarkdown(md)
+}
+
+const previewHtml = computed(() => {
+  if (!introContent.value.trim()) return ''
+  return introMode.value === 'latex'
+    ? renderLatexPreview(introContent.value)
+    : renderMarkdown(introContent.value)
+})
+
+// LaTeX 默认模板
+const LATEX_STARTER = `\\documentclass{article}
+\\usepackage{amsmath}
+\\usepackage[UTF8]{ctex}
+
+\\title{项目标题}
+\\author{作者}
+\\date{\\today}
+
+\\begin{document}
+
+\\maketitle
+
+\\section{项目介绍}
+
+在这里介绍你的项目...
+
+\\section{功能特性}
+
+\\begin{itemize}
+  \\item 功能一
+  \\item 功能二
+  \\item 功能三
+\\end{itemize}
+
+\\section{使用方法}
+
+\\begin{enumerate}
+  \\item 步骤一
+  \\item 步骤二
+\\end{enumerate}
+
+\\section{数学公式示例}
+
+行内公式：$E = mc^2$
+
+显示公式：
+\\begin{equation}
+  \\int_0^\\infty e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}
+\\end{equation}
+
+\\end{document}`
+
+function switchMode(mode: IntroMode) {
+  if (mode === introMode.value) return
+  // 切换时如果内容为空则填充对应模板
+  if (!introContent.value.trim()) {
+    introContent.value = mode === 'latex' ? LATEX_STARTER : ''
+  }
+  introMode.value = mode
+  showPreview.value = false
+}
+
+// ── LaTeX 工具栏快捷插入 ──────────────────────────────────────────────────────
+const latexSnippets = [
+  { label: '§', title: '章节', text: '\\section{标题}\n' },
+  { label: '§§', title: '小节', text: '\\subsection{小节}\n' },
+  { label: 'B', title: '粗体', text: '\\textbf{文字}' },
+  { label: 'I', title: '斜体', text: '\\textit{文字}' },
+  { label: '$', title: '行内公式', text: '$公式$' },
+  { label: '$$', title: '显示公式', text: '\n\\begin{equation}\n  \n\\end{equation}\n' },
+  { label: '≡', title: '无序列表', text: '\n\\begin{itemize}\n  \\item 项目\n\\end{itemize}\n' },
+  { label: '①', title: '有序列表', text: '\n\\begin{enumerate}\n  \\item 项目\n\\end{enumerate}\n' },
+  { label: '`', title: '代码', text: '\n\\begin{verbatim}\n代码\n\\end{verbatim}\n' },
+]
+
+const mdSnippets = [
+  { label: 'H', title: '标题', text: '\n## 标题\n' },
+  { label: 'B', title: '粗体', text: '**粗体**' },
+  { label: 'I', title: '斜体', text: '*斜体*' },
+  { label: '$', title: '行内公式', text: '$公式$' },
+  { label: '$$', title: '显示公式', text: '\n$$\n公式\n$$\n' },
+  { label: '{ }', title: '代码块', text: '\n```\n代码\n```\n' },
+  { label: '≡', title: '列表', text: '\n- 列表项\n' },
+  { label: '🔗', title: '链接', text: '[链接文字](https://)' },
+]
+
+function insertSnippet(text: string) {
+  introContent.value += text
+}
 
 // ── 笔记选择 ──────────────────────────────────────────────────────────────────
 const showNotePicker = ref(false)
 const notes = ref<Note[]>([])
 const notesLoading = ref(false)
 const noteSearch = ref('')
+const noteFilterMode = ref<'all' | 'markdown' | 'latex'>('all')
+
+function getNoteType(note: Note): 'markdown' | 'latex' {
+  return (note.tags || []).includes('__type:latex') ? 'latex' : 'markdown'
+}
+
 const filteredNotes = computed(() => {
-  if (!noteSearch.value.trim()) return notes.value
-  const q = noteSearch.value.toLowerCase()
-  return notes.value.filter(n =>
-    n.title.toLowerCase().includes(q) ||
-    (n.contentMarkdown || '').toLowerCase().includes(q)
-  )
+  let list = notes.value
+  if (noteFilterMode.value !== 'all') {
+    list = list.filter(n => getNoteType(n) === noteFilterMode.value)
+  }
+  if (noteSearch.value.trim()) {
+    const q = noteSearch.value.toLowerCase()
+    list = list.filter(n =>
+      n.title.toLowerCase().includes(q) ||
+      (n.contentMarkdown || '').toLowerCase().includes(q)
+    )
+  }
+  return list
 })
 
 async function openNotePicker() {
@@ -64,17 +277,21 @@ async function openNotePicker() {
 }
 
 function pickNote(note: Note) {
-  introMarkdown.value = note.contentMarkdown || ''
+  const type = getNoteType(note)
+  // 切换到对应编辑模式
+  introMode.value = type
+  introContent.value = note.contentMarkdown || ''
   if (!name.value && note.title) name.value = note.title
   showNotePicker.value = false
-  ui.toast(`已从笔记「${note.title}」导入内容`, 'success')
+  showPreview.value = false
+  ui.toast(`已从${type === 'latex' ? ' LaTeX ' : ' Markdown '}笔记「${note.title}」导入内容`, 'success')
 }
 
 // ── 图标选择 ──────────────────────────────────────────────────────────────────
 const iconOptions = ['💡', '🤖', '🎨', '🎵', '🎬', '📊', '🛠', '📚', '🎮', '💻', '🧠', '🌐', '🧊', '🔬', '🚀', '⚡', '🎯', '🔮', '🌟', '🦾']
 const showIconPicker = ref(false)
 
-// ── SDK 选项 ──────────────────────────────────────────────────────────────────
+// ── SDK / 分类选项 ────────────────────────────────────────────────────────────
 const sdkOptions = ['GRADIO', 'STREAMLIT', 'DOCKER', 'STATIC', 'CUSTOM']
 const categoryOptions = ['AI 应用', '图像生成', '自然语言处理', '音频处理', '视频处理', '数据分析', '开发工具', '教育', '游戏', '其他']
 
@@ -96,30 +313,30 @@ const canSubmit = computed(() => name.value.trim().length >= 2 && description.va
 
 async function submit() {
   if (!canSubmit.value || submitting.value) return
-  if (!auth.isLoggedIn) {
-    ui.openLogin()
-    return
-  }
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
   submitting.value = true
   try {
     const tags = normalizeTags(tagsRaw.value)
-    const introParagraphs = introMarkdown.value.trim()
-      ? introMarkdown.value.split('\n\n').map(p => p.trim()).filter(Boolean)
+    // 将介绍内容拆分为段落数组传给后端
+    const introParagraphs = introContent.value.trim()
+      ? introContent.value.split('\n\n').map(p => p.trim()).filter(Boolean)
       : []
+    // LaTeX 模式时在 tags 中记录类型标记，方便后续渲染
+    const extraTags = introMode.value === 'latex' ? ['__intro:latex'] : []
     const result = await IdeaApi.create({
       name: name.value.trim(),
       slug: slugify(name.value.trim()),
       tagline: tagline.value.trim() || undefined,
       description: description.value.trim(),
       category: category.value || undefined,
-      tags,
+      tags: [...tags, ...extraTags],
       sdk: sdk.value,
       embedUrl: embedUrl.value.trim() || undefined,
       repoUrl: repoUrl.value.trim() || undefined,
       icon: icon.value,
       hardware: hardware.value.trim() || undefined,
       license: license.value.trim() || undefined,
-      introHeading: introMarkdown.value.trim() ? `关于 ${name.value.trim()}` : undefined,
+      introHeading: introContent.value.trim() ? `关于 ${name.value.trim()}` : undefined,
       introParagraphs: introParagraphs.length ? introParagraphs : undefined,
     })
     ui.toast('Idea 已提交，等待审核后将在社区展示 🎉', 'success')
@@ -132,11 +349,8 @@ async function submit() {
   }
 }
 
-function close() {
-  emit('close')
-}
+function close() { emit('close') }
 
-// ── 步骤验证 ──────────────────────────────────────────────────────────────────
 function goStep(s: 'basic' | 'intro' | 'advanced') {
   if (s !== 'basic' && !name.value.trim()) {
     ui.toast('请先填写 Idea 名称', 'warning')
@@ -185,7 +399,9 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
             <div class="uim-field">
               <label class="uim-label">图标</label>
               <div class="uim-icon-row">
-                <button class="uim-icon-btn" @click="showIconPicker = !showIconPicker">{{ icon }} <span class="uim-icon-btn-hint">点击更换</span></button>
+                <button class="uim-icon-btn" @click="showIconPicker = !showIconPicker">
+                  {{ icon }} <span class="uim-icon-btn-hint">点击更换</span>
+                </button>
                 <div v-if="showIconPicker" class="uim-icon-picker">
                   <span v-for="ic in iconOptions" :key="ic" class="uim-icon-opt" :class="{ on: icon === ic }" @click="icon = ic; showIconPicker = false">{{ ic }}</span>
                 </div>
@@ -232,60 +448,106 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
             </div>
           </div>
 
-          <!-- ── 步骤 2：介绍内容（Markdown） ── -->
+          <!-- ── 步骤 2：介绍内容 ── -->
           <div v-show="step === 'intro'" class="uim-section">
+
+            <!-- 工具栏 -->
             <div class="uim-intro-toolbar">
-              <div class="uim-intro-toolbar-left">
-                <span class="uim-intro-label">📝 Markdown 介绍</span>
-                <span class="uim-intro-hint">支持 Markdown 语法，包括标题、列表、代码块等</span>
+              <!-- 左：模式切换 -->
+              <div class="uim-mode-switch">
+                <button
+                  class="uim-mode-btn"
+                  :class="{ on: introMode === 'markdown' }"
+                  @click="switchMode('markdown')"
+                  title="Markdown 模式"
+                >
+                  <span class="uim-mode-icon">MD</span>
+                  Markdown
+                </button>
+                <button
+                  class="uim-mode-btn"
+                  :class="{ on: introMode === 'latex' }"
+                  @click="switchMode('latex')"
+                  title="LaTeX 模式"
+                >
+                  <span class="uim-mode-icon">∑</span>
+                  LaTeX
+                </button>
               </div>
+
+              <!-- 右：笔记导入 + 预览切换 -->
               <div class="uim-intro-toolbar-right">
                 <button class="uim-note-btn" @click="openNotePicker">
                   📒 从笔记导入
                 </button>
                 <div class="uim-preview-toggle">
-                  <button :class="{ on: !introPreview }" @click="introPreview = false">编辑</button>
-                  <button :class="{ on: introPreview }" @click="introPreview = true">预览</button>
+                  <button :class="{ on: !showPreview }" @click="showPreview = false">编辑</button>
+                  <button :class="{ on: showPreview }" @click="showPreview = true">预览</button>
                 </div>
               </div>
             </div>
 
-            <!-- 编辑模式 -->
-            <div v-if="!introPreview" class="uim-md-editor-wrap">
+            <!-- 模式说明 -->
+            <div class="uim-mode-hint" :class="introMode">
+              <span v-if="introMode === 'markdown'">
+                📝 Markdown 模式 — 支持标题、列表、代码块、行内公式 <code>$...$</code>、显示公式 <code>$$...$$</code>
+              </span>
+              <span v-else>
+                📐 LaTeX 模式 — 支持完整 LaTeX 语法，数学公式使用 KaTeX 渲染
+              </span>
+            </div>
+
+            <!-- 编辑器 -->
+            <div v-if="!showPreview" class="uim-md-editor-wrap">
+              <!-- 快捷工具栏 -->
               <div class="uim-md-toolbar">
-                <button class="uim-md-tool" title="标题" @click="introMarkdown += '\n## 标题\n'">H</button>
-                <button class="uim-md-tool" title="粗体" @click="introMarkdown += '**粗体**'"><b>B</b></button>
-                <button class="uim-md-tool" title="斜体" @click="introMarkdown += '*斜体*'"><i>I</i></button>
-                <button class="uim-md-tool" title="代码" @click="introMarkdown += '\n```\n代码\n```\n'">{ }</button>
-                <button class="uim-md-tool" title="列表" @click="introMarkdown += '\n- 列表项\n'">≡</button>
-                <button class="uim-md-tool" title="链接" @click="introMarkdown += '[链接文字](https://)'">🔗</button>
+                <template v-if="introMode === 'markdown'">
+                  <button v-for="s in mdSnippets" :key="s.label" class="uim-md-tool" :title="s.title" @click="insertSnippet(s.text)">{{ s.label }}</button>
+                </template>
+                <template v-else>
+                  <button v-for="s in latexSnippets" :key="s.label" class="uim-md-tool" :title="s.title" @click="insertSnippet(s.text)">{{ s.label }}</button>
+                </template>
                 <span class="uim-md-tool-sep"></span>
-                <span class="uim-md-chars">{{ introMarkdown.length }} 字符</span>
+                <span class="uim-md-chars">{{ introContent.length }} 字符</span>
               </div>
               <textarea
                 class="uim-md-textarea"
-                v-model="introMarkdown"
-                placeholder="# 项目介绍&#10;&#10;在这里用 Markdown 详细介绍你的 Idea...&#10;&#10;## 功能特性&#10;&#10;- 功能一&#10;- 功能二&#10;&#10;## 使用方法&#10;&#10;```python&#10;# 示例代码&#10;```"
+                v-model="introContent"
+                :placeholder="introMode === 'latex'
+                  ? '在此输入 LaTeX 文档...\n\n\\documentclass{article}\n\\begin{document}\n\n内容\n\n\\end{document}'
+                  : '# 项目介绍\n\n在这里用 Markdown 详细介绍你的 Idea...\n\n## 功能特性\n\n- 功能一\n- 功能二'"
                 rows="16"
                 spellcheck="false"
               ></textarea>
             </div>
 
-            <!-- 预览模式 -->
+            <!-- 预览 -->
             <div v-else class="uim-md-preview">
-              <div v-if="introMarkdown.trim()" class="idea-markdown rendered-md" v-html="introHtml"></div>
-              <div v-else class="uim-md-empty">暂无内容，请切换到编辑模式输入 Markdown</div>
+              <div v-if="previewHtml" class="idea-markdown rendered-intro" v-html="previewHtml"></div>
+              <div v-else class="uim-md-empty">暂无内容，请切换到编辑模式输入内容</div>
             </div>
 
             <!-- 笔记选择器 -->
             <div v-if="showNotePicker" class="uim-note-picker">
               <div class="uim-note-picker-header">
-                <span>选择笔记</span>
+                <span>从笔记导入介绍内容</span>
                 <button class="uim-close-sm" @click="showNotePicker = false">✕</button>
               </div>
-              <div class="uim-note-search">
-                <input v-model="noteSearch" placeholder="搜索笔记标题或内容..." class="uim-input" />
+
+              <!-- 笔记类型过滤 -->
+              <div class="uim-note-filter">
+                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'all' }" @click="noteFilterMode = 'all'">全部</button>
+                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'markdown' }" @click="noteFilterMode = 'markdown'">
+                  📄 Markdown
+                </button>
+                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'latex' }" @click="noteFilterMode = 'latex'">
+                  📐 LaTeX
+                </button>
+                <div class="uim-note-search-wrap">
+                  <input v-model="noteSearch" placeholder="搜索笔记..." class="uim-input uim-note-search-input" />
+                </div>
               </div>
+
               <div class="uim-note-list">
                 <div v-if="notesLoading" class="uim-note-loading">加载笔记中...</div>
                 <div v-else-if="!filteredNotes.length" class="uim-note-empty">
@@ -297,7 +559,12 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
                   class="uim-note-item"
                   @click="pickNote(note)"
                 >
-                  <div class="uim-note-item-title">{{ note.title || '无标题' }}</div>
+                  <div class="uim-note-item-left">
+                    <span class="uim-note-type-badge" :class="getNoteType(note)">
+                      {{ getNoteType(note) === 'latex' ? '📐 LaTeX' : '📄 MD' }}
+                    </span>
+                    <div class="uim-note-item-title">{{ note.title || '无标题' }}</div>
+                  </div>
                   <div class="uim-note-item-meta">
                     <span>{{ note.contentMarkdown?.length || 0 }} 字符</span>
                     <span>{{ new Date(note.updatedAt).toLocaleDateString('zh-CN') }}</span>
@@ -390,7 +657,7 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   border: 0.5px solid var(--bd, rgba(255,255,255,.1));
   border-radius: 16px;
   width: 100%;
-  max-width: 680px;
+  max-width: 700px;
   max-height: 90vh;
   display: flex;
   flex-direction: column;
@@ -407,623 +674,291 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   border-bottom: 0.5px solid var(--bd);
   flex-shrink: 0;
 }
-
-.uim-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.uim-icon {
-  font-size: 32px;
-  line-height: 1;
-}
-
-.uim-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--tx);
-}
-
-.uim-sub {
-  font-size: 11px;
-  color: var(--tx3);
-  margin-top: 2px;
-}
-
+.uim-header-left { display: flex; align-items: center; gap: 12px; }
+.uim-icon { font-size: 32px; line-height: 1; }
+.uim-title { font-size: 16px; font-weight: 700; color: var(--tx); }
+.uim-sub { font-size: 11px; color: var(--tx3); margin-top: 2px; }
 .uim-close {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: none;
-  background: var(--s2);
-  color: var(--tx3);
-  cursor: pointer;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
+  width: 28px; height: 28px; border-radius: 8px; border: none;
+  background: var(--s2); color: var(--tx3); cursor: pointer; font-size: 12px;
+  display: flex; align-items: center; justify-content: center; transition: all 0.15s;
 }
-
-.uim-close:hover {
-  background: var(--s3);
-  color: var(--tx);
-}
+.uim-close:hover { background: var(--s3); color: var(--tx); }
 
 /* ── 步骤导航 ── */
 .uim-steps {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 20px;
-  border-bottom: 0.5px solid var(--bd);
-  flex-shrink: 0;
-  background: var(--s1);
+  display: flex; align-items: center; gap: 4px;
+  padding: 10px 20px; border-bottom: 0.5px solid var(--bd);
+  flex-shrink: 0; background: var(--s1);
 }
-
 .uim-step {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  border: none;
-  background: none;
-  color: var(--tx3);
-  font-size: 12px;
-  font-family: var(--fn);
-  cursor: pointer;
-  transition: all 0.15s;
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border-radius: 7px; border: none; background: none; color: var(--tx3);
+  font-size: 12px; font-family: var(--fn); cursor: pointer; transition: all 0.15s;
 }
-
-.uim-step.on {
-  background: var(--ad, rgba(245,158,11,.15));
-  color: var(--amber, #f59e0b);
-}
-
-.uim-step:hover:not(.on) {
-  color: var(--tx2);
-  background: var(--s2);
-}
-
+.uim-step.on { background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b); }
+.uim-step:hover:not(.on) { color: var(--tx2); background: var(--s2); }
 .uim-step-num {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--s3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 700;
-  flex-shrink: 0;
+  width: 18px; height: 18px; border-radius: 50%; background: var(--s3);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; flex-shrink: 0;
 }
-
-.uim-step.on .uim-step-num {
-  background: var(--amber, #f59e0b);
-  color: #000;
-}
-
-.uim-step-arrow {
-  color: var(--tx3);
-  font-size: 14px;
-  opacity: 0.4;
-}
+.uim-step.on .uim-step-num { background: var(--amber, #f59e0b); color: #000; }
+.uim-step-arrow { color: var(--tx3); font-size: 14px; opacity: 0.4; }
 
 /* ── 内容区 ── */
-.uim-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 20px;
-}
-
-.uim-section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
+.uim-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
+.uim-section { display: flex; flex-direction: column; gap: 14px; }
 
 /* ── 字段 ── */
-.uim-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex: 1;
-}
-
-.uim-field-row {
-  display: flex;
-  gap: 12px;
-}
-
-.uim-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tx2);
-}
-
-.uim-required {
-  color: #ef4444;
-}
-
+.uim-field { display: flex; flex-direction: column; gap: 5px; flex: 1; }
+.uim-field-row { display: flex; gap: 12px; }
+.uim-label { font-size: 12px; font-weight: 600; color: var(--tx2); }
+.uim-required { color: #ef4444; }
 .uim-input {
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 13px;
-  color: var(--tx);
-  font-family: var(--fn);
-  outline: none;
-  transition: border-color 0.15s;
-  width: 100%;
-  box-sizing: border-box;
+  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 8px;
+  padding: 8px 12px; font-size: 13px; color: var(--tx); font-family: var(--fn);
+  outline: none; transition: border-color 0.15s; width: 100%; box-sizing: border-box;
 }
-
-.uim-input:focus {
-  border-color: var(--amber, #f59e0b);
-}
-
+.uim-input:focus { border-color: var(--amber, #f59e0b); }
 .uim-textarea {
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  border-radius: 8px;
-  padding: 10px 12px;
-  font-size: 13px;
-  color: var(--tx);
-  font-family: var(--fn);
-  outline: none;
-  resize: vertical;
-  min-height: 90px;
-  transition: border-color 0.15s;
-  width: 100%;
-  box-sizing: border-box;
-  line-height: 1.6;
+  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 8px;
+  padding: 10px 12px; font-size: 13px; color: var(--tx); font-family: var(--fn);
+  outline: none; resize: vertical; min-height: 90px; transition: border-color 0.15s;
+  width: 100%; box-sizing: border-box; line-height: 1.6;
 }
-
-.uim-textarea:focus {
-  border-color: var(--amber, #f59e0b);
-}
-
+.uim-textarea:focus { border-color: var(--amber, #f59e0b); }
 .uim-select {
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 13px;
-  color: var(--tx);
-  font-family: var(--fn);
-  outline: none;
-  width: 100%;
-  cursor: pointer;
-  transition: border-color 0.15s;
+  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 8px;
+  padding: 8px 12px; font-size: 13px; color: var(--tx); font-family: var(--fn);
+  outline: none; width: 100%; cursor: pointer; transition: border-color 0.15s;
 }
-
-.uim-select:focus {
-  border-color: var(--amber, #f59e0b);
-}
-
-.uim-hint {
-  font-size: 10.5px;
-  color: var(--tx3);
-}
+.uim-select:focus { border-color: var(--amber, #f59e0b); }
+.uim-hint { font-size: 10.5px; color: var(--tx3); }
 
 /* ── 图标选择 ── */
-.uim-icon-row {
-  position: relative;
-}
-
+.uim-icon-row { position: relative; }
 .uim-icon-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 22px;
-  transition: all 0.15s;
+  display: flex; align-items: center; gap: 8px; padding: 8px 14px;
+  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 8px;
+  cursor: pointer; font-size: 22px; transition: all 0.15s;
 }
-
-.uim-icon-btn:hover {
-  border-color: var(--amber, #f59e0b);
-}
-
-.uim-icon-btn-hint {
-  font-size: 11px;
-  color: var(--tx3);
-}
-
+.uim-icon-btn:hover { border-color: var(--amber, #f59e0b); }
+.uim-icon-btn-hint { font-size: 11px; color: var(--tx3); }
 .uim-icon-picker {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  background: var(--nav-bg);
-  border: 0.5px solid var(--bd);
-  border-radius: 10px;
-  padding: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  width: 260px;
-  z-index: 100;
-  box-shadow: 0 8px 24px rgba(0,0,0,.3);
+  position: absolute; top: calc(100% + 6px); left: 0;
+  background: var(--nav-bg); border: 0.5px solid var(--bd); border-radius: 10px;
+  padding: 10px; display: flex; flex-wrap: wrap; gap: 4px; width: 260px;
+  z-index: 100; box-shadow: 0 8px 24px rgba(0,0,0,.3);
 }
-
 .uim-icon-opt {
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.12s;
+  width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+  font-size: 20px; border-radius: 7px; cursor: pointer; transition: background 0.12s;
 }
+.uim-icon-opt:hover, .uim-icon-opt.on { background: var(--ad, rgba(245,158,11,.15)); }
 
-.uim-icon-opt:hover,
-.uim-icon-opt.on {
-  background: var(--ad, rgba(245,158,11,.15));
-}
-
-/* ── Markdown 编辑器 ── */
+/* ── 介绍工具栏 ── */
 .uim-intro-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap;
 }
+.uim-intro-toolbar-right { display: flex; align-items: center; gap: 8px; }
 
-.uim-intro-toolbar-left {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* ── 模式切换 ── */
+.uim-mode-switch {
+  display: flex; border: 0.5px solid var(--bd2); border-radius: 9px; overflow: hidden;
 }
-
-.uim-intro-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tx2);
+.uim-mode-btn {
+  display: flex; align-items: center; gap: 6px; padding: 6px 14px;
+  border: none; background: none; font-size: 12px; color: var(--tx3);
+  cursor: pointer; font-family: var(--fn); transition: all 0.15s; font-weight: 500;
 }
-
-.uim-intro-hint {
-  font-size: 10.5px;
-  color: var(--tx3);
-}
-
-.uim-intro-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.uim-note-btn {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  border-radius: 7px;
-  font-size: 11.5px;
-  color: var(--tx2);
-  cursor: pointer;
-  font-family: var(--fn);
-  transition: all 0.15s;
-  white-space: nowrap;
-}
-
-.uim-note-btn:hover {
-  border-color: var(--amber, #f59e0b);
-  color: var(--amber, #f59e0b);
-}
-
-.uim-preview-toggle {
-  display: flex;
-  border: 0.5px solid var(--bd2);
-  border-radius: 7px;
-  overflow: hidden;
-}
-
-.uim-preview-toggle button {
-  padding: 5px 12px;
-  border: none;
-  background: none;
-  font-size: 11.5px;
-  color: var(--tx3);
-  cursor: pointer;
-  font-family: var(--fn);
-  transition: all 0.15s;
-}
-
-.uim-preview-toggle button.on {
+.uim-mode-btn.on {
   background: var(--ad, rgba(245,158,11,.15));
   color: var(--amber, #f59e0b);
 }
-
-.uim-md-editor-wrap {
-  border: 0.5px solid var(--bd2);
-  border-radius: 10px;
-  overflow: hidden;
+.uim-mode-btn:hover:not(.on) { color: var(--tx2); background: var(--s2); }
+.uim-mode-icon {
+  font-size: 10px; font-weight: 700; background: var(--s3);
+  padding: 1px 4px; border-radius: 3px; font-family: monospace;
+}
+.uim-mode-btn.on .uim-mode-icon {
+  background: rgba(245,158,11,.25); color: var(--amber, #f59e0b);
 }
 
+/* ── 模式说明 ── */
+.uim-mode-hint {
+  padding: 7px 12px; border-radius: 7px; font-size: 11.5px; line-height: 1.5;
+}
+.uim-mode-hint.markdown {
+  background: rgba(99, 179, 237, 0.08); color: var(--tx3);
+  border: 0.5px solid rgba(99, 179, 237, 0.15);
+}
+.uim-mode-hint.latex {
+  background: rgba(154, 117, 230, 0.08); color: var(--tx3);
+  border: 0.5px solid rgba(154, 117, 230, 0.2);
+}
+.uim-mode-hint code {
+  background: var(--s3); padding: 1px 4px; border-radius: 3px;
+  font-size: 11px; font-family: monospace;
+}
+
+/* ── 笔记按钮 ── */
+.uim-note-btn {
+  display: flex; align-items: center; gap: 5px; padding: 5px 10px;
+  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 7px;
+  font-size: 11.5px; color: var(--tx2); cursor: pointer; font-family: var(--fn);
+  transition: all 0.15s; white-space: nowrap;
+}
+.uim-note-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
+
+/* ── 预览切换 ── */
+.uim-preview-toggle {
+  display: flex; border: 0.5px solid var(--bd2); border-radius: 7px; overflow: hidden;
+}
+.uim-preview-toggle button {
+  padding: 5px 12px; border: none; background: none; font-size: 11.5px;
+  color: var(--tx3); cursor: pointer; font-family: var(--fn); transition: all 0.15s;
+}
+.uim-preview-toggle button.on {
+  background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b);
+}
+
+/* ── 编辑器 ── */
+.uim-md-editor-wrap { border: 0.5px solid var(--bd2); border-radius: 10px; overflow: hidden; }
 .uim-md-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 10px;
-  background: var(--s2);
-  border-bottom: 0.5px solid var(--bd);
+  display: flex; align-items: center; gap: 2px; padding: 6px 10px;
+  background: var(--s2); border-bottom: 0.5px solid var(--bd);
 }
-
 .uim-md-tool {
-  width: 28px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: none;
-  border-radius: 5px;
-  font-size: 12px;
-  color: var(--tx2);
-  cursor: pointer;
-  font-family: var(--fn);
-  transition: all 0.12s;
+  min-width: 28px; height: 26px; display: flex; align-items: center; justify-content: center;
+  border: none; background: none; border-radius: 5px; font-size: 12px; color: var(--tx2);
+  cursor: pointer; font-family: var(--fn); transition: all 0.12s; padding: 0 4px;
 }
-
-.uim-md-tool:hover {
-  background: var(--s3);
-  color: var(--tx);
-}
-
-.uim-md-tool-sep {
-  flex: 1;
-}
-
-.uim-md-chars {
-  font-size: 10px;
-  color: var(--tx3);
-}
-
+.uim-md-tool:hover { background: var(--s3); color: var(--tx); }
+.uim-md-tool-sep { flex: 1; }
+.uim-md-chars { font-size: 10px; color: var(--tx3); }
 .uim-md-textarea {
-  width: 100%;
-  min-height: 280px;
-  background: var(--s1);
-  border: none;
-  padding: 12px 14px;
-  font-size: 13px;
-  color: var(--tx);
+  width: 100%; min-height: 280px; background: var(--s1); border: none;
+  padding: 12px 14px; font-size: 13px; color: var(--tx);
   font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-  outline: none;
-  resize: vertical;
-  line-height: 1.7;
-  box-sizing: border-box;
-  display: block;
+  outline: none; resize: vertical; line-height: 1.7; box-sizing: border-box; display: block;
 }
-
 .uim-md-preview {
-  min-height: 280px;
-  border: 0.5px solid var(--bd2);
-  border-radius: 10px;
-  padding: 16px;
-  background: var(--s1);
+  min-height: 280px; border: 0.5px solid var(--bd2); border-radius: 10px;
+  padding: 16px; background: var(--s1);
 }
-
-.uim-md-empty {
-  color: var(--tx3);
-  font-size: 13px;
-  text-align: center;
-  padding: 40px 0;
-}
+.uim-md-empty { color: var(--tx3); font-size: 13px; text-align: center; padding: 40px 0; }
 
 /* ── 笔记选择器 ── */
 .uim-note-picker {
-  border: 0.5px solid var(--bd);
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--s1);
+  border: 0.5px solid var(--bd); border-radius: 12px; overflow: hidden; background: var(--s1);
 }
-
 .uim-note-picker-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background: var(--s2);
-  border-bottom: 0.5px solid var(--bd);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tx);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; background: var(--s2); border-bottom: 0.5px solid var(--bd);
+  font-size: 12px; font-weight: 600; color: var(--tx);
 }
-
 .uim-close-sm {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: none;
-  background: var(--s3);
-  color: var(--tx3);
-  cursor: pointer;
-  font-size: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 22px; height: 22px; border-radius: 6px; border: none;
+  background: var(--s3); color: var(--tx3); cursor: pointer; font-size: 10px;
+  display: flex; align-items: center; justify-content: center;
 }
 
-.uim-note-search {
-  padding: 8px 12px;
-  border-bottom: 0.5px solid var(--bd);
+/* 笔记类型过滤 */
+.uim-note-filter {
+  display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+  border-bottom: 0.5px solid var(--bd); flex-wrap: wrap;
 }
-
-.uim-note-list {
-  max-height: 240px;
-  overflow-y: auto;
+.uim-note-filter-btn {
+  padding: 3px 10px; border-radius: 6px; border: 0.5px solid var(--bd2);
+  background: none; font-size: 11px; color: var(--tx3); cursor: pointer;
+  font-family: var(--fn); transition: all 0.12s; white-space: nowrap;
 }
-
-.uim-note-loading,
-.uim-note-empty {
-  text-align: center;
-  padding: 24px;
-  color: var(--tx3);
-  font-size: 12px;
+.uim-note-filter-btn.on {
+  background: var(--ad, rgba(245,158,11,.15));
+  color: var(--amber, #f59e0b); border-color: rgba(245,158,11,.25);
 }
+.uim-note-filter-btn:hover:not(.on) { color: var(--tx2); background: var(--s2); }
+.uim-note-search-wrap { flex: 1; min-width: 120px; }
+.uim-note-search-input { padding: 5px 10px; font-size: 11.5px; }
 
+.uim-note-list { max-height: 240px; overflow-y: auto; }
+.uim-note-loading, .uim-note-empty {
+  text-align: center; padding: 24px; color: var(--tx3); font-size: 12px;
+}
 .uim-note-item {
-  padding: 10px 14px;
-  border-bottom: 0.5px solid var(--bd);
-  cursor: pointer;
-  transition: background 0.12s;
+  padding: 10px 14px; border-bottom: 0.5px solid var(--bd);
+  cursor: pointer; transition: background 0.12s;
 }
-
-.uim-note-item:last-child {
-  border-bottom: none;
+.uim-note-item:last-child { border-bottom: none; }
+.uim-note-item:hover { background: var(--s2); }
+.uim-note-item-left { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; }
+.uim-note-item-title { font-size: 13px; font-weight: 600; color: var(--tx); }
+.uim-note-type-badge {
+  font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+  font-weight: 500;
 }
-
-.uim-note-item:hover {
-  background: var(--s2);
+.uim-note-type-badge.markdown {
+  background: rgba(99, 179, 237, 0.12); color: #63b3ed;
+  border: 0.5px solid rgba(99, 179, 237, 0.2);
 }
-
-.uim-note-item-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--tx);
-  margin-bottom: 3px;
+.uim-note-type-badge.latex {
+  background: rgba(154, 117, 230, 0.12); color: #9a75e6;
+  border: 0.5px solid rgba(154, 117, 230, 0.25);
 }
-
 .uim-note-item-meta {
-  display: flex;
-  gap: 10px;
-  font-size: 10.5px;
-  color: var(--tx3);
-  margin-bottom: 4px;
+  display: flex; gap: 10px; font-size: 10.5px; color: var(--tx3); margin-bottom: 4px;
 }
-
 .uim-note-item-preview {
-  font-size: 11.5px;
-  color: var(--tx3);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: 11.5px; color: var(--tx3); line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
 /* ── 高级配置 ── */
 .uim-info-box {
-  display: flex;
-  gap: 10px;
-  padding: 12px 14px;
-  background: rgba(245, 158, 11, 0.08);
-  border: 0.5px solid rgba(245, 158, 11, 0.2);
+  display: flex; gap: 10px; padding: 12px 14px;
+  background: rgba(245, 158, 11, 0.08); border: 0.5px solid rgba(245, 158, 11, 0.2);
   border-radius: 10px;
 }
-
-.uim-info-icon {
-  font-size: 16px;
-  flex-shrink: 0;
-  line-height: 1.5;
-}
-
-.uim-info-text {
-  font-size: 12px;
-  color: var(--tx2);
-  line-height: 1.6;
-}
+.uim-info-icon { font-size: 16px; flex-shrink: 0; line-height: 1.5; }
+.uim-info-text { font-size: 12px; color: var(--tx2); line-height: 1.6; }
 
 /* ── 底部 ── */
 .uim-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  border-top: 0.5px solid var(--bd);
-  flex-shrink: 0;
-  background: var(--s1);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 20px; border-top: 0.5px solid var(--bd);
+  flex-shrink: 0; background: var(--s1);
 }
+.uim-footer-right { display: flex; gap: 8px; }
 
-.uim-footer-right {
-  display: flex;
-  gap: 8px;
-}
-
-/* ── Markdown 渲染样式 ── */
-.rendered-md :deep(h1),
-.rendered-md :deep(h2),
-.rendered-md :deep(h3) {
-  color: var(--tx);
-  margin: 16px 0 8px;
-  font-weight: 600;
-}
-
-.rendered-md :deep(h1) { font-size: 18px; }
-.rendered-md :deep(h2) { font-size: 15px; }
-.rendered-md :deep(h3) { font-size: 13px; }
-
-.rendered-md :deep(p) {
-  font-size: 13px;
-  color: var(--tx2);
-  line-height: 1.8;
-  margin-bottom: 10px;
-}
-
-.rendered-md :deep(ul),
-.rendered-md :deep(ol) {
-  padding-left: 20px;
-  margin-bottom: 10px;
-}
-
-.rendered-md :deep(li) {
-  font-size: 13px;
-  color: var(--tx2);
-  line-height: 1.7;
-}
-
-.rendered-md :deep(code) {
-  background: var(--s3);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-family: monospace;
-}
-
-.rendered-md :deep(pre) {
-  background: var(--s3);
-  border-radius: 8px;
-  padding: 12px;
-  overflow-x: auto;
-  margin-bottom: 12px;
-}
-
-.rendered-md :deep(blockquote) {
-  border-left: 3px solid var(--amber, #f59e0b);
-  padding-left: 12px;
-  color: var(--tx3);
-  margin: 10px 0;
-}
+/* ── Markdown/LaTeX 渲染样式 ── */
+.rendered-intro :deep(h1) { font-size: 18px; font-weight: 700; color: var(--tx); margin: 20px 0 10px; }
+.rendered-intro :deep(h2) { font-size: 15px; font-weight: 600; color: var(--tx); margin: 18px 0 8px; }
+.rendered-intro :deep(h3) { font-size: 13px; font-weight: 600; color: var(--tx); margin: 14px 0 6px; }
+.rendered-intro :deep(p) { font-size: 13px; color: var(--tx2); line-height: 1.8; margin-bottom: 10px; }
+.rendered-intro :deep(ul), .rendered-intro :deep(ol) { padding-left: 20px; margin-bottom: 12px; }
+.rendered-intro :deep(li) { font-size: 13px; color: var(--tx2); line-height: 1.7; margin-bottom: 3px; }
+.rendered-intro :deep(code) { background: var(--s3); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: monospace; }
+.rendered-intro :deep(pre) { background: var(--s3); border-radius: 8px; padding: 12px; overflow-x: auto; margin-bottom: 12px; }
+.rendered-intro :deep(blockquote) { border-left: 3px solid var(--amber, #f59e0b); padding-left: 12px; color: var(--tx3); margin: 10px 0; font-style: italic; }
+.rendered-intro :deep(a) { color: var(--al); text-decoration: underline; text-underline-offset: 2px; }
+.rendered-intro :deep(table) { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 12px; }
+.rendered-intro :deep(th), .rendered-intro :deep(td) { padding: 6px 10px; border: 0.5px solid var(--bd); text-align: left; }
+.rendered-intro :deep(th) { background: var(--s2); font-weight: 600; color: var(--tx); }
+.rendered-intro :deep(td) { color: var(--tx2); }
+.rendered-intro :deep(hr) { border: none; border-top: 0.5px solid var(--bd); margin: 16px 0; }
+/* KaTeX 公式在预览中的样式 */
+.rendered-intro :deep(.katex-display) { overflow-x: auto; padding: 8px 0; }
+.rendered-intro :deep(.katex) { font-size: 1em; }
 
 /* ── 响应式 ── */
 @media (max-width: 640px) {
-  .uim-modal {
-    max-height: 95vh;
-    border-radius: 12px;
-  }
-
-  .uim-field-row {
-    flex-direction: column;
-  }
-
-  .uim-steps {
-    gap: 2px;
-  }
-
-  .uim-step {
-    font-size: 11px;
-    padding: 4px 8px;
-  }
+  .uim-modal { max-height: 95vh; border-radius: 12px; }
+  .uim-field-row { flex-direction: column; }
+  .uim-steps { gap: 2px; }
+  .uim-step { font-size: 11px; padding: 4px 8px; }
+  .uim-intro-toolbar { flex-direction: column; align-items: flex-start; }
+  .uim-note-filter { gap: 4px; }
 }
 </style>
