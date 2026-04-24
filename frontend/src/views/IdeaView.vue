@@ -6,6 +6,8 @@ import { useAuthStore } from '@/stores/auth'
 import { IdeaApi, type IdeaCommentItem } from '@/api/endpoints'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
+import UploadIdeaModal from '@/components/modals/UploadIdeaModal.vue'
+import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,6 +15,29 @@ const ui = useUiStore()
 const auth = useAuthStore()
 const { rewarding, rewarded: coined, resetRewardState, submitReward } = useRewardAction()
 const showCoinModal = ref(false)
+const showUploadModal = ref(false)
+
+function openUploadModal() {
+  if (!auth.isLoggedIn) {
+    ui.openLogin()
+    return
+  }
+  showUploadModal.value = true
+}
+
+function onIdeaCreated(_id: string, _slug: string) {
+  // 刷新列表以包含新提交的 Idea（审核通过后才会显示）
+  void reloadIdeas()
+}
+
+// ── Markdown 渲染（介绍页） ──────────────────────────────────────────────────
+function renderIntro(idea: IdeaDetail): string {
+  if (idea.introParagraphs?.length) {
+    const md = idea.introParagraphs.join('\n\n')
+    return renderMarkdown(md)
+  }
+  return renderMarkdown(idea.description || '')
+}
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -752,6 +777,10 @@ watch(() => route.params.id, (id) => {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
                 <input v-model="keyword" placeholder="Search Idea..." />
               </div>
+              <button class="btn btn-p btn-sm idea-upload-btn" @click="openUploadModal">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
+                发布 Idea
+              </button>
             </div>
           </div>
           <div class="idea-filter-row">
@@ -817,6 +846,13 @@ watch(() => route.params.id, (id) => {
         </div>
       </div>
     </template>
+
+    <!-- 上传 Idea 弹窗 -->
+    <UploadIdeaModal
+      v-if="showUploadModal"
+      @close="showUploadModal = false"
+      @created="onIdeaCreated"
+    />
 
     <!-- ═══════════════ 详情页 ═══════════════ -->
     <template v-else-if="currentIdea">
@@ -884,9 +920,7 @@ watch(() => route.params.id, (id) => {
               <div class="idea-intro-main">
                 <section class="idea-section" v-if="currentIdea.introHeading || currentIdea.introParagraphs?.length">
                   <div class="idea-section-title">📖 {{ currentIdea.introHeading || '关于 ' + currentIdea.name }}</div>
-                  <div class="idea-markdown">
-                    <p v-for="(p, i) in (currentIdea.introParagraphs?.length ? currentIdea.introParagraphs : [currentIdea.description])" :key="i">{{ p }}</p>
-                  </div>
+                  <div class="idea-markdown rendered-intro" v-html="renderIntro(currentIdea)"></div>
                 </section>
 
                 <section class="idea-section" v-if="currentIdea.features?.length">
@@ -1283,6 +1317,24 @@ watch(() => route.params.id, (id) => {
 .idea-markdown{font-size:13px;color:var(--tx2);line-height:1.8}
 .idea-markdown h3{font-size:13px;font-weight:600;color:var(--tx);margin:16px 0 8px}
 .idea-markdown p{margin-bottom:10px}
+
+/* rendered-intro: Markdown 渲染样式 */
+.rendered-intro :deep(h1){font-size:18px;font-weight:700;color:var(--tx);margin:20px 0 10px}
+.rendered-intro :deep(h2){font-size:15px;font-weight:600;color:var(--tx);margin:18px 0 8px}
+.rendered-intro :deep(h3){font-size:13px;font-weight:600;color:var(--tx);margin:14px 0 6px}
+.rendered-intro :deep(p){font-size:13px;color:var(--tx2);line-height:1.8;margin-bottom:10px}
+.rendered-intro :deep(ul),.rendered-intro :deep(ol){padding-left:20px;margin-bottom:12px}
+.rendered-intro :deep(li){font-size:13px;color:var(--tx2);line-height:1.7;margin-bottom:3px}
+.rendered-intro :deep(code){background:var(--s3);padding:1px 5px;border-radius:4px;font-size:12px;font-family:monospace}
+.rendered-intro :deep(pre){background:var(--s3);border-radius:8px;padding:12px;overflow-x:auto;margin-bottom:12px}
+.rendered-intro :deep(blockquote){border-left:3px solid var(--amber,#f59e0b);padding-left:12px;color:var(--tx3);margin:10px 0;font-style:italic}
+.rendered-intro :deep(a){color:var(--al);text-decoration:underline;text-underline-offset:2px}
+.rendered-intro :deep(table){width:100%;border-collapse:collapse;margin-bottom:12px;font-size:12px}
+.rendered-intro :deep(th),.rendered-intro :deep(td){padding:6px 10px;border:.5px solid var(--bd);text-align:left}
+.rendered-intro :deep(th){background:var(--s2);font-weight:600;color:var(--tx)}
+.rendered-intro :deep(td){color:var(--tx2)}
+.rendered-intro :deep(hr){border:none;border-top:.5px solid var(--bd);margin:16px 0}
+.idea-upload-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 
 .idea-feature-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .idea-feature-card{background:var(--s2);border-radius:10px;padding:14px;border:.5px solid var(--bd);transition:all .2s}
