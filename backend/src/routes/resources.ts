@@ -1043,13 +1043,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     // 查询当前用户的点赞和收藏状态
     let isLiked = false
     let isBookmarked = false
-    if (userId) {
-      const [likeRow, bmRow] = await Promise.all([
-        app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } }),
-        app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
-      ])
-      isLiked = !!likeRow
-      isBookmarked = !!bmRow
+    if (userId && app.prisma.ideaLike && app.prisma.ideaBookmark) {
+      try {
+        const [likeRow, bmRow] = await Promise.all([
+          app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } }),
+          app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+        ])
+        isLiked = !!likeRow
+        isBookmarked = !!bmRow
+      } catch { /* table may not exist yet */ }
     }
 
     return {
@@ -1146,32 +1148,44 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.post('/ideas/:id/like', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const userId = req.user!.sub
+    if (!app.prisma.ideaLike) throw app.httpErrors.serviceUnavailable('请先执行 npx prisma generate && npx prisma migrate deploy')
     const idea = await app.prisma.idea.findUnique({ where: { id } })
     if (!idea) throw app.httpErrors.notFound()
-    const existing = await app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
-    if (existing) {
-      await app.prisma.ideaLike.delete({ where: { id: existing.id } })
-      await app.prisma.idea.update({ where: { id }, data: { likesCount: { decrement: 1 } } }).catch(() => {})
-      return { liked: false, likes: Math.max(0, idea.likesCount - 1) }
-    } else {
-      await app.prisma.ideaLike.create({ data: { ideaId: id, userId } })
-      await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } }).catch(() => {})
-      return { liked: true, likes: idea.likesCount + 1 }
+    try {
+      const existing = await app.prisma.ideaLike.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+      if (existing) {
+        await app.prisma.ideaLike.delete({ where: { id: existing.id } })
+        await app.prisma.idea.update({ where: { id }, data: { likesCount: { decrement: 1 } } }).catch(() => {})
+        return { liked: false, likes: Math.max(0, idea.likesCount - 1) }
+      } else {
+        await app.prisma.ideaLike.create({ data: { ideaId: id, userId } })
+        await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } }).catch(() => {})
+        return { liked: true, likes: idea.likesCount + 1 }
+      }
+    } catch (e: any) {
+      if (e.code === 'P2021') throw app.httpErrors.serviceUnavailable('请先执行 npx prisma migrate deploy 创建 IdeaLike 表')
+      throw e
     }
   })
 
   app.post('/ideas/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const userId = req.user!.sub
+    if (!app.prisma.ideaBookmark) throw app.httpErrors.serviceUnavailable('请先执行 npx prisma generate && npx prisma migrate deploy')
     const idea = await app.prisma.idea.findUnique({ where: { id } })
     if (!idea) throw app.httpErrors.notFound()
-    const existing = await app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
-    if (existing) {
-      await app.prisma.ideaBookmark.delete({ where: { id: existing.id } })
-      return { bookmarked: false }
-    } else {
-      await app.prisma.ideaBookmark.create({ data: { ideaId: id, userId } })
-      return { bookmarked: true }
+    try {
+      const existing = await app.prisma.ideaBookmark.findUnique({ where: { ideaId_userId: { ideaId: id, userId } } })
+      if (existing) {
+        await app.prisma.ideaBookmark.delete({ where: { id: existing.id } })
+        return { bookmarked: false }
+      } else {
+        await app.prisma.ideaBookmark.create({ data: { ideaId: id, userId } })
+        return { bookmarked: true }
+      }
+    } catch (e: any) {
+      if (e.code === 'P2021') throw app.httpErrors.serviceUnavailable('请先执行 npx prisma migrate deploy 创建 IdeaBookmark 表')
+      throw e
     }
   })
 

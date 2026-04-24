@@ -11,6 +11,7 @@
     "start": "node --enable-source-maps dist/index.js",
     "start:worker": "node --enable-source-maps dist/worker.js",
     "start:cluster": "node --enable-source-maps dist/cluster.js",
+    "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
