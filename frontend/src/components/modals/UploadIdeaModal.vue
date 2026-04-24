@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { IdeaApi, NoteApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { renderMarkdown } from '@/utils/markdown'
-import katex from 'katex'
 import type { Note } from '@/types'
 
 const emit = defineEmits<{
@@ -23,15 +22,20 @@ const introMode = ref<IntroMode>('markdown')
 const name = ref('')
 const tagline = ref('')
 const description = ref('')
-const introContent = ref('')          // 统一存储，markdown 或 latex 源码
+const introContent = ref('')
 const category = ref('')
 const tagsRaw = ref('')
 const sdk = ref('GRADIO')
 const embedUrl = ref('')
-const repoUrl = ref('')
 const icon = ref('💡')
+const iconUrl = ref('')            // 上传后的图标 URL
 const hardware = ref('')
 const license = ref('')
+
+// ── 下载限制 ──────────────────────────────────────────────────────────────────
+type FileAccessMode = 'free' | 'apply' | 'paid'
+const fileAccessMode = ref<FileAccessMode>('free')
+const filePrice = ref<number>(0)
 
 // ── 步骤控制 ──────────────────────────────────────────────────────────────────
 const step = ref<'basic' | 'intro' | 'advanced'>('basic')
@@ -39,7 +43,130 @@ const step = ref<'basic' | 'intro' | 'advanced'>('basic')
 // ── 预览 ──────────────────────────────────────────────────────────────────────
 const showPreview = ref(false)
 
-// ── LaTeX 渲染（从 NotesView 提取） ──────────────────────────────────────────
+// ── 图标上传 ──────────────────────────────────────────────────────────────────
+const iconInputRef = ref<HTMLInputElement>()
+const iconUploading = ref(false)
+
+async function pickIcon(evt: Event) {
+  const file = (evt.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    ui.toast('请选择图片文件', 'warning')
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ui.toast('图标文件不能超过 5MB', 'warning')
+    return
+  }
+  iconUploading.value = true
+  try {
+    const res = await NoteApi.uploadAttachmentFile(file)
+    iconUrl.value = res.url
+    icon.value = ''  // 清空 emoji，使用上传的图标
+    ui.toast('图标上传成功', 'success')
+  } catch (err: any) {
+    ui.toast(err?.message || '图标上传失败', 'warning')
+  } finally {
+    iconUploading.value = false
+    if (iconInputRef.value) iconInputRef.value.value = ''
+  }
+}
+
+function selectEmoji(emoji: string) {
+  icon.value = emoji
+  iconUrl.value = ''  // 清空上传图标，使用 emoji
+  showIconPicker.value = false
+}
+
+function clearUploadedIcon() {
+  iconUrl.value = ''
+  icon.value = '💡'
+}
+
+const displayIcon = computed(() => {
+  if (iconUrl.value) return ''
+  return icon.value || '💡'
+})
+
+// ── 文件上传（类似 HuggingFace Space） ──────────────────────────────────────
+interface UploadedFile {
+  id: string
+  name: string
+  url: string
+  size: number
+}
+
+const uploadedFiles = ref<UploadedFile[]>([])
+const fileInputRef = ref<HTMLInputElement>()
+const fileUploading = ref(false)
+const dragOver = ref(false)
+
+function humanSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function fileIcon(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  const map: Record<string, string> = {
+    py: '🐍', js: '📜', ts: '📜', json: '📋', md: '📝', txt: '📄',
+    csv: '📊', yaml: '⚙️', yml: '⚙️', toml: '⚙️', sh: '💻',
+    png: '🖼', jpg: '🖼', jpeg: '🖼', gif: '🖼', svg: '🖼', webp: '🖼',
+    mp4: '🎬', mp3: '🎵', wav: '🎵', zip: '📦', tar: '📦', gz: '📦',
+    pdf: '📕', html: '🌐', css: '🎨', ipynb: '📓',
+    pt: '🧠', onnx: '🧠', safetensors: '🧠', bin: '🧠', h5: '🧠',
+  }
+  return map[ext] || '📄'
+}
+
+async function uploadFiles(fileList: FileList | File[]) {
+  const files = Array.from(fileList)
+  if (!files.length) return
+  fileUploading.value = true
+  let successCount = 0
+  for (const file of files) {
+    try {
+      const res = await NoteApi.uploadAttachmentFile(file)
+      uploadedFiles.value.push({
+        id: res.id,
+        name: file.name,
+        url: res.url,
+        size: res.size || file.size,
+      })
+      successCount++
+    } catch (err: any) {
+      ui.toast(`上传 ${file.name} 失败: ${err?.message || '未知错误'}`, 'warning')
+    }
+  }
+  fileUploading.value = false
+  if (successCount > 0) {
+    ui.toast(`成功上传 ${successCount} 个文件`, 'success')
+  }
+  if (fileInputRef.value) fileInputRef.value.value = ''
+}
+
+function onFileInputChange(evt: Event) {
+  const files = (evt.target as HTMLInputElement).files
+  if (files) uploadFiles(files)
+}
+
+function onDrop(evt: DragEvent) {
+  dragOver.value = false
+  const files = evt.dataTransfer?.files
+  if (files) uploadFiles(files)
+}
+
+function removeFile(idx: number) {
+  uploadedFiles.value.splice(idx, 1)
+}
+
+const totalUploadSize = computed(() => {
+  return uploadedFiles.value.reduce((sum, f) => sum + f.size, 0)
+})
+
+// ── LaTeX 渲染 ──────────────────────────────────────────────────────────────
 function renderLatexPreview(input: string): string {
   const raw = input || ''
   const preamble = raw.split(/\\begin\{document\}/)[0] || ''
@@ -200,7 +327,6 @@ const LATEX_STARTER = `\\documentclass{article}
 
 function switchMode(mode: IntroMode) {
   if (mode === introMode.value) return
-  // 切换时如果内容为空则填充对应模板
   if (!introContent.value.trim()) {
     introContent.value = mode === 'latex' ? LATEX_STARTER : ''
   }
@@ -208,7 +334,7 @@ function switchMode(mode: IntroMode) {
   showPreview.value = false
 }
 
-// ── LaTeX 工具栏快捷插入 ──────────────────────────────────────────────────────
+// ── 工具栏快捷插入 ──────────────────────────────────────────────────────────
 const latexSnippets = [
   { label: '§', title: '章节', text: '\\section{标题}\n' },
   { label: '§§', title: '小节', text: '\\subsection{小节}\n' },
@@ -278,7 +404,6 @@ async function openNotePicker() {
 
 function pickNote(note: Note) {
   const type = getNoteType(note)
-  // 切换到对应编辑模式
   introMode.value = type
   introContent.value = note.contentMarkdown || ''
   if (!name.value && note.title) name.value = note.title
@@ -287,7 +412,7 @@ function pickNote(note: Note) {
   ui.toast(`已从${type === 'latex' ? ' LaTeX ' : ' Markdown '}笔记「${note.title}」导入内容`, 'success')
 }
 
-// ── 图标选择 ──────────────────────────────────────────────────────────────────
+// ── 图标 emoji 选择 ──────────────────────────────────────────────────────────
 const iconOptions = ['💡', '🤖', '🎨', '🎵', '🎬', '📊', '🛠', '📚', '🎮', '💻', '🧠', '🌐', '🧊', '🔬', '🚀', '⚡', '🎯', '🔮', '🌟', '🦾']
 const showIconPicker = ref(false)
 
@@ -317,12 +442,14 @@ async function submit() {
   submitting.value = true
   try {
     const tags = normalizeTags(tagsRaw.value)
-    // 将介绍内容拆分为段落数组传给后端
     const introParagraphs = introContent.value.trim()
       ? introContent.value.split('\n\n').map(p => p.trim()).filter(Boolean)
       : []
-    // LaTeX 模式时在 tags 中记录类型标记，方便后续渲染
     const extraTags = introMode.value === 'latex' ? ['__intro:latex'] : []
+    // 构建文件元数据
+    const filesMeta = uploadedFiles.value.map(f => ({
+      id: f.id, name: f.name, url: f.url, size: String(f.size)
+    }))
     const result = await IdeaApi.create({
       name: name.value.trim(),
       slug: slugify(name.value.trim()),
@@ -332,14 +459,15 @@ async function submit() {
       tags: [...tags, ...extraTags],
       sdk: sdk.value,
       embedUrl: embedUrl.value.trim() || undefined,
-      repoUrl: repoUrl.value.trim() || undefined,
-      icon: icon.value,
+      cover: iconUrl.value || undefined,
+      icon: iconUrl.value || icon.value || undefined,
       hardware: hardware.value.trim() || undefined,
       license: license.value.trim() || undefined,
       introHeading: introContent.value.trim() ? `关于 ${name.value.trim()}` : undefined,
       introParagraphs: introParagraphs.length ? introParagraphs : undefined,
-    })
-    ui.toast('Idea 已提交，等待审核后将在社区展示 🎉', 'success')
+      features: filesMeta.length ? filesMeta : undefined,
+    } as any)
+    ui.toast('Idea 已提交，等待审核后将在社区展示', 'success')
     emit('created', result.id, result.slug)
     emit('close')
   } catch (error: any) {
@@ -367,7 +495,10 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
         <!-- 头部 -->
         <div class="uim-header">
           <div class="uim-header-left">
-            <span class="uim-icon">{{ icon }}</span>
+            <span v-if="iconUrl" class="uim-icon-img-wrap">
+              <img :src="iconUrl" class="uim-icon-img" alt="icon" />
+            </span>
+            <span v-else class="uim-icon">{{ icon }}</span>
             <div>
               <div class="uim-title">发布 Idea</div>
               <div class="uim-sub">分享你的 AI 项目与创意</div>
@@ -387,7 +518,7 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
           </button>
           <span class="uim-step-arrow">›</span>
           <button class="uim-step" :class="{ on: step === 'advanced' }" @click="goStep('advanced')">
-            <span class="uim-step-num">3</span> 高级配置
+            <span class="uim-step-num">3</span> 文件与配置
           </button>
         </div>
 
@@ -396,14 +527,32 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 
           <!-- ── 步骤 1：基本信息 ── -->
           <div v-show="step === 'basic'" class="uim-section">
+
+            <!-- 图标：emoji 选择 + 本地上传 -->
             <div class="uim-field">
               <label class="uim-label">图标</label>
-              <div class="uim-icon-row">
-                <button class="uim-icon-btn" @click="showIconPicker = !showIconPicker">
-                  {{ icon }} <span class="uim-icon-btn-hint">点击更换</span>
-                </button>
+              <div class="uim-icon-area">
+                <div class="uim-icon-preview" @click="showIconPicker = !showIconPicker">
+                  <img v-if="iconUrl" :src="iconUrl" class="uim-icon-preview-img" alt="icon" />
+                  <span v-else class="uim-icon-preview-emoji">{{ icon }}</span>
+                </div>
+                <div class="uim-icon-actions">
+                  <button class="uim-icon-action-btn" @click="showIconPicker = !showIconPicker">
+                    😀 选择 Emoji
+                  </button>
+                  <button class="uim-icon-action-btn" :disabled="iconUploading" @click="iconInputRef?.click()">
+                    {{ iconUploading ? '上传中...' : '📤 上传图标' }}
+                  </button>
+                  <button v-if="iconUrl" class="uim-icon-action-btn uim-icon-action-clear" @click="clearUploadedIcon">
+                    ✕ 清除
+                  </button>
+                  <input ref="iconInputRef" type="file" accept="image/*" hidden @change="pickIcon" />
+                </div>
+                <div class="uim-hint">支持 PNG/JPG/SVG/WebP，最大 5MB</div>
+
+                <!-- emoji 选择面板 -->
                 <div v-if="showIconPicker" class="uim-icon-picker">
-                  <span v-for="ic in iconOptions" :key="ic" class="uim-icon-opt" :class="{ on: icon === ic }" @click="icon = ic; showIconPicker = false">{{ ic }}</span>
+                  <span v-for="ic in iconOptions" :key="ic" class="uim-icon-opt" :class="{ on: icon === ic && !iconUrl }" @click="selectEmoji(ic)">{{ ic }}</span>
                 </div>
               </div>
             </div>
@@ -450,36 +599,18 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 
           <!-- ── 步骤 2：介绍内容 ── -->
           <div v-show="step === 'intro'" class="uim-section">
-
             <!-- 工具栏 -->
             <div class="uim-intro-toolbar">
-              <!-- 左：模式切换 -->
               <div class="uim-mode-switch">
-                <button
-                  class="uim-mode-btn"
-                  :class="{ on: introMode === 'markdown' }"
-                  @click="switchMode('markdown')"
-                  title="Markdown 模式"
-                >
-                  <span class="uim-mode-icon">MD</span>
-                  Markdown
+                <button class="uim-mode-btn" :class="{ on: introMode === 'markdown' }" @click="switchMode('markdown')" title="Markdown 模式">
+                  <span class="uim-mode-icon">MD</span> Markdown
                 </button>
-                <button
-                  class="uim-mode-btn"
-                  :class="{ on: introMode === 'latex' }"
-                  @click="switchMode('latex')"
-                  title="LaTeX 模式"
-                >
-                  <span class="uim-mode-icon">∑</span>
-                  LaTeX
+                <button class="uim-mode-btn" :class="{ on: introMode === 'latex' }" @click="switchMode('latex')" title="LaTeX 模式">
+                  <span class="uim-mode-icon">∑</span> LaTeX
                 </button>
               </div>
-
-              <!-- 右：笔记导入 + 预览切换 -->
               <div class="uim-intro-toolbar-right">
-                <button class="uim-note-btn" @click="openNotePicker">
-                  📒 从笔记导入
-                </button>
+                <button class="uim-note-btn" @click="openNotePicker">📒 从笔记导入</button>
                 <div class="uim-preview-toggle">
                   <button :class="{ on: !showPreview }" @click="showPreview = false">编辑</button>
                   <button :class="{ on: showPreview }" @click="showPreview = true">预览</button>
@@ -487,7 +618,6 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
               </div>
             </div>
 
-            <!-- 模式说明 -->
             <div class="uim-mode-hint" :class="introMode">
               <span v-if="introMode === 'markdown'">
                 📝 Markdown 模式 — 支持标题、列表、代码块、行内公式 <code>$...$</code>、显示公式 <code>$$...$$</code>
@@ -499,7 +629,6 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 
             <!-- 编辑器 -->
             <div v-if="!showPreview" class="uim-md-editor-wrap">
-              <!-- 快捷工具栏 -->
               <div class="uim-md-toolbar">
                 <template v-if="introMode === 'markdown'">
                   <button v-for="s in mdSnippets" :key="s.label" class="uim-md-tool" :title="s.title" @click="insertSnippet(s.text)">{{ s.label }}</button>
@@ -533,32 +662,20 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
                 <span>从笔记导入介绍内容</span>
                 <button class="uim-close-sm" @click="showNotePicker = false">✕</button>
               </div>
-
-              <!-- 笔记类型过滤 -->
               <div class="uim-note-filter">
                 <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'all' }" @click="noteFilterMode = 'all'">全部</button>
-                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'markdown' }" @click="noteFilterMode = 'markdown'">
-                  📄 Markdown
-                </button>
-                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'latex' }" @click="noteFilterMode = 'latex'">
-                  📐 LaTeX
-                </button>
+                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'markdown' }" @click="noteFilterMode = 'markdown'">📄 Markdown</button>
+                <button class="uim-note-filter-btn" :class="{ on: noteFilterMode === 'latex' }" @click="noteFilterMode = 'latex'">📐 LaTeX</button>
                 <div class="uim-note-search-wrap">
                   <input v-model="noteSearch" placeholder="搜索笔记..." class="uim-input uim-note-search-input" />
                 </div>
               </div>
-
               <div class="uim-note-list">
                 <div v-if="notesLoading" class="uim-note-loading">加载笔记中...</div>
                 <div v-else-if="!filteredNotes.length" class="uim-note-empty">
                   {{ notes.length ? '没有匹配的笔记' : '暂无笔记，请先在笔记页面创建' }}
                 </div>
-                <div
-                  v-for="note in filteredNotes"
-                  :key="note.id"
-                  class="uim-note-item"
-                  @click="pickNote(note)"
-                >
+                <div v-for="note in filteredNotes" :key="note.id" class="uim-note-item" @click="pickNote(note)">
                   <div class="uim-note-item-left">
                     <span class="uim-note-type-badge" :class="getNoteType(note)">
                       {{ getNoteType(note) === 'latex' ? '📐 LaTeX' : '📄 MD' }}
@@ -575,17 +692,111 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
             </div>
           </div>
 
-          <!-- ── 步骤 3：高级配置 ── -->
+          <!-- ── 步骤 3：文件上传与高级配置 ── -->
           <div v-show="step === 'advanced'" class="uim-section">
+
+            <!-- 文件上传区域 -->
+            <div class="uim-field">
+              <label class="uim-label">项目文件</label>
+              <div class="uim-hint" style="margin-bottom:6px">上传项目相关文件，如代码、模型权重、数据集、文档等（类似 HuggingFace Space 文件仓库）</div>
+
+              <!-- 拖拽上传区 -->
+              <div
+                class="uim-dropzone"
+                :class="{ dragging: dragOver, uploading: fileUploading }"
+                @dragover.prevent="dragOver = true"
+                @dragleave="dragOver = false"
+                @drop.prevent="onDrop"
+                @click="fileInputRef?.click()"
+              >
+                <div v-if="fileUploading" class="uim-dropzone-inner">
+                  <div class="uim-dropzone-spinner"></div>
+                  <div class="uim-dropzone-text">正在上传文件...</div>
+                </div>
+                <div v-else class="uim-dropzone-inner">
+                  <div class="uim-dropzone-icon">📁</div>
+                  <div class="uim-dropzone-text">
+                    拖拽文件到此处，或 <span class="uim-dropzone-link">点击选择文件</span>
+                  </div>
+                  <div class="uim-dropzone-hint">支持任意文件类型，可多选</div>
+                </div>
+                <input ref="fileInputRef" type="file" multiple hidden @change="onFileInputChange" />
+              </div>
+
+              <!-- 已上传文件列表 -->
+              <div v-if="uploadedFiles.length" class="uim-file-list">
+                <div class="uim-file-list-header">
+                  <span>已上传 {{ uploadedFiles.length }} 个文件</span>
+                  <span class="uim-file-total-size">总计 {{ humanSize(totalUploadSize) }}</span>
+                </div>
+                <div v-for="(file, idx) in uploadedFiles" :key="file.id" class="uim-file-item">
+                  <span class="uim-file-icon">{{ fileIcon(file.name) }}</span>
+                  <span class="uim-file-name">{{ file.name }}</span>
+                  <span class="uim-file-size">{{ humanSize(file.size) }}</span>
+                  <button class="uim-file-remove" @click.stop="removeFile(idx)" title="移除">✕</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 下载限制设置 -->
+            <div class="uim-field">
+              <label class="uim-label">下载设置</label>
+              <div class="uim-hint" style="margin-bottom:8px">设置其他用户下载你的项目文件的方式</div>
+              <div class="uim-access-modes">
+                <div
+                  class="uim-access-card"
+                  :class="{ on: fileAccessMode === 'free' }"
+                  @click="fileAccessMode = 'free'"
+                >
+                  <div class="uim-access-card-icon">🌐</div>
+                  <div class="uim-access-card-body">
+                    <div class="uim-access-card-title">免费下载</div>
+                    <div class="uim-access-card-desc">所有用户均可直接下载文件</div>
+                  </div>
+                  <div class="uim-access-radio" :class="{ checked: fileAccessMode === 'free' }"></div>
+                </div>
+                <div
+                  class="uim-access-card"
+                  :class="{ on: fileAccessMode === 'apply' }"
+                  @click="fileAccessMode = 'apply'"
+                >
+                  <div class="uim-access-card-icon">📋</div>
+                  <div class="uim-access-card-body">
+                    <div class="uim-access-card-title">申请下载</div>
+                    <div class="uim-access-card-desc">用户需提交申请，你审核通过后才可下载</div>
+                  </div>
+                  <div class="uim-access-radio" :class="{ checked: fileAccessMode === 'apply' }"></div>
+                </div>
+                <div
+                  class="uim-access-card"
+                  :class="{ on: fileAccessMode === 'paid' }"
+                  @click="fileAccessMode = 'paid'"
+                >
+                  <div class="uim-access-card-icon">💰</div>
+                  <div class="uim-access-card-body">
+                    <div class="uim-access-card-title">付费下载</div>
+                    <div class="uim-access-card-desc">用户需支付费用后才可下载全部文件</div>
+                  </div>
+                  <div class="uim-access-radio" :class="{ checked: fileAccessMode === 'paid' }"></div>
+                </div>
+              </div>
+
+              <!-- 付费价格输入 -->
+              <div v-if="fileAccessMode === 'paid'" class="uim-price-row">
+                <label class="uim-label">下载价格 (¥)</label>
+                <div class="uim-price-input-wrap">
+                  <span class="uim-price-prefix">¥</span>
+                  <input class="uim-input uim-price-input" type="number" v-model.number="filePrice" min="0" step="0.01" placeholder="0.00" />
+                </div>
+                <div class="uim-hint">设置为 0 则等同于免费下载</div>
+              </div>
+            </div>
+
+            <!-- 其他配置 -->
             <div class="uim-field">
               <label class="uim-label">在线体验地址 (embed URL)</label>
               <input class="uim-input" v-model="embedUrl" placeholder="https://huggingface.co/spaces/..." />
               <div class="uim-hint">填写后用户可在 App 标签页直接体验</div>
-            </div>
-
-            <div class="uim-field">
-              <label class="uim-label">代码仓库地址</label>
-              <input class="uim-input" v-model="repoUrl" placeholder="https://github.com/..." />
             </div>
 
             <div class="uim-field-row">
@@ -641,41 +852,26 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 <style scoped>
 /* ── 遮罩 & 弹窗容器 ── */
 .uim-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(4px);
-  z-index: 9000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px); z-index: 9000;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
 }
-
 .uim-modal {
-  background: var(--nav-bg, #1a1a2e);
-  border: 0.5px solid var(--bd, rgba(255,255,255,.1));
-  border-radius: 16px;
-  width: 100%;
-  max-width: 700px;
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  background: var(--nav-bg, #1a1a2e); border: 0.5px solid var(--bd, rgba(255,255,255,.1));
+  border-radius: 16px; width: 100%; max-width: 720px; max-height: 90vh;
+  display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
 }
 
 /* ── 头部 ── */
 .uim-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px 14px;
-  border-bottom: 0.5px solid var(--bd);
-  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 20px 14px; border-bottom: 0.5px solid var(--bd); flex-shrink: 0;
 }
 .uim-header-left { display: flex; align-items: center; gap: 12px; }
 .uim-icon { font-size: 32px; line-height: 1; }
+.uim-icon-img-wrap { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; flex-shrink: 0; }
+.uim-icon-img { width: 100%; height: 100%; object-fit: cover; }
 .uim-title { font-size: 16px; font-weight: 700; color: var(--tx); }
 .uim-sub { font-size: 11px; color: var(--tx3); margin-top: 2px; }
 .uim-close {
@@ -688,8 +884,7 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 /* ── 步骤导航 ── */
 .uim-steps {
   display: flex; align-items: center; gap: 4px;
-  padding: 10px 20px; border-bottom: 0.5px solid var(--bd);
-  flex-shrink: 0; background: var(--s1);
+  padding: 10px 20px; border-bottom: 0.5px solid var(--bd); flex-shrink: 0; background: var(--s1);
 }
 .uim-step {
   display: flex; align-items: center; gap: 6px; padding: 5px 10px;
@@ -736,17 +931,28 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 .uim-select:focus { border-color: var(--amber, #f59e0b); }
 .uim-hint { font-size: 10.5px; color: var(--tx3); }
 
-/* ── 图标选择 ── */
-.uim-icon-row { position: relative; }
-.uim-icon-btn {
-  display: flex; align-items: center; gap: 8px; padding: 8px 14px;
-  background: var(--s2); border: 0.5px solid var(--bd2); border-radius: 8px;
-  cursor: pointer; font-size: 22px; transition: all 0.15s;
+/* ── 图标区域 ── */
+.uim-icon-area { position: relative; display: flex; flex-direction: column; gap: 8px; }
+.uim-icon-preview {
+  width: 64px; height: 64px; border-radius: 14px; background: var(--s2);
+  border: 1.5px dashed var(--bd2); display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: all 0.15s; overflow: hidden;
 }
-.uim-icon-btn:hover { border-color: var(--amber, #f59e0b); }
-.uim-icon-btn-hint { font-size: 11px; color: var(--tx3); }
+.uim-icon-preview:hover { border-color: var(--amber, #f59e0b); background: var(--s3); }
+.uim-icon-preview-img { width: 100%; height: 100%; object-fit: cover; }
+.uim-icon-preview-emoji { font-size: 32px; }
+.uim-icon-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.uim-icon-action-btn {
+  padding: 4px 10px; border-radius: 6px; border: 0.5px solid var(--bd2);
+  background: var(--s2); font-size: 11.5px; color: var(--tx2); cursor: pointer;
+  font-family: var(--fn); transition: all 0.12s; white-space: nowrap;
+}
+.uim-icon-action-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
+.uim-icon-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.uim-icon-action-clear { color: #ef4444; border-color: rgba(239,68,68,.3); }
+.uim-icon-action-clear:hover { color: #ef4444; border-color: #ef4444; }
 .uim-icon-picker {
-  position: absolute; top: calc(100% + 6px); left: 0;
+  position: absolute; top: 80px; left: 0;
   background: var(--nav-bg); border: 0.5px solid var(--bd); border-radius: 10px;
   padding: 10px; display: flex; flex-wrap: wrap; gap: 4px; width: 260px;
   z-index: 100; box-shadow: 0 8px 24px rgba(0,0,0,.3);
@@ -759,49 +965,34 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 
 /* ── 介绍工具栏 ── */
 .uim-intro-toolbar {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .uim-intro-toolbar-right { display: flex; align-items: center; gap: 8px; }
 
 /* ── 模式切换 ── */
-.uim-mode-switch {
-  display: flex; border: 0.5px solid var(--bd2); border-radius: 9px; overflow: hidden;
-}
+.uim-mode-switch { display: flex; border: 0.5px solid var(--bd2); border-radius: 9px; overflow: hidden; }
 .uim-mode-btn {
   display: flex; align-items: center; gap: 6px; padding: 6px 14px;
   border: none; background: none; font-size: 12px; color: var(--tx3);
   cursor: pointer; font-family: var(--fn); transition: all 0.15s; font-weight: 500;
 }
-.uim-mode-btn.on {
-  background: var(--ad, rgba(245,158,11,.15));
-  color: var(--amber, #f59e0b);
-}
+.uim-mode-btn.on { background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b); }
 .uim-mode-btn:hover:not(.on) { color: var(--tx2); background: var(--s2); }
 .uim-mode-icon {
   font-size: 10px; font-weight: 700; background: var(--s3);
   padding: 1px 4px; border-radius: 3px; font-family: monospace;
 }
-.uim-mode-btn.on .uim-mode-icon {
-  background: rgba(245,158,11,.25); color: var(--amber, #f59e0b);
-}
+.uim-mode-btn.on .uim-mode-icon { background: rgba(245,158,11,.25); color: var(--amber, #f59e0b); }
 
 /* ── 模式说明 ── */
-.uim-mode-hint {
-  padding: 7px 12px; border-radius: 7px; font-size: 11.5px; line-height: 1.5;
-}
+.uim-mode-hint { padding: 7px 12px; border-radius: 7px; font-size: 11.5px; line-height: 1.5; }
 .uim-mode-hint.markdown {
-  background: rgba(99, 179, 237, 0.08); color: var(--tx3);
-  border: 0.5px solid rgba(99, 179, 237, 0.15);
+  background: rgba(99, 179, 237, 0.08); color: var(--tx3); border: 0.5px solid rgba(99, 179, 237, 0.15);
 }
 .uim-mode-hint.latex {
-  background: rgba(154, 117, 230, 0.08); color: var(--tx3);
-  border: 0.5px solid rgba(154, 117, 230, 0.2);
+  background: rgba(154, 117, 230, 0.08); color: var(--tx3); border: 0.5px solid rgba(154, 117, 230, 0.2);
 }
-.uim-mode-hint code {
-  background: var(--s3); padding: 1px 4px; border-radius: 3px;
-  font-size: 11px; font-family: monospace;
-}
+.uim-mode-hint code { background: var(--s3); padding: 1px 4px; border-radius: 3px; font-size: 11px; font-family: monospace; }
 
 /* ── 笔记按钮 ── */
 .uim-note-btn {
@@ -813,16 +1004,12 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 .uim-note-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
 
 /* ── 预览切换 ── */
-.uim-preview-toggle {
-  display: flex; border: 0.5px solid var(--bd2); border-radius: 7px; overflow: hidden;
-}
+.uim-preview-toggle { display: flex; border: 0.5px solid var(--bd2); border-radius: 7px; overflow: hidden; }
 .uim-preview-toggle button {
   padding: 5px 12px; border: none; background: none; font-size: 11.5px;
   color: var(--tx3); cursor: pointer; font-family: var(--fn); transition: all 0.15s;
 }
-.uim-preview-toggle button.on {
-  background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b);
-}
+.uim-preview-toggle button.on { background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b); }
 
 /* ── 编辑器 ── */
 .uim-md-editor-wrap { border: 0.5px solid var(--bd2); border-radius: 10px; overflow: hidden; }
@@ -851,9 +1038,7 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 .uim-md-empty { color: var(--tx3); font-size: 13px; text-align: center; padding: 40px 0; }
 
 /* ── 笔记选择器 ── */
-.uim-note-picker {
-  border: 0.5px solid var(--bd); border-radius: 12px; overflow: hidden; background: var(--s1);
-}
+.uim-note-picker { border: 0.5px solid var(--bd); border-radius: 12px; overflow: hidden; background: var(--s1); }
 .uim-note-picker-header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 14px; background: var(--s2); border-bottom: 0.5px solid var(--bd);
@@ -864,8 +1049,6 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   background: var(--s3); color: var(--tx3); cursor: pointer; font-size: 10px;
   display: flex; align-items: center; justify-content: center;
 }
-
-/* 笔记类型过滤 */
 .uim-note-filter {
   display: flex; align-items: center; gap: 6px; padding: 8px 12px;
   border-bottom: 0.5px solid var(--bd); flex-wrap: wrap;
@@ -876,44 +1059,109 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   font-family: var(--fn); transition: all 0.12s; white-space: nowrap;
 }
 .uim-note-filter-btn.on {
-  background: var(--ad, rgba(245,158,11,.15));
-  color: var(--amber, #f59e0b); border-color: rgba(245,158,11,.25);
+  background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b); border-color: rgba(245,158,11,.25);
 }
 .uim-note-filter-btn:hover:not(.on) { color: var(--tx2); background: var(--s2); }
 .uim-note-search-wrap { flex: 1; min-width: 120px; }
 .uim-note-search-input { padding: 5px 10px; font-size: 11.5px; }
-
 .uim-note-list { max-height: 240px; overflow-y: auto; }
-.uim-note-loading, .uim-note-empty {
-  text-align: center; padding: 24px; color: var(--tx3); font-size: 12px;
-}
+.uim-note-loading, .uim-note-empty { text-align: center; padding: 24px; color: var(--tx3); font-size: 12px; }
 .uim-note-item {
-  padding: 10px 14px; border-bottom: 0.5px solid var(--bd);
-  cursor: pointer; transition: background 0.12s;
+  padding: 10px 14px; border-bottom: 0.5px solid var(--bd); cursor: pointer; transition: background 0.12s;
 }
 .uim-note-item:last-child { border-bottom: none; }
 .uim-note-item:hover { background: var(--s2); }
 .uim-note-item-left { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; }
 .uim-note-item-title { font-size: 13px; font-weight: 600; color: var(--tx); }
-.uim-note-type-badge {
-  font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
-  font-weight: 500;
-}
-.uim-note-type-badge.markdown {
-  background: rgba(99, 179, 237, 0.12); color: #63b3ed;
-  border: 0.5px solid rgba(99, 179, 237, 0.2);
-}
-.uim-note-type-badge.latex {
-  background: rgba(154, 117, 230, 0.12); color: #9a75e6;
-  border: 0.5px solid rgba(154, 117, 230, 0.25);
-}
-.uim-note-item-meta {
-  display: flex; gap: 10px; font-size: 10.5px; color: var(--tx3); margin-bottom: 4px;
-}
+.uim-note-type-badge { font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0; font-weight: 500; }
+.uim-note-type-badge.markdown { background: rgba(99, 179, 237, 0.12); color: #63b3ed; border: 0.5px solid rgba(99, 179, 237, 0.2); }
+.uim-note-type-badge.latex { background: rgba(154, 117, 230, 0.12); color: #9a75e6; border: 0.5px solid rgba(154, 117, 230, 0.25); }
+.uim-note-item-meta { display: flex; gap: 10px; font-size: 10.5px; color: var(--tx3); margin-bottom: 4px; }
 .uim-note-item-preview {
   font-size: 11.5px; color: var(--tx3); line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+
+/* ── 文件拖拽上传区 ── */
+.uim-dropzone {
+  border: 1.5px dashed var(--bd2); border-radius: 12px; padding: 28px 20px;
+  text-align: center; cursor: pointer; transition: all 0.2s; background: var(--s1);
+}
+.uim-dropzone:hover, .uim-dropzone.dragging {
+  border-color: var(--amber, #f59e0b); background: rgba(245, 158, 11, 0.04);
+}
+.uim-dropzone.uploading { border-color: var(--amber, #f59e0b); opacity: 0.7; cursor: wait; }
+.uim-dropzone-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.uim-dropzone-icon { font-size: 32px; }
+.uim-dropzone-text { font-size: 13px; color: var(--tx2); }
+.uim-dropzone-link { color: var(--amber, #f59e0b); text-decoration: underline; cursor: pointer; }
+.uim-dropzone-hint { font-size: 11px; color: var(--tx3); }
+.uim-dropzone-spinner {
+  width: 24px; height: 24px; border: 2px solid var(--bd2); border-top-color: var(--amber, #f59e0b);
+  border-radius: 50%; animation: uim-spin 0.6s linear infinite;
+}
+@keyframes uim-spin { to { transform: rotate(360deg); } }
+
+/* ── 已上传文件列表 ── */
+.uim-file-list {
+  border: 0.5px solid var(--bd); border-radius: 10px; overflow: hidden; margin-top: 8px;
+}
+.uim-file-list-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; background: var(--s2); border-bottom: 0.5px solid var(--bd);
+  font-size: 11.5px; font-weight: 600; color: var(--tx);
+}
+.uim-file-total-size { font-weight: 400; color: var(--tx3); }
+.uim-file-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+  border-bottom: 0.5px solid var(--bd); transition: background 0.1s;
+}
+.uim-file-item:last-child { border-bottom: none; }
+.uim-file-item:hover { background: var(--s2); }
+.uim-file-icon { font-size: 14px; flex-shrink: 0; }
+.uim-file-name { font-size: 12.5px; color: var(--tx); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uim-file-size { font-size: 10.5px; color: var(--tx3); flex-shrink: 0; }
+.uim-file-remove {
+  width: 20px; height: 20px; border-radius: 5px; border: none; background: none;
+  color: var(--tx3); cursor: pointer; font-size: 10px; display: flex; align-items: center;
+  justify-content: center; transition: all 0.12s; flex-shrink: 0;
+}
+.uim-file-remove:hover { background: rgba(239,68,68,.15); color: #ef4444; }
+
+/* ── 下载限制卡片 ── */
+.uim-access-modes { display: flex; flex-direction: column; gap: 8px; }
+.uim-access-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 0.5px solid var(--bd2); border-radius: 10px; cursor: pointer;
+  transition: all 0.15s; background: var(--s1);
+}
+.uim-access-card:hover { border-color: var(--bd); background: var(--s2); }
+.uim-access-card.on { border-color: var(--amber, #f59e0b); background: rgba(245, 158, 11, 0.06); }
+.uim-access-card-icon { font-size: 22px; flex-shrink: 0; }
+.uim-access-card-body { flex: 1; }
+.uim-access-card-title { font-size: 13px; font-weight: 600; color: var(--tx); margin-bottom: 2px; }
+.uim-access-card-desc { font-size: 11.5px; color: var(--tx3); line-height: 1.4; }
+.uim-access-radio {
+  width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--bd2);
+  flex-shrink: 0; transition: all 0.15s; position: relative;
+}
+.uim-access-radio.checked {
+  border-color: var(--amber, #f59e0b); background: var(--amber, #f59e0b);
+}
+.uim-access-radio.checked::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 7px; height: 7px;
+  border-radius: 50%; background: #000;
+}
+
+/* ── 价格输入 ── */
+.uim-price-row { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
+.uim-price-input-wrap { display: flex; align-items: center; gap: 0; }
+.uim-price-prefix {
+  padding: 8px 10px; background: var(--s3); border: 0.5px solid var(--bd2);
+  border-right: none; border-radius: 8px 0 0 8px; font-size: 13px; color: var(--tx2);
+  font-weight: 600;
+}
+.uim-price-input { border-radius: 0 8px 8px 0; max-width: 160px; }
 
 /* ── 高级配置 ── */
 .uim-info-box {
@@ -927,8 +1175,7 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 /* ── 底部 ── */
 .uim-footer {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px; border-top: 0.5px solid var(--bd);
-  flex-shrink: 0; background: var(--s1);
+  padding: 12px 20px; border-top: 0.5px solid var(--bd); flex-shrink: 0; background: var(--s1);
 }
 .uim-footer-right { display: flex; gap: 8px; }
 
@@ -948,7 +1195,6 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
 .rendered-intro :deep(th) { background: var(--s2); font-weight: 600; color: var(--tx); }
 .rendered-intro :deep(td) { color: var(--tx2); }
 .rendered-intro :deep(hr) { border: none; border-top: 0.5px solid var(--bd); margin: 16px 0; }
-/* KaTeX 公式在预览中的样式 */
 .rendered-intro :deep(.katex-display) { overflow-x: auto; padding: 8px 0; }
 .rendered-intro :deep(.katex) { font-size: 1em; }
 
@@ -960,5 +1206,6 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   .uim-step { font-size: 11px; padding: 4px 8px; }
   .uim-intro-toolbar { flex-direction: column; align-items: flex-start; }
   .uim-note-filter { gap: 4px; }
+  .uim-access-modes { gap: 6px; }
 }
 </style>

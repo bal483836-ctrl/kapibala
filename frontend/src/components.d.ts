@@ -19,5 +19,6 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     SearchOverlay: typeof import('./components/global/SearchOverlay.vue')['default']
     ToastHost: typeof import('./components/global/ToastHost.vue')['default']
+    UploadIdeaModal: typeof import('./components/modals/UploadIdeaModal.vue')['default']
   }
 }
