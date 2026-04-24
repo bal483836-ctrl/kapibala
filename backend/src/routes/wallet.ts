@@ -305,7 +305,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
       bankCode: z.string().max(32).optional(),
       cardNumber: z.string().min(8).max(40),
       cardHolderName: z.string().min(2).max(60),
-      phoneReserved: z.string().min(6).max(30).optional(),
+      phoneReserved: z.string().min(6).max(30),
       isDefault: z.boolean().default(false),
     }).parse(req.body)
 
@@ -315,6 +315,16 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
     if (verification.realName !== body.cardHolderName) {
       throw app.httpErrors.badRequest('持卡人姓名必须与实名信息一致')
+    }
+
+    // 银行预留手机号必须与账号绑定的手机号一致
+    const user = await app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { phone: true, phoneVerified: true } })
+    if (!user?.phone) {
+      throw app.httpErrors.badRequest('请先绑定手机号后再添加银行卡')
+    }
+    const normalizePhone = (p: string) => p.replace(/[\s\-+]/g, '').replace(/^86/, '')
+    if (normalizePhone(body.phoneReserved) !== normalizePhone(user.phone)) {
+      throw app.httpErrors.badRequest('银行预留手机号必须与账号绑定的手机号一致')
     }
 
     const existingCount = await app.prisma.bankAccount.count({ where: { userId: req.user!.sub } })
@@ -665,6 +675,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
       bankAccountId: z.string().min(1),
     }).parse(req.body)
 
+    // 前置检查：手机号绑定
+    const currentUser = await app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { phone: true, phoneVerified: true } })
+    if (!currentUser?.phone) {
+      throw app.httpErrors.badRequest('提现前必须先绑定手机号')
+    }
+
+    // 前置检查：实名认证
     const verification = await app.prisma.userVerification.findUnique({ where: { userId: req.user!.sub } })
     if (!verification || verification.status !== 'VERIFIED' || verification.reviewStatus !== 'APPROVED') {
       throw app.httpErrors.badRequest('提现前必须先完成实名验证并通过审核')

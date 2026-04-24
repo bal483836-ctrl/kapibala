@@ -9,6 +9,8 @@ type PublicUserInput = {
   nickname: string
   email: string | null
   phone: string | null
+  phoneVerified?: boolean
+  emailVerified?: boolean
   avatar: string | null
   bio: string | null
   headline?: string | null
@@ -64,6 +66,8 @@ export function publicUser(u: PublicUserInput) {
     nickname: u.nickname,
     email: u.email,
     phone: u.phone,
+    phoneVerified: Boolean(u.phoneVerified),
+    emailVerified: Boolean(u.emailVerified),
     avatar: u.avatar,
     bio: u.bio,
     headline: u.headline || undefined,

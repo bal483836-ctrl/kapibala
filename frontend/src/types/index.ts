@@ -15,6 +15,8 @@ export interface UserProfile {
   nickname: string
   email?: string
   phone?: string
+  phoneVerified?: boolean
+  emailVerified?: boolean
   avatar?: string
   bio?: string
   headline?: string

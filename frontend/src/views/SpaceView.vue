@@ -864,7 +864,7 @@ onUnmounted(() => {
               </div>
             </div>
             <Transition name="flower">
-              <div v-if="allDone && todos.length > 0" class="flower">
+              <div v-if="allDone && todos.length > 0" :key="'flower-done'" class="flower">
                 <span class="flower-icon">🌸</span>
                 <span>今日目标全部完成！</span>
               </div>
@@ -1226,19 +1226,21 @@ onUnmounted(() => {
 
 /* ── 小红花 ── */
 .flower {
-  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+  margin: 10px auto 0;
   background: linear-gradient(135deg, rgba(255,182,193,.15), rgba(255,105,180,.12));
   border: 1px solid rgba(255,182,193,.4); border-radius: 10px;
   padding: 8px 18px; font-size: 12px; color: #ff69b4;
-  white-space: nowrap; display: flex; align-items: center; gap: 6px;
+  white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 6px;
   box-shadow: 0 2px 12px rgba(255,105,180,.15);
+  width: fit-content;
 }
-.flower-icon { font-size: 16px; animation: flowerSpin 1s ease-in-out; }
+.flower-icon { font-size: 16px; }
+.flower-enter-active .flower-icon { animation: flowerSpin 1s ease-in-out; }
 @keyframes flowerSpin { 0% { transform: scale(0) rotate(-180deg); } 60% { transform: scale(1.3) rotate(20deg); } 100% { transform: scale(1) rotate(0deg); } }
-.flower-enter-active { animation: flowerIn .4s ease; }
-.flower-leave-active { animation: flowerOut .3s ease; }
-@keyframes flowerIn { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.9); } to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
-@keyframes flowerOut { from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } to { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.9); } }
+.flower-enter-active { animation: flowerIn .4s ease forwards; }
+.flower-leave-active { animation: flowerOut .3s ease forwards; }
+@keyframes flowerIn { from { opacity: 0; transform: translateY(6px) scale(0.92); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes flowerOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-6px) scale(0.92); } }
 
 .sp-todo-modal {
   position: absolute; bottom: 0; left: 0; right: 0;

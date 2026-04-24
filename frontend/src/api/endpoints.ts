@@ -204,7 +204,7 @@ export const WalletApi = {
   submitVerification: (body: { realName: string; idNumber: string; idType?: string }) =>
     apiPost<{ item: UserVerificationProfile }>('/wallet/verification', body),
   bankAccounts: () => apiGet<{ items: BankAccountProfile[] }>('/wallet/bank-accounts'),
-  addBankAccount: (body: { bankName: string; bankCode?: string; cardNumber: string; cardHolderName: string; phoneReserved?: string; isDefault?: boolean }) =>
+  addBankAccount: (body: { bankName: string; bankCode?: string; cardNumber: string; cardHolderName: string; phoneReserved: string; isDefault?: boolean }) =>
     apiPost<{ item: BankAccountProfile }>('/wallet/bank-accounts', body),
   setDefaultBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/default`),
   disableBankAccount: (id: string) => apiPost<{ item: BankAccountProfile }>(`/wallet/bank-accounts/${id}/disable`),

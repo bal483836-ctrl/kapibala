@@ -53,6 +53,8 @@ export function registerAuthRoutes(app: FastifyInstance) {
         nickname,
         phone: phone || null,
         email: email || null,
+        phoneVerified: Boolean(phone),
+        emailVerified: Boolean(email),
         passwordHash: password ? await hashPassword(password) : null,
         wallet: { create: {} }
       }
@@ -78,17 +80,25 @@ export function registerAuthRoutes(app: FastifyInstance) {
       if (!user) {
         // auto register on phone+code flow
         user = await app.prisma.user.create({
-          data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: phone.slice(-4), phone, wallet: { create: {} } }
+          data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: phone.slice(-4), phone, phoneVerified: true, wallet: { create: {} } }
         })
+      } else if (!user.phoneVerified) {
+        await app.prisma.user.update({ where: { id: user.id }, data: { phoneVerified: true } })
+        user = { ...user, phoneVerified: true }
       }
     } else if (method === 'email') {
       if (!email || !code) return reply.code(400).send({ message: '缺少参数' })
       const ok = await verifyEmailCode(email, code)
       if (!ok) return reply.code(400).send({ message: '验证码无效' })
       user = await app.prisma.user.findUnique({ where: { email } })
-      if (!user) user = await app.prisma.user.create({
-        data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: email.split('@')[0], email, wallet: { create: {} } }
-      })
+      if (!user) {
+        user = await app.prisma.user.create({
+          data: { username: 'kpbl_' + nanoid(8).toLowerCase(), nickname: email.split('@')[0], email, emailVerified: true, wallet: { create: {} } }
+        })
+      } else if (!user.emailVerified) {
+        await app.prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } })
+        user = { ...user, emailVerified: true }
+      }
     } else if (method === 'password') {
       if (username) {
         user = await app.prisma.user.findUnique({ where: { username } })

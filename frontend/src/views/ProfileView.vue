@@ -94,6 +94,22 @@ const walletLoading = ref(false)
 const walletVerification = ref<UserVerificationProfile | null>(null)
 const walletBankAccounts = ref<BankAccountProfile[]>([])
 
+// ── 提现分步引导 ──
+type WithdrawStep = 'check' | 'verify' | 'bind-card' | 'withdraw'
+const withdrawStep = ref<WithdrawStep>('check')
+const verifyForm = ref({ realName: '', idNumber: '' })
+const verifySubmitting = ref(false)
+const bindCardForm = ref({ bankName: '', cardNumber: '', phoneReserved: '' })
+const bindCardSubmitting = ref(false)
+const withdrawSubmitting = ref(false)
+
+const commonBanks = [
+  '中国工商银行', '中国建设银行', '中国农业银行', '中国银行',
+  '交通银行', '招商银行', '中国邮政储蓄银行', '中信银行',
+  '中国光大银行', '华夏银行', '中国民生银行', '兴业银行',
+  '平安银行', '浦发银行', '广发银行'
+]
+
 const transactions = ref<Array<{ icon: string; text: string; amount: string; positive: boolean; time: string }>>([])
 const rewardLedger = ref<any[]>([])
 const profileStats = ref({ posts: 0, notes: 0, likes: 0, views: 0, followers: 0, following: 0, favorites: 0, subscribers: 0 })
@@ -153,8 +169,13 @@ const visibleKeyIds = ref<string[]>([])
 const codeTab = ref<'python' | 'js' | 'curl'>('python')
 
 const activeBankAccounts = computed(() => walletBankAccounts.value.filter((item) => item.status === 'active' && item.verified))
+const allBankAccounts = computed(() => walletBankAccounts.value)
 const selectedBankAccount = computed(() => activeBankAccounts.value.find((item) => item.id === withdrawAccount.value) || null)
 const hasVerifiedIdentity = computed(() => walletVerification.value?.status === 'verified' && walletVerification.value?.reviewStatus === 'approved')
+const hasPhone = computed(() => Boolean(auth.user?.phone))
+const verificationPending = computed(() => walletVerification.value?.status === 'pending' && walletVerification.value?.reviewStatus === 'pending')
+const verificationRejected = computed(() => walletVerification.value?.status === 'rejected' || walletVerification.value?.reviewStatus === 'rejected')
+const hasPendingCards = computed(() => walletBankAccounts.value.some((item) => item.status === 'pending' && !item.verified))
 
 // ── 账号安全 ──
 const securityForm = ref({
@@ -1012,20 +1033,113 @@ async function confirmRecharge() {
   }
 }
 
+function resolveWithdrawStep(): WithdrawStep {
+  if (!hasPhone.value) return 'check'
+  if (!hasVerifiedIdentity.value) {
+    if (verificationPending.value) return 'bind-card'
+    return 'verify'
+  }
+  if (!activeBankAccounts.value.length) return 'bind-card'
+  return 'withdraw'
+}
+
+function openWithdrawFlow() {
+  walletModalMode.value = 'withdraw'
+  withdrawStep.value = resolveWithdrawStep()
+  // 预填充绑卡表单的姓名和手机号
+  if (walletVerification.value?.realName) {
+    bindCardForm.value.phoneReserved = auth.user?.phone || ''
+  }
+  showWalletModal.value = true
+}
+
+async function submitVerification() {
+  if (!verifyForm.value.realName.trim()) {
+    ui.toast('请输入真实姓名', 'error'); return
+  }
+  if (!verifyForm.value.idNumber.trim() || verifyForm.value.idNumber.trim().length < 15) {
+    ui.toast('请输入有效的身份证号码', 'error'); return
+  }
+  verifySubmitting.value = true
+  try {
+    const result = await WalletApi.submitVerification({
+      realName: verifyForm.value.realName.trim(),
+      idNumber: verifyForm.value.idNumber.trim()
+    })
+    walletVerification.value = result.item
+    ui.toast('实名认证已提交，请等待审核', 'success')
+    // 审核通过后自动进入下一步
+    if (result.item.status === 'verified' && result.item.reviewStatus === 'approved') {
+      withdrawStep.value = activeBankAccounts.value.length ? 'withdraw' : 'bind-card'
+    } else {
+      // 审核中，引导用户先绑卡
+      withdrawStep.value = 'bind-card'
+    }
+  } catch (error: any) {
+    ui.toast(error?.message || '实名认证提交失败', 'error')
+  } finally {
+    verifySubmitting.value = false
+  }
+}
+
+async function submitBindCard() {
+  if (!bindCardForm.value.bankName) {
+    ui.toast('请选择开户银行', 'error'); return
+  }
+  const cardDigits = bindCardForm.value.cardNumber.replace(/\s+/g, '')
+  if (!cardDigits || cardDigits.length < 13 || cardDigits.length > 19) {
+    ui.toast('请输入有效的银行卡号（13-19位）', 'error'); return
+  }
+  if (!bindCardForm.value.phoneReserved || bindCardForm.value.phoneReserved.replace(/\s+/g, '').length < 11) {
+    ui.toast('请输入银行预留手机号', 'error'); return
+  }
+  bindCardSubmitting.value = true
+  try {
+    const result = await WalletApi.addBankAccount({
+      bankName: bindCardForm.value.bankName,
+      cardNumber: cardDigits,
+      cardHolderName: walletVerification.value?.realName || verifyForm.value.realName.trim(),
+      phoneReserved: bindCardForm.value.phoneReserved.replace(/\s+/g, '')
+    })
+    walletBankAccounts.value = [...walletBankAccounts.value, result.item]
+    ui.toast('银行卡绑定已提交，请等待审核', 'success')
+    bindCardForm.value = { bankName: '', cardNumber: '', phoneReserved: '' }
+    // 如果已有已审核银行卡，进入提现步骤
+    if (activeBankAccounts.value.length) {
+      withdrawStep.value = 'withdraw'
+    } else {
+      // 银行卡待审核，关闭弹窗提示
+      showWalletModal.value = false
+      ui.toast('银行卡待平台审核，审核通过后即可提现', 'info')
+    }
+    await loadWalletData()
+  } catch (error: any) {
+    ui.toast(error?.message || '银行卡绑定失败', 'error')
+  } finally {
+    bindCardSubmitting.value = false
+  }
+}
+
 async function confirmWithdraw() {
   const amt = Number(withdrawAmt.value)
-  if (!amt) {
-    ui.toast('请输入提现金额', 'error')
+  if (!amt || amt < 10) {
+    ui.toast('最低提现金额为 ¥10', 'error')
+    return
+  }
+  if (amt > balance.value - frozenBalance.value) {
+    ui.toast('提现金额超过可用余额', 'error')
     return
   }
   if (!hasVerifiedIdentity.value) {
     ui.toast('请先完成实名验证并通过审核', 'error')
+    withdrawStep.value = 'verify'
     return
   }
   if (!withdrawAccount.value) {
-    ui.toast('请选择已审核通过的银行卡', 'error')
+    ui.toast('请选择提现银行卡', 'error')
     return
   }
+  withdrawSubmitting.value = true
   try {
     const result = await WalletApi.withdraw(amt, withdrawAccount.value)
     ui.toast(`提现申请已提交：${result.orderId}`, 'success')
@@ -1034,6 +1148,8 @@ async function confirmWithdraw() {
     await loadWalletData()
   } catch (error: any) {
     ui.toast(error?.message || '提现申请失败', 'error')
+  } finally {
+    withdrawSubmitting.value = false
   }
 }
 
@@ -1611,7 +1727,7 @@ onMounted(() => {
           </div>
           <div class="walact">
             <button class="btn btn-p btn-sm" @click="walletModalMode = 'recharge'; showWalletModal = true">充值</button>
-            <button class="btn btn-g btn-sm" @click="walletModalMode = 'withdraw'; showWalletModal = true">提现</button>
+            <button class="btn btn-g btn-sm" @click="openWithdrawFlow()">提现</button>
           </div>
         </div>
 
@@ -2713,28 +2829,118 @@ onMounted(() => {
           <button class="btn btn-p btn-sm modal-submit" @click="confirmRecharge()">确认充值</button>
         </div>
         <div v-else>
-          <div class="modal-title">提现</div>
-          <div class="soft-card inline-wallet-card">可提现余额：<strong>{{ formatMoney(balance) }}</strong></div>
-          <div class="fl">提现金额（元）</div>
-          <input v-model="withdrawAmt" class="fi" type="number" placeholder="最低提现 ¥10" />
-          <div class="fl">提现银行卡</div>
-          <div v-if="!hasVerifiedIdentity" class="modal-hint" style="margin-bottom:10px">当前账号尚未完成实名审核，暂不能提现。</div>
-          <div v-else-if="!activeBankAccounts.length" class="modal-hint" style="margin-bottom:10px">当前没有已审核通过的银行卡，请先完成银行卡绑定与审核。</div>
-          <div v-else class="pay-grid" style="margin-bottom:8px">
-            <div
-              v-for="card in activeBankAccounts"
-              :key="card.id"
-              class="wm-pay"
-              :class="{ on: withdrawAccount === card.id }"
-              @click="withdrawAccount = card.id"
-            >
-              <div style="font-weight:600">{{ card.bankName }}</div>
-              <div style="font-size:11px; color:var(--tx3)">{{ card.cardMasked }}<span v-if="card.isDefault"> · 默认</span></div>
+          <!-- 提现步骤指示器 -->
+          <div class="withdraw-steps">
+            <div class="ws-item" :class="{ on: withdrawStep === 'check' || withdrawStep === 'verify', done: hasVerifiedIdentity }">
+              <div class="ws-dot">{{ hasVerifiedIdentity ? '✓' : '1' }}</div>
+              <div class="ws-label">身份验证</div>
+            </div>
+            <div class="ws-line" :class="{ done: hasVerifiedIdentity }"></div>
+            <div class="ws-item" :class="{ on: withdrawStep === 'bind-card', done: activeBankAccounts.length > 0 }">
+              <div class="ws-dot">{{ activeBankAccounts.length > 0 ? '✓' : '2' }}</div>
+              <div class="ws-label">绑定银行卡</div>
+            </div>
+            <div class="ws-line" :class="{ done: activeBankAccounts.length > 0 }"></div>
+            <div class="ws-item" :class="{ on: withdrawStep === 'withdraw' }">
+              <div class="ws-dot">3</div>
+              <div class="ws-label">确认提现</div>
             </div>
           </div>
-          <div v-if="selectedBankAccount" class="modal-hint">当前到账银行卡：{{ selectedBankAccount.bankName }} {{ selectedBankAccount.cardMasked }}</div>
-          <div class="modal-hint">提现申请提交后，预计 1-3 个工作日到账。</div>
-          <button class="btn btn-p btn-sm modal-submit" @click="confirmWithdraw()">确认提现</button>
+
+          <!-- Step: 手机号未绑定 -->
+          <div v-if="withdrawStep === 'check'" class="withdraw-step-body">
+            <div class="modal-title">绑定手机号</div>
+            <div class="ws-notice ws-notice-warn">
+              <span>⚠️</span>
+              <span>提现前需要绑定手机号，请在账号安全设置中完成手机号绑定后再进行提现。</span>
+            </div>
+            <div class="modal-hint">银行卡的预留手机号必须与账号绑定的手机号一致。</div>
+            <button class="btn btn-p btn-sm modal-submit" @click="activePanel = 'security'; showWalletModal = false">前往账号安全</button>
+          </div>
+
+          <!-- Step: 实名认证 -->
+          <div v-else-if="withdrawStep === 'verify'" class="withdraw-step-body">
+            <div class="modal-title">实名认证</div>
+            <div v-if="verificationRejected" class="ws-notice ws-notice-warn">
+              <span>⚠️</span>
+              <span>上次审核未通过<span v-if="walletVerification?.rejectReason">：{{ walletVerification.rejectReason }}</span>，请重新提交。</span>
+            </div>
+            <div class="fl">真实姓名</div>
+            <input v-model="verifyForm.realName" class="fi" placeholder="请输入身份证上的姓名" maxlength="30" />
+            <div class="fl">身份证号码</div>
+            <input v-model="verifyForm.idNumber" class="fi" placeholder="18位身份证号码" maxlength="18" />
+            <div class="modal-hint" style="margin-top:8px">您的身份信息将加密存储，仅用于提现身份核验。</div>
+            <button class="btn btn-p btn-sm modal-submit" :disabled="verifySubmitting" @click="submitVerification()">
+              {{ verifySubmitting ? '提交中...' : '提交认证' }}
+            </button>
+          </div>
+
+          <!-- Step: 绑定银行卡 -->
+          <div v-else-if="withdrawStep === 'bind-card'" class="withdraw-step-body">
+            <div class="modal-title">绑定银行卡</div>
+            <div v-if="verificationPending && !hasVerifiedIdentity" class="ws-notice ws-notice-info">
+              <span>⏳</span>
+              <span>实名认证审核中，您可以先绑定银行卡，审核通过后即可提现。</span>
+            </div>
+            <div v-if="hasPendingCards" class="ws-notice ws-notice-info">
+              <span>⏳</span>
+              <span>您已有银行卡待审核，审核通过后即可用于提现。您也可以继续添加新卡。</span>
+            </div>
+            <div class="fl">开户银行</div>
+            <select v-model="bindCardForm.bankName" class="fi">
+              <option value="" disabled>请选择开户银行</option>
+              <option v-for="bank in commonBanks" :key="bank" :value="bank">{{ bank }}</option>
+            </select>
+            <div class="fl">银行卡号</div>
+            <input v-model="bindCardForm.cardNumber" class="fi" placeholder="请输入银行卡号" maxlength="23" />
+            <div class="fl">持卡人姓名</div>
+            <input class="fi" :value="walletVerification?.realName || verifyForm.realName" disabled />
+            <div class="fl">银行预留手机号</div>
+            <input v-model="bindCardForm.phoneReserved" class="fi" placeholder="必须与账号绑定手机号一致" maxlength="11" />
+            <div class="modal-hint" style="margin-top:6px">银行预留手机号必须与您账号绑定的手机号 <strong>{{ auth.user?.phone ? auth.user.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2') : '' }}</strong> 一致。</div>
+            <button class="btn btn-p btn-sm modal-submit" :disabled="bindCardSubmitting" @click="submitBindCard()">
+              {{ bindCardSubmitting ? '提交中...' : '提交绑卡' }}
+            </button>
+            <button v-if="activeBankAccounts.length" class="btn btn-g btn-sm modal-submit" style="margin-top:6px" @click="withdrawStep = 'withdraw'">跳过，使用已有银行卡提现</button>
+          </div>
+
+          <!-- Step: 确认提现 -->
+          <div v-else class="withdraw-step-body">
+            <div class="modal-title">确认提现</div>
+            <div class="soft-card inline-wallet-card">可提现余额：<strong>{{ formatMoney(balance - frozenBalance) }}</strong></div>
+            <div class="fl">提现金额（元）</div>
+            <input v-model="withdrawAmt" class="fi" type="number" placeholder="最低提现 ¥10" min="10" />
+            <div class="withdraw-quick-amounts">
+              <button v-for="q in ['50', '100', '200', '500']" :key="q" class="wm-amt" :class="{ on: withdrawAmt === q }" @click="withdrawAmt = q">¥{{ q }}</button>
+              <button class="wm-amt" :class="{ on: withdrawAmt === String(Math.floor(balance - frozenBalance)) && Number(withdrawAmt) >= 10 }" @click="withdrawAmt = String(Math.max(0, Math.floor(balance - frozenBalance)))">全部</button>
+            </div>
+            <div class="fl">提现到银行卡</div>
+            <div v-if="activeBankAccounts.length" class="pay-grid" style="margin-bottom:8px">
+              <div
+                v-for="card in activeBankAccounts"
+                :key="card.id"
+                class="wm-pay wm-bank-card"
+                :class="{ on: withdrawAccount === card.id }"
+                @click="withdrawAccount = card.id"
+              >
+                <div class="wm-bank-name">{{ card.bankName }}</div>
+                <div class="wm-bank-info">{{ card.cardMasked }}<span v-if="card.isDefault" class="wm-bank-default">默认</span></div>
+              </div>
+            </div>
+            <div v-else class="ws-notice ws-notice-warn" style="margin-bottom:8px">
+              <span>⚠️</span>
+              <span>没有可用的银行卡，<a style="color:var(--al);cursor:pointer" @click="withdrawStep = 'bind-card'">去绑卡</a></span>
+            </div>
+            <div v-if="selectedBankAccount" class="ws-notice ws-notice-info" style="margin-bottom:8px">
+              <span>🏦</span>
+              <span>到账银行卡：{{ selectedBankAccount.bankName }} {{ selectedBankAccount.cardMasked }}</span>
+            </div>
+            <div class="modal-hint">提现申请提交后，预计 1-3 个工作日到账。平台将收取 0.1% 手续费（最低 ¥0.10）。</div>
+            <button class="btn btn-p btn-sm modal-submit" :disabled="withdrawSubmitting || !withdrawAccount" @click="confirmWithdraw()">
+              {{ withdrawSubmitting ? '提交中...' : '确认提现' }}
+            </button>
+            <button class="btn btn-g btn-sm modal-submit" style="margin-top:6px" @click="withdrawStep = 'bind-card'">添加新银行卡</button>
+          </div>
         </div>
       </div>
     </div>
@@ -4345,6 +4551,165 @@ onMounted(() => {
   font-size: 12px; color: var(--tx2); cursor: pointer;
 }
 .sec-radio-item input[type="radio"] { accent-color: var(--amber); }
+
+/* ── 提现分步引导 ── */
+.withdraw-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin-bottom: 18px;
+  padding: 12px 0 4px;
+}
+
+.ws-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.45;
+  transition: opacity 0.2s ease;
+}
+
+.ws-item.on,
+.ws-item.done {
+  opacity: 1;
+}
+
+.ws-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bd2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tx3);
+  transition: all 0.2s ease;
+}
+
+.ws-item.on .ws-dot {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: rgba(239, 143, 107, 0.1);
+}
+
+.ws-item.done .ws-dot {
+  border-color: var(--green);
+  color: var(--green);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.ws-label {
+  font-size: 10px;
+  color: var(--tx3);
+  white-space: nowrap;
+}
+
+.ws-item.on .ws-label {
+  color: var(--al);
+  font-weight: 500;
+}
+
+.ws-item.done .ws-label {
+  color: var(--green);
+}
+
+.ws-line {
+  flex: 1;
+  max-width: 48px;
+  min-width: 20px;
+  height: 1.5px;
+  background: var(--bd2);
+  margin: 0 6px;
+  margin-bottom: 18px;
+  transition: background 0.2s ease;
+}
+
+.ws-line.done {
+  background: var(--green);
+}
+
+.withdraw-step-body {
+  animation: mIn 0.17s ease;
+}
+
+.ws-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.ws-notice-warn {
+  background: rgba(239, 143, 107, 0.08);
+  border: 0.5px solid rgba(239, 143, 107, 0.2);
+  color: var(--al);
+}
+
+.ws-notice-info {
+  background: rgba(59, 130, 246, 0.06);
+  border: 0.5px solid rgba(59, 130, 246, 0.15);
+  color: var(--tx2);
+}
+
+.withdraw-quick-amounts {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 12px;
+  flex-wrap: wrap;
+}
+
+.wm-bank-card {
+  text-align: left;
+  padding: 11px 13px;
+}
+
+.wm-bank-name {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--tx);
+  margin-bottom: 3px;
+}
+
+.wm-bank-info {
+  font-size: 11px;
+  color: var(--tx3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wm-bank-default {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9px;
+  background: rgba(239, 143, 107, 0.12);
+  color: var(--al);
+  font-weight: 500;
+}
+
+select.fi {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239e9287' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 28px;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 </style>
 
