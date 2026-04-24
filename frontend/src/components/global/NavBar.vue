@@ -11,8 +11,6 @@ const ui = useUiStore()
 const auth = useAuthStore()
 const inbox = useInboxStore()
 
-const pubMenuOpen = ref(false)
-
 function navIs(name: string): boolean {
   if (name === 'home') return route.name === 'home'
   if (name === 'space') return route.name === 'space'
@@ -29,11 +27,10 @@ function go(name: string) { router.push({ name }) }
 
 const unreadCount = computed(() => inbox.totalUnread)
 
-function togglePub() { pubMenuOpen.value = !pubMenuOpen.value }
-function publishAs(kind: Parameters<typeof ui.openPublish>[0]) {
-  pubMenuOpen.value = false
+/** 点击发布按钮直接打开类型选择界面 */
+function openPublish() {
   if (!auth.isLoggedIn) { ui.openLogin(); return }
-  ui.openPublish(kind)
+  ui.openPublish()
 }
 
 /** 点击头像直接跳转个人中心（概览页） */
@@ -108,19 +105,8 @@ function initials(text?: string) {
         </span>
       </button>
 
-      <!-- 发布按钮 -->
-      <div class="pub-wrap">
-        <button class="pub-btn" @click="togglePub">＋ 发布 ▾</button>
-        <div class="pmenu" :class="{ open: pubMenuOpen }">
-          <div class="pmi" @click="publishAs('article')">📝 写文章</div>
-          <div class="pmi" @click="publishAs('video')">🎬 发布视频</div>
-          <div class="pmi" @click="publishAs('model')">🤖 上传模型</div>
-          <div class="pmi" @click="publishAs('dataset')">📦 上传数据集</div>
-          <div class="pmi" @click="publishAs('tool')">🛠 提交工具</div>
-          <div class="pmi" @click="publishAs('skill')">✨ 发布 Skill</div>
-          <div class="pmi" @click="publishAs('mcp')">🔌 发布 MCP</div>
-        </div>
-      </div>
+      <!-- 发布按钮（直接打开类型选择界面） -->
+      <button class="pub-btn" @click="openPublish">＋ 发布</button>
 
       <!-- 通知铃铛 -->
       <div class="ibt" @click="openInbox('notification')">
