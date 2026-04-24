@@ -742,8 +742,7 @@ async function fetchNodeContent(nodeId: string) {
   nodeContentLoading.value = true
   aiNodeDoc.value = null
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const baseUrl = (import.meta.env.VITE_API_BASE || '/api')
-  const url = `${baseUrl.endsWith('/api') ? baseUrl : baseUrl + '/api'}/learn/nodes/${nodeId}/content`
+  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/content`
   const summary = planMessages.value.length
     ? planMessages.value.map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`).join('\n').slice(0, 600)
     : ''
@@ -868,8 +867,7 @@ async function sendPlanMessage() {
   streamingReply.value = ''
   scrollChatToBottom()
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const baseUrl = (import.meta.env.VITE_API_BASE || '/api')
-  const url = `${baseUrl.endsWith('/api') ? baseUrl : baseUrl + '/api'}/learn/tracks/propose/stream`
+  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`
   try {
     const response = await fetch(url, {
       method: 'POST',
