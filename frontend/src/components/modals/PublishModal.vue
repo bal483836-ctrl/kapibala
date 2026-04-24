@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
-import { DatasetApi, McpApi, ModelApi, PostApi, ServiceApi, SkillApi, ToolApi, VideoApi } from '@/api/endpoints'
+import { DatasetApi, McpApi, ModelApi, NoteApi, PostApi, ServiceApi, SkillApi, ToolApi, VideoApi } from '@/api/endpoints'
 
 const ui = useUiStore()
 const router = useRouter()
@@ -29,6 +29,74 @@ const svcType = ref('模型部署')
 const svcPrice = ref('')
 const attachDesc = ref('')
 
+type UploadedFile = { url: string; id: string; size: number; name: string }
+const attachment = ref<UploadedFile | null>(null)
+const videoFile = ref<UploadedFile | null>(null)
+const uploading = ref<'cover' | 'attachment' | 'video' | null>(null)
+const coverInputRef = ref<HTMLInputElement | null>(null)
+const coverInputVideoRef = ref<HTMLInputElement | null>(null)
+const attachInputRef = ref<HTMLInputElement | null>(null)
+const attachInputResRef = ref<HTMLInputElement | null>(null)
+const videoInputRef = ref<HTMLInputElement | null>(null)
+
+async function uploadFile(file: File, slot: 'cover' | 'attachment' | 'video') {
+  uploading.value = slot
+  try {
+    const res = await NoteApi.uploadAttachmentFile(file)
+    return { ...res, name: file.name } as UploadedFile
+  } finally {
+    uploading.value = null
+  }
+}
+
+async function pickCover(evt: Event) {
+  const file = (evt.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  try {
+    const info = await uploadFile(file, 'cover')
+    cover.value = info.url
+    ui.toast('封面上传成功', 'success')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '封面上传失败', 'error')
+  } finally {
+    ;(evt.target as HTMLInputElement).value = ''
+  }
+}
+
+async function pickAttachment(evt: Event) {
+  const file = (evt.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  try {
+    attachment.value = await uploadFile(file, 'attachment')
+    if (!title.value.trim()) title.value = file.name
+    ui.toast('文件已上传，点击提交即可发布', 'success')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '文件上传失败', 'error')
+  } finally {
+    ;(evt.target as HTMLInputElement).value = ''
+  }
+}
+
+async function pickVideo(evt: Event) {
+  const file = (evt.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  try {
+    videoFile.value = await uploadFile(file, 'video')
+    videoUrl.value = videoFile.value.url
+    ui.toast('视频上传成功', 'success')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '视频上传失败', 'error')
+  } finally {
+    ;(evt.target as HTMLInputElement).value = ''
+  }
+}
+
+function humanSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
 const kindConfig: Record<string, { icon: string; label: string; desc: string }> = {
   article:    { icon: '📝', label: '发布帖子 / 文章', desc: '技术博客、教程、经验分享' },
   video:      { icon: '🎬', label: '发布视频', desc: '技术讲解、项目演示' },
@@ -50,6 +118,7 @@ function reset() {
   articlePrice.value = ''; columnPrice.value = ''; attachDesc.value = ''
   resPrice.value = ''; articleVisibility.value = 'public'
   resPricing.value = 'free'; columnPricing.value = 'free'
+  attachment.value = null; videoFile.value = null; uploading.value = null
 }
 
 watch(() => ui.publishOpen, (v) => {
@@ -125,27 +194,30 @@ async function submit() {
 
     if (kind.value === 'resource') {
       let createdId = ''
+      const fullDesc = attachment.value
+        ? `${description}\n\n📎 附件：[${attachment.value.name}](${attachment.value.url})（${humanSize(attachment.value.size)}）`
+        : description
       if (resType.value === 'model') {
         createdId = (await ModelApi.create({
           name: slugify(titleText),
           displayName: titleText,
-          description,
+          description: fullDesc,
           license: resLicense.value,
-          size: 'unknown',
+          size: attachment.value ? humanSize(attachment.value.size) : 'unknown',
           tags: tagList
         })).id
       } else if (resType.value === 'dataset') {
         createdId = (await DatasetApi.create({
           name: titleText,
-          description,
-          size: 'unknown',
+          description: fullDesc,
+          size: attachment.value ? humanSize(attachment.value.size) : 'unknown',
           license: resLicense.value,
           tags: tagList
         })).id
       } else if (resType.value === 'skill') {
         createdId = (await SkillApi.create({
           name: titleText,
-          description,
+          description: fullDesc,
           category: 'general',
           prompt: description,
           examples: [resTagline.value || `使用 ${titleText} 解决真实业务问题`],
@@ -155,8 +227,8 @@ async function submit() {
         createdId = (await McpApi.create({
           name: titleText,
           slug: slugify(titleText),
-          description,
-          url: cover.value || `https://example.com/${slugify(titleText)}`,
+          description: fullDesc,
+          url: attachment.value?.url || cover.value || `https://example.com/${slugify(titleText)}`,
           capabilities: tagList.slice(0, 6),
           tags: tagList
         })).id
@@ -165,10 +237,10 @@ async function submit() {
           name: titleText,
           slug: slugify(titleText),
           tagline: resTagline.value || description.slice(0, 60),
-          description,
+          description: fullDesc,
           category: 'general',
           pricing: resPricing.value === 'paid' ? `¥${resPrice.value || '0'}` : 'free',
-          url: cover.value || `https://example.com/${slugify(titleText)}`,
+          url: attachment.value?.url || cover.value || `https://example.com/${slugify(titleText)}`,
           tags: tagList,
           cover: cover.value || undefined,
           icon: 'https://placehold.co/128x128/png'
@@ -196,14 +268,61 @@ async function submit() {
       return
     }
 
-    ui.toast('附件空间真实上传链路下一步接入文件上传接口', 'warning')
+    if (kind.value === 'attachment') {
+      if (!attachment.value) {
+        ui.toast('请先选择并上传文件', 'error')
+        return
+      }
+      const md = [
+        description,
+        '',
+        `📁 **${attachment.value.name}**（${humanSize(attachment.value.size)}）`,
+        '',
+        `[⬇️ 下载附件](${attachment.value.url})`
+      ].join('\n')
+      const created = await PostApi.create({
+        type: 'article',
+        title: titleText,
+        contentMarkdown: md,
+        cover: cover.value || undefined,
+        tags: tagList.length ? tagList : ['附件'],
+        category: 'attachment',
+        visibility: 'public'
+      } as any)
+      ui.toast('附件已发布，已在社区内容流中可下载', 'success')
+      ui.closePublish()
+      router.push(`/post/${created.id}`)
+      return
+    }
   } catch (error: any) {
-    ui.toast(error?.message || '发布失败，请检查字段', 'error')
+    ui.toast(error?.response?.data?.message || error?.message || '发布失败，请检查字段', 'error')
   } finally { loading.value = false }
 }
 
-function saveDraft() { ui.toast('✅ 已保存为草稿', 'success'); ui.closePublish() }
-function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入编辑器 ✏️', 'info') }
+async function saveDraft() {
+  if (!title.value.trim()) { ui.toast('请先填写标题', 'error'); return }
+  if (kind.value !== 'article' && kind.value !== 'column') {
+    ui.toast('该类型暂不支持保存草稿，可直接发布', 'info')
+    return
+  }
+  loading.value = true
+  try {
+    const created = await PostApi.create({
+      type: 'article',
+      title: title.value.trim(),
+      contentMarkdown: content.value.trim() || '（草稿待续写）',
+      cover: cover.value || undefined,
+      tags: normalizeTags(),
+      category: kind.value === 'column' ? 'column' : undefined,
+      visibility: 'private'
+    } as any)
+    ui.toast('✅ 已保存为草稿（仅自己可见）', 'success')
+    ui.closePublish()
+    router.push(`/post/${created.id}`)
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '草稿保存失败', 'error')
+  } finally { loading.value = false }
+}
 </script>
 
 <template>
@@ -232,8 +351,16 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
       <input class="fi" v-model="title" placeholder="给你的文章起个吸引人的标题" />
       <span class="fl">标签</span>
       <input class="fi" v-model="tags" placeholder="LLM, RAG, 微调... (逗号分隔)" />
-      <span class="fl">封面图 URL</span>
-      <input class="fi" v-model="cover" placeholder="https://..." />
+      <span class="fl">正文（Markdown）</span>
+      <textarea class="fi" style="height:120px" v-model="content" placeholder="支持 Markdown 语法，发布后可在帖子详情继续阅读"></textarea>
+      <span class="fl">封面</span>
+      <div style="display:flex; gap:8px; align-items:center; margin-top:4px; margin-bottom:10px">
+        <button class="btn btn-g btn-sm" type="button" :disabled="uploading === 'cover'" @click="coverInputRef?.click()">
+          {{ uploading === 'cover' ? '上传中…' : (cover ? '更换封面' : '选择图片') }}
+        </button>
+        <input ref="coverInputRef" type="file" accept="image/*" hidden @change="pickCover" />
+        <input class="fi" style="flex:1; margin:0" v-model="cover" placeholder="或粘贴图片 URL" />
+      </div>
       <span class="fl">可见性</span>
       <div style="display:flex; gap:7px; margin-top:4px; margin-bottom:12px">
         <div class="vis-opt" :class="{ on: articleVisibility === 'public' }" @click="articleVisibility = 'public'">🌐 公开</div>
@@ -246,8 +373,8 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
       </template>
       <div style="display:flex; gap:7px; margin-top:16px; justify-content:flex-end">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
-        <button class="btn btn-g btn-sm" @click="saveDraft()">存草稿</button>
-        <button class="btn btn-p btn-sm" :disabled="!title" @click="goEditor()">进入编辑器 →</button>
+        <button class="btn btn-g btn-sm" :disabled="loading || !title" @click="saveDraft()">{{ loading ? '保存中…' : '存草稿' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '发布中…' : '立即发布' }}</button>
       </div>
     </div>
   </div>
@@ -256,12 +383,20 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
   <div class="mo" :class="{ open: ui.publishOpen && step === 'form' && kind === 'video' }" @click.self="ui.closePublish()">
     <div class="mbox mbox-w">
       <button class="mc" @click="ui.closePublish()">✕</button>
-      <div class="mt">🎬 发布视频</div><div class="ms">上传视频文件，AI 将自动审核内容</div>
-      <div class="upload-zone" @click="ui.toast('选择视频文件...', 'info')">
-        <div style="font-size:32px; margin-bottom:8px">🎬</div>
-        <div style="font-size:12px; color:var(--tx2)">拖拽视频到此处，或点击选择</div>
-        <div style="font-size:10px; color:var(--tx3); margin-top:4px">.mp4 .mov .avi · 最大 4GB</div>
+      <div class="mt">🎬 发布视频</div><div class="ms">上传视频文件，或填写公开链接</div>
+      <div class="upload-zone" :class="{ uploading: uploading === 'video' }" @click="videoInputRef?.click()">
+        <template v-if="videoFile">
+          <div style="font-size:24px; margin-bottom:6px">✅</div>
+          <div style="font-size:12px; color:var(--tx)">{{ videoFile.name }}</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">{{ humanSize(videoFile.size) }} · 点击可更换</div>
+        </template>
+        <template v-else>
+          <div style="font-size:32px; margin-bottom:8px">🎬</div>
+          <div style="font-size:12px; color:var(--tx2)">{{ uploading === 'video' ? '上传中…' : '点击选择视频文件' }}</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">.mp4 .mov .webm · 取决于服务端上限</div>
+        </template>
       </div>
+      <input ref="videoInputRef" type="file" accept="video/*" hidden @change="pickVideo" />
       <span class="fl">或填写视频链接</span>
       <input class="fi" v-model="videoUrl" placeholder="https://..." />
       <span class="fl">视频标题 *</span>
@@ -271,13 +406,16 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
       <span class="fl">标签</span>
       <input class="fi" v-model="tags" placeholder="LLM, 微调, 教程..." />
       <span class="fl">封面</span>
-      <div style="display:flex; gap:8px; margin-top:4px">
-        <div class="cover-thumb" @click="ui.toast('选择封面', 'info')">🖼</div>
-        <div style="flex:1; font-size:10px; color:var(--tx3)">建议尺寸 1280×720<br>系统也可自动截取</div>
+      <div style="display:flex; gap:8px; align-items:center; margin-top:4px">
+        <button class="btn btn-g btn-sm" type="button" :disabled="uploading === 'cover'" @click="coverInputVideoRef?.click()">
+          {{ uploading === 'cover' ? '上传中…' : (cover ? '更换封面' : '选择图片') }}
+        </button>
+        <input ref="coverInputVideoRef" type="file" accept="image/*" hidden @change="pickCover" />
+        <input class="fi" style="flex:1; margin:0" v-model="cover" placeholder="或粘贴封面 URL" />
       </div>
       <div style="display:flex; gap:7px; margin-top:16px; justify-content:flex-end">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
-        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '提交中…' : '提交审核' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title || !videoUrl" @click="submit()">{{ loading ? '发布中…' : '立即发布' }}</button>
       </div>
     </div>
   </div>
@@ -298,12 +436,20 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
       <input class="fi" v-model="resTagline" placeholder="用一句话介绍" />
       <span class="fl">详细说明（Markdown）</span>
       <textarea class="fi" style="height:60px" v-model="content" placeholder="功能、使用场景..."></textarea>
-      <span class="fl">文件上传</span>
-      <div class="upload-zone" @click="ui.toast('选择文件...', 'info')">
-        <div style="font-size:24px; margin-bottom:6px">📁</div>
-        <div style="font-size:11px; color:var(--tx2)">拖拽文件到此处，或点击选择</div>
-        <div style="font-size:10px; color:var(--tx3)">.safetensors .bin .csv .json .zip</div>
+      <span class="fl">文件上传（可选）</span>
+      <div class="upload-zone" :class="{ uploading: uploading === 'attachment' }" @click="attachInputResRef?.click()">
+        <template v-if="attachment">
+          <div style="font-size:20px; margin-bottom:4px">✅</div>
+          <div style="font-size:11px; color:var(--tx)">{{ attachment.name }}（{{ humanSize(attachment.size) }}）</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:3px">文件下载链接将写入资源描述</div>
+        </template>
+        <template v-else>
+          <div style="font-size:24px; margin-bottom:6px">📁</div>
+          <div style="font-size:11px; color:var(--tx2)">{{ uploading === 'attachment' ? '上传中…' : '点击选择文件' }}</div>
+          <div style="font-size:10px; color:var(--tx3)">.safetensors .bin .csv .json .zip</div>
+        </template>
       </div>
+      <input ref="attachInputResRef" type="file" hidden @change="pickAttachment" />
       <span class="fl">定价</span>
       <div style="display:flex; gap:7px; margin-top:4px; margin-bottom:8px">
         <div class="vis-opt" :class="{ on: resPricing === 'free' }" @click="resPricing = 'free'">🌐 免费</div>
@@ -385,19 +531,29 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
   <div class="mo" :class="{ open: ui.publishOpen && step === 'form' && kind === 'attachment' }" @click.self="ui.closePublish()">
     <div class="mbox">
       <button class="mc" @click="ui.closePublish()">✕</button>
-      <div class="mt">📁 附件空间</div><div class="ms">上传项目文件、资料、代码压缩包</div>
-      <div class="upload-zone" @click="ui.toast('选择文件...', 'info')">
-        <div style="font-size:32px; margin-bottom:8px">📁</div>
-        <div style="font-size:12px; color:var(--tx2)">拖拽文件到此处，或点击选择</div>
-        <div style="font-size:10px; color:var(--tx3); margin-top:4px">支持所有格式 · 最大 500MB</div>
+      <div class="mt">📁 附件空间</div><div class="ms">上传文件后会以帖子形式发布，内含下载链接</div>
+      <div class="upload-zone" :class="{ uploading: uploading === 'attachment' }" @click="attachInputRef?.click()">
+        <template v-if="attachment">
+          <div style="font-size:24px; margin-bottom:6px">✅</div>
+          <div style="font-size:12px; color:var(--tx)">{{ attachment.name }}</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">{{ humanSize(attachment.size) }} · 点击可更换</div>
+        </template>
+        <template v-else>
+          <div style="font-size:32px; margin-bottom:8px">📁</div>
+          <div style="font-size:12px; color:var(--tx2)">{{ uploading === 'attachment' ? '上传中…' : '点击选择文件' }}</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">支持所有格式 · 上限取决于服务端 UPLOAD_MAX_BYTES</div>
+        </template>
       </div>
-      <span class="fl">文件名称 *</span>
-      <input class="fi" v-model="title" placeholder="文件名称" />
+      <input ref="attachInputRef" type="file" hidden @change="pickAttachment" />
+      <span class="fl">标题 *</span>
+      <input class="fi" v-model="title" placeholder="帖子标题（默认使用文件名）" />
       <span class="fl">描述</span>
-      <textarea class="fi" style="height:50px" v-model="attachDesc" placeholder="文件说明..."></textarea>
+      <textarea class="fi" style="height:60px" v-model="attachDesc" placeholder="文件说明、用途、注意事项..."></textarea>
+      <span class="fl">标签</span>
+      <input class="fi" v-model="tags" placeholder="数据集, 课件, 源码... (逗号分隔)" />
       <div style="display:flex; gap:7px; margin-top:14px; justify-content:flex-end">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
-        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '上传中…' : '上传文件' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title || !attachment" @click="submit()">{{ loading ? '发布中…' : '发布附件帖' }}</button>
       </div>
     </div>
   </div>
@@ -411,6 +567,7 @@ function goEditor() { ui.closePublish(); router.push('/notes'); ui.toast('进入
 .vis-opt.on { background: var(--ad); border-color: rgba(212,132,74,.5); color: var(--al); }
 .upload-zone { border: 2px dashed var(--bd2); border-radius: 9px; padding: 18px; text-align: center; cursor: pointer; margin-top: 4px; margin-bottom: 12px; transition: border-color .15s; }
 .upload-zone:hover { border-color: var(--amber); }
+.upload-zone.uploading { border-color: var(--amber); opacity: .75; cursor: progress; }
 .cover-thumb { width: 120px; height: 68px; border: 1px dashed var(--bd2); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 20px; cursor: pointer; transition: border-color .15s; }
 .cover-thumb:hover { border-color: var(--amber); }
 </style>
