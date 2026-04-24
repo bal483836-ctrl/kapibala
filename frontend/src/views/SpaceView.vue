@@ -348,7 +348,7 @@ function initClockObserver() {
 
 // ── 快捷入口 ──
 type QuickLink = { icon: string; label: string; bg: string; url?: string; route?: string; favicon?: string }
-const quickLinks = ref<QuickLink[]>([
+const defaultQuickLinks: QuickLink[] = [
   { icon: '🤖', label: 'ChatGPT', bg: 'rgba(16,163,127,.18)', url: 'https://chat.openai.com' },
   { icon: '✦', label: 'Claude', bg: 'rgba(204,120,92,.18)', url: 'https://claude.ai' },
   { icon: '🔍', label: 'DeepSeek', bg: 'var(--bld)', url: 'https://chat.deepseek.com' },
@@ -356,7 +356,25 @@ const quickLinks = ref<QuickLink[]>([
   { icon: '📝', label: '笔记', bg: 'var(--ad)', route: '/notes' },
   { icon: '🔑', label: 'API管理', bg: 'var(--gd)', route: '/profile?tab=api' },
   { icon: '💰', label: '钱包', bg: 'var(--pld)', route: '/profile?tab=wallet' },
-])
+]
+const quickLinks = ref<QuickLink[]>([...defaultQuickLinks])
+
+// 从 localStorage 恢复快捷入口数据
+function loadQuickLinksFromStorage() {
+  try {
+    const stored = localStorage.getItem('kapibala.space.quickLinks')
+    if (stored) {
+      const parsed = JSON.parse(stored)
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        quickLinks.value = parsed
+      }
+    }
+  } catch { /* noop */ }
+}
+
+function saveQuickLinksToStorage() {
+  localStorage.setItem('kapibala.space.quickLinks', JSON.stringify(quickLinks.value))
+}
 
 function handleQuickLink(ql: QuickLink) {
   if (ql.url) {
@@ -428,6 +446,7 @@ function confirmAddQuickLink() {
     quickLinks.value.push(newLink)
     ui.toast('快捷入口已添加', 'success')
   }
+  saveQuickLinksToStorage()
   resetAddPanel()
 }
 
@@ -443,6 +462,7 @@ function resetAddPanel() {
 
 function removeQuickLink(index: number) {
   quickLinks.value.splice(index, 1)
+  saveQuickLinksToStorage()
   ui.toast('已移除', 'info')
 }
 
@@ -703,6 +723,7 @@ onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
   loadTodosFromStorage()
+  loadQuickLinksFromStorage()
   todos.value.forEach(t => { if (t.time && !t.done) scheduleReminder(t) })
   nextTick(() => initClockObserver())
   requestNotificationPermission()
