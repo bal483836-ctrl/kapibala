@@ -1,0 +1,167 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+
+const CreateColumn = z.object({
+  title: z.string().min(1).max(200),
+  description: z.string().max(5000).optional(),
+  cover: z.string().url().optional().nullable(),
+  pricing: z.enum(['free', 'paid', 'mixed']).default('free'),
+  price: z.number().min(0).max(99999).default(0),
+  frequency: z.string().max(100).optional(),
+  tags: z.array(z.string()).max(20).default([]),
+})
+
+export function registerColumnRoutes(app: FastifyInstance) {
+
+  // ── 专栏列表 ──────────────────────────────────────────────────────────────
+  app.get('/columns', async (req) => {
+    const q = z.object({
+      page: z.coerce.number().min(1).default(1),
+      pageSize: z.coerce.number().min(1).max(50).default(20),
+      author: z.string().optional(),
+    }).parse(req.query)
+
+    const where: any = { status: 'active' }
+    if (q.author) where.authorId = q.author
+
+    const [total, items] = await Promise.all([
+      app.prisma.column.count({ where }),
+      app.prisma.column.findMany({
+        where,
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: { select: { id: true, nickname: true, avatar: true } } },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map((col) => ({
+        id: col.id,
+        title: col.title,
+        description: col.description,
+        cover: col.cover,
+        pricing: col.pricing,
+        price: Number(col.price),
+        frequency: col.frequency,
+        subscribersCount: col.subscribersCount,
+        postsCount: col.postsCount,
+        status: col.status,
+        createdAt: col.createdAt,
+        updatedAt: col.updatedAt,
+        author: col.author ? { id: col.author.id, name: col.author.nickname, avatar: col.author.avatar } : undefined,
+      })),
+    }
+  })
+
+  // ── 专栏详情 ──────────────────────────────────────────────────────────────
+  app.get('/columns/:id', async (req) => {
+    const { id } = req.params as { id: string }
+    const col = await app.prisma.column.findUnique({
+      where: { id },
+      include: { author: { select: { id: true, nickname: true, avatar: true } } },
+    })
+    if (!col) throw app.httpErrors.notFound()
+    return {
+      id: col.id,
+      title: col.title,
+      description: col.description,
+      cover: col.cover,
+      pricing: col.pricing,
+      price: Number(col.price),
+      frequency: col.frequency,
+      subscribersCount: col.subscribersCount,
+      postsCount: col.postsCount,
+      status: col.status,
+      createdAt: col.createdAt,
+      updatedAt: col.updatedAt,
+      author: col.author ? { id: col.author.id, name: col.author.nickname, avatar: col.author.avatar } : undefined,
+    }
+  })
+
+  // ── 创建专栏 ──────────────────────────────────────────────────────────────
+  app.post('/columns', { preHandler: app.authenticate }, async (req) => {
+    const body = CreateColumn.parse(req.body)
+    const col = await app.prisma.column.create({
+      data: {
+        authorId: req.user!.sub,
+        title: body.title,
+        description: body.description || null,
+        cover: body.cover || null,
+        pricing: body.pricing,
+        price: body.price,
+        frequency: body.frequency || null,
+      },
+    })
+    return { id: col.id, status: col.status, message: '专栏已创建成功' }
+  })
+
+  // ── 更新专栏 ──────────────────────────────────────────────────────────────
+  app.patch('/columns/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = CreateColumn.partial().parse(req.body)
+    const col = await app.prisma.column.findFirst({ where: { id, authorId: req.user!.sub } })
+    if (!col) throw app.httpErrors.notFound()
+    const updated = await app.prisma.column.update({
+      where: { id },
+      data: {
+        title: body.title,
+        description: body.description,
+        cover: body.cover,
+        pricing: body.pricing,
+        price: body.price,
+        frequency: body.frequency,
+      },
+    })
+    return { id: updated.id, status: updated.status }
+  })
+
+  // ── 删除专栏 ──────────────────────────────────────────────────────────────
+  app.delete('/columns/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const col = await app.prisma.column.findFirst({ where: { id, authorId: req.user!.sub } })
+    if (!col) throw app.httpErrors.notFound()
+    await app.prisma.column.update({ where: { id }, data: { status: 'archived' } })
+    return { ok: true }
+  })
+
+  // ── 订阅专栏 ──────────────────────────────────────────────────────────────
+  app.post('/columns/:id/subscribe', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const col = await app.prisma.column.findUnique({ where: { id } })
+    if (!col) throw app.httpErrors.notFound()
+
+    const existing = await app.prisma.columnSubscription.findUnique({
+      where: { columnId_userId: { columnId: id, userId: req.user!.sub } },
+    })
+
+    if (existing) {
+      await app.prisma.$transaction([
+        app.prisma.columnSubscription.delete({ where: { id: existing.id } }),
+        app.prisma.column.update({ where: { id }, data: { subscribersCount: { decrement: 1 } } }),
+      ])
+      return { subscribed: false }
+    }
+
+    await app.prisma.$transaction([
+      app.prisma.columnSubscription.create({ data: { columnId: id, userId: req.user!.sub } }),
+      app.prisma.column.update({ where: { id }, data: { subscribersCount: { increment: 1 } } }),
+    ])
+    return { subscribed: true }
+  })
+
+  // ── 我的专栏列表（用于选择器） ──────────────────────────────────────────
+  app.get('/columns/mine', { preHandler: app.authenticate }, async (req) => {
+    const items = await app.prisma.column.findMany({
+      where: { authorId: req.user!.sub, status: 'active' },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: { id: true, title: true, postsCount: true, subscribersCount: true },
+    })
+    return { items }
+  })
+}

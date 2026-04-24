@@ -100,14 +100,14 @@ export const NoteApi = {
 export const ModelApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Model>>('/models', q),
   detail: (id: string) => apiGet<Model>(`/models/${id}`),
-  create: (body: { name: string; displayName: string; description: string; framework?: string; license?: string; size?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/models', body),
+  create: (body: { name: string; displayName: string; description: string; parameters?: string; context?: string; modality?: string; license?: string; repoUrl?: string; tags?: string[] }) => apiPost<{ id: string }>('/models', body),
   download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`),
   like: (id: string) => apiPost<{ liked: boolean }>(`/models/${id}/like`)
 }
 export const DatasetApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Dataset>>('/datasets', q),
   detail: (id: string) => apiGet<Dataset>(`/datasets/${id}`),
-  create: (body: { name: string; description: string; size?: string; license?: string; downloadsCount?: number; likesCount?: number; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
+  create: (body: { name: string; description: string; size?: string; format?: string; license?: string; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/datasets/${id}/like`)
 }
 export const ToolApi = {
@@ -134,7 +134,7 @@ export const McpApi = {
 export const VideoApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
   detail: (id: string) => apiGet<Video>(`/videos/${id}`),
-  create: (body: { title: string; description?: string; cover?: string; videoUrl: string; durationSec?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
+  create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
 }
 export interface IdeaCommentAuthor {
@@ -238,6 +238,17 @@ export const ServiceApi = {
   order: (id: string, body: { requirement?: string } = {}) => apiPost<{ orderId: string; status: string }>(`/services/${id}/order`, body),
   orderList: (q: { role?: 'buyer' | 'seller' | 'all'; status?: string; take?: number } = {}) => apiGet<ServiceOrderListResponse>('/services/orders', q),
   orderDetail: (orderId: string) => apiGet<{ order: ServiceOrderDetail }>(`/services/orders/${orderId}`)
+}
+
+// -------- Columns --------
+export const ColumnApi = {
+  list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/columns', q),
+  detail: (id: string) => apiGet<any>(`/columns/${id}`),
+  create: (body: { title: string; description?: string; cover?: string | null; pricing?: string; price?: number; frequency?: string; tags?: string[] }) => apiPost<{ id: string; status: string; message: string }>('/columns', body),
+  update: (id: string, body: Record<string, unknown>) => apiPatch<{ id: string; status: string }>(`/columns/${id}`, body),
+  remove: (id: string) => apiDelete<{ ok: boolean }>(`/columns/${id}`),
+  subscribe: (id: string) => apiPost<{ subscribed: boolean }>(`/columns/${id}/subscribe`),
+  mine: () => apiGet<{ items: Array<{ id: string; title: string; postsCount: number; subscribersCount: number }> }>('/columns/mine'),
 }
 
 // -------- Notifications / Inbox --------

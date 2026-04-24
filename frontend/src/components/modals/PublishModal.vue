@@ -3,7 +3,7 @@ import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { NoteApi, PostApi, VideoApi, ServiceApi } from '@/api/endpoints'
+import { NoteApi, PostApi, VideoApi, ServiceApi, ColumnApi } from '@/api/endpoints'
 import UniversalPublishModal from './UniversalPublishModal.vue'
 
 const ui = useUiStore()
@@ -47,7 +47,7 @@ const userVideos = ref<Array<{ id: string; title: string; cover?: string; create
 const columnContentLoading = ref(false)
 
 // 服务（闲鱼式多图）
-const svcType = ref('模型部署')
+const svcType = ref('other')
 const svcPrice = ref('')
 const svcResponseTime = ref('24小时内')
 const svcImages = ref<Array<{ url: string; id: string; name: string }>>([])
@@ -65,19 +65,18 @@ const isUniversalKind = computed(() => {
   return ui.publishOpen && universalKinds.includes(ui.publishKind || '')
 })
 
-// 用户专栏列表
+// 用户专栏列表（从 ColumnApi.mine 获取）
 const userColumns = ref<Array<{ id: string; title: string }>>([])
 const columnsLoaded = ref(false)
 
 /* ═══════════════════════ 自定义下拉选择器状态 ═══════════════════════ */
-const openPicker = ref<string | null>(null)  // 当前打开的选择器 ID
+const openPicker = ref<string | null>(null)
 
 function togglePicker(id: string) {
   openPicker.value = openPicker.value === id ? null : id
 }
 function closePickers() { openPicker.value = null }
 
-// 点击外部关闭
 function onDocClick(e: MouseEvent) {
   const t = e.target as HTMLElement
   if (!t.closest('.cpk')) closePickers()
@@ -86,15 +85,16 @@ onMounted(() => document.addEventListener('click', onDocClick, true))
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick, true))
 
 /* ═══════════════════════ 选择器选项配置 ═══════════════════════ */
+// 服务类型 → 后端 category 字段，使用英文值
 const svcTypeOptions = [
-  { value: '模型部署', icon: '🖥' },
-  { value: 'AI开发', icon: '🤖' },
-  { value: '数据标注', icon: '🏷' },
-  { value: '培训咨询', icon: '🎓' },
-  { value: '代码审查', icon: '🔍' },
-  { value: '设计制作', icon: '🎨' },
-  { value: '内容创作', icon: '✍' },
-  { value: '其他', icon: '📋' },
+  { value: 'model_deploy', label: '模型部署', icon: '🖥' },
+  { value: 'ai_dev', label: 'AI开发', icon: '🤖' },
+  { value: 'data_label', label: '数据标注', icon: '🏷' },
+  { value: 'training', label: '培训咨询', icon: '🎓' },
+  { value: 'code_review', label: '代码审查', icon: '🔍' },
+  { value: 'design', label: '设计制作', icon: '🎨' },
+  { value: 'content', label: '内容创作', icon: '✍' },
+  { value: 'other', label: '其他', icon: '📋' },
 ]
 
 const svcResponseOptions = [
@@ -141,19 +141,20 @@ function normalizeTags() {
   return tags.value.split(/[,，\s]+/).filter(Boolean)
 }
 
-function resolvePostVisibility() {
+/** 前端可见性 → 后端 visibility 枚举 */
+function resolvePostVisibility(): 'public' | 'unlisted' | 'private' {
   if (articleVisibility.value === 'public') return 'public'
   if (articleVisibility.value === 'followers') return 'unlisted'
   return 'private'
 }
 
-/* ═══════════════════════ 加载用户专栏 ═══════════════════════ */
+/* ═══════════════════════ 加载用户专栏（使用 ColumnApi.mine） ═══════════════════════ */
 async function loadUserColumns() {
   if (columnsLoaded.value) return
   try {
-    const res = await PostApi.list({ category: 'column', authorId: auth.user?.id, take: 50 } as any)
-    const items = (res as any)?.items || (res as any)?.data || []
-    userColumns.value = items.map((p: any) => ({ id: p.id, title: p.title }))
+    const res = await ColumnApi.mine()
+    const items = (res as any)?.items || []
+    userColumns.value = items.map((c: any) => ({ id: c.id, title: c.title }))
   } catch { userColumns.value = [] }
   columnsLoaded.value = true
 }
@@ -163,12 +164,13 @@ async function loadUserContent() {
   if (userPosts.value.length || userVideos.value.length) return
   columnContentLoading.value = true
   try {
+    const userId = auth.user?.id
     const [postsRes, videosRes] = await Promise.all([
-      PostApi.list({ authorId: auth.user?.id, take: 100 } as any),
-      VideoApi.list({ authorId: auth.user?.id, take: 100 } as any)
+      PostApi.list({ author: userId, pageSize: 50 } as any),
+      VideoApi.list({ author: userId, pageSize: 50 } as any)
     ])
-    const pItems = (postsRes as any)?.items || (postsRes as any)?.data || []
-    const vItems = (videosRes as any)?.items || (videosRes as any)?.data || []
+    const pItems = (postsRes as any)?.items || []
+    const vItems = (videosRes as any)?.items || []
     userPosts.value = pItems.map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt }))
     userVideos.value = vItems.map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt }))
   } catch { /* ignore */ }
@@ -272,7 +274,7 @@ function selectKind(k: string) {
   if (universalKinds.includes(k)) {
     universalResourceKind.value = (k === 'tool' ? 'model' : k) as UniversalKind
     showUniversalModal.value = true
-    step.value = 'selector'
+    step.value = 'form'
     return
   }
   kind.value = k as any
@@ -293,7 +295,7 @@ function reset() {
   articleColumn.value = ''; videoColumn.value = ''
   columnSelectedPosts.value = []; columnSelectedVideos.value = []
   columnSearchQ.value = ''; columnContentTab.value = 'posts'
-  svcType.value = '模型部署'; svcPrice.value = ''; svcResponseTime.value = '24小时内'
+  svcType.value = 'other'; svcPrice.value = ''; svcResponseTime.value = '24小时内'
   svcImages.value = []; svcImgUploading.value = false; svcDragOver.value = false
   openPicker.value = null; columnPickerSearch.value = ''
 }
@@ -319,59 +321,92 @@ watch(() => ui.publishOpen, (v) => {
 /* ═══════════════════════ 提交 ═══════════════════════ */
 async function submit() {
   if (!title.value.trim()) { ui.toast('请填写标题', 'error'); return }
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
   loading.value = true
   try {
     const titleText = title.value.trim()
-    const description = content.value.trim() || '作者暂未补充更多说明。'
+    const description = content.value.trim() || ''
     const tagList = normalizeTags()
 
+    /* ── 文章 → POST /posts ── */
     if (kind.value === 'article') {
-      const payload: any = {
-        type: 'article', title: titleText, contentMarkdown: description,
-        cover: cover.value || undefined, tags: tagList, visibility: resolvePostVisibility()
+      if (!description) { ui.toast('请填写正文内容', 'error'); loading.value = false; return }
+      const payload: Record<string, unknown> = {
+        type: 'article',
+        title: titleText,
+        contentMarkdown: description,
+        cover: cover.value || undefined,
+        tags: tagList,
+        visibility: resolvePostVisibility(),
       }
-      if (articleColumn.value) payload.columnId = articleColumn.value
-      const created = await PostApi.create(payload)
+      // category 传入 columnId 作为标签（后端 CreatePost 支持 category 字段）
+      if (articleColumn.value) payload.category = `column:${articleColumn.value}`
+      const created = await PostApi.create(payload as any)
       ui.toast('帖子已发布成功', 'success')
       ui.closePublish(); router.push(`/post/${created.id}`); return
     }
+
+    /* ── 视频 → POST /videos ── */
     if (kind.value === 'video') {
-      if (!videoUrl.value.trim()) { ui.toast('请先填写可访问的视频链接', 'error'); return }
-      const payload: any = {
-        title: titleText, description, cover: cover.value || undefined,
-        videoUrl: videoUrl.value.trim(), tags: tagList
+      if (!videoUrl.value.trim()) { ui.toast('请先上传视频或填写视频链接', 'error'); loading.value = false; return }
+      const payload: Record<string, unknown> = {
+        title: titleText,
+        description: description || undefined,
+        cover: cover.value || undefined,
+        playUrl: videoUrl.value.trim(),  // 后端字段名是 playUrl
+        duration: 0,                      // 后端字段名是 duration（整数秒）
+        tags: tagList,
       }
-      if (videoColumn.value) payload.columnId = videoColumn.value
-      const created = await VideoApi.create(payload)
+      if (videoColumn.value) payload.category = `column:${videoColumn.value}`
+      const created = await VideoApi.create(payload as any)
       ui.toast('视频已发布，已同步进入社区内容流', 'success')
       ui.closePublish(); router.push(`/video/${created.id}`); return
     }
+
+    /* ── 专栏 → POST /columns ── */
     if (kind.value === 'column') {
-      const payload: any = {
-        type: 'article', title: titleText, contentMarkdown: description,
-        cover: cover.value || undefined, tags: tagList.length ? tagList : ['专栏'],
-        category: 'column', visibility: 'public',
-        linkedPosts: columnSelectedPosts.value, linkedVideos: columnSelectedVideos.value
+      if (!description) { ui.toast('请填写专栏简介', 'error'); loading.value = false; return }
+      const payload = {
+        title: titleText,
+        description: description,
+        cover: cover.value || undefined,
+        pricing: columnPricing.value,
+        price: columnPricing.value !== 'free' ? Number(columnPrice.value || 0) : 0,
+        frequency: columnFrequency.value,
+        tags: tagList.length ? tagList : ['专栏'],
       }
-      const created = await PostApi.create(payload)
+      const created = await ColumnApi.create(payload)
       const linkedCount = columnSelectedPosts.value.length + columnSelectedVideos.value.length
-      const msg = linkedCount > 0 ? `专栏已创建，已关联 ${linkedCount} 个内容，将提交审核` : '专栏已创建'
+      const msg = linkedCount > 0
+        ? `专栏已创建，已选择 ${linkedCount} 个内容待关联`
+        : '专栏已创建成功'
       ui.toast(msg, 'success')
-      ui.closePublish(); router.push(`/post/${created.id}`); return
+      ui.closePublish()
+      router.push(`/columns/${created.id}`)
+      return
     }
+
+    /* ── 服务 → POST /services ── */
     if (kind.value === 'service') {
-      const created = await ServiceApi.create({
-        title: titleText, description, category: svcType.value,
-        price: Number(svcPrice.value || 0),
+      const priceNum = Number(svcPrice.value || 0)
+      if (priceNum <= 0) { ui.toast('请填写有效的服务定价（大于 0）', 'error'); loading.value = false; return }
+      if (description.length < 10) { ui.toast('服务详情至少需要 10 个字符', 'error'); loading.value = false; return }
+      const payload = {
+        title: titleText,
+        description: description,
+        category: svcType.value,
+        price: priceNum,
         cover: svcImages.value[0]?.url || cover.value || undefined,
-        tags: tagList, responseTime: svcResponseTime.value,
-        images: svcImages.value.map(i => i.url)
-      } as any)
+        tags: tagList,
+        responseTime: svcResponseTime.value,
+      }
+      const created = await ServiceApi.create(payload)
       ui.toast('服务已提交审核，审核通过后将在服务市场展示', 'success')
       ui.closePublish(); router.push('/profile?panel=create'); return
     }
   } catch (error: any) {
-    ui.toast(error?.response?.data?.message || error?.message || '发布失败，请检查字段', 'error')
+    const msg = error?.response?.data?.message || error?.message || '发布失败，请检查字段'
+    ui.toast(msg, 'error')
   } finally { loading.value = false }
 }
 
@@ -381,9 +416,12 @@ async function saveDraft() {
   loading.value = true
   try {
     const created = await PostApi.create({
-      type: 'article', title: title.value.trim(),
+      type: 'article',
+      title: title.value.trim(),
       contentMarkdown: content.value.trim() || '（草稿待续写）',
-      cover: cover.value || undefined, tags: normalizeTags(), visibility: 'private'
+      cover: cover.value || undefined,
+      tags: normalizeTags(),
+      visibility: 'private',
     } as any)
     ui.toast('已保存为草稿（仅自己可见）', 'success')
     ui.closePublish(); router.push(`/post/${created.id}`)
@@ -404,6 +442,10 @@ function toggleColumnVideo(id: string) {
   const idx = columnSelectedVideos.value.indexOf(id)
   if (idx >= 0) columnSelectedVideos.value.splice(idx, 1)
   else columnSelectedVideos.value.push(id)
+}
+
+function svcTypeLabel(val: string) {
+  return svcTypeOptions.find(o => o.value === val)?.label || '其他'
 }
 </script>
 
@@ -439,12 +481,12 @@ function toggleColumnVideo(id: string) {
       <div class="mt">📝 发布文章</div><div class="ms">填写基本信息后发布</div>
 
       <span class="fl" style="margin-top:0">文章标题 *</span>
-      <input class="fi" v-model="title" placeholder="给你的文章起个吸引人的标题" />
+      <input class="fi" v-model="title" placeholder="给你的文章起个吸引人的标题" maxlength="240" />
 
       <span class="fl">标签</span>
       <input class="fi" v-model="tags" placeholder="LLM, RAG, 微调... (逗号分隔)" />
 
-      <span class="fl">正文（Markdown）</span>
+      <span class="fl">正文（Markdown）*</span>
       <textarea class="fi ta-lg" v-model="content" placeholder="支持 Markdown 语法，发布后可在帖子详情继续阅读"></textarea>
 
       <span class="fl">封面</span>
@@ -488,6 +530,7 @@ function toggleColumnVideo(id: string) {
               <div class="cpk-opt" :class="{ on: !articleColumn }" @click="articleColumn = ''; closePickers()">
                 <span class="cpk-opt-icon">🚫</span><span>不加入专栏</span>
               </div>
+              <div v-if="!filteredUserColumns.length && !columnPickerSearch" class="cpk-empty">暂无专栏，请先创建专栏</div>
               <div v-if="!filteredUserColumns.length && columnPickerSearch" class="cpk-empty">未找到匹配的专栏</div>
               <div v-for="col in filteredUserColumns" :key="col.id"
                 class="cpk-opt" :class="{ on: articleColumn === col.id }"
@@ -504,7 +547,7 @@ function toggleColumnVideo(id: string) {
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
         <button class="btn btn-g btn-sm" :disabled="loading || !title" @click="saveDraft()">{{ loading ? '保存中…' : '存草稿' }}</button>
-        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '发布中…' : '立即发布' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title || !content" @click="submit()">{{ loading ? '发布中…' : '立即发布' }}</button>
       </div>
     </div>
   </div>
@@ -533,7 +576,7 @@ function toggleColumnVideo(id: string) {
       <input class="fi" v-model="videoUrl" placeholder="https://..." />
 
       <span class="fl">视频标题 *</span>
-      <input class="fi" v-model="title" placeholder="吸引人的标题" />
+      <input class="fi" v-model="title" placeholder="吸引人的标题" maxlength="200" />
 
       <span class="fl">简介</span>
       <textarea class="fi" style="height:60px" v-model="content" placeholder="视频内容简介..."></textarea>
@@ -565,6 +608,7 @@ function toggleColumnVideo(id: string) {
               <div class="cpk-opt" :class="{ on: !videoColumn }" @click="videoColumn = ''; closePickers()">
                 <span class="cpk-opt-icon">🚫</span><span>不加入专栏</span>
               </div>
+              <div v-if="!filteredUserColumns.length && !columnPickerSearch" class="cpk-empty">暂无专栏，请先创建专栏</div>
               <div v-if="!filteredUserColumns.length && columnPickerSearch" class="cpk-empty">未找到匹配的专栏</div>
               <div v-for="col in filteredUserColumns" :key="col.id"
                 class="cpk-opt" :class="{ on: videoColumn === col.id }"
@@ -592,7 +636,7 @@ function toggleColumnVideo(id: string) {
       <div class="mt">📚 创建专栏</div><div class="ms">打包系列内容，读者可订阅</div>
 
       <span class="fl" style="margin-top:0">专栏名称 *</span>
-      <input class="fi" v-model="title" placeholder="例：LLM 工程实践" />
+      <input class="fi" v-model="title" placeholder="例：LLM 工程实践" maxlength="200" />
 
       <span class="fl">简介 *</span>
       <textarea class="fi" style="height:60px" v-model="content" placeholder="专栏定位、目标读者..."></textarea>
@@ -623,7 +667,7 @@ function toggleColumnVideo(id: string) {
         <input class="fi" type="number" v-model="columnPrice" placeholder="29.9" style="margin-bottom:10px" />
       </template>
 
-      <!-- 更新承诺（自定义 chip 选择器） -->
+      <!-- 更新承诺 -->
       <span class="fl">更新承诺</span>
       <div class="chip-row">
         <div v-for="opt in columnFreqOptions" :key="opt.value"
@@ -699,7 +743,7 @@ function toggleColumnVideo(id: string) {
 
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
-        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '创建中…' : '创建专栏' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title || !content" @click="submit()">{{ loading ? '创建中…' : '创建专栏' }}</button>
       </div>
     </div>
   </div>
@@ -749,7 +793,7 @@ function toggleColumnVideo(id: string) {
         </div>
       </div>
       <input ref="svcImgInputRef" type="file" accept="image/*" multiple hidden @change="pickSvcImages" />
-      <div class="svc-img-tip">拖拽可调整顺序 · 支持 PNG / JPG / WebP</div>
+      <div class="svc-img-tip">拖拽可调整顺序 · 支持 PNG / JPG / WebP · 第一张将作为服务封面</div>
 
       <!-- 服务类型（chip 网格选择器） -->
       <span class="fl">服务类型</span>
@@ -757,23 +801,23 @@ function toggleColumnVideo(id: string) {
         <div v-for="opt in svcTypeOptions" :key="opt.value"
           class="chip" :class="{ on: svcType === opt.value }"
           @click="svcType = opt.value">
-          <span class="chip-icon">{{ opt.icon }}</span><span class="chip-text">{{ opt.value }}</span>
+          <span class="chip-icon">{{ opt.icon }}</span><span class="chip-text">{{ opt.label }}</span>
         </div>
       </div>
 
       <span class="fl">标题 *</span>
-      <input class="fi" v-model="title" placeholder="例：LLM微调1v1辅导" />
+      <input class="fi" v-model="title" placeholder="例：LLM微调1v1辅导" maxlength="100" />
 
-      <span class="fl">详情 *</span>
+      <span class="fl">详情 *（至少 10 字）</span>
       <textarea class="fi ta-lg" v-model="content" placeholder="服务内容、交付物、你的资质..."></textarea>
 
       <div class="svc-price-row">
         <div class="svc-price-col">
-          <span class="fl">定价（¥）</span>
-          <input class="fi" type="number" v-model="svcPrice" placeholder="299" />
+          <span class="fl">定价（¥）*</span>
+          <input class="fi" type="number" v-model="svcPrice" placeholder="299" min="1" max="99999" />
         </div>
         <div class="svc-price-col">
-          <!-- 响应时间（chip 选择器） -->
+          <!-- 响应时间（弹出选择器） -->
           <span class="fl">响应时间</span>
           <div class="cpk" @click.stop>
             <div class="cpk-trigger" @click="togglePicker('svc-rt')">
@@ -803,7 +847,7 @@ function toggleColumnVideo(id: string) {
 
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
-        <button class="btn btn-p btn-sm" :disabled="loading || !title" @click="submit()">{{ loading ? '提交中…' : '提交审核' }}</button>
+        <button class="btn btn-p btn-sm" :disabled="loading || !title || !svcPrice || !content" @click="submit()">{{ loading ? '提交中…' : '提交审核' }}</button>
       </div>
     </div>
   </div>
@@ -828,7 +872,7 @@ function toggleColumnVideo(id: string) {
 .upload-zone:hover { border-color: var(--amber); }
 .upload-zone.uploading { border-color: var(--amber); opacity: .75; cursor: progress; }
 
-/* ═══════════════════════ Chip 选择器（替代原生 select） ═══════════════════════ */
+/* ═══════════════════════ Chip 选择器 ═══════════════════════ */
 .chip-row { display: flex; gap: 7px; margin-top: 4px; margin-bottom: 12px; flex-wrap: wrap; }
 .chip-grid { display: flex; gap: 6px; margin-top: 4px; margin-bottom: 12px; flex-wrap: wrap; }
 .chip {
