@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { PostApi, UserApi, WalletApi } from '@/api/endpoints'
+import { AuthApi, PostApi, UserApi, WalletApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -186,6 +186,75 @@ const securityForm = ref({
   loginAlert: true,
 })
 const securitySaving = ref(false)
+
+// ── 手机号绑定 ──
+const phoneBindMode = ref<'idle' | 'editing'>('idle')
+const phoneBindForm = ref({ phone: '', code: '' })
+const phoneBindSending = ref(false)
+const phoneBindVerifying = ref(false)
+const phoneBindCountdown = ref(0)
+let phoneBindTimer: ReturnType<typeof setInterval> | null = null
+
+function startPhoneBindCountdown() {
+  phoneBindCountdown.value = 60
+  if (phoneBindTimer) clearInterval(phoneBindTimer)
+  phoneBindTimer = setInterval(() => {
+    phoneBindCountdown.value--
+    if (phoneBindCountdown.value <= 0) {
+      clearInterval(phoneBindTimer!)
+      phoneBindTimer = null
+    }
+  }, 1000)
+}
+
+async function sendPhoneBindCode() {
+  const phone = phoneBindForm.value.phone.replace(/\s+/g, '')
+  if (!phone || phone.length !== 11) {
+    ui.toast('请输入有效的 11 位手机号', 'error'); return
+  }
+  phoneBindSending.value = true
+  try {
+    await AuthApi.bindPhoneSendCode(phone)
+    ui.toast('验证码已发送', 'success')
+    startPhoneBindCountdown()
+  } catch (error: any) {
+    ui.toast(error?.message || '发送失败', 'error')
+  } finally {
+    phoneBindSending.value = false
+  }
+}
+
+async function confirmBindPhone() {
+  const phone = phoneBindForm.value.phone.replace(/\s+/g, '')
+  const code = phoneBindForm.value.code.replace(/\s+/g, '')
+  if (!phone || phone.length !== 11) {
+    ui.toast('请输入有效的手机号', 'error'); return
+  }
+  if (!code || code.length !== 6) {
+    ui.toast('请输入 6 位验证码', 'error'); return
+  }
+  phoneBindVerifying.value = true
+  try {
+    await AuthApi.bindPhoneVerify(phone, code)
+    // 刷新用户信息
+    await auth.fetchMe()
+    phoneBindMode.value = 'idle'
+    phoneBindForm.value = { phone: '', code: '' }
+    ui.toast('手机号绑定成功', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '绑定失败', 'error')
+  } finally {
+    phoneBindVerifying.value = false
+  }
+}
+
+function cancelPhoneBind() {
+  phoneBindMode.value = 'idle'
+  phoneBindForm.value = { phone: '', code: '' }
+  phoneBindCountdown.value = 0
+  if (phoneBindTimer) { clearInterval(phoneBindTimer); phoneBindTimer = null }
+}
+
 const bindings = ref({
   wechat: false,
   qq: false,
@@ -2606,6 +2675,54 @@ onMounted(() => {
             </button>
           </div>
 
+          <!-- 手机号绑定 -->
+          <div class="soft-card">
+            <div class="sec-card-title">手机号绑定</div>
+            <!-- 已绑定状态 -->
+            <div v-if="auth.user?.phone && phoneBindMode === 'idle'" class="sec-binding-item">
+              <div class="sec-binding-icon" style="background:linear-gradient(135deg,#22c55e,#16a34a)">📱</div>
+              <div class="sec-binding-info">
+                <div class="sec-binding-name">已绑定手机号</div>
+                <div class="sec-binding-desc">{{ auth.user.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2') }}</div>
+              </div>
+              <button class="btn btn-g btn-sm" @click="phoneBindMode = 'editing'">换绑</button>
+            </div>
+            <!-- 未绑定状态 -->
+            <div v-else-if="!auth.user?.phone && phoneBindMode === 'idle'" class="sec-phone-unbound">
+              <div class="sec-binding-item">
+                <div class="sec-binding-icon" style="background:linear-gradient(135deg,#ef8f6b,#d97706)">📱</div>
+                <div class="sec-binding-info">
+                  <div class="sec-binding-name">未绑定手机号</div>
+                  <div class="sec-binding-desc">绑定手机号后可用于提现、身份验证和账号找回</div>
+                </div>
+                <button class="btn btn-p btn-sm" @click="phoneBindMode = 'editing'">立即绑定</button>
+              </div>
+            </div>
+            <!-- 绑定/换绑表单 -->
+            <div v-if="phoneBindMode === 'editing'" class="sec-phone-form">
+              <div v-if="auth.user?.phone" class="sec-phone-hint">当前绑定：{{ auth.user.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2') }}，换绑后原手机号将解除绑定。</div>
+              <div class="sec-form-row">
+                <label class="sec-label">新手机号</label>
+                <input class="fi" v-model="phoneBindForm.phone" placeholder="请输入 11 位手机号" maxlength="11" type="tel" />
+              </div>
+              <div class="sec-form-row">
+                <label class="sec-label">验证码</label>
+                <div class="sec-code-row">
+                  <input class="fi sec-code-input" v-model="phoneBindForm.code" placeholder="6 位验证码" maxlength="6" />
+                  <button class="btn btn-g btn-sm sec-code-btn" :disabled="phoneBindSending || phoneBindCountdown > 0" @click="sendPhoneBindCode">
+                    {{ phoneBindCountdown > 0 ? `${phoneBindCountdown}s` : (phoneBindSending ? '发送中...' : '发送验证码') }}
+                  </button>
+                </div>
+              </div>
+              <div class="sec-phone-actions">
+                <button class="btn btn-p btn-sm" :disabled="phoneBindVerifying" @click="confirmBindPhone">
+                  {{ phoneBindVerifying ? '验证中...' : '确认绑定' }}
+                </button>
+                <button class="btn btn-g btn-sm" @click="cancelPhoneBind">取消</button>
+              </div>
+            </div>
+          </div>
+
           <!-- 两步验证 -->
           <div class="soft-card">
             <div class="sec-card-title">安全验证</div>
@@ -4551,6 +4668,48 @@ onMounted(() => {
   font-size: 12px; color: var(--tx2); cursor: pointer;
 }
 .sec-radio-item input[type="radio"] { accent-color: var(--amber); }
+
+/* ── 手机号绑定 ── */
+.sec-phone-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: .5px solid var(--bd);
+  animation: mIn .17s ease;
+}
+
+.sec-phone-hint {
+  font-size: 11.5px;
+  color: var(--tx3);
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: rgba(239, 143, 107, 0.06);
+  border: .5px solid rgba(239, 143, 107, 0.15);
+  border-radius: 6px;
+}
+
+.sec-code-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sec-code-input {
+  flex: 1;
+}
+
+.sec-code-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 96px;
+  text-align: center;
+  justify-content: center;
+}
+
+.sec-phone-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
 
 /* ── 提现分步引导 ── */
 .withdraw-steps {

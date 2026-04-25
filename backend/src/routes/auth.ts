@@ -342,4 +342,41 @@ export function registerAuthRoutes(app: FastifyInstance) {
       return reply.redirect(`${env.APP_PUBLIC_URL}/login?error=oauth_failed`)
     }
   })
+
+  // ── 绑定/换绑手机号 ─────────────────────────────────
+  // Step 1: 发送验证码到新手机号
+  app.post('/auth/bind-phone/send-code', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = z.object({ phone: z.string().min(11).max(11) }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: '请输入有效的手机号' })
+    const { phone } = body.data
+    const userId = req.user!.sub
+
+    // 检查该手机号是否已被其他账号绑定
+    const existing = await app.prisma.user.findFirst({ where: { phone, id: { not: userId } } })
+    if (existing) return reply.code(409).send({ message: '该手机号已被其他账号绑定' })
+
+    await sendSmsCode(phone)
+    return { ok: true }
+  })
+
+  // Step 2: 验证码确认绑定
+  app.post('/auth/bind-phone/verify', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = z.object({ phone: z.string().min(11).max(11), code: z.string().length(6) }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: '参数不完整' })
+    const { phone, code } = body.data
+    const userId = req.user!.sub
+
+    // 检查该手机号是否已被其他账号绑定
+    const existing = await app.prisma.user.findFirst({ where: { phone, id: { not: userId } } })
+    if (existing) return reply.code(409).send({ message: '该手机号已被其他账号绑定' })
+
+    const ok = await verifySmsCode(phone, code)
+    if (!ok) return reply.code(400).send({ message: '验证码无效或已过期' })
+
+    const user = await app.prisma.user.update({
+      where: { id: userId },
+      data: { phone, phoneVerified: true }
+    })
+    return { ok: true, user: publicUser(user) }
+  })
 }
