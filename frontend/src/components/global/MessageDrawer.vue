@@ -576,8 +576,8 @@ async function confirmOrder() {
 <style scoped>
 /* ── 抽屉容器 ── */
 .message-center-drawer{
-  width:min(840px,calc(100vw - 16px));
-  right:-900px;
+  width:min(1100px,calc(100vw - 16px));
+  right:-1200px;
   background:var(--s1);
   border-left:.5px solid var(--bd2);
   overflow:hidden;
@@ -650,8 +650,8 @@ async function confirmOrder() {
 /* ── 主体双列布局 ── */
 .msg-center{display:flex;min-height:0;flex:1;height:calc(100vh - 90px)}
 .msg-sidebar{
-  width:260px;
-  min-width:260px;
+  width:320px;
+  min-width:320px;
   border-right:.5px solid var(--bd);
   background:var(--s1);
   display:flex;
@@ -660,8 +660,8 @@ async function confirmOrder() {
   transition:width .22s ease,min-width .22s ease;
 }
 .message-center-drawer[data-msg-tab="dm"] .msg-sidebar{
-  width:200px;
-  min-width:200px;
+  width:240px;
+  min-width:240px;
 }
 
 /* ── 侧边栏说明行 ── */
