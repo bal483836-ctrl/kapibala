@@ -863,6 +863,37 @@ const apiChartLegend = computed(() => apiMetricTab.value === 'cost' ? '费用' :
 const apiMonthlyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.monthlyUsedTokens / Math.max(1, apiQuotaDraft.value.monthlyLimitTokens)) * 100)))
 const apiDailyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.dailyUsedTokens / Math.max(1, apiQuotaDraft.value.dailyLimitTokens)) * 100)))
 
+// ── K/M 额度输入辅助 ──
+function tokensToKM(value: number): string {
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000
+    return m === Math.floor(m) ? `${m}M` : `${parseFloat(m.toFixed(2))}M`
+  }
+  const k = value / 1_000
+  return k === Math.floor(k) ? `${k}K` : `${parseFloat(k.toFixed(1))}K`
+}
+function kmToTokens(input: string): number {
+  const s = input.trim().toUpperCase()
+  const mMatch = s.match(/^([\d.]+)\s*M$/)
+  if (mMatch) return Math.round(parseFloat(mMatch[1]) * 1_000_000)
+  const kMatch = s.match(/^([\d.]+)\s*K$/)
+  if (kMatch) return Math.round(parseFloat(kMatch[1]) * 1_000)
+  const num = parseFloat(s)
+  return isNaN(num) ? 0 : Math.round(num)
+}
+const dailyLimitDisplay = computed({
+  get: () => tokensToKM(apiQuotaDraft.value.dailyLimitTokens),
+  set: (v: string) => { apiQuotaDraft.value.dailyLimitTokens = kmToTokens(v) }
+})
+const monthlyLimitDisplay = computed({
+  get: () => tokensToKM(apiQuotaDraft.value.monthlyLimitTokens),
+  set: (v: string) => { apiQuotaDraft.value.monthlyLimitTokens = kmToTokens(v) }
+})
+const createKeyQuotaDisplay = computed({
+  get: () => tokensToKM(Number(createKeyForm.value.quotaTokens || 0)),
+  set: (v: string) => { createKeyForm.value.quotaTokens = kmToTokens(v) }
+})
+
 const apiModelUsageRows = computed(() => {
   const providerStats = [...(apiUsage.value?.providerStats || [])]
   const fallbackRows = [
@@ -2381,10 +2412,10 @@ onMounted(() => {
               <span class="api-state-pill on">已启用</span>
             </div>
             <div class="quota-card-input-row">
-              <input v-model.number="apiQuotaDraft.dailyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
-              <span class="quota-unit-label">tokens / 天</span>
+              <input v-model="dailyLimitDisplay" class="api-config-input api-config-input--large" type="text" placeholder="50K" />
+              <span class="quota-unit-label">/ 天</span>
             </div>
-            <div class="api-form-hint">范围：10K ~ 200K · 当前 {{ formatTokenUnit(apiQuotaDraft.dailyLimitTokens) }}</div>
+            <div class="api-form-hint">输入如 50K、80K、1M · 范围 10K ~ 200K</div>
             <div class="quota-used-meta">今日已用: {{ formatCompactStat(apiQuotaDraft.dailyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill quota-progress-fill--green" :style="{ width: `${apiDailyQuotaPct}%` }"></div>
@@ -2397,10 +2428,10 @@ onMounted(() => {
               <span class="api-state-pill on">已启用</span>
             </div>
             <div class="quota-card-input-row">
-              <input v-model.number="apiQuotaDraft.monthlyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
-              <span class="quota-unit-label">tokens / 月</span>
+              <input v-model="monthlyLimitDisplay" class="api-config-input api-config-input--large" type="text" placeholder="500K" />
+              <span class="quota-unit-label">/ 月</span>
             </div>
-            <div class="api-form-hint">范围：100K ~ 2M · 当前 {{ formatTokenUnit(apiQuotaDraft.monthlyLimitTokens) }}</div>
+            <div class="api-form-hint">输入如 500K、1M、2M · 范围 100K ~ 2M</div>
             <div class="quota-used-meta">本月已用: {{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
@@ -2602,8 +2633,8 @@ onMounted(() => {
               <!-- 额度 -->
               <div style="margin-bottom:10px">
                 <label class="kv-field-label">额度</label>
-                <input v-model="createKeyForm.quotaTokens" class="fi" type="number" min="0" style="width:160px;font-size:12px" />
-                <div class="kv-field-hint">额度：<span style="color:var(--amber)">{{ formatTokenUnit(Number(createKeyForm.quotaTokens || 0)) }}</span></div>
+                <input v-model="createKeyQuotaDisplay" class="fi" type="text" placeholder="500K" style="width:160px;font-size:12px" />
+                <div class="kv-field-hint">输入如 100K、500K、1M</div>
               </div>
               <!-- 速率限制 -->
               <div style="margin-bottom:10px">
