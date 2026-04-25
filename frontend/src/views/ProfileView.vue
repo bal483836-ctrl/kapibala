@@ -133,6 +133,28 @@ const apiCenter = ref<ApiCenterOverview | null>(null)
 const apiRoutes = ref<ApiRouteConfig[]>([])
 const apiLoading = ref(false)
 const apiMetricTab = ref<ApiMetricTab>('tokens')
+
+// ── 自定义下拉组件状态 ──
+const openDropdownId = ref('')
+function toggleDropdown(id: string) {
+  openDropdownId.value = openDropdownId.value === id ? '' : id
+}
+function selectDropdownOption(id: string, value: string, callback: (v: string) => void) {
+  callback(value)
+  openDropdownId.value = ''
+}
+function closeAllDropdowns() {
+  openDropdownId.value = ''
+}
+// 全局点击关闭
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e: MouseEvent) => {
+    const target = e.target as HTMLElement
+    if (!target.closest('.custom-select')) {
+      openDropdownId.value = ''
+    }
+  })
+}
 const apiRouteExpandedId = ref('scene-note-helper')
 const apiMarketQuery = ref('')
 const apiMarketProvider = ref('all')
@@ -2499,24 +2521,28 @@ onMounted(() => {
               <!-- 令牌分组 -->
               <div style="margin-bottom:12px">
                 <label class="kv-field-label">令牌分组</label>
-                <select v-model="createKeyForm.groupName" class="fi">
-                  <option value="">令牌分组，默认为用户的分组</option>
-                  <option value="默认分组">默认分组</option>
-                  <option value="生产环境">生产环境</option>
-                  <option value="测试环境">测试环境</option>
-                  <option value="个人项目">个人项目</option>
-                </select>
+                <div class="custom-select" :class="{ open: openDropdownId === 'key-group' }">
+                  <div class="custom-select__trigger" @click.stop="toggleDropdown('key-group')">
+                    <span :class="{ placeholder: !createKeyForm.groupName }">{{ createKeyForm.groupName || '令牌分组，默认为用户的分组' }}</span>
+                    <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </div>
+                  <div class="custom-select__dropdown">
+                    <div v-for="opt in ['默认分组', '生产环境', '测试环境', '个人项目']" :key="opt" class="custom-select__option" :class="{ active: createKeyForm.groupName === opt }" @click.stop="selectDropdownOption('key-group', opt, v => createKeyForm.groupName = v)">{{ opt }}</div>
+                  </div>
+                </div>
               </div>
               <!-- 供应商 -->
               <div style="margin-bottom:12px">
                 <label class="kv-field-label">供应商</label>
-                <select v-model="createKeyForm.provider" class="fi">
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic</option>
-                  <option value="deepseek">DeepSeek</option>
-                  <option value="qwen">Qwen</option>
-                  <option value="kapibala">自定义</option>
-                </select>
+                <div class="custom-select" :class="{ open: openDropdownId === 'key-provider' }">
+                  <div class="custom-select__trigger" @click.stop="toggleDropdown('key-provider')">
+                    <span>{{ { openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek', qwen: 'Qwen', kapibala: '自定义' }[createKeyForm.provider] || 'OpenAI' }}</span>
+                    <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </div>
+                  <div class="custom-select__dropdown">
+                    <div v-for="opt in [{v:'openai',l:'OpenAI'},{v:'anthropic',l:'Anthropic'},{v:'deepseek',l:'DeepSeek'},{v:'qwen',l:'Qwen'},{v:'kapibala',l:'自定义'}]" :key="opt.v" class="custom-select__option" :class="{ active: createKeyForm.provider === opt.v }" @click.stop="selectDropdownOption('key-provider', opt.v, v => createKeyForm.provider = v)">{{ opt.l }}</div>
+                  </div>
+                </div>
               </div>
               <!-- 过期时间 -->
               <div style="margin-bottom:12px">
@@ -2643,58 +2669,54 @@ onMounted(() => {
                 <!-- 主模型 -->
                 <div style="margin-bottom:10px">
                   <label class="kv-field-label">主模型</label>
-                  <select
-                    class="fi"
-                    :value="item.primaryModel"
-                    @change="updateRouteDraft(item.id, { primaryModel: ($event.target as HTMLSelectElement).value })"
-                  >
-                    <option>DeepSeek-V3 (推荐)</option>
-                    <option>GPT-4o-mini</option>
-                    <option>Qwen2.5-7B</option>
-                    <option>智能自动路由</option>
-                  </select>
+                  <div class="custom-select" :class="{ open: openDropdownId === `rt-primary-${item.id}` }">
+                    <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-primary-${item.id}`)">
+                      <span>{{ item.primaryModel || 'DeepSeek-V3 (推荐)' }}</span>
+                      <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="custom-select__dropdown">
+                      <div v-for="opt in ['DeepSeek-V3 (推荐)', 'GPT-4o-mini', 'Qwen2.5-7B', '智能自动路由']" :key="opt" class="custom-select__option" :class="{ active: item.primaryModel === opt }" @click.stop="selectDropdownOption(`rt-primary-${item.id}`, opt, v => updateRouteDraft(item.id, { primaryModel: v }))">{{ opt }}</div>
+                    </div>
+                  </div>
                 </div>
                 <!-- 备用模型 -->
                 <div style="margin-bottom:10px">
                   <label class="kv-field-label">备用模型</label>
-                  <select
-                    class="fi"
-                    :value="item.backupModel"
-                    @change="updateRouteDraft(item.id, { backupModel: ($event.target as HTMLSelectElement).value })"
-                  >
-                    <option>GPT-4o-mini</option>
-                    <option>Qwen2.5-7B</option>
-                    <option>无</option>
-                  </select>
+                  <div class="custom-select" :class="{ open: openDropdownId === `rt-backup-${item.id}` }">
+                    <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-backup-${item.id}`)">
+                      <span>{{ item.backupModel || 'GPT-4o-mini' }}</span>
+                      <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </div>
+                    <div class="custom-select__dropdown">
+                      <div v-for="opt in ['GPT-4o-mini', 'Qwen2.5-7B', '无']" :key="opt" class="custom-select__option" :class="{ active: item.backupModel === opt }" @click.stop="selectDropdownOption(`rt-backup-${item.id}`, opt, v => updateRouteDraft(item.id, { backupModel: v }))">{{ opt }}</div>
+                    </div>
+                  </div>
                 </div>
                 <!-- 优先级 + 重试次数 -->
                 <div class="rt-form-grid">
                   <div class="rt-form-cell">
                     <div class="kv-field-label">优先级</div>
-                    <select
-                      class="fi"
-                      style="font-size:11px;padding:4px 6px"
-                      :value="item.priority"
-                      @change="updateRouteDraft(item.id, { priority: ($event.target as HTMLSelectElement).value as '高' | '均衡' | '低成本' })"
-                    >
-                      <option>高</option>
-                      <option>均衡</option>
-                      <option>低成本</option>
-                    </select>
+                    <div class="custom-select custom-select--compact" :class="{ open: openDropdownId === `rt-priority-${item.id}` }">
+                      <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-priority-${item.id}`)">
+                        <span>{{ item.priority || '高' }}</span>
+                        <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </div>
+                      <div class="custom-select__dropdown">
+                        <div v-for="opt in ['高', '均衡', '低成本']" :key="opt" class="custom-select__option" :class="{ active: item.priority === opt }" @click.stop="selectDropdownOption(`rt-priority-${item.id}`, opt, v => updateRouteDraft(item.id, { priority: v as '高' | '均衡' | '低成本' }))">{{ opt }}</div>
+                      </div>
+                    </div>
                   </div>
                   <div class="rt-form-cell">
                     <div class="kv-field-label">重试次数</div>
-                    <select
-                      class="fi"
-                      style="font-size:11px;padding:4px 6px"
-                      :value="String(item.retryCount)"
-                      @change="updateRouteDraft(item.id, { retryCount: Number(($event.target as HTMLSelectElement).value) })"
-                    >
-                      <option value="0">0</option>
-                      <option value="1">1</option>
-                      <option value="2">2</option>
-                      <option value="3">3</option>
-                    </select>
+                    <div class="custom-select custom-select--compact" :class="{ open: openDropdownId === `rt-retry-${item.id}` }">
+                      <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-retry-${item.id}`)">
+                        <span>{{ item.retryCount }}</span>
+                        <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </div>
+                      <div class="custom-select__dropdown">
+                        <div v-for="opt in ['0', '1', '2', '3']" :key="opt" class="custom-select__option" :class="{ active: String(item.retryCount) === opt }" @click.stop="selectDropdownOption(`rt-retry-${item.id}`, opt, v => updateRouteDraft(item.id, { retryCount: Number(v) }))">{{ opt }}</div>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <!-- 指标格 -->
@@ -3254,10 +3276,15 @@ onMounted(() => {
               <span>您已有银行卡待审核，审核通过后即可用于提现。您也可以继续添加新卡。</span>
             </div>
             <div class="fl">开户银行</div>
-            <select v-model="bindCardForm.bankName" class="fi">
-              <option value="" disabled>请选择开户银行</option>
-              <option v-for="bank in commonBanks" :key="bank" :value="bank">{{ bank }}</option>
-            </select>
+            <div class="custom-select" :class="{ open: openDropdownId === 'bind-bank' }">
+              <div class="custom-select__trigger" @click.stop="toggleDropdown('bind-bank')">
+                <span :class="{ placeholder: !bindCardForm.bankName }">{{ bindCardForm.bankName || '请选择开户银行' }}</span>
+                <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="custom-select__dropdown custom-select__dropdown--scrollable">
+                <div v-for="bank in commonBanks" :key="bank" class="custom-select__option" :class="{ active: bindCardForm.bankName === bank }" @click.stop="selectDropdownOption('bind-bank', bank, v => bindCardForm.bankName = v)">{{ bank }}</div>
+              </div>
+            </div>
             <div class="fl">银行卡号</div>
             <input v-model="bindCardForm.cardNumber" class="fi" placeholder="请输入银行卡号" maxlength="23" />
             <div class="fl">持卡人姓名</div>
@@ -5223,14 +5250,113 @@ onMounted(() => {
   font-weight: 500;
 }
 
-select.fi {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239e9287' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  padding-right: 28px;
+/* ══ 自定义下拉组件 ══ */
+.custom-select {
+  position: relative;
+  width: 100%;
+}
+.custom-select__trigger {
+  width: 100%;
+  background: var(--s2);
+  border: .5px solid var(--bd2);
+  border-radius: 6px;
+  padding: 7px 28px 7px 10px;
+  color: var(--tx);
+  font-size: 12px;
+  font-family: var(--fn);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: border-color .15s, box-shadow .15s;
+  user-select: none;
+  min-height: 32px;
+}
+.custom-select__trigger:hover {
+  border-color: var(--bd3);
+}
+.custom-select.open .custom-select__trigger {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 2px var(--ad);
+}
+.custom-select__trigger span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.custom-select__trigger span.placeholder {
+  color: var(--tx3);
+}
+.custom-select__arrow {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--tx3);
+  transition: transform .2s ease;
+  flex-shrink: 0;
+}
+.custom-select.open .custom-select__arrow {
+  transform: translateY(-50%) rotate(180deg);
+}
+.custom-select__dropdown {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: var(--s1);
+  border: .5px solid var(--bd2);
+  border-radius: 8px;
+  padding: 4px;
+  z-index: 120;
+  box-shadow: var(--surface-shadow);
+  animation: csDropIn .14s ease;
+}
+.custom-select.open .custom-select__dropdown {
+  display: block;
+}
+.custom-select__dropdown--scrollable {
+  max-height: 200px;
+  overflow-y: auto;
+}
+.custom-select__option {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--tx2);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all .12s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.custom-select__option:hover {
+  background: var(--s2);
+  color: var(--tx);
+}
+.custom-select__option.active {
+  background: var(--ad);
+  color: var(--al);
+  font-weight: 500;
+}
+/* 紧凑变体（优先级/重试次数等小字段） */
+.custom-select--compact .custom-select__trigger {
+  font-size: 11px;
+  padding: 4px 24px 4px 6px;
+  min-height: 26px;
+}
+.custom-select--compact .custom-select__arrow {
+  right: 6px;
+}
+.custom-select--compact .custom-select__option {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+@keyframes csDropIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .btn:disabled {
@@ -5386,4 +5512,13 @@ select.fi {
 :root[data-theme='light'] .rt-card-body{border-top-color:var(--bd)}
 :root[data-theme='light'] .kv-toggle{background:var(--s4)}
 :root[data-theme='light'] .kv-toggle.on{background:var(--green)}
+/* 自定义下拉 Light 主题 */
+:root[data-theme='light'] .custom-select__trigger{background:rgba(255,255,255,.92);border-color:rgba(112,101,89,.14);color:var(--tx)}
+:root[data-theme='light'] .custom-select__trigger:hover{border-color:rgba(112,101,89,.28)}
+:root[data-theme='light'] .custom-select.open .custom-select__trigger{border-color:var(--amber);box-shadow:0 0 0 2px rgba(201,120,82,.12)}
+:root[data-theme='light'] .custom-select__trigger span.placeholder{color:var(--tx3)}
+:root[data-theme='light'] .custom-select__dropdown{background:rgba(255,255,255,.98);border-color:rgba(112,101,89,.12);box-shadow:0 18px 40px rgba(112,101,89,.10)}
+:root[data-theme='light'] .custom-select__option{color:var(--tx2)}
+:root[data-theme='light'] .custom-select__option:hover{background:rgba(245,238,230,.88);color:var(--tx)}
+:root[data-theme='light'] .custom-select__option.active{background:rgba(201,120,82,.12);color:var(--amber)}
 </style>
