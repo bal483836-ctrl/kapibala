@@ -455,6 +455,15 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
   const mainRef = useRef<HTMLDivElement>(null)
   const [heroCollapsed, setHeroCollapsed] = useState(false)
 
+  // 加载管理员独立资料（AdminProfile），用于欢迎语显示
+  const [adminProfile, setAdminProfile] = useState<{ displayName: string; avatar: string | null; bio: string | null } | null>(null)
+  useEffect(() => {
+    getAdminProfile(session)
+      .then(p => setAdminProfile(p))
+      .catch(() => { /* 加载失败时静默降级，使用 session.user.username */ })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.accessToken])
+
   // 30天用户增长折线图数据（必须在 early return 之前调用 useMemo）
   const extCards = extended.data?.cards
   const extSeries: any[] = extended.data?.series?.users || []
@@ -1168,9 +1177,15 @@ function OpsTracking({ session }: { session: AdminSession }) {
     }
   }
 
-  const ov = overview.data
+  const ov = overview.data as any
   const maxCategoryCount = ov?.categories ? Math.max(...ov.categories.map((c: any) => c.count), 1) : 1
   const maxHourCount = ov?.recentHours ? Math.max(...ov.recentHours.map((h: any) => h.count), 1) : 1
+
+  // 从 cards 数组中提取关键指标（兼容旧字段访问方式）
+  const totalToday = ov?.totalToday ?? (ov?.cards?.find((c: any) => c.key === 'total_today')?.value ?? 0)
+  const activeUsersToday = ov?.activeUsersToday ?? (ov?.cards?.find((c: any) => c.key === 'active_users')?.value ?? 0)
+  const topEvent = ov?.topEvent ?? (ov?.topEvents?.[0]?.eventName ?? '-')
+  const anomalyCount = ov?.anomalyCount ?? (ov?.cards?.find((c: any) => c.key === 'moderation_today')?.value ?? 0)
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -1193,22 +1208,22 @@ function OpsTracking({ session }: { session: AdminSession }) {
               <div className="admin-grid-4">
                 <div className="admin-metric dashboard-metric-enhanced">
                   <div className="admin-metric-label">今日事件总数</div>
-                  <div className="admin-metric-value">{(ov?.totalToday ?? 0).toLocaleString()}</div>
+                  <div className="admin-metric-value">{totalToday.toLocaleString()}</div>
                   <div className="admin-metric-trend">所有类型事件之和</div>
                 </div>
                 <div className="admin-metric dashboard-metric-enhanced">
                   <div className="admin-metric-label">今日活跃用户</div>
-                  <div className="admin-metric-value">{(ov?.activeUsersToday ?? 0).toLocaleString()}</div>
+                  <div className="admin-metric-value">{activeUsersToday.toLocaleString()}</div>
                   <div className="admin-metric-trend">产生至少一次行为</div>
                 </div>
                 <div className="admin-metric dashboard-metric-enhanced">
                   <div className="admin-metric-label">最高频事件</div>
-                  <div className="admin-metric-value" style={{ fontSize: 13, wordBreak: 'break-all' }}>{ov?.topEvent || '-'}</div>
+                  <div className="admin-metric-value" style={{ fontSize: 13, wordBreak: 'break-all' }}>{topEvent}</div>
                   <div className="admin-metric-trend">今日最多触发</div>
                 </div>
                 <div className="admin-metric dashboard-metric-enhanced">
                   <div className="admin-metric-label">风控事件</div>
-                  <div className="admin-metric-value" style={{ color: (ov?.anomalyCount ?? 0) > 0 ? '#dc2626' : undefined }}>{ov?.anomalyCount ?? 0}</div>
+                  <div className="admin-metric-value" style={{ color: anomalyCount > 0 ? '#dc2626' : undefined }}>{anomalyCount}</div>
                   <div className="admin-metric-trend">近 24h moderation 类</div>
                 </div>
               </div>
@@ -3184,7 +3199,7 @@ function AnalyticsEvents({ session }: { session: AdminSession }) {
                     <td style={{ fontSize: 11, color: '#7f8ba3' }}>{formatTime(ev.createdAt || (ev as any).occurredAt)}</td>
                     <td><code style={{ fontSize: 11 }}>{ev.eventName}</code></td>
                     <td><Tag text={ev.category} /></td>
-                    <td>{ev.user ? <span>{(ev.user as any).nickname || (ev.user as any).username}</span> : <span style={{ color: '#9ca3af' }}>匿名</span>}</td>
+                    <td>{(ev as any).user ? <span>{(ev as any).user?.nickname || (ev as any).user?.username}</span> : <span style={{ color: '#9ca3af' }}>匿名</span>}</td>
                     <td style={{ fontSize: 11, color: '#5d6677', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {ev.properties ? JSON.stringify(ev.properties) : '-'}
                     </td>
