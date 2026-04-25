@@ -79,6 +79,14 @@ export async function getOverview(session: AdminSession, days = 7) {
   })
 }
 
+/** 获取扩展概览数据（30天用户增长趋势） */
+export async function getOverviewExtended(session: AdminSession, days = 30) {
+  return request<any>(`/admin/overview?days=${days}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
 /* ===== 用户管理 ===== */
 export async function getUsers(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; role?: string; status?: string } = {}) {
   const { page = 1, pageSize = 20, query, role = 'all', status = 'all' } = params
@@ -317,6 +325,26 @@ export async function deleteAnnouncement(session: AdminSession, postId: string) 
   })
 }
 
+/** 定时发布公告：先创建为 private 草稿，前端定时器到时后自动调 publishScheduledAnnouncement */
+export async function scheduleAnnouncement(session: AdminSession, body: { title: string; content: string; scheduledAt: string }) {
+  return createAnnouncement(session, { title: body.title, content: body.content, visibility: 'private' })
+}
+
+/** 将草稿公告发布（改 visibility 为 public） */
+export async function publishScheduledAnnouncement(session: AdminSession, postId: string) {
+  return updateAnnouncement(session, postId, { visibility: 'public' })
+}
+
+/** 发布公告时推送全站通知 */
+export async function pushAnnouncementNotification(session: AdminSession, body: { postId: string; title: string; summary: string; contentMarkdown?: string }) {
+  return request<{ ok: boolean }>('/admin/announcements/notify', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 /* ===== 系统 ===== */
 export async function getAuditLogs(session: AdminSession, params: { page?: number; pageSize?: number; entityType?: string; action?: string } = {}) {
   const { page = 1, pageSize = 20, entityType, action } = params
@@ -333,5 +361,16 @@ export async function getSystemMonitor(session: AdminSession) {
   return request<any>('/admin/system/monitor', {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
+  })
+}
+
+/* ===== 管理员资料 ===== */
+/** 更新管理员昵称和头像（复用 PUT /users/me） */
+export async function updateAdminProfile(session: AdminSession, body: { nickname?: string; avatar?: string }) {
+  return request<any>('/users/me', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(body),
   })
 }

@@ -44,7 +44,13 @@ import {
   createAnnouncement,
   updateAnnouncement,
   deleteAnnouncement,
+  scheduleAnnouncement,
+  publishScheduledAnnouncement,
+  pushAnnouncementNotification,
+  getOverviewExtended,
+  updateAdminProfile,
 } from '@/lib/admin-api'
+import { renderMarkdown } from '@/lib/render-markdown'
 import { LivePreview } from '@/components/LivePreview'
 
 /* ===== Toast ===== */
@@ -94,6 +100,46 @@ export default function Home() {
   const [loginApiBase, setLoginApiBase] = useState('')
   const [loginLoading, setLoginLoading] = useState(false)
   const [loginError, setLoginError] = useState('')
+
+  /* 管理员资料编辑 */
+  const [profileEditing, setProfileEditing] = useState(false)
+  const [profileNickname, setProfileNickname] = useState('')
+  const [profileAvatar, setProfileAvatar] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
+
+  function openProfileEditor() {
+    if (!session) return
+    setProfileNickname(session.user.nickname || session.user.username || '')
+    setProfileAvatar(session.user.avatar || '')
+    setProfileEditing(true)
+  }
+
+  async function saveProfile() {
+    if (!session || profileSaving) return
+    setProfileSaving(true)
+    try {
+      const updated = await updateAdminProfile(session, {
+        nickname: profileNickname.trim() || undefined,
+        avatar: profileAvatar.trim() || undefined,
+      })
+      const newSession = {
+        ...session,
+        user: {
+          ...session.user,
+          nickname: updated.nickname || session.user.nickname,
+          avatar: updated.avatar || profileAvatar || session.user.avatar,
+        }
+      }
+      setSession(newSession)
+      localStorage.setItem('admin_session', JSON.stringify(newSession))
+      setProfileEditing(false)
+      showToast('资料已更新')
+    } catch (e: any) {
+      showToast('保存失败：' + e.message)
+    } finally {
+      setProfileSaving(false)
+    }
+  }
 
   const meta = useMemo(() => adminFindMeta(current), [current])
 
@@ -192,15 +238,53 @@ export default function Home() {
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
         {/* 侧边栏 */}
         <aside className="admin-side">
-          <div className="admin-brand">
+          <div className="admin-brand" style={{ cursor: 'pointer' }} onClick={openProfileEditor} title="点击编辑管理员资料">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div className="admin-brand-icon">K</div>
+              {session.user.avatar ? (
+                <img src={session.user.avatar.startsWith('http') ? session.user.avatar : `${session.apiBase?.replace('/api', '') || ''}${session.user.avatar}`} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8' }} />
+              ) : (
+                <div className="admin-brand-icon">K</div>
+              )}
               <div>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>管理控制台</div>
-                <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>{session.user.nickname || session.user.username} · {session.user.role}</div>
+                <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {session.user.nickname || session.user.username}
+                  <span style={{ fontSize: 9, fontWeight: 700, color: '#b8860b', background: 'linear-gradient(135deg,#fff8e1,#ffecb3)', border: '1px solid #f0d58c', borderRadius: 3, padding: '1px 5px' }}>官方</span>
+                </div>
+                <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>{session.user.role} · 点击编辑资料</div>
               </div>
             </div>
           </div>
+
+          {/* 管理员资料编辑弹窗 */}
+          {profileEditing && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.35)' }} onClick={() => setProfileEditing(false)}>
+              <div style={{ background: '#fff', borderRadius: 12, padding: 24, width: 380, maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.15)' }} onClick={e => e.stopPropagation()}>
+                <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 16 }}>编辑管理员资料</div>
+                <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                  {profileAvatar ? (
+                    <img src={profileAvatar.startsWith('http') ? profileAvatar : `${session.apiBase?.replace('/api', '') || ''}${profileAvatar}`} style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8' }} />
+                  ) : (
+                    <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 24, fontWeight: 700, margin: '0 auto' }}>
+                      {(profileNickname || 'K').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#1a1d26', display: 'block', marginBottom: 4 }}>昵称</label>
+                  <input className="fi" value={profileNickname} onChange={e => setProfileNickname(e.target.value)} placeholder="输入昵称" />
+                </div>
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#1a1d26', display: 'block', marginBottom: 4 }}>头像 URL</label>
+                  <input className="fi" value={profileAvatar} onChange={e => setProfileAvatar(e.target.value)} placeholder="输入头像图片地址" />
+                  <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 4 }}>支持 http(s):// 开头的图片链接，或服务器本地路径如 /uploads/avatars/...</div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                  <button className="btn btn-sm" onClick={() => setProfileEditing(false)}>取消</button>
+                  <button className="btn btn-p btn-sm" onClick={saveProfile} disabled={profileSaving}>{profileSaving ? '保存中...' : '保存'}</button>
+                </div>
+              </div>
+            </div>
+          )}
           {ADMIN_NAV.map(group => (
             <div className="admin-nav-group" key={group.group}>
               <div className="admin-nav-group-title">{group.icon} {group.group}</div>
@@ -255,11 +339,23 @@ export default function Home() {
 }
 
 /* ============================================================
-   仪表盘 · 概览（真实API）
+   仪表盘 · 概览（真实API，折叠头部 + 折线图 + 统计卡片）
    ============================================================ */
 function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: string) => void }) {
   const { data, loading, error, reload } = useApi(() => getOverview(session, 7), [session])
+  const extended = useApi(() => getOverviewExtended(session, 30), [session])
   const logs = useApi(() => getAuditLogs(session, { pageSize: 5 }), [session])
+  const mainRef = useRef<HTMLDivElement>(null)
+  const [heroCollapsed, setHeroCollapsed] = useState(false)
+
+  // 滚动折叠检测
+  useEffect(() => {
+    const el = mainRef.current
+    if (!el) return
+    const handler = () => setHeroCollapsed(el.scrollTop > 100)
+    el.addEventListener('scroll', handler, { passive: true })
+    return () => el.removeEventListener('scroll', handler)
+  }, [])
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -268,54 +364,154 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
   const { cards, series, system } = data
   const dauSeries = series?.users || []
 
+  // 30天用户增长折线图数据
+  const extCards = extended.data?.cards
+  const extSeries = extended.data?.series?.users || []
+  // 计算累计用户总量折线（从总用户数倒推）
+  const totalUsers = extCards?.totalUsers ?? cards?.totalUsers ?? 0
+  const cumulativeData = useMemo(() => {
+    if (extSeries.length === 0) return []
+    const totalNew = extSeries.reduce((s: number, p: any) => s + (p.count || 0), 0)
+    let running = totalUsers - totalNew
+    return extSeries.map((p: any) => {
+      running += (p.count || 0)
+      return { label: p.label, total: running, newCount: p.count || 0 }
+    })
+  }, [extSeries, totalUsers])
+
+  // SVG 折线图绘制
+  const chartW = 720
+  const chartH = 200
+  const chartPadX = 40
+  const chartPadY = 20
+  const drawW = chartW - chartPadX * 2
+  const drawH = chartH - chartPadY * 2
+  const maxVal = cumulativeData.length > 0 ? Math.max(...cumulativeData.map(d => d.total), 1) : 1
+  const minVal = cumulativeData.length > 0 ? Math.min(...cumulativeData.map(d => d.total)) : 0
+  const range = Math.max(maxVal - minVal, 1)
+  const points = cumulativeData.map((d, i) => {
+    const x = chartPadX + (cumulativeData.length > 1 ? (i / (cumulativeData.length - 1)) * drawW : drawW / 2)
+    const y = chartPadY + drawH - ((d.total - minVal) / range) * drawH
+    return { x, y, ...d }
+  })
+  const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')
+  const areaPath = linePath + (points.length > 0 ? ` L${points[points.length - 1].x},${chartH - chartPadY} L${points[0].x},${chartH - chartPadY} Z` : '')
+
+  // 今日新增
+  const todayNew = dauSeries.length > 0 ? (dauSeries[dauSeries.length - 1]?.count ?? 0) : 0
+  // 内容总数（帖子+笔记+资源+工具+idea）
+  const totalContent = (cards?.totalPosts ?? 0) + (cards?.totalNotes ?? 0) + (cards?.totalResources ?? 0) + (cards?.totalTools ?? 0) + (cards?.totalIdeas ?? 0)
+  // 待处理数量
+  const pendingCount = (cards?.pendingWithdrawals ?? 0) + (cards?.pendingVerifications ?? 0) + (cards?.pendingOrders ?? 0) + (cards?.pendingReports ?? 0)
+
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      {/* DAU 柱状图 */}
-      <div className="admin-card">
-        <div className="admin-card-head">
-          <div><div className="admin-card-title">用户注册趋势</div><div className="admin-card-sub">最近 7 天新增用户</div></div>
-          <button className="btn btn-xs" onClick={reload}>刷新</button>
-        </div>
-        <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 6, padding: '12px 16px' }}>
-          {dauSeries.map((p: any, i: number) => {
-            const max = Math.max(...dauSeries.map((x: any) => x.count), 1)
-            return (
-              <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                <div style={{ fontSize: 10, color: '#7f8ba3' }}>{p.count}</div>
-                <div style={{ width: '100%', maxWidth: 48, background: 'linear-gradient(180deg, #c8842e, #e8a84e)', borderRadius: 6, height: `${(p.count / max) * 160}px`, minHeight: 12 }} />
-                <div style={{ fontSize: 10, color: '#9ca3af' }}>{p.label}</div>
+    <div ref={mainRef} className="dashboard-scroll-container">
+      {/* 折叠式 Hero 头部 */}
+      <div className={`dashboard-hero ${heroCollapsed ? 'dashboard-hero-collapsed' : ''}`}>
+        <div className="dashboard-hero-full">
+          <div className="admin-card" style={{ background: 'linear-gradient(135deg, #faf6f1 0%, #f0e8dd 100%)', border: '1px solid #ede4d8' }}>
+            <div style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 10, color: '#c8842e', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 6 }}>Kapibala Admin</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: '#1a1d26' }}>欢迎回来，{session.user.nickname || session.user.username}</div>
+                <div style={{ fontSize: 12, color: '#7f8ba3', marginTop: 6 }}>今日新增 {todayNew} 位用户，平台运行{system?.redis === 'up' && system?.postgres === 'up' ? '正常' : '异常'}，待处理事项 {pendingCount} 件</div>
               </div>
-            )
-          })}
+              <div style={{ fontSize: 32 }}>🛡️</div>
+            </div>
+          </div>
+        </div>
+        <div className="dashboard-hero-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: '#c8842e' }}>后台工作台</span>
+            <span style={{ fontSize: 11, color: '#7f8ba3' }}>用户 {totalUsers} · 今日 +{todayNew} · 待处理 {pendingCount}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <span className={`dashboard-status-dot ${system?.redis === 'up' && system?.postgres === 'up' ? 'dot-ok' : 'dot-err'}`} />
+            <span style={{ fontSize: 11, color: '#7f8ba3' }}>{system?.redis === 'up' && system?.postgres === 'up' ? '系统正常' : '系统异常'}</span>
+          </div>
         </div>
       </div>
 
-      {/* 核心指标 */}
-      <div className="admin-grid-4">
-        <div className="admin-metric">
-          <div className="admin-metric-label">总用户数</div>
-          <div className="admin-metric-value">{cards?.totalUsers ?? 0}</div>
+      {/* 用户总量折线图 */}
+      <div className="admin-card" style={{ marginTop: 16 }}>
+        <div className="admin-card-head">
+          <div><div className="admin-card-title">用户总量趋势</div><div className="admin-card-sub">近 30 天用户累计增长，随时间自动扩展</div></div>
+          <button className="btn btn-xs" onClick={() => { reload(); extended.reload() }}>刷新</button>
+        </div>
+        <div style={{ padding: '8px 16px 16px', position: 'relative' }}>
+          {cumulativeData.length > 0 ? (
+            <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', height: 'auto', maxHeight: 220 }}>
+              <defs>
+                <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#d49862" />
+                  <stop offset="100%" stopColor="#6598b9" />
+                </linearGradient>
+                <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#d49862" stopOpacity="0.15" />
+                  <stop offset="100%" stopColor="#d49862" stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
+              {/* Y 轴网格线 */}
+              {[0, 0.25, 0.5, 0.75, 1].map(r => {
+                const y = chartPadY + drawH - r * drawH
+                const val = minVal + r * range
+                return (
+                  <g key={r}>
+                    <line x1={chartPadX} y1={y} x2={chartW - chartPadX} y2={y} stroke="#e5e7eb" strokeWidth="0.5" />
+                    <text x={chartPadX - 6} y={y + 3} textAnchor="end" fontSize="9" fill="#9ca3af">
+                      {val >= 1000 ? `${(val / 1000).toFixed(1)}k` : Math.round(val)}
+                    </text>
+                  </g>
+                )
+              })}
+              {/* 填充区域 */}
+              <path d={areaPath} fill="url(#areaGrad)" />
+              {/* 折线 */}
+              <path d={linePath} fill="none" stroke="url(#lineGrad)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              {/* 数据点 */}
+              {points.map((p, i) => (
+                <g key={i}>
+                  <circle cx={p.x} cy={p.y} r="3" fill="#fff" stroke="#d49862" strokeWidth="1.5" />
+                  {/* X 轴标签（每5天显示一次） */}
+                  {(i === 0 || i === points.length - 1 || i % 5 === 0) && (
+                    <text x={p.x} y={chartH - 4} textAnchor="middle" fontSize="9" fill="#9ca3af">{p.label}</text>
+                  )}
+                </g>
+              ))}
+            </svg>
+          ) : (
+            <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 12 }}>加载中...</div>
+          )}
+          <div style={{ textAlign: 'center', fontSize: 11, color: '#7f8ba3', marginTop: 4 }}>当前用户总量：<strong style={{ color: '#1a1d26' }}>{totalUsers.toLocaleString()}</strong></div>
+        </div>
+      </div>
+
+      {/* 核心统计卡片 */}
+      <div className="admin-grid-4" style={{ marginTop: 16 }}>
+        <div className="admin-metric dashboard-metric-enhanced">
+          <div className="admin-metric-label">用户总数</div>
+          <div className="admin-metric-value">{totalUsers.toLocaleString()}</div>
           <div className="admin-metric-trend">7日活跃 {cards?.activeUsers7d ?? 0}</div>
         </div>
-        <div className="admin-metric">
-          <div className="admin-metric-label">总帖子数</div>
-          <div className="admin-metric-value">{cards?.totalPosts ?? 0}</div>
-          <div className="admin-metric-trend">笔记 {cards?.totalNotes ?? 0}</div>
+        <div className="admin-metric dashboard-metric-enhanced">
+          <div className="admin-metric-label">今日新注册</div>
+          <div className="admin-metric-value">{todayNew}</div>
+          <div className="admin-metric-trend">昨日 {dauSeries.length >= 2 ? (dauSeries[dauSeries.length - 2]?.count ?? 0) : 0}</div>
         </div>
-        <div className="admin-metric">
-          <div className="admin-metric-label">待处理提现</div>
-          <div className="admin-metric-value">{cards?.pendingWithdrawals ?? 0}</div>
-          <div className="admin-metric-trend">待认证 {cards?.pendingVerifications ?? 0}</div>
+        <div className="admin-metric dashboard-metric-enhanced">
+          <div className="admin-metric-label">内容总数</div>
+          <div className="admin-metric-value">{totalContent.toLocaleString()}</div>
+          <div className="admin-metric-trend">帖子 {cards?.totalPosts ?? 0} · 笔记 {cards?.totalNotes ?? 0} · 资源 {cards?.totalResources ?? 0}</div>
         </div>
-        <div className="admin-metric">
-          <div className="admin-metric-label">交易总额</div>
-          <div className="admin-metric-value">¥{(cards?.transactionVolume ?? 0).toLocaleString()}</div>
-          <div className="admin-metric-trend">平台抽成 ¥{(cards?.platformFeeTotal ?? 0).toLocaleString()}</div>
+        <div className="admin-metric dashboard-metric-enhanced">
+          <div className="admin-metric-label">待处理</div>
+          <div className="admin-metric-value" style={{ color: pendingCount > 0 ? '#dc2626' : undefined }}>{pendingCount}</div>
+          <div className="admin-metric-trend">提现 {cards?.pendingWithdrawals ?? 0} · 审核 {cards?.pendingVerifications ?? 0}</div>
         </div>
       </div>
 
       {/* 最新操作日志 */}
-      <div className="admin-card">
+      <div className="admin-card" style={{ marginTop: 16 }}>
         <div className="admin-card-head">
           <div><div className="admin-card-title">最新操作记录</div><div className="admin-card-sub">最近的管理员操作</div></div>
         </div>
@@ -339,7 +535,7 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
       </div>
 
       {/* 今日重点 */}
-      <div className="admin-grid-3">
+      <div className="admin-grid-3" style={{ marginTop: 16 }}>
         <div className="admin-metric" onClick={() => nav('content.audit')} style={{ cursor: 'pointer' }}>
           <div className="admin-metric-label">待审核内容</div>
           <div className="admin-metric-value">{cards?.pendingVerifications ?? 0}</div>
@@ -362,17 +558,88 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
 
 
 /* ============================================================
+   Markdown 工具栏按钮组件
+   ============================================================ */
+const MD_TOOLBAR: { label: string; icon: string; prefix: string; suffix: string; placeholder: string }[] = [
+  { label: '标题', icon: 'H', prefix: '## ', suffix: '', placeholder: '标题文字' },
+  { label: '加粗', icon: 'B', prefix: '**', suffix: '**', placeholder: '加粗文字' },
+  { label: '斜体', icon: 'I', prefix: '*', suffix: '*', placeholder: '斜体文字' },
+  { label: '列表', icon: '•', prefix: '- ', suffix: '', placeholder: '列表项' },
+  { label: '序号', icon: '1.', prefix: '1. ', suffix: '', placeholder: '有序列表项' },
+  { label: '引用', icon: '"', prefix: '> ', suffix: '', placeholder: '引用内容' },
+  { label: '代码', icon: '<>', prefix: '```\n', suffix: '\n```', placeholder: '代码内容' },
+  { label: '链接', icon: '🔗', prefix: '[', suffix: '](url)', placeholder: '链接文字' },
+  { label: '图片', icon: '🖼', prefix: '![', suffix: '](image_url)', placeholder: '图片描述' },
+]
+
+function MdToolbar({ textareaRef, value, onChange }: { textareaRef: React.RefObject<HTMLTextAreaElement | null>; value: string; onChange: (v: string) => void }) {
+  const insert = (btn: typeof MD_TOOLBAR[0]) => {
+    const ta = textareaRef.current
+    if (!ta) return
+    const start = ta.selectionStart
+    const end = ta.selectionEnd
+    const selected = value.slice(start, end) || btn.placeholder
+    const before = value.slice(0, start)
+    const after = value.slice(end)
+    const inserted = btn.prefix + selected + btn.suffix
+    const newValue = before + inserted + after
+    onChange(newValue)
+    requestAnimationFrame(() => {
+      ta.focus()
+      const cursorPos = start + btn.prefix.length + selected.length
+      ta.setSelectionRange(cursorPos, cursorPos)
+    })
+  }
+  return (
+    <div className="md-toolbar">
+      {MD_TOOLBAR.map(btn => (
+        <button key={btn.label} type="button" className="md-toolbar-btn" title={btn.label} onClick={() => insert(btn)}>
+          <span>{btn.icon}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/* ============================================================
    运营管理 · 公告管理（真实API，公告 = type=announcement 的帖子）
    ============================================================ */
 function OpsNotice({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getAnnouncements(session, { pageSize: 20 }), [session])
+  const { data, loading, error, reload } = useApi(() => getAnnouncements(session, { pageSize: 50 }), [session])
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public')
   const [submitting, setSubmitting] = useState(false)
+  const [previewMode, setPreviewMode] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [editTitle, setEditTitle] = useState('')
   const [editContent, setEditContent] = useState('')
+  const [editPreview, setEditPreview] = useState(false)
+  const [scheduleTime, setScheduleTime] = useState('')
+  const [showSchedule, setShowSchedule] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'published' | 'draft' | 'hidden'>('all')
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null)
+
+  // 定时发布调度器
+  const scheduledRef = useRef<Map<string, { scheduledAt: number; title: string }>>(new Map())
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now()
+      scheduledRef.current.forEach((info, postId) => {
+        if (now >= info.scheduledAt) {
+          scheduledRef.current.delete(postId)
+          publishScheduledAnnouncement(session, postId)
+            .then(() => {
+              showToast(`定时公告「${info.title}」已自动发布`)
+              reload()
+            })
+            .catch(e => showToast(`定时发布失败: ${e.message}`))
+        }
+      })
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [session])
 
   const handleCreate = async () => {
     if (!title.trim()) { showToast('请输入公告标题'); return }
@@ -380,11 +647,34 @@ function OpsNotice({ session }: { session: AdminSession }) {
     setSubmitting(true)
     try {
       await createAnnouncement(session, { title: title.trim(), content: content.trim(), visibility })
-      showToast('公告发布成功')
-      setTitle(''); setContent(''); setVisibility('public')
+      showToast(visibility === 'private' ? '草稿已保存' : '公告发布成功')
+      setTitle(''); setContent(''); setVisibility('public'); setPreviewMode(false)
       reload()
     } catch (e: any) {
       showToast(e.message || '发布失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleScheduleCreate = async () => {
+    if (!title.trim()) { showToast('请输入公告标题'); return }
+    if (!content.trim()) { showToast('请输入公告内容'); return }
+    if (!scheduleTime) { showToast('请选择定时发布时间'); return }
+    const scheduledAt = new Date(scheduleTime).getTime()
+    if (scheduledAt <= Date.now()) { showToast('定时时间必须在当前时间之后'); return }
+    setSubmitting(true)
+    try {
+      const result = await scheduleAnnouncement(session, { title: title.trim(), content: content.trim(), scheduledAt: scheduleTime })
+      const postId = result?.id || result?.item?.id
+      if (postId) {
+        scheduledRef.current.set(postId, { scheduledAt, title: title.trim() })
+      }
+      showToast(`公告已定时，将于 ${scheduleTime} 自动发布`)
+      setTitle(''); setContent(''); setScheduleTime(''); setShowSchedule(false); setPreviewMode(false)
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '定时失败')
     } finally {
       setSubmitting(false)
     }
@@ -395,7 +685,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
     try {
       await updateAnnouncement(session, id, { title: editTitle.trim(), content: editContent.trim() || undefined })
       showToast('公告已更新')
-      setEditingId('')
+      setEditingId(''); setEditPreview(false)
       reload()
     } catch (e: any) {
       showToast(e.message || '更新失败')
@@ -403,6 +693,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
   }
 
   const handleDelete = async (id: string) => {
+    if (!confirm('确定要删除这条公告吗？此操作不可撤销。')) return
     try {
       await deleteAnnouncement(session, id)
       showToast('公告已删除')
@@ -422,7 +713,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
     }
   }
 
-  const handleRestore = async (id: string) => {
+  const handleRestore = async (id: string, p: any) => {
     try {
       await reviewPost(session, id, 'publish', '重新发布')
       showToast('公告已重新发布')
@@ -432,11 +723,54 @@ function OpsNotice({ session }: { session: AdminSession }) {
     }
   }
 
+  const handleSaveDraft = async () => {
+    if (!title.trim()) { showToast('请输入公告标题'); return }
+    setSubmitting(true)
+    try {
+      await createAnnouncement(session, { title: title.trim(), content: content.trim() || '（草稿）', visibility: 'private' })
+      showToast('草稿已保存')
+      setTitle(''); setContent(''); setPreviewMode(false)
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '保存失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const startEdit = (p: any) => {
     setEditingId(p.id)
     setEditTitle(p.title || '')
     setEditContent(p.contentMarkdown || p.excerpt || '')
+    setEditPreview(false)
   }
+
+  // 状态映射
+  const getStatusLabel = (p: any) => {
+    if (p.visibility === 'private' || p.status === 'draft') return '草稿'
+    if (p.status === 'hidden' || p.status === 'taken_down') return '已下架'
+    if (p.status === 'published' || p.status === 'active') return '已发布'
+    return p.status || 'unknown'
+  }
+
+  const isDraft = (p: any) => p.visibility === 'private' || p.status === 'draft'
+  const isPublished = (p: any) => (p.status === 'published' || p.status === 'active') && p.visibility !== 'private'
+  const isHidden = (p: any) => p.status === 'hidden' || p.status === 'taken_down'
+
+  // 过滤
+  const filteredItems = useMemo(() => {
+    const items = data?.items || []
+    if (filter === 'all') return items
+    return items.filter((p: any) => {
+      if (filter === 'published') return isPublished(p)
+      if (filter === 'draft') return isDraft(p)
+      if (filter === 'hidden') return isHidden(p)
+      return true
+    })
+  }, [data, filter])
+
+  // 定时待发数量
+  const scheduledCount = scheduledRef.current.size
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
@@ -445,7 +779,12 @@ function OpsNotice({ session }: { session: AdminSession }) {
     <div style={{ display: 'grid', gap: 16 }}>
       {/* 新建公告 */}
       <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">新建公告</div><div className="admin-card-sub">发布后将在社区全站展示，支持公开/不列出/草稿三种状态</div></div></div>
+        <div className="admin-card-head">
+          <div>
+            <div className="admin-card-title">新建公告</div>
+            <div className="admin-card-sub">支持 Markdown 格式（包含图片、代码、公式等），可保存草稿、立即发布或定时发布</div>
+          </div>
+        </div>
         <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
           <div><label className="fl">公告标题</label><input className="fi" value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入公告标题" /></div>
           <div className="admin-grid-2">
@@ -460,33 +799,122 @@ function OpsNotice({ session }: { session: AdminSession }) {
               <input className="fi" value="全站公告" disabled style={{ opacity: 0.6 }} />
             </div>
           </div>
-          <div><label className="fl">公告内容（支持 Markdown）</label><textarea className="fi" rows={4} value={content} onChange={e => setContent(e.target.value)} placeholder="请输入公告正文，支持 Markdown 格式..." /></div>
+
+          {/* Markdown 编辑器 */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <label className="fl" style={{ margin: 0 }}>公告内容（Markdown）</label>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button type="button" className={`btn btn-xs ${!previewMode ? 'btn-p' : ''}`} onClick={() => setPreviewMode(false)}>编辑</button>
+                <button type="button" className={`btn btn-xs ${previewMode ? 'btn-p' : ''}`} onClick={() => setPreviewMode(true)}>预览</button>
+              </div>
+            </div>
+            {!previewMode ? (
+              <div className="md-editor-wrap">
+                <MdToolbar textareaRef={textareaRef} value={content} onChange={setContent} />
+                <textarea
+                  ref={textareaRef}
+                  className="fi md-editor-textarea"
+                  rows={8}
+                  value={content}
+                  onChange={e => setContent(e.target.value)}
+                  placeholder="请输入公告正文，支持 Markdown 格式…"
+                />
+              </div>
+            ) : (
+              <div className="md-preview-wrap">
+                {content.trim() ? (
+                  <div className="lp-host" dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }} />
+                ) : (
+                  <div style={{ padding: 20, textAlign: 'center', color: '#9ca3af', fontSize: 12 }}>暂无内容，请先在编辑模式下输入 Markdown</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 定时发布 */}
+          {showSchedule && (
+            <div style={{ padding: 12, background: '#faf6f1', borderRadius: 12, border: '1px solid #ede4d8' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#8b5e1a', marginBottom: 8 }}>定时发布</div>
+              <div className="admin-grid-2">
+                <div>
+                  <label className="fl">发布时间</label>
+                  <input type="datetime-local" className="fi" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6 }}>
+                  <button className="btn btn-p" disabled={submitting} onClick={handleScheduleCreate}>{submitting ? '设置中...' : '确认定时'}</button>
+                  <button className="btn btn-xs" onClick={() => setShowSchedule(false)}>取消</button>
+                </div>
+              </div>
+              <div className="admin-help-note">公告将以草稿形式保存，到达指定时间后自动发布为公开状态。定时器每 10 秒检查一次。</div>
+            </div>
+          )}
+
+          {/* 操作按钮 */}
           <div className="admin-inline-actions">
-            <button className="btn btn-p" disabled={submitting} onClick={handleCreate}>{submitting ? '发布中...' : '发布公告'}</button>
+            <button className="btn btn-p" disabled={submitting} onClick={handleCreate}>
+              {submitting ? '发布中...' : visibility === 'private' ? '保存草稿' : '发布公告'}
+            </button>
+            {visibility !== 'private' && (
+              <button className="btn btn-xs" disabled={submitting} onClick={handleSaveDraft}>保存草稿</button>
+            )}
+            <button className="btn btn-xs" onClick={() => setShowSchedule(!showSchedule)}>
+              {showSchedule ? '取消定时' : '定时发布'}
+            </button>
           </div>
         </div>
       </div>
 
       {/* 公告列表 */}
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">公告列表</div>
-          <div className="admin-card-sub">已发布的公告（共 {data?.total ?? 0} 条）</div>
+        <div style={{ padding: '14px 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <div className="admin-card-title">公告列表</div>
+            <div className="admin-card-sub">共 {data?.total ?? 0} 条公告{scheduledCount > 0 ? ` · ${scheduledCount} 条待定时发布` : ''}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {(['all', 'published', 'draft', 'hidden'] as const).map(f => (
+              <button key={f} className={`btn btn-xs ${filter === f ? 'btn-p' : ''}`} onClick={() => setFilter(f)}>
+                {{ all: '全部', published: '已发布', draft: '草稿', hidden: '已下架' }[f]}
+              </button>
+            ))}
+            <button className="btn btn-xs" onClick={reload}>刷新</button>
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead><tr><th>标题</th><th>发布者</th><th>状态</th><th>浏览</th><th>点赞</th><th>创建时间</th><th>操作</th></tr></thead>
             <tbody>
-              {(data?.items || []).map((p: any) => (
+              {filteredItems.map((p: any) => (
                 <tr key={p.id}>
-                  <td>
+                  <td style={{ maxWidth: 360 }}>
                     {editingId === p.id ? (
-                      <div style={{ display: 'grid', gap: 6 }}>
+                      <div style={{ display: 'grid', gap: 8 }}>
                         <input className="fi" value={editTitle} onChange={e => setEditTitle(e.target.value)} />
-                        <textarea className="fi" rows={2} value={editContent} onChange={e => setEditContent(e.target.value)} />
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: 11, color: '#7f8ba3' }}>编辑内容</span>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button type="button" className={`btn btn-xs ${!editPreview ? 'btn-p' : ''}`} onClick={() => setEditPreview(false)}>编辑</button>
+                            <button type="button" className={`btn btn-xs ${editPreview ? 'btn-p' : ''}`} onClick={() => setEditPreview(true)}>预览</button>
+                          </div>
+                        </div>
+                        {!editPreview ? (
+                          <div className="md-editor-wrap">
+                            <MdToolbar textareaRef={editTextareaRef} value={editContent} onChange={setEditContent} />
+                            <textarea ref={editTextareaRef} className="fi md-editor-textarea" rows={5} value={editContent} onChange={e => setEditContent(e.target.value)} />
+                          </div>
+                        ) : (
+                          <div className="md-preview-wrap" style={{ minHeight: 80 }}>
+                            {editContent.trim() ? (
+                              <div className="lp-host" dangerouslySetInnerHTML={{ __html: renderMarkdown(editContent) }} />
+                            ) : (
+                              <div style={{ padding: 16, textAlign: 'center', color: '#9ca3af', fontSize: 12 }}>暂无内容</div>
+                            )}
+                          </div>
+                        )}
                         <div className="admin-inline-actions">
                           <button className="btn btn-xs btn-p" onClick={() => handleUpdate(p.id)}>保存</button>
-                          <button className="btn btn-xs" onClick={() => setEditingId('')}>取消</button>
+                          <button className="btn btn-xs" onClick={() => { setEditingId(''); setEditPreview(false) }}>取消</button>
                         </div>
                       </div>
                     ) : (
@@ -497,7 +925,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
                     )}
                   </td>
                   <td>{p.author?.nickname || p.author?.username || '-'}</td>
-                  <td><Tag text={p.status || 'published'} /></td>
+                  <td><Tag text={getStatusLabel(p)} /></td>
                   <td>{p.views ?? 0}</td>
                   <td>{p.likes ?? 0}</td>
                   <td>{formatTime(p.createdAt)}</td>
@@ -505,11 +933,14 @@ function OpsNotice({ session }: { session: AdminSession }) {
                     {editingId !== p.id && (
                       <div className="admin-inline-actions">
                         <button className="btn btn-xs" onClick={() => startEdit(p)}>编辑</button>
-                        {(p.status === 'published' || p.status === 'active') && (
+                        {isDraft(p) && (
+                          <button className="btn btn-xs btn-p" onClick={() => handleRestore(p.id, p)}>发布</button>
+                        )}
+                        {isPublished(p) && (
                           <button className="btn btn-xs" onClick={() => handleTakedown(p.id)}>下架</button>
                         )}
-                        {(p.status === 'hidden' || p.status === 'taken_down') && (
-                          <button className="btn btn-xs btn-p" onClick={() => handleRestore(p.id)}>重新发布</button>
+                        {isHidden(p) && (
+                          <button className="btn btn-xs btn-p" onClick={() => handleRestore(p.id, p)}>重新发布</button>
                         )}
                         <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => handleDelete(p.id)}>删除</button>
                       </div>
@@ -517,7 +948,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
                   </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无公告，请在上方发布新公告</td></tr>}
+              {filteredItems.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无公告</td></tr>}
             </tbody>
           </table>
         </div>

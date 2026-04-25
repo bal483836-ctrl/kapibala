@@ -763,6 +763,8 @@ export interface MessageCenterItem {
   summary: string
   detailTitle: string
   detailBody: string
+  detailMarkdown?: string
+  official?: boolean
   refUrl?: string
   createdAt: ISODate
   quickActions?: string[]

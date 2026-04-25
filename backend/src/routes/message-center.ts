@@ -244,6 +244,9 @@ function mapNotificationCard(notification: NotificationRecord, tab: 'notificatio
     ? meta.quickActions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : []
 
+  const detailMarkdown = pickText(meta.detailMarkdown)
+  const official = !!meta.official
+
   return {
     id: notification.id,
     tab,
@@ -258,6 +261,8 @@ function mapNotificationCard(notification: NotificationRecord, tab: 'notificatio
     summary,
     detailTitle,
     detailBody,
+    detailMarkdown,
+    official,
     refUrl: notification.refUrl,
     createdAt: notification.createdAt,
     quickActions,

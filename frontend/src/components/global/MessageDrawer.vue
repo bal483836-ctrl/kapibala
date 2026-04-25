@@ -5,6 +5,7 @@ import type { MessageCenterItem, MessageCenterTab } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useInboxStore } from '@/stores/inbox'
 import { useAuthStore } from '@/stores/auth'
+import { renderMarkdown } from '@/utils/markdown'
 
 const router = useRouter()
 const ui = useUiStore()
@@ -141,6 +142,25 @@ function resolveDmPresentation(item: Pick<MessageCenterItem, 'peerId' | 'subtitl
 
 function avatarStyle(item: MessageCenterItem | null) {
   return { background: resolveDmPresentation(item).avatarColor }
+}
+
+function hasRealAvatar(item: MessageCenterItem | null): boolean {
+  return !!(item?.actorAvatar && item.actorAvatar.startsWith('http'))
+}
+
+function isOfficial(item: MessageCenterItem | null): boolean {
+  return !!(item?.official || item?.meta?.official)
+}
+
+function hasMarkdownDetail(item: MessageCenterItem | null): boolean {
+  const md = item?.detailMarkdown || item?.meta?.detailMarkdown || ''
+  return md.trim().length > 0
+}
+
+function getMarkdownHtml(item: MessageCenterItem | null): string {
+  const md = item?.detailMarkdown || item?.meta?.detailMarkdown || ''
+  if (!md.trim()) return ''
+  return renderMarkdown(md)
 }
 
 function presenceLabel(item: MessageCenterItem | null) {
@@ -354,10 +374,16 @@ async function confirmOrder() {
             @click="select(item.id)"
           >
               <div class="msg-thread-top">
-              <div class="msg-thread-ava" :style="avatarStyle(item)">{{ item.actorLabel }}</div>
+              <div class="msg-thread-ava" :style="hasRealAvatar(item) ? {} : avatarStyle(item)">
+                <img v-if="hasRealAvatar(item)" :src="item.actorAvatar!" class="msg-thread-ava-img" />
+                <template v-else>{{ item.actorLabel }}</template>
+              </div>
 
               <div class="msg-thread-copy">
-                <div class="msg-thread-name">{{ item.actorName }}</div>
+                <div class="msg-thread-name">
+                  {{ item.actorName }}
+                  <span v-if="isOfficial(item)" class="msg-official-badge">官方</span>
+                </div>
                 <div class="msg-thread-meta">
                   <span v-if="item.sourceTitle">《{{ item.sourceTitle }}》</span>
                   <span v-if="item.sourceTitle">·</span>
@@ -381,9 +407,15 @@ async function confirmOrder() {
           <div class="msg-chat on">
             <div class="msg-chat-head">
               <div class="msg-chat-profile">
-                <div class="msg-chat-ava" :style="avatarStyle(activeItem)">{{ activeItem.actorLabel }}</div>
+                <div class="msg-chat-ava" :style="hasRealAvatar(activeItem) ? {} : avatarStyle(activeItem)">
+                  <img v-if="hasRealAvatar(activeItem)" :src="activeItem.actorAvatar!" class="msg-chat-ava-img" />
+                  <template v-else>{{ activeItem.actorLabel }}</template>
+                </div>
                 <div>
-                  <div class="msg-chat-name">{{ activeItem.actorName }}</div>
+                  <div class="msg-chat-name">
+                    {{ activeItem.actorName }}
+                    <span v-if="isOfficial(activeItem)" class="msg-official-badge">官方</span>
+                  </div>
                   <div class="msg-chat-sub" :class="{ 'is-dm': ui.msgDrawerTab === 'dm' }">
                     <template v-if="ui.msgDrawerTab === 'dm'">
                       <span class="msg-presence-badge" :class="{ offline: isOfflinePresence(activeItem) }">
@@ -484,6 +516,10 @@ async function confirmOrder() {
                 <div class="msg-detail-card">
                   <div class="msg-detail-title">{{ activeItem.detailTitle }}</div>
                   <div class="msg-detail-copy">{{ activeItem.detailBody }}</div>
+                </div>
+                <div v-if="hasMarkdownDetail(activeItem)" class="msg-detail-card msg-md-card">
+                  <div class="msg-detail-title">公告详情</div>
+                  <div class="msg-md-body" v-html="getMarkdownHtml(activeItem)"></div>
                 </div>
                 <div v-if="activeItem.refUrl" class="msg-detail-card compact">
                   <div class="msg-detail-title">关联内容</div>
@@ -891,5 +927,105 @@ async function confirmOrder() {
   .msg-thread-title,.msg-detail-title,.msg-chat-name{font-size:12.5px}
   .msg-thread-preview,.msg-detail-copy,.msg-bubble-text{font-size:12px}
   .msg-bubble{max-width:90%}
+}
+
+/* ── 官方标签 ── */
+.msg-official-badge{
+  display:inline-block;
+  font-size:9px;
+  font-weight:700;
+  color:#b8860b;
+  background:linear-gradient(135deg,#fff8e1,#ffecb3);
+  border:1px solid #f0d58c;
+  border-radius:3px;
+  padding:1px 5px;
+  margin-left:5px;
+  vertical-align:middle;
+  letter-spacing:0.04em;
+}
+
+/* ── 真实头像图片 ── */
+.msg-thread-ava-img,
+.msg-chat-ava-img{
+  width:100%;
+  height:100%;
+  border-radius:50%;
+  object-fit:cover;
+}
+
+/* ── Markdown 详情卡片 ── */
+.msg-md-card{
+  border-top:1px solid var(--bd);
+  padding-top:12px;
+  margin-top:8px;
+}
+.msg-md-body{
+  font-size:13px;
+  line-height:1.7;
+  color:var(--tx);
+  word-break:break-word;
+}
+.msg-md-body h1,.msg-md-body h2,.msg-md-body h3{
+  font-weight:700;
+  margin:12px 0 6px;
+  color:var(--tx);
+}
+.msg-md-body h1{font-size:18px}
+.msg-md-body h2{font-size:16px}
+.msg-md-body h3{font-size:14px}
+.msg-md-body p{margin:6px 0}
+.msg-md-body ul,.msg-md-body ol{
+  padding-left:20px;
+  margin:6px 0;
+}
+.msg-md-body li{margin:3px 0}
+.msg-md-body code{
+  font-size:12px;
+  background:var(--s2);
+  padding:1px 4px;
+  border-radius:3px;
+  color:var(--tx2);
+}
+.msg-md-body pre{
+  background:var(--s2);
+  border-radius:6px;
+  padding:10px 12px;
+  overflow-x:auto;
+  margin:8px 0;
+}
+.msg-md-body pre code{
+  background:none;
+  padding:0;
+}
+.msg-md-body blockquote{
+  border-left:3px solid var(--bd3);
+  padding-left:12px;
+  margin:8px 0;
+  color:var(--tx2);
+  font-style:italic;
+}
+.msg-md-body img{
+  max-width:100%;
+  border-radius:6px;
+  margin:8px 0;
+}
+.msg-md-body a{
+  color:#c8842e;
+  text-decoration:underline;
+}
+.msg-md-body table{
+  width:100%;
+  border-collapse:collapse;
+  margin:8px 0;
+  font-size:12px;
+}
+.msg-md-body th,.msg-md-body td{
+  border:1px solid var(--bd);
+  padding:6px 8px;
+  text-align:left;
+}
+.msg-md-body th{
+  background:var(--s2);
+  font-weight:600;
 }
 </style>

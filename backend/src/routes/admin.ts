@@ -1722,4 +1722,58 @@ export function registerAdminRoutes(app: FastifyInstance) {
       generatedAt: new Date().toISOString(),
     }
   })
+
+  /* ===== 公告发布时推送全站通知 ===== */
+  app.post('/admin/announcements/notify', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+
+    const body = z.object({
+      postId: z.string().min(1),
+      title: z.string().min(1),
+      summary: z.string().default(''),
+      contentMarkdown: z.string().optional(),
+    }).parse(req.body || {})
+
+    const admin = await app.prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      select: { id: true, nickname: true, username: true, avatar: true },
+    })
+    const adminName = admin?.nickname || admin?.username || '管理员'
+    const adminAvatar = admin?.avatar || null
+
+    // 获取所有活跃用户 ID
+    const users = await app.prisma.user.findMany({
+      where: { status: { not: 'SUSPENDED' } },
+      select: { id: true },
+    })
+
+    // 批量创建通知
+    const notifications = users.map(u => ({
+      userId: u.id,
+      type: 'SYSTEM' as const,
+      title: body.title,
+      body: body.summary.slice(0, 500),
+      avatar: adminAvatar,
+      refUrl: `/posts/${body.postId}`,
+      read: false,
+      metadata: {
+        actorName: adminName,
+        actorAvatar: adminAvatar,
+        actorSubtitle: '官方公告',
+        listTitle: body.title,
+        listSummary: body.summary.slice(0, 200),
+        detailTitle: body.title,
+        detailBody: body.summary,
+        detailMarkdown: body.contentMarkdown || '',
+        official: true,
+        sourceTitle: '全站公告',
+      },
+    }))
+
+    if (notifications.length > 0) {
+      await app.prisma.notification.createMany({ data: notifications })
+    }
+
+    return { ok: true, notified: notifications.length }
+  })
 }
