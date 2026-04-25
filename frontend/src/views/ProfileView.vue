@@ -74,8 +74,9 @@ const editForm = ref({
   github: '',
   website: '',
   location: '',
-  tags: ''
+  tags: [] as string[]
 })
+const tagInput = ref('')
 const avatarPreview = ref<string | null>(null)
 const selectedAvatarFile = ref<File | null>(null)
 
@@ -571,14 +572,14 @@ function syncEditForm() {
     github: user?.github || '',
     website: user?.website || '',
     location: user?.location || '',
-    tags: (user?.tags || ['LLM', 'PyTorch', 'RAG']).join(', ')
+    tags: [...(user?.tags || ['LLM', 'PyTorch', 'RAG'])]
   }
 }
 
 const displayName = computed(() => editForm.value.nickname || auth.user?.nickname || 'kapibala')
 const displayHandle = computed(() => editForm.value.username || auth.user?.username || 'kapy_ai')
 const displayBio = computed(() => editForm.value.bio || '这个用户还没有填写个人简介。')
-const displayTags = computed(() => parseTags(editForm.value.tags || '').length ? parseTags(editForm.value.tags) : ['LLM', 'PyTorch', 'RAG'])
+const displayTags = computed(() => editForm.value.tags.length ? editForm.value.tags : ['LLM', 'PyTorch', 'RAG'])
 const displayAvatarStyle = computed(() => ({ background: auth.user?.avatarColor || avatarGradient(auth.user?.id || auth.user?.username || 'kapibala') }))
 const displayAvatarLabel = computed(() => (displayName.value || displayHandle.value).slice(0, 1).toUpperCase())
 const joinedLabel = computed(() => {
@@ -1230,7 +1231,7 @@ async function saveProfile() {
     const basePayload = {
       nickname: editForm.value.nickname,
       bio: editForm.value.bio,
-      tags: parseTags(editForm.value.tags)
+      tags: editForm.value.tags.slice(0, 6)
     }
     const extendedPayload = {
       ...basePayload,
@@ -1256,7 +1257,7 @@ async function saveProfile() {
       github: editForm.value.github,
       website: editForm.value.website,
       location: editForm.value.location,
-      tags: parseTags(editForm.value.tags),
+      tags: editForm.value.tags.slice(0, 6),
       ...(uploadedAvatarUrl ? { avatar: uploadedAvatarUrl } : {})
     } as any
     localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
@@ -1996,8 +1997,31 @@ onMounted(() => {
           <input v-model="editForm.username" class="fi" disabled />
           <div class="fl">个人简介</div>
           <textarea v-model="editForm.bio" class="fi" rows="3"></textarea>
-          <div class="fl">标签</div>
-          <input v-model="editForm.tags" class="fi" placeholder="LLM, PyTorch, RAG" />
+          <div class="fl">标签 <span class="tag-count-hint">{{ editForm.tags.length }}/6</span></div>
+          <div class="tag-editor">
+            <div class="tag-pills-row">
+              <span
+                v-for="(tag, idx) in editForm.tags"
+                :key="idx"
+                class="tag-pill-edit"
+              >
+                {{ tag }}
+                <button type="button" class="tag-remove-btn" @click="editForm.tags.splice(idx, 1)" title="删除标签">×</button>
+              </span>
+            </div>
+            <div v-if="editForm.tags.length < 6" class="tag-input-row">
+              <input
+                v-model="tagInput"
+                class="tag-input-field"
+                placeholder="输入标签后按 Enter 或逗号添加"
+                maxlength="20"
+                @keydown.enter.prevent="() => { const v = tagInput.trim(); if (v && !editForm.tags.includes(v) && editForm.tags.length < 6) { editForm.tags.push(v); tagInput = '' } }"
+                @keydown.comma.prevent="() => { const v = tagInput.trim(); if (v && !editForm.tags.includes(v) && editForm.tags.length < 6) { editForm.tags.push(v); tagInput = '' } }"
+                @blur="() => { const v = tagInput.trim(); if (v && !editForm.tags.includes(v) && editForm.tags.length < 6) { editForm.tags.push(v); tagInput = '' } }"
+              />
+            </div>
+            <div v-else class="tag-limit-hint">已达到最多 6 个标签</div>
+          </div>
           <div class="fl">GitHub</div>
           <input v-model="editForm.github" class="fi" placeholder="https://github.com/..." />
           <div class="fl">个人网站</div>
@@ -3633,6 +3657,88 @@ onMounted(() => {
 .tag-tone-0 {
   background: rgba(212, 132, 74, 0.15);
   color: var(--amber);
+}
+
+/* 标签编辑器 */
+.tag-count-hint {
+  font-size: 10px;
+  color: var(--tx3);
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.tag-editor {
+  width: 100%;
+  margin-bottom: 2px;
+}
+
+.tag-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  min-height: 0;
+}
+
+.tag-pill-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: rgba(212, 132, 74, 0.12);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tag-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: none;
+  background: rgba(212, 132, 74, 0.25);
+  color: var(--amber);
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s;
+}
+
+.tag-remove-btn:hover {
+  background: rgba(212, 132, 74, 0.45);
+}
+
+.tag-input-row {
+  width: 100%;
+}
+
+.tag-input-field {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0.5px solid var(--bd);
+  border-radius: 7px;
+  background: var(--s2);
+  color: var(--tx);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s;
+  box-sizing: border-box;
+}
+
+.tag-input-field:focus {
+  border-color: var(--amber);
+}
+
+.tag-limit-hint {
+  font-size: 11px;
+  color: var(--tx3);
+  padding: 4px 2px;
 }
 
 .tag-tone-1 {
