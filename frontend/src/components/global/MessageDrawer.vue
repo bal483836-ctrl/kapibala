@@ -19,6 +19,7 @@ const acting = ref(false)
 
 const tabs: Array<{ key: MessageCenterTab; label: string }> = [
   { key: 'notification', label: '通知' },
+  { key: 'announcement', label: '公告' },
   { key: 'dm', label: '私信' },
   { key: 'order', label: '订单' },
   { key: 'reply', label: '回复我的' }
@@ -80,6 +81,7 @@ function formatInboxTime(value?: string) {
 
 function tabCount(tab: MessageCenterTab) {
   if (tab === 'notification') return inbox.unreadNotificationCount
+  if (tab === 'announcement') return inbox.announcements.filter(i => i.unread).length
   if (tab === 'reply') return inbox.unreadReplyCount
   if (tab === 'order') return inbox.unreadOrderCount
   return inbox.unreadDmCount
@@ -87,7 +89,8 @@ function tabCount(tab: MessageCenterTab) {
 
 function tabCaption(tab: MessageCenterTab) {
   if (tab === 'notification') return '站内提醒会在这里集中展示，可查看动态详情。'
-  if (tab === 'reply') return '点击“回复我的”会直接定位到对应内容区的评论区。'
+  if (tab === 'announcement') return '平台官方公告会在这里展示。'
+  if (tab === 'reply') return '点击"回复我的"会直接定位到对应内容区的评论区。'
   if (tab === 'order') return '订单消息会展示状态、金额和后续操作。'
   return '点击任意私信进入对话框，支持继续发送消息。'
 }
@@ -407,7 +410,7 @@ async function confirmOrder() {
               </div>
             </div>
             <div class="msg-thread-title">{{ item.title }}</div>
-            <div class="msg-thread-preview">{{ item.summary }}</div>
+            <div v-if="ui.msgDrawerTab !== 'notification' && ui.msgDrawerTab !== 'announcement'" class="msg-thread-preview">{{ item.summary }}</div>
           </button>
 
           <div v-if="!inbox.loading && !filtered.length" class="msg-drawer-empty-card msg-sidebar-empty">
@@ -526,19 +529,29 @@ async function confirmOrder() {
               </div>
             </template>
 
+            <!-- 公告 tab：展示完整 Markdown 正文 -->
+            <template v-else-if="ui.msgDrawerTab === 'announcement'">
+              <div class="msg-chat-body">
+                <div v-if="hasMarkdownDetail(activeItem)" class="msg-announcement-body">
+                  <div class="msg-md-body" v-html="getMarkdownHtml(activeItem)"></div>
+                </div>
+                <div v-else class="msg-detail-card">
+                  <div class="msg-detail-title">{{ activeItem.detailTitle }}</div>
+                  <div class="msg-detail-copy">{{ activeItem.detailBody }}</div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 其他通知 tab -->
             <template v-else>
               <div class="msg-chat-body">
                 <div class="msg-detail-card">
                   <div class="msg-detail-title">{{ activeItem.detailTitle }}</div>
                   <div class="msg-detail-copy">{{ activeItem.detailBody }}</div>
                 </div>
-                <div v-if="hasMarkdownDetail(activeItem)" class="msg-detail-card msg-md-card">
-                  <div class="msg-detail-title">公告详情</div>
-                  <div class="msg-md-body" v-html="getMarkdownHtml(activeItem)"></div>
-                </div>
                 <div v-if="activeItem.refUrl" class="msg-detail-card compact">
                   <div class="msg-detail-title">关联内容</div>
-                  <div class="msg-detail-copy">点击下方按钮可跳转到原文位置，继续互动或查看上下文。</div>
+                  <div class="msg-detail-copy">点击下方按鈕可跳转到原文位置，继续互动或查看上下文。</div>
                   <button class="msg-secondary-btn inline" @click="openReference(activeItem)">打开关联内容</button>
                 </div>
               </div>
@@ -1049,5 +1062,16 @@ async function confirmOrder() {
 .msg-md-body th{
   background:var(--s2);
   font-weight:600;
+}
+
+/* 公告正文区域 */
+.msg-announcement-body{
+  padding:18px 20px;
+  flex:1;
+  overflow-y:auto;
+}
+.msg-announcement-body .msg-md-body{
+  font-size:14px;
+  line-height:1.8;
 }
 </style>

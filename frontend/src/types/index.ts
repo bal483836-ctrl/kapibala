@@ -746,7 +746,7 @@ export interface InboxBootstrap {
   dmThreads: DmThread[]
 }
 
-export type MessageCenterTab = 'notification' | 'dm' | 'order' | 'reply'
+export type MessageCenterTab = 'notification' | 'announcement' | 'dm' | 'order' | 'reply'
 
 export interface MessageCenterItem {
   id: Id

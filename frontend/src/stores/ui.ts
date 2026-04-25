@@ -30,7 +30,7 @@ interface UiState {
   searchOpen: boolean
   searchScope: 'community' | 'web'
   msgDrawerOpen: boolean
-  msgDrawerTab: 'notification' | 'dm' | 'order' | 'reply'
+  msgDrawerTab: 'notification' | 'announcement' | 'dm' | 'order' | 'reply'
   msgDrawerExpanded: boolean
   notificationOpen: boolean
   detailOpen: boolean

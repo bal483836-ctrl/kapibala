@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 
 interface InboxState {
   notifications: MessageCenterItem[]
+  announcements: MessageCenterItem[]
   replies: MessageCenterItem[]
   orders: MessageCenterItem[]
   dmThreads: MessageCenterItem[]
@@ -35,6 +36,7 @@ function emptySummary(): MessageCenterSummary {
 export const useInboxStore = defineStore('inbox', {
   state: (): InboxState => ({
     notifications: [],
+    announcements: [],
     replies: [],
     orders: [],
     dmThreads: [],
@@ -44,6 +46,7 @@ export const useInboxStore = defineStore('inbox', {
     hydrated: false,
     activeByTab: {
       notification: null,
+      announcement: null,
       reply: null,
       order: null,
       dm: null
@@ -72,6 +75,7 @@ export const useInboxStore = defineStore('inbox', {
   actions: {
     reset() {
       this.notifications = []
+      this.announcements = []
       this.replies = []
       this.orders = []
       this.dmThreads = []
@@ -81,6 +85,7 @@ export const useInboxStore = defineStore('inbox', {
       this.hydrated = false
       this.activeByTab = {
         notification: null,
+        announcement: null,
         reply: null,
         order: null,
         dm: null
@@ -88,6 +93,7 @@ export const useInboxStore = defineStore('inbox', {
     },
     currentItems(tab: MessageCenterTab) {
       if (tab === 'notification') return this.notifications
+      if (tab === 'announcement') return this.announcements
       if (tab === 'reply') return this.replies
       if (tab === 'order') return this.orders
       return this.dmThreads
@@ -119,6 +125,7 @@ export const useInboxStore = defineStore('inbox', {
     markLocalRead(tab: MessageCenterTab, id: string) {
       const mapper = (item: MessageCenterItem) => item.id === id ? { ...item, unread: false, unreadCount: 0 } : item
       if (tab === 'notification') this.notifications = this.notifications.map(mapper)
+      else if (tab === 'announcement') this.announcements = this.announcements.map(mapper)
       else if (tab === 'reply') this.replies = this.replies.map(mapper)
       else if (tab === 'order') this.orders = this.orders.map(mapper)
       else this.dmThreads = this.dmThreads.map(mapper)
@@ -126,6 +133,7 @@ export const useInboxStore = defineStore('inbox', {
     markAllLocal(tab: MessageCenterTab) {
       const mapper = (item: MessageCenterItem) => ({ ...item, unread: false, unreadCount: 0 })
       if (tab === 'notification') this.notifications = this.notifications.map(mapper)
+      else if (tab === 'announcement') this.announcements = this.announcements.map(mapper)
       else if (tab === 'reply') this.replies = this.replies.map(mapper)
       else if (tab === 'order') this.orders = this.orders.map(mapper)
       else {
@@ -147,13 +155,17 @@ export const useInboxStore = defineStore('inbox', {
       this.loading = true
       try {
         const data = await MessageCenterApi.bootstrap()
-        this.notifications = sortItems(data.notifications)
+        // 将 official=true 的通知分流到公告 tab，其余保留在通知 tab
+        const allNotifications = sortItems(data.notifications)
+        this.announcements = allNotifications.filter((item) => !!(item.official || item.meta?.official))
+        this.notifications = allNotifications.filter((item) => !(item.official || item.meta?.official))
         this.replies = sortItems(data.replies)
         this.orders = sortItems(data.orders)
         this.dmThreads = sortItems(data.dmThreads)
         this.setSummary(data.summary)
         this.hydrated = true
         this.ensureActive('notification')
+        this.ensureActive('announcement')
         this.ensureActive('reply')
         this.ensureActive('order')
         this.ensureActive('dm')
@@ -164,7 +176,7 @@ export const useInboxStore = defineStore('inbox', {
     async select(id: string, tab: MessageCenterTab) {
       this.setActive(tab, id)
       this.ensureActive(tab)
-      if (tab === 'notification' || tab === 'reply') {
+      if (tab === 'notification' || tab === 'announcement' || tab === 'reply') {
         await this.markNotificationRead(id, tab)
         return
       }
@@ -185,14 +197,17 @@ export const useInboxStore = defineStore('inbox', {
         [peerId]: sortMessages(messages)
       }
     },
-    async markNotificationRead(id: string, tab: 'notification' | 'reply' = 'notification') {
+    async markNotificationRead(id: string, tab: 'notification' | 'announcement' | 'reply' = 'notification') {
       const found = this.currentItems(tab).find((item) => item.id === id)
       if (!found || !found.unread) return
       this.markLocalRead(tab, id)
       try {
         await NotificationApi.markRead(id)
         const next = await MessageCenterApi.bootstrap(20)
-        this.notifications = sortItems(next.notifications)
+        // 重新分流 official 通知到公告 bucket
+        const allNotifs = sortItems(next.notifications)
+        this.announcements = allNotifs.filter((item) => !!(item.official || item.meta?.official))
+        this.notifications = allNotifs.filter((item) => !(item.official || item.meta?.official))
         this.replies = sortItems(next.replies)
         this.orders = sortItems(next.orders)
         this.dmThreads = sortItems(next.dmThreads)

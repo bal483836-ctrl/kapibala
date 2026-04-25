@@ -276,7 +276,7 @@ export const InboxApi = {
 
 export const MessageCenterApi = {
   bootstrap: (take = 20) => apiGet<MessageCenterBootstrap>('/message-center/bootstrap', { take }),
-  markAllRead: (tab: 'notification' | 'reply' | 'order' | 'dm') => apiPost<{ ok: boolean; summary: MessageCenterSummary }>('/message-center/read-all', { tab }),
+  markAllRead: (tab: 'notification' | 'announcement' | 'reply' | 'order' | 'dm') => apiPost<{ ok: boolean; summary: MessageCenterSummary }>('/message-center/read-all', { tab: tab === 'announcement' ? 'notification' : tab }),
   markOrderRead: (orderId: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/read`),
   deliverOrder: (orderId: string, deliverable: string) => apiPost<{ ok: boolean; summary: MessageCenterSummary; order: { id: string; status: string; statusLabel: string; deliverable?: string; updatedAt: string } }>(`/message-center/orders/${orderId}/deliver`, { deliverable }),
   confirmOrder: (orderId: string, body: { rating?: number; review?: string } = {}) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/confirm`, body)
