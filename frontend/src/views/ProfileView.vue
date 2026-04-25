@@ -444,9 +444,19 @@ function formatCompactStat(value?: number) {
   return `${Math.round(num)}`
 }
 
+function formatTokenUnit(value?: number) {
+  const num = Math.max(0, Math.round(Number(value || 0)))
+  if (num >= 1_000_000) {
+    const m = num / 1_000_000
+    return `${m.toFixed(m >= 100 ? 0 : 1).replace(/\.0$/, '')}M`
+  }
+  const k = num / 1_000
+  return `${k.toFixed(k >= 100 ? 0 : 1).replace(/\.0$/, '')}K`
+}
+
 function formatTokenHint(value?: number) {
   const num = Math.max(0, Math.round(Number(value || 0)))
-  return `${num.toLocaleString('en-US')} tokens ≈ ${formatCompactStat(num)}`
+  return `${formatTokenUnit(num)} tokens`
 }
 
 function apiProviderLabel(provider?: string) {
@@ -711,7 +721,7 @@ const apiUsageCards = computed(() => {
       key: 'tokens',
       label: 'Token 消耗',
       value: formatCompactStat(Number(usage?.totalTokens || 12500)),
-      sub: '今日 tokens',
+      sub: `今日 ${formatTokenUnit(Number(usage?.totalTokens || 12500))}`,
       meta: `本月 ${formatCompactStat(apiQuotaDraft.value.monthlyUsedTokens)} / ${formatCompactStat(apiQuotaDraft.value.monthlyLimitTokens)}`,
       icon: '🔤',
       accent: 'token'
@@ -1005,7 +1015,7 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     publishedAt: '未公开',
     trainingCutoff: '2024年4月',
     rpmLimitText: '500 req/min',
-    tpmLimitText: '800K tokens',
+    tpmLimitText: '800K',
     concurrencyText: '50',
     featureSupportText: '✓ 支持',
     status: 'connected',
@@ -2278,7 +2288,7 @@ onMounted(() => {
                 top: `${Math.max(8, (chartPoints[chartHoverIdx].y / chartSvgHeight) * 100 - 16)}%`
               }">
                 <div class="line-chart-tooltip-date">{{ chartPoints[chartHoverIdx].date }}</div>
-                <div class="line-chart-tooltip-value">{{ apiMetricTab === 'cost' ? '¥' : '' }}{{ apiMetricTab === 'cost' ? chartPoints[chartHoverIdx].value.toFixed(2) : formatCompactStat(chartPoints[chartHoverIdx].value) }}{{ apiMetricTab === 'tokens' ? ' tokens' : apiMetricTab === 'requests' ? ' 次' : '' }}</div>
+                <div class="line-chart-tooltip-value">{{ apiMetricTab === 'cost' ? '¥' : '' }}{{ apiMetricTab === 'cost' ? chartPoints[chartHoverIdx].value.toFixed(2) : formatCompactStat(chartPoints[chartHoverIdx].value) }}{{ apiMetricTab === 'tokens' ? '' : apiMetricTab === 'requests' ? ' 次' : '' }}</div>
               </div>
             </div>
             <div class="usage-chart-legend">
@@ -2303,7 +2313,7 @@ onMounted(() => {
             <div class="api-table api-usage-table">
               <div class="api-table__head">
                 <span>模型</span>
-                <span>消耗 tokens</span>
+                <span>消耗</span>
                 <span>占比</span>
                 <span>预估费用</span>
                 <span>剩余额度</span>
@@ -2352,7 +2362,7 @@ onMounted(() => {
               <input v-model.number="apiQuotaDraft.dailyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
               <span class="quota-unit-label">tokens / 天</span>
             </div>
-            <div class="api-form-hint">范围：10K ~ 200K tokens · {{ formatTokenHint(apiQuotaDraft.dailyLimitTokens) }}</div>
+            <div class="api-form-hint">范围：10K ~ 200K · 当前 {{ formatTokenUnit(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-used-meta">今日已用: {{ formatCompactStat(apiQuotaDraft.dailyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill quota-progress-fill--green" :style="{ width: `${apiDailyQuotaPct}%` }"></div>
@@ -2368,7 +2378,7 @@ onMounted(() => {
               <input v-model.number="apiQuotaDraft.monthlyLimitTokens" class="api-config-input api-config-input--large" type="number" min="0" />
               <span class="quota-unit-label">tokens / 月</span>
             </div>
-            <div class="api-form-hint">范围：100K ~ 2M tokens · {{ formatTokenHint(apiQuotaDraft.monthlyLimitTokens) }}</div>
+            <div class="api-form-hint">范围：100K ~ 2M · 当前 {{ formatTokenUnit(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-used-meta">本月已用: {{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
@@ -2436,7 +2446,7 @@ onMounted(() => {
               <div class="kv-stats-grid">
                 <div class="kv-stat">
                   <div class="kv-stat-label">本月消耗</div>
-                  <div class="kv-stat-value">{{ formatCompactStat(key.used) }} tokens</div>
+                  <div class="kv-stat-value">{{ formatCompactStat(key.used) }}</div>
                 </div>
                 <div class="kv-stat">
                   <div class="kv-stat-label">账户余额</div>
@@ -2567,7 +2577,7 @@ onMounted(() => {
               <div style="margin-bottom:10px">
                 <label class="kv-field-label">额度</label>
                 <input v-model="createKeyForm.quotaTokens" class="fi" type="number" min="0" style="width:160px;font-size:12px" />
-                <div class="kv-field-hint">等价金额：<span style="color:var(--amber)">{{ formatTokenHint(Number(createKeyForm.quotaTokens || 0)) }}</span></div>
+                <div class="kv-field-hint">额度：<span style="color:var(--amber)">{{ formatTokenUnit(Number(createKeyForm.quotaTokens || 0)) }}</span></div>
               </div>
               <!-- 速率限制 -->
               <div style="margin-bottom:10px">
@@ -2809,7 +2819,7 @@ onMounted(() => {
                       <div>
                         <div class="api-market-feature-title">调用限制</div>
                         <div class="api-market-kv"><span>RPM 上限</span><strong>{{ model.rpmLimitText || '500 req/min' }}</strong></div>
-                        <div class="api-market-kv"><span>TPM 上限</span><strong>{{ model.tpmLimitText || '800K tokens' }}</strong></div>
+                        <div class="api-market-kv"><span>TPM 上限</span><strong>{{ model.tpmLimitText || '800K' }}</strong></div>
                         <div class="api-market-kv"><span>并发请求</span><strong>{{ model.concurrencyText || '50' }}</strong></div>
                         <div class="api-market-kv"><span>函数调用</span><strong>{{ model.featureSupportText || '✓ 支持' }}</strong></div>
                       </div>
