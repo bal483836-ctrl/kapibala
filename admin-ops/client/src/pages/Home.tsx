@@ -353,6 +353,20 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
   const mainRef = useRef<HTMLDivElement>(null)
   const [heroCollapsed, setHeroCollapsed] = useState(false)
 
+  // 30天用户增长折线图数据（必须在 early return 之前调用 useMemo）
+  const extCards = extended.data?.cards
+  const extSeries: any[] = extended.data?.series?.users || []
+  const totalUsersForChart = extCards?.totalUsers ?? (data?.cards?.totalUsers ?? 0)
+  const cumulativeData = useMemo(() => {
+    if (extSeries.length === 0) return []
+    const totalNew = extSeries.reduce((s: number, p: any) => s + (p.count || 0), 0)
+    let running = totalUsersForChart - totalNew
+    return extSeries.map((p: any) => {
+      running += (p.count || 0)
+      return { label: p.label, total: running, newCount: p.count || 0 }
+    })
+  }, [extSeries, totalUsersForChart])
+
   // 滚动折叠检测
   useEffect(() => {
     const el = mainRef.current
@@ -368,21 +382,7 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
 
   const { cards, series, system } = data
   const dauSeries = series?.users || []
-
-  // 30天用户增长折线图数据
-  const extCards = extended.data?.cards
-  const extSeries = extended.data?.series?.users || []
-  // 计算累计用户总量折线（从总用户数倒推）
   const totalUsers = extCards?.totalUsers ?? cards?.totalUsers ?? 0
-  const cumulativeData = useMemo(() => {
-    if (extSeries.length === 0) return []
-    const totalNew = extSeries.reduce((s: number, p: any) => s + (p.count || 0), 0)
-    let running = totalUsers - totalNew
-    return extSeries.map((p: any) => {
-      running += (p.count || 0)
-      return { label: p.label, total: running, newCount: p.count || 0 }
-    })
-  }, [extSeries, totalUsers])
 
   // SVG 折线图绘制
   const chartW = 720
