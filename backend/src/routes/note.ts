@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publishNoteEvent } from '../services/note-events.js'
+import { publishTrackEvent } from '../services/community-events.js'
 
 const NoteBody = z.object({
   title: z.string().max(240).default('未命名笔记'),
@@ -261,6 +262,21 @@ export function registerNoteRoutes(app: FastifyInstance) {
       meta: { pinned: created.pinned, folderId: created.folderId }
     })
 
+    // 社区埋点（fire-and-forget，不阻塞响应）
+    void publishTrackEvent({
+      eventName: 'content.note.created',
+      category: 'content',
+      userId: req.user!.sub,
+      properties: {
+        noteId: created.id,
+        folderId: created.folderId,
+        wordCount: created.wordCount,
+        tagsCount: (created.tags || []).length,
+        isPublic: created.isPublic,
+      },
+      context: { platform: 'web' },
+    })
+
     return created
   })
 
@@ -443,7 +459,30 @@ export function registerNoteRoutes(app: FastifyInstance) {
       source: 'notes-route',
       meta: { postId: post.id, publishLinkId: link.id, channel: link.channel, status: link.status }
     })
-
+    void publishTrackEvent({
+      eventName: 'content.note.published',
+      category: 'content',
+      userId: req.user!.sub,
+      properties: {
+        noteId: note.id,
+        postId: post.id,
+        publishLinkId: link.id,
+        channel: link.channel,
+        visibility: body.visibility,
+      },
+    })
+    void publishTrackEvent({
+      eventName: 'content.post.created',
+      category: 'content',
+      userId: req.user!.sub,
+      properties: {
+        postId: post.id,
+        type: body.type,
+        category: body.category,
+        wordCount: note.wordCount,
+        source: 'note-publish',
+      },
+    })
     return {
       ok: true,
       postId: post.id,

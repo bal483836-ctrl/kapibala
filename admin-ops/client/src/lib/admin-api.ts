@@ -527,18 +527,103 @@ export type TrackRuleItem = {
   updatedAt: string
 }
 
-/** 获取埋点事件总览（按分类统计） */
+/** 获取埋点事件总览（指标卡片+分类+TopN） */
 export async function getTrackOverview(session: AdminSession) {
   return request<{
-    totalToday: number
-    activeUsersToday: number
-    topEvent: string
-    anomalyCount: number
-    categories: Array<{ name: string; count: number; trend: number }>
-    recentHours: Array<{ hour: string; count: number }>
+    cards: Array<{ key: string; label: string; value: number; trend: number; category: string }>
+    categories: Array<{ name: string; count: number }>
+    topEvents: Array<{ eventName: string; count: number }>
   }>('/admin/track/overview', {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
+  })
+}
+
+/** 获取多事件折线图时间序列 */
+export async function getTrackTimeseries(session: AdminSession, params: {
+  eventNames: string[]
+  range?: 'today' | '24h' | '7d' | '30d' | '90d' | 'all'
+  metric?: 'count' | 'unique_users' | 'unique_sessions'
+}) {
+  const range = params.range || '7d'
+  const metric = params.metric || 'count'
+  const events = params.eventNames.join(',')
+  const url = `/admin/track/timeseries?eventNames=${encodeURIComponent(events)}&range=${range}&metric=${metric}`
+  return request<{
+    range: string
+    granularity: 'hour' | 'day' | 'week'
+    metric: string
+    series: Array<{ eventName: string; points: Array<{ time: string; value: number }> }>
+  }>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** Top 事件排行 */
+export async function getTrackTopEvents(session: AdminSession, params: {
+  range?: 'today' | '7d' | '30d'
+  category?: string
+  limit?: number
+} = {}) {
+  const { range = '7d', category, limit = 10 } = params
+  let url = `/admin/track/top-events?range=${range}&limit=${limit}`
+  if (category && category !== 'all') url += `&category=${category}`
+  return request<{ items: Array<{ eventName: string; category: string; count: number }> }>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 告警规则 CRUD */
+export type TrackAlertRule = {
+  id: string
+  name: string
+  eventName: string
+  windowMin: number
+  threshold: number
+  comparator: 'gt' | 'lt' | 'change_pct'
+  enabled: boolean
+  lastTriggeredAt: string | null
+  createdAt: string
+}
+
+export async function getTrackAlerts(session: AdminSession) {
+  return request<{ items: TrackAlertRule[] }>('/admin/track/alerts', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function createTrackAlert(session: AdminSession, body: {
+  name: string; eventName: string; windowMin: number; threshold: number;
+  comparator?: 'gt' | 'lt' | 'change_pct'; enabled?: boolean;
+}) {
+  return request<{ item: TrackAlertRule }>('/admin/track/alerts', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateTrackAlert(session: AdminSession, id: string, body: Partial<{
+  name: string; windowMin: number; threshold: number;
+  comparator: 'gt' | 'lt' | 'change_pct'; enabled: boolean;
+}>) {
+  return request<{ item: TrackAlertRule }>(`/admin/track/alerts/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteTrackAlert(session: AdminSession, id: string) {
+  return request<{ ok: boolean }>(`/admin/track/alerts/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'DELETE',
   })
 }
 
@@ -592,5 +677,15 @@ export async function getTrackRealtimeStream(session: AdminSession, limit = 50) 
   return request<{ items: TrackEventItem[] }>(`/admin/track/stream?limit=${limit}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
+  })
+}
+
+/** 同步初始化默认采集规则 */
+export async function seedTrackRules(session: AdminSession) {
+  return request<{ ok: boolean; synced: number }>('/admin/track/seed', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({}),
   })
 }

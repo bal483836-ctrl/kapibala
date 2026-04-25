@@ -51,6 +51,7 @@ export interface TrackEvent {
   eventName: TrackEventName
   category: string
   userId?: string | null
+  distinctId?: string
   sessionId?: string
   properties?: Record<string, unknown>
   context?: {
@@ -58,7 +59,7 @@ export interface TrackEvent {
     page?: string
     referrer?: string
   }
-  triggeredAt?: number
+  occurredAt?: number
 }
 
 // ===== 事件分类映射 =====
@@ -125,22 +126,29 @@ class KpblTracker {
 
   /** 追踪事件 */
   track(eventName: TrackEventName, properties?: Record<string, unknown>) {
+    // 获取或生成 distinctId（匿名用户稳定标识）
+    let distinctId = this.userId || ''
+    if (!distinctId && typeof localStorage !== 'undefined') {
+      distinctId = localStorage.getItem('kpbl_distinct_id') || ''
+      if (!distinctId) {
+        distinctId = `anon_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+        try { localStorage.setItem('kpbl_distinct_id', distinctId) } catch { /* private mode */ }
+      }
+    }
     const event: TrackEvent = {
       eventName,
       category: inferCategory(eventName),
       userId: this.userId,
+      distinctId,
       sessionId: getSessionId(),
-      properties: {
-        ...properties,
-        url: typeof window !== 'undefined' ? window.location.pathname : undefined,
-      },
+      properties: properties || {},
       context: {
         platform: 'web',
         page: typeof window !== 'undefined' ? window.location.pathname : undefined,
         referrer: typeof document !== 'undefined' ? document.referrer || undefined : undefined,
       },
-      triggeredAt: Date.now(),
-    }
+      occurredAt: Date.now(),
+    } as TrackEvent
     this.queue.push(event)
     if (this.queue.length >= this.MAX_QUEUE_SIZE) {
       this.flush()
@@ -151,7 +159,7 @@ class KpblTracker {
 
   /** 页面浏览事件 */
   page(pageName: string, properties?: Record<string, unknown>) {
-    this.track('community.post.viewed', { page: pageName, ...properties })
+    this.track('page.viewed' as TrackEventName, { page: pageName, ...properties })
   }
 
   private scheduleFlush() {

@@ -61,7 +61,18 @@ import {
   getTrackRules,
   updateTrackRule,
   getTrackRealtimeStream,
+  getTrackTimeseries,
+  getTrackTopEvents,
+  getTrackAlerts,
+  createTrackAlert,
+  updateTrackAlert,
+  deleteTrackAlert,
+  seedTrackRules,
 } from '@/lib/admin-api'
+import {
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
+  BarChart, Bar,
+} from 'recharts'
 import { renderMarkdown } from '@/lib/render-markdown'
 import { LivePreview } from '@/components/LivePreview'
 
@@ -404,6 +415,10 @@ export default function Home() {
           </div>
           <div className="admin-content">
             {current === 'dashboard.overview' && <DashboardOverview session={session} nav={setCurrent} />}
+            {current === 'analytics.overview' && <AnalyticsOverview session={session} />}
+            {current === 'analytics.timeseries' && <AnalyticsTimeseries session={session} />}
+            {current === 'analytics.events' && <AnalyticsEvents session={session} />}
+            {current === 'analytics.alerts' && <AnalyticsAlerts session={session} />}
             {current === 'ops.notice' && <OpsNotice session={session} />}
             {current === 'ops.tracking' && <OpsTracking session={session} />}
             {current === 'ops.feedback' && <OpsFeedback session={session} />}
@@ -2822,6 +2837,534 @@ function SystemSecurity() {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+
+/* ============================================================================
+ *  数据统计模块
+ *  4 个子页面：指标总览 / 趋势分析 / 事件明细 / 监控告警
+ * ============================================================================ */
+
+const TIME_RANGES = [
+  { key: 'today', label: '今日' },
+  { key: '7d', label: '近 7 天' },
+  { key: '30d', label: '近 30 天' },
+  { key: '90d', label: '近 90 天' },
+  { key: 'all', label: '至今' },
+] as const
+
+const METRIC_OPTIONS = [
+  { key: 'count', label: '事件数' },
+  { key: 'unique_users', label: '独立用户数' },
+  { key: 'unique_sessions', label: '独立会话数' },
+] as const
+
+// 推荐预设事件组合（覆盖常见监控目标）
+const PRESET_EVENT_GROUPS = [
+  { key: 'engagement', label: '互动指标', events: ['community.post.liked', 'community.post.commented', 'community.post.bookmarked'] },
+  { key: 'content', label: '内容创作', events: ['content.post.created', 'content.note.created', 'content.note.published'] },
+  { key: 'social', label: '社交关系', events: ['social.user.followed', 'social.user.unfollowed'] },
+  { key: 'growth', label: '用户增长', events: ['user.registered', 'user.login'] },
+  { key: 'search', label: '搜索行为', events: ['search.queried', 'search.no_results'] },
+  { key: 'moderation', label: '风控审核', events: ['moderation.report.submitted', 'moderation.user.suspended', 'moderation.content.removed'] },
+] as const
+
+const CHART_COLORS = ['#c8842e', '#3a7bd5', '#10b981', '#ef4444', '#8b5cf6']
+
+function fmtNum(n: number): string {
+  if (n >= 10000) return (n / 10000).toFixed(1) + '万'
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k'
+  return String(n)
+}
+
+function fmtTrend(trend: number): { text: string; color: string } {
+  if (trend > 0) return { text: `↑ ${trend}%`, color: '#10b981' }
+  if (trend < 0) return { text: `↓ ${Math.abs(trend)}%`, color: '#ef4444' }
+  return { text: '— 0%', color: '#7f8ba3' }
+}
+
+/* -------- 指标总览 -------- */
+function AnalyticsOverview({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getTrackOverview(session), [session])
+  const [seeding, setSeeding] = useState(false)
+
+  async function handleSeed() {
+    setSeeding(true)
+    try {
+      const r = await seedTrackRules(session)
+      showToast(`已同步 ${r.synced} 条采集规则`)
+      reload()
+    } catch (e: any) {
+      showToast(e?.message || '同步失败')
+    } finally {
+      setSeeding(false)
+    }
+  }
+
+  if (loading) return <Loading />
+  if (error) return <div style={{ padding: 24, color: '#ef4444' }}>{error}</div>
+  if (!data) return <Empty />
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* 顶部操作栏 */}
+      <div className="admin-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 16 }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>社区埋点指标总览</div>
+          <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 4 }}>
+            数据来自异步事件流，每分钟实时更新；历史数据从聚合表查询，性能稳定
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn" onClick={reload}>刷新</button>
+          <button className="btn btn-primary" onClick={handleSeed} disabled={seeding}>
+            {seeding ? '同步中…' : '同步采集规则'}
+          </button>
+        </div>
+      </div>
+
+      {/* 指标卡片 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12 }}>
+        {data.cards.map(card => {
+          const t = fmtTrend(card.trend)
+          return (
+            <div key={card.key} className="admin-card" style={{ padding: 16 }}>
+              <div style={{ fontSize: 11, color: '#7f8ba3', textTransform: 'uppercase' }}>{card.label}</div>
+              <div style={{ fontSize: 26, fontWeight: 700, color: '#1a1d26', marginTop: 6 }}>{fmtNum(card.value)}</div>
+              <div style={{ fontSize: 11, color: t.color, marginTop: 4 }}>{t.text} 较昨日</div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* 分类柱状图 */}
+      <div className="admin-card" style={{ padding: 16 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>今日事件分类分布</div>
+        {data.categories.length === 0 ? <Empty text="今日暂无事件" /> : (
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={data.categories}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+              <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Bar dataKey="count" fill="#c8842e" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+
+      {/* Top 5 事件 */}
+      <div className="admin-card" style={{ padding: 16 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>今日 Top 5 事件</div>
+        {data.topEvents.length === 0 ? <Empty /> : (
+          <table className="admin-table">
+            <thead><tr><th style={{ width: 50 }}>排名</th><th>事件名</th><th style={{ width: 120, textAlign: 'right' }}>触发次数</th></tr></thead>
+            <tbody>
+              {data.topEvents.map((e, i) => (
+                <tr key={e.eventName}>
+                  <td>{i + 1}</td>
+                  <td><code style={{ fontSize: 11, background: '#f6f4ee', padding: '2px 6px', borderRadius: 3 }}>{e.eventName}</code></td>
+                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtNum(e.count)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* -------- 趋势分析（多事件叠加折线图，支持时间维度切换） -------- */
+function AnalyticsTimeseries({ session }: { session: AdminSession }) {
+  const [presetKey, setPresetKey] = useState<string>('engagement')
+  const [customEvents, setCustomEvents] = useState<string>('')
+  const [range, setRange] = useState<typeof TIME_RANGES[number]['key']>('7d')
+  const [metric, setMetric] = useState<typeof METRIC_OPTIONS[number]['key']>('count')
+
+  const eventNames = useMemo(() => {
+    if (presetKey === 'custom') {
+      return customEvents.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5)
+    }
+    const preset = PRESET_EVENT_GROUPS.find(g => g.key === presetKey)
+    return (preset?.events as readonly string[] | undefined)?.slice() || []
+  }, [presetKey, customEvents])
+
+  const { data, loading, error, reload } = useApi(
+    () => eventNames.length > 0
+      ? getTrackTimeseries(session, { eventNames, range, metric })
+      : Promise.resolve({ range, granularity: 'day' as const, metric, series: [] }),
+    [session, eventNames.join(','), range, metric]
+  )
+
+  // 把 N 条 series 转成 recharts 的横向数据：[{ time, eventA, eventB, ... }]
+  const chartData = useMemo(() => {
+    if (!data || data.series.length === 0) return []
+    const timeMap = new Map<string, Record<string, string | number>>()
+    for (const s of data.series) {
+      for (const p of s.points) {
+        const timeKey = data.granularity === 'hour'
+          ? new Date(p.time).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+          : p.time.slice(0, 10)
+        if (!timeMap.has(timeKey)) timeMap.set(timeKey, { time: timeKey })
+        timeMap.get(timeKey)![s.eventName] = p.value
+      }
+    }
+    return Array.from(timeMap.values()).sort((a, b) => String(a.time).localeCompare(String(b.time)))
+  }, [data])
+
+  const totals = useMemo(() => {
+    if (!data) return [] as Array<{ eventName: string; total: number }>
+    return data.series.map(s => ({
+      eventName: s.eventName,
+      total: s.points.reduce((acc, p) => acc + p.value, 0),
+    }))
+  }, [data])
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 控制栏 */}
+      <div className="admin-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div>
+            <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>事件组合</label>
+            <select className="admin-select" value={presetKey} onChange={e => setPresetKey(e.target.value)} style={{ minWidth: 160 }}>
+              {PRESET_EVENT_GROUPS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+              <option value="custom">自定义事件名</option>
+            </select>
+          </div>
+          <div>
+            <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>时间范围</label>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {TIME_RANGES.map(r => (
+                <button
+                  key={r.key}
+                  className={`btn ${range === r.key ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 11, padding: '6px 10px' }}
+                  onClick={() => setRange(r.key)}
+                >{r.label}</button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>指标</label>
+            <select className="admin-select" value={metric} onChange={e => setMetric(e.target.value as never)}>
+              {METRIC_OPTIONS.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+            </select>
+          </div>
+          <div style={{ marginLeft: 'auto' }}>
+            <button className="btn" onClick={reload}>刷新</button>
+          </div>
+        </div>
+        {presetKey === 'custom' && (
+          <input
+            className="admin-input"
+            placeholder="输入事件名（最多 5 个，用逗号分隔），例如：community.post.liked, content.post.created"
+            value={customEvents}
+            onChange={e => setCustomEvents(e.target.value)}
+          />
+        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {eventNames.map((n, i) => (
+            <span key={n} className="tag" style={{ background: '#fef3e0', color: CHART_COLORS[i] || '#c8842e', border: `1px solid ${CHART_COLORS[i] || '#c8842e'}40` }}>
+              <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: CHART_COLORS[i] || '#c8842e', marginRight: 6 }} />
+              {n}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* 折线图 */}
+      <div className="admin-card" style={{ padding: 16, minHeight: 380 }}>
+        {loading ? <Loading /> : error ? <div style={{ color: '#ef4444' }}>{error}</div>
+          : eventNames.length === 0 ? <Empty text="请先选择事件" />
+          : chartData.length === 0 ? <Empty text="所选时间范围内暂无数据" />
+          : (
+            <ResponsiveContainer width="100%" height={360}>
+              <LineChart data={chartData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                <XAxis dataKey="time" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                {data!.series.map((s, i) => (
+                  <Line
+                    key={s.eventName}
+                    type="monotone"
+                    dataKey={s.eventName}
+                    stroke={CHART_COLORS[i % CHART_COLORS.length]}
+                    strokeWidth={2}
+                    dot={{ r: 2 }}
+                    activeDot={{ r: 5 }}
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+      </div>
+
+      {/* 汇总 */}
+      {totals.length > 0 && (
+        <div className="admin-card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>区间汇总</div>
+          <table className="admin-table">
+            <thead><tr><th>事件名</th><th style={{ width: 140, textAlign: 'right' }}>累计{METRIC_OPTIONS.find(m => m.key === metric)?.label}</th></tr></thead>
+            <tbody>
+              {totals.map((t, i) => (
+                <tr key={t.eventName}>
+                  <td>
+                    <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: CHART_COLORS[i % CHART_COLORS.length], marginRight: 8 }} />
+                    <code style={{ fontSize: 11 }}>{t.eventName}</code>
+                  </td>
+                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtNum(t.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* -------- 事件明细 -------- */
+function AnalyticsEvents({ session }: { session: AdminSession }) {
+  const [page, setPage] = useState(1)
+  const [filters, setFilters] = useState({ eventName: '', category: 'all', userId: '' })
+  const { data, loading, error, reload } = useApi(
+    () => getTrackEvents(session, { page, pageSize: 30, ...filters }),
+    [session, page, filters.eventName, filters.category, filters.userId]
+  )
+  const [selected, setSelected] = useState<any>(null)
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="admin-card" style={{ padding: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input className="admin-input" placeholder="按事件名搜索（如 community.post.liked）" value={filters.eventName}
+          onChange={e => { setFilters({ ...filters, eventName: e.target.value }); setPage(1) }}
+          style={{ minWidth: 240 }} />
+        <select className="admin-select" value={filters.category}
+          onChange={e => { setFilters({ ...filters, category: e.target.value }); setPage(1) }}>
+          <option value="all">全部分类</option>
+          <option value="content">内容</option>
+          <option value="community">社区互动</option>
+          <option value="resource">资源</option>
+          <option value="social">社交</option>
+          <option value="search">搜索</option>
+          <option value="ai">AI</option>
+          <option value="user">用户</option>
+          <option value="moderation">风控</option>
+        </select>
+        <input className="admin-input" placeholder="按用户 ID 筛选" value={filters.userId}
+          onChange={e => { setFilters({ ...filters, userId: e.target.value }); setPage(1) }}
+          style={{ minWidth: 180 }} />
+        <button className="btn" onClick={reload}>刷新</button>
+      </div>
+
+      <div className="admin-card" style={{ padding: 0 }}>
+        {loading ? <Loading /> : error ? <div style={{ padding: 16, color: '#ef4444' }}>{error}</div>
+          : !data || data.items.length === 0 ? <Empty />
+          : (
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 160 }}>时间</th>
+                  <th>事件名</th>
+                  <th style={{ width: 110 }}>分类</th>
+                  <th>用户</th>
+                  <th>属性</th>
+                  <th style={{ width: 60 }}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map(ev => (
+                  <tr key={ev.id}>
+                    <td style={{ fontSize: 11, color: '#7f8ba3' }}>{formatTime(ev.createdAt || (ev as any).occurredAt)}</td>
+                    <td><code style={{ fontSize: 11 }}>{ev.eventName}</code></td>
+                    <td><Tag text={ev.category} /></td>
+                    <td>{ev.user ? <span>{(ev.user as any).nickname || (ev.user as any).username}</span> : <span style={{ color: '#9ca3af' }}>匿名</span>}</td>
+                    <td style={{ fontSize: 11, color: '#5d6677', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {ev.properties ? JSON.stringify(ev.properties) : '-'}
+                    </td>
+                    <td><button className="btn" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => setSelected(ev)}>详情</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        {data && data.total > 30 && (
+          <div style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #e9e6dc' }}>
+            <div style={{ fontSize: 11, color: '#7f8ba3' }}>共 {data.total} 条 · 第 {page} 页</div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button className="btn" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>上一页</button>
+              <button className="btn" disabled={!data.hasMore} onClick={() => setPage(p => p + 1)}>下一页</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <div className="admin-modal-overlay" onClick={() => setSelected(null)}>
+          <div className="admin-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 720 }}>
+            <div className="admin-modal-header">
+              <div style={{ fontSize: 14, fontWeight: 600 }}>事件详情</div>
+              <button className="btn" onClick={() => setSelected(null)}>关闭</button>
+            </div>
+            <div style={{ padding: 16, fontSize: 12 }}>
+              <div style={{ marginBottom: 8 }}><strong>事件名：</strong><code>{selected.eventName}</code></div>
+              <div style={{ marginBottom: 8 }}><strong>分类：</strong>{selected.category}</div>
+              <div style={{ marginBottom: 8 }}><strong>时间：</strong>{formatTime(selected.createdAt || selected.occurredAt)}</div>
+              <div style={{ marginBottom: 8 }}><strong>用户：</strong>{selected.user ? `${selected.user.nickname || selected.user.username} (${selected.userId})` : '匿名'}</div>
+              <div style={{ marginBottom: 8 }}><strong>会话：</strong><code style={{ fontSize: 10 }}>{selected.sessionId || '-'}</code></div>
+              <div style={{ marginBottom: 8 }}><strong>属性：</strong></div>
+              <pre style={{ background: '#f9f7f1', padding: 12, borderRadius: 4, fontSize: 11, overflow: 'auto', maxHeight: 220 }}>{JSON.stringify(selected.properties || {}, null, 2)}</pre>
+              <div style={{ marginTop: 8, marginBottom: 8 }}><strong>上下文：</strong></div>
+              <pre style={{ background: '#f9f7f1', padding: 12, borderRadius: 4, fontSize: 11, overflow: 'auto', maxHeight: 180 }}>{JSON.stringify(selected.context || {}, null, 2)}</pre>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* -------- 监控告警 -------- */
+function AnalyticsAlerts({ session }: { session: AdminSession }) {
+  const { data, loading, error, reload } = useApi(() => getTrackAlerts(session), [session])
+  const [creating, setCreating] = useState(false)
+  const [form, setForm] = useState({
+    name: '',
+    eventName: '',
+    windowMin: 60,
+    threshold: 100,
+    comparator: 'gt' as 'gt' | 'lt' | 'change_pct',
+    enabled: true,
+  })
+
+  async function handleCreate() {
+    if (!form.name || !form.eventName) return showToast('请填写名称与事件名')
+    try {
+      await createTrackAlert(session, form)
+      showToast('告警规则已创建')
+      setCreating(false)
+      setForm({ name: '', eventName: '', windowMin: 60, threshold: 100, comparator: 'gt', enabled: true })
+      reload()
+    } catch (e: any) {
+      showToast(e?.message || '创建失败')
+    }
+  }
+
+  async function handleToggle(id: string, enabled: boolean) {
+    try { await updateTrackAlert(session, id, { enabled: !enabled }); reload() } catch (e: any) { showToast(e?.message || '更新失败') }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('确认删除该告警规则？')) return
+    try { await deleteTrackAlert(session, id); showToast('已删除'); reload() } catch (e: any) { showToast(e?.message || '删除失败') }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="admin-card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>关键指标监控告警</div>
+          <div style={{ fontSize: 11, color: '#7f8ba3', marginTop: 4 }}>
+            当指定事件在时间窗口内的数量超过/低于阈值时触发告警，写入操作日志并通知管理员
+          </div>
+        </div>
+        <button className="btn btn-primary" onClick={() => setCreating(true)}>+ 新建告警规则</button>
+      </div>
+
+      <div className="admin-card" style={{ padding: 0 }}>
+        {loading ? <Loading /> : error ? <div style={{ padding: 16, color: '#ef4444' }}>{error}</div>
+          : !data || data.items.length === 0 ? <Empty text="暂无告警规则" />
+          : (
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>规则名称</th>
+                  <th>监控事件</th>
+                  <th style={{ width: 100 }}>窗口</th>
+                  <th style={{ width: 140 }}>条件</th>
+                  <th style={{ width: 160 }}>最近触发</th>
+                  <th style={{ width: 100 }}>状态</th>
+                  <th style={{ width: 130 }}>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map(rule => (
+                  <tr key={rule.id}>
+                    <td>{rule.name}</td>
+                    <td><code style={{ fontSize: 11 }}>{rule.eventName}</code></td>
+                    <td>{rule.windowMin} 分钟</td>
+                    <td>
+                      {rule.comparator === 'gt' && `> ${rule.threshold}`}
+                      {rule.comparator === 'lt' && `< ${rule.threshold}`}
+                      {rule.comparator === 'change_pct' && `环比 ±${rule.threshold}%`}
+                    </td>
+                    <td style={{ fontSize: 11, color: '#7f8ba3' }}>{rule.lastTriggeredAt ? formatTime(rule.lastTriggeredAt) : '未触发'}</td>
+                    <td><Tag text={rule.enabled ? '启用' : '已停用'} /></td>
+                    <td>
+                      <button className="btn" style={{ fontSize: 11, padding: '4px 8px', marginRight: 4 }} onClick={() => handleToggle(rule.id, rule.enabled)}>
+                        {rule.enabled ? '停用' : '启用'}
+                      </button>
+                      <button className="btn" style={{ fontSize: 11, padding: '4px 8px', color: '#ef4444' }} onClick={() => handleDelete(rule.id)}>删除</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+      </div>
+
+      {creating && (
+        <div className="admin-modal-overlay" onClick={() => setCreating(false)}>
+          <div className="admin-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 540 }}>
+            <div className="admin-modal-header">
+              <div style={{ fontSize: 14, fontWeight: 600 }}>新建告警规则</div>
+              <button className="btn" onClick={() => setCreating(false)}>关闭</button>
+            </div>
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>规则名称</label>
+                <input className="admin-input" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="如：注册量异常告警" />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>监控事件</label>
+                <input className="admin-input" value={form.eventName} onChange={e => setForm({ ...form, eventName: e.target.value })} placeholder="如：user.registered" />
+              </div>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>时间窗口（分钟）</label>
+                  <input className="admin-input" type="number" value={form.windowMin}
+                    onChange={e => setForm({ ...form, windowMin: parseInt(e.target.value) || 60 })} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>条件</label>
+                  <select className="admin-select" value={form.comparator}
+                    onChange={e => setForm({ ...form, comparator: e.target.value as never })}
+                    style={{ width: '100%' }}>
+                    <option value="gt">大于阈值</option>
+                    <option value="lt">小于阈值</option>
+                    <option value="change_pct">环比变化率</option>
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: '#7f8ba3', display: 'block', marginBottom: 4 }}>阈值</label>
+                  <input className="admin-input" type="number" value={form.threshold}
+                    onChange={e => setForm({ ...form, threshold: parseInt(e.target.value) || 0 })} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+                <button className="btn" onClick={() => setCreating(false)}>取消</button>
+                <button className="btn btn-primary" onClick={handleCreate}>创建</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

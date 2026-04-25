@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { rateLimitCheck } from '../db/redis.js'
+import { publishTrackEvent } from '../services/community-events.js'
 
 export const IdeaCommentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -251,6 +252,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.post('/models/:id/download', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     await app.prisma.model.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
+    void publishTrackEvent({
+      eventName: 'resource.downloaded',
+      category: 'resource',
+      userId: req.user!.sub,
+      properties: { resourceType: 'model', resourceId: id },
+    })
     return { url: `/uploads/models/${id}.tar.gz` }
   })
 
@@ -1142,6 +1149,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.tagline || body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishTrackEvent({
+      eventName: 'content.idea.created',
+      category: 'content',
+      userId: req.user!.sub,
+      properties: { ideaId: idea.id, category: idea.category, tagsCount: (body.tags || []).length },
+    })
     return { id: idea.id, slug: idea.slug, status: 'pending', message: 'Idea 已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -1160,6 +1173,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
       } else {
         await app.prisma.ideaLike.create({ data: { ideaId: id, userId } })
         await app.prisma.idea.update({ where: { id }, data: { likesCount: { increment: 1 } } }).catch(() => {})
+        void publishTrackEvent({
+          eventName: 'community.idea.liked',
+          category: 'community',
+          userId,
+          properties: { ideaId: id },
+        })
         return { liked: true, likes: idea.likesCount + 1 }
       }
     } catch (e: any) {

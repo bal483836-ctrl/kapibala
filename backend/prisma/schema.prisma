@@ -1314,23 +1314,27 @@ model IdeaBookmark {
   @@index([userId])
 }
 
-// ===== 社区埋点 =====
+// ===== 社区埋点 v2.0 =====
 model TrackEvent {
   id         String   @id @default(cuid())
   eventName  String
   category   String
   userId     String?
+  distinctId String   // 稳定标识 (用户已登录=userId; 未登录=匿名ID)
   sessionId  String?
   properties Json?
   context    Json?
-  createdAt  DateTime @default(now())
+  internal   Boolean  @default(false) // 内部/测试账号产生的事件，不计入指标
+  occurredAt DateTime @default(now())  // 事件实际发生时间
+  ingestedAt DateTime @default(now())  // 入库时间（Worker 写入时）
 
   user User? @relation("TrackEventUser", fields: [userId], references: [id], onDelete: SetNull)
 
-  @@index([eventName, createdAt])
-  @@index([category, createdAt])
-  @@index([userId, createdAt])
-  @@index([createdAt])
+  @@index([eventName, occurredAt])
+  @@index([category, occurredAt])
+  @@index([userId, occurredAt])
+  @@index([distinctId, occurredAt])
+  @@index([occurredAt])
 }
 
 model TrackRule {
@@ -1349,14 +1353,48 @@ model TrackRule {
 }
 
 // ===== Admin Profile (独立于社区账号) =====
-// 管理员在后台系统的展示资料，与社区 User 表完全隔离
-// adminId 对应 User.id（role=ADMIN/MODERATOR），但资料字段独立维护
 model AdminProfile {
   id          String   @id @default(cuid())
-  adminId     String   @unique          // 对应 User.id，仅用于关联身份，不共享资料
-  displayName String   @default("管理员") // 后台展示名称，不影响社区昵称
-  avatar      String?                   // 后台头像 URL，不影响社区头像
-  bio         String?                   // 后台简介
+  adminId     String   @unique
+  displayName String   @default("管理员")
+  avatar      String?
+  bio         String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// 按日预聚合指标表，加速多时间维度折线图查询
+model TrackDailyMetric {
+  id             String   @id @default(cuid())
+  date           DateTime @db.Date
+  eventName      String
+  category       String
+  eventCount     Int      @default(0)
+  uniqueUsers    Int      @default(0)
+  uniqueSessions Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([date, eventName])
+  @@index([date])
+  @@index([category, date])
+  @@index([eventName, date])
+}
+
+// 告警规则表
+model TrackAlertRule {
+  id           String   @id @default(cuid())
+  name         String
+  eventName    String
+  windowMin    Int      @default(60)
+  threshold    Int
+  comparator   String   @default("gt")
+  enabled      Boolean  @default(true)
+  lastTriggeredAt DateTime?
+  triggerCount Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([eventName])
+  @@index([enabled])
 }

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { cacheGet, cacheSet } from '../db/redis.js'
 import { getSearchCacheKey, normalizeSearchQuery } from '../lib/hot-path.js'
+import { publishTrackEvent } from '../services/community-events.js'
 
 export function registerSearchRoutes(app: FastifyInstance) {
   app.get('/search', async (req) => {
@@ -235,6 +236,28 @@ export function registerSearchRoutes(app: FastifyInstance) {
     }
 
     await cacheSet(cacheKey, response, 45)
+
+    // 社区埋点：搜索查询 + 零结果
+    const totalResults =
+      (response.notes?.length || 0) + (response.posts?.length || 0) + (response.users?.length || 0) +
+      (response.tools?.length || 0) + (response.models?.length || 0) + (response.datasets?.length || 0) +
+      (response.videos?.length || 0) + (response.skills?.length || 0) + (response.mcp?.length || 0) + (response.services?.length || 0)
+    let userId: string | null = null
+    try { await req.jwtVerify(); userId = (req.user as { sub?: string })?.sub || null } catch { /* anon */ }
+    void publishTrackEvent({
+      eventName: 'search.queried',
+      category: 'search',
+      userId,
+      properties: { query: rawQuery.slice(0, 100), scope: scope || 'all', resultsCount: totalResults },
+    })
+    if (totalResults === 0) {
+      void publishTrackEvent({
+        eventName: 'search.no_results',
+        category: 'search',
+        userId,
+        properties: { query: rawQuery.slice(0, 100), scope: scope || 'all' },
+      })
+    }
     return response
   })
 

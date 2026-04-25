@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publicUser } from '../services/auth.js'
 import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
+import { publishTrackEvent } from '../services/community-events.js'
 
 const followListQuerySchema = z.object({
   tab: z.enum(['following', 'followers']).default('following'),
@@ -234,6 +235,12 @@ export function registerUserRoutes(app: FastifyInstance) {
     const u = await app.prisma.user.update({ where: { id: req.user!.sub }, data: body })
     await cacheDel(`user:${u.id}`)
     await cacheDel(`stats:${u.id}`)
+    void publishTrackEvent({
+      eventName: 'user.profile.updated',
+      category: 'user',
+      userId: req.user!.sub,
+      properties: { fields: Object.keys(body) },
+    })
     return publicUser(u)
   })
 
@@ -250,9 +257,21 @@ export function registerUserRoutes(app: FastifyInstance) {
     if (existing) {
       await app.prisma.follow.delete({ where: { id: existing.id } })
       await Promise.allSettled([cacheDel(`stats:${req.user!.sub}`), cacheDel(`stats:${id}`)])
+      void publishTrackEvent({
+        eventName: 'social.user.unfollowed',
+        category: 'social',
+        userId: req.user!.sub,
+        properties: { targetUserId: id },
+      })
       return { following: false }
     }
     await app.prisma.follow.create({ data: { fromUserId: req.user!.sub, toUserId: id } })
+    void publishTrackEvent({
+      eventName: 'social.user.followed',
+      category: 'social',
+      userId: req.user!.sub,
+      properties: { targetUserId: id },
+    })
     await app.prisma.notification.create({
       data: {
         userId: id,

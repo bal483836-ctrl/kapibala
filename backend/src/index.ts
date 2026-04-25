@@ -40,6 +40,7 @@ import { registerTrackRoutes } from './routes/track.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
+import { startTrackWorker, stopTrackWorker, aggregateDailyMetrics, cleanupExpiredEvents } from './services/community-events.js'
 import { closeNoteSideEffectQueue, createNoteSideEffectWorker } from './queue/note-side-effects.js'
 
 export async function buildApp() {
@@ -167,7 +168,25 @@ export async function buildApp() {
     await startNoteSearchProjectionConsumer()
   }
 
+  // 启动埋点 Worker（消费 Redis Stream 写入 PostgreSQL）
+  await startTrackWorker().catch((err) => app.log.warn({ err }, 'track worker start failed'))
+
+  // 每小时运行一次日聚合（仅当到达凌晨 02:00 UTC 时）与过期清理
+  const aggregationInterval = setInterval(() => {
+    const now = new Date()
+    if (now.getUTCHours() === 2 && now.getUTCMinutes() < 5) {
+      aggregateDailyMetrics()
+        .then((r) => app.log.info({ ...r }, 'daily metrics aggregated'))
+        .catch((err) => app.log.warn({ err }, 'daily aggregation failed'))
+      cleanupExpiredEvents()
+        .then((r) => app.log.info({ ...r }, 'expired events cleaned'))
+        .catch((err) => app.log.warn({ err }, 'cleanup failed'))
+    }
+  }, 5 * 60 * 1000)
+
   app.addHook('onClose', async () => {
+    clearInterval(aggregationInterval)
+    stopTrackWorker()
     if (noteSideEffectWorker) {
       await noteSideEffectWorker.close()
       await closeNoteSideEffectQueue()
