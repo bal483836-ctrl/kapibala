@@ -737,34 +737,58 @@ const apiUsageCards = computed(() => {
   ]
 })
 
-const apiUsageSeries = computed(() => (apiUsage.value?.daily || []).map((item) => ({
-  date: item.date,
-  value: apiMetricTab.value === 'cost'
-    ? Number(item.costCny || 0)
-    : apiMetricTab.value === 'requests'
-      ? Number(item.requests || 0)
-      : Number(item.tokens || 0),
-  tokens: Number(item.tokens || 0),
-  requests: Number(item.requests || 0),
-  costCny: Number(item.costCny || 0)
-})))
+const apiUsageSeries = computed(() => {
+  const raw = apiUsage.value?.daily || []
+  // 构建日期索引
+  const byDate: Record<string, { tokens: number; requests: number; costCny: number }> = {}
+  for (const item of raw) {
+    byDate[item.date] = { tokens: Number(item.tokens || 0), requests: Number(item.requests || 0), costCny: Number(item.costCny || 0) }
+  }
+  // 生成完整日期序列（前端保险）
+  const days = apiWindowDays.value
+  const result: Array<{ date: string; value: number; tokens: number; requests: number; costCny: number }> = []
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400_000)
+    const dateStr = d.toISOString().slice(0, 10)
+    const stat = byDate[dateStr] || { tokens: 0, requests: 0, costCny: 0 }
+    result.push({
+      date: dateStr,
+      value: apiMetricTab.value === 'cost' ? stat.costCny : apiMetricTab.value === 'requests' ? stat.requests : stat.tokens,
+      tokens: stat.tokens,
+      requests: stat.requests,
+      costCny: stat.costCny
+    })
+  }
+  return result
+})
 const apiSeriesMax = computed(() => Math.max(1, ...apiUsageSeries.value.map((item) => item.value || 0)))
 
 // ── SVG 折线图计算 ──
-const chartSvgWidth = 600
-const chartSvgHeight = 144
-const chartPadding = { top: 20, right: 16, bottom: 24, left: 48 }
+const chartSvgWidth = 720
+const chartSvgHeight = 180
+const chartPadding = { top: 18, right: 20, bottom: 28, left: 50 }
+
+function niceNum(range: number, round: boolean): number {
+  const exp = Math.floor(Math.log10(range))
+  const frac = range / Math.pow(10, exp)
+  let nice: number
+  if (round) {
+    nice = frac < 1.5 ? 1 : frac < 3 ? 2 : frac < 7 ? 5 : 10
+  } else {
+    nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10
+  }
+  return nice * Math.pow(10, exp)
+}
 
 const chartYTicks = computed(() => {
   const max = apiSeriesMax.value
   if (max <= 0) return [0]
-  // 生成 4-5 个刻度
-  const step = Math.pow(10, Math.floor(Math.log10(max))) || 1
-  const niceStep = max / step < 2 ? step / 4 : max / step < 5 ? step / 2 : step
+  const niceRange = niceNum(max, false)
+  const tickSpacing = niceNum(niceRange / 4, true)
   const ticks: number[] = []
-  for (let v = 0; v <= max * 1.1; v += niceStep) {
+  for (let v = 0; v <= niceRange + tickSpacing * 0.5; v += tickSpacing) {
     ticks.push(Math.round(v))
-    if (ticks.length >= 5) break
+    if (ticks.length >= 6) break
   }
   if (ticks.length < 2) ticks.push(Math.round(max))
   return ticks
@@ -2216,43 +2240,47 @@ onMounted(() => {
                 </div>
               </div>
             </div>
-            <div v-if="apiUsageSeries.length" class="line-chart-wrap">
-              <svg class="line-chart-svg" :viewBox="`0 0 ${chartSvgWidth} ${chartSvgHeight}`" preserveAspectRatio="none" @mouseleave="chartHoverIdx = -1">
+            <div class="line-chart-wrap">
+              <svg class="line-chart-svg" :viewBox="`0 0 ${chartSvgWidth} ${chartSvgHeight}`" preserveAspectRatio="xMidYMid meet" @mouseleave="chartHoverIdx = -1">
                 <defs>
                   <linearGradient id="lineChartGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#d7922f" stop-opacity="0.35" />
-                    <stop offset="100%" stop-color="#d7922f" stop-opacity="0.02" />
+                    <stop offset="0%" stop-color="#d7922f" stop-opacity="0.3" />
+                    <stop offset="100%" stop-color="#d7922f" stop-opacity="0.01" />
                   </linearGradient>
                 </defs>
                 <!-- Y 轴网格线 + 刻度 -->
                 <template v-for="tick in chartYTicks" :key="'yt-' + tick">
-                  <line :x1="chartPadding.left" :x2="chartSvgWidth - chartPadding.right" :y1="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom)" :y2="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom)" stroke="rgba(255,255,255,0.06)" stroke-width="0.5" />
-                  <text :x="chartPadding.left - 6" :y="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom) + 3" text-anchor="end" class="line-chart-tick">{{ formatCompactStat(tick) }}</text>
+                  <line :x1="chartPadding.left" :x2="chartSvgWidth - chartPadding.right" :y1="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom)" :y2="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom)" class="line-chart-gridline" />
+                  <text :x="chartPadding.left - 8" :y="chartPadding.top + (chartSvgHeight - chartPadding.top - chartPadding.bottom) - (tick / chartYMax) * (chartSvgHeight - chartPadding.top - chartPadding.bottom) + 3.5" text-anchor="end" class="line-chart-tick">{{ formatCompactStat(tick) }}</text>
                 </template>
+                <!-- Hover 竖线指示器 -->
+                <line v-if="chartHoverIdx >= 0 && chartPoints[chartHoverIdx]" :x1="chartPoints[chartHoverIdx].x" :x2="chartPoints[chartHoverIdx].x" :y1="chartPadding.top" :y2="chartSvgHeight - chartPadding.bottom" class="line-chart-hover-line" />
                 <!-- 填充区域 -->
                 <path v-if="chartAreaPath" :d="chartAreaPath" fill="url(#lineChartGrad)" />
                 <!-- 折线 -->
                 <path v-if="chartLinePath" :d="chartLinePath" fill="none" stroke="#d7922f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
                 <!-- 数据点 -->
                 <template v-for="(pt, idx) in chartPoints" :key="'pt-' + idx">
-                  <circle :cx="pt.x" :cy="pt.y" :r="chartHoverIdx === idx ? 4 : 2.5" :fill="chartHoverIdx === idx ? '#fff' : '#d7922f'" :stroke="chartHoverIdx === idx ? '#d7922f' : 'none'" :stroke-width="chartHoverIdx === idx ? 2 : 0" style="transition: r .12s, fill .12s" />
+                  <circle :cx="pt.x" :cy="pt.y" :r="chartHoverIdx === idx ? 4.5 : 2" :fill="chartHoverIdx === idx ? '#fff' : '#d7922f'" :stroke="chartHoverIdx === idx ? '#d7922f' : 'none'" :stroke-width="chartHoverIdx === idx ? 2.5 : 0" style="transition: r .15s ease, fill .15s ease" />
                 </template>
-                <!-- X 轴日期标签 -->
+                <!-- X 轴日期标签（智能间隔） -->
                 <template v-for="(pt, idx) in chartPoints" :key="'xl-' + idx">
-                  <text v-if="apiUsageSeries.length <= 10 || idx % Math.ceil(apiUsageSeries.length / 10) === 0 || idx === apiUsageSeries.length - 1" :x="pt.x" :y="chartSvgHeight - 4" text-anchor="middle" class="line-chart-xlabel">{{ pt.date.slice(5) }}</text>
+                  <text v-if="apiWindowDays <= 7 || idx === 0 || idx === apiUsageSeries.length - 1 || (apiWindowDays <= 14 && idx % 2 === 0) || (apiWindowDays > 14 && idx % Math.ceil(apiUsageSeries.length / 8) === 0)" :x="pt.x" :y="chartSvgHeight - 6" text-anchor="middle" class="line-chart-xlabel">{{ pt.date.slice(5) }}</text>
                 </template>
                 <!-- 透明热区用于 hover -->
                 <template v-for="(pt, idx) in chartPoints" :key="'hov-' + idx">
-                  <rect :x="pt.x - (chartSvgWidth / apiUsageSeries.length / 2)" :y="chartPadding.top" :width="chartSvgWidth / apiUsageSeries.length" :height="chartSvgHeight - chartPadding.top - chartPadding.bottom" fill="transparent" @mouseenter="chartHoverIdx = idx" />
+                  <rect :x="pt.x - (chartSvgWidth / Math.max(1, apiUsageSeries.length) / 2)" :y="0" :width="chartSvgWidth / Math.max(1, apiUsageSeries.length)" :height="chartSvgHeight" fill="transparent" @mouseenter="chartHoverIdx = idx" />
                 </template>
               </svg>
               <!-- Tooltip -->
-              <div v-if="chartHoverIdx >= 0 && chartPoints[chartHoverIdx]" class="line-chart-tooltip" :style="{ left: `${(chartPoints[chartHoverIdx].x / chartSvgWidth) * 100}%`, top: `${(chartPoints[chartHoverIdx].y / chartSvgHeight) * 100 - 14}%` }">
+              <div v-if="chartHoverIdx >= 0 && chartPoints[chartHoverIdx]" class="line-chart-tooltip" :style="{
+                left: `${Math.min(88, Math.max(12, (chartPoints[chartHoverIdx].x / chartSvgWidth) * 100))}%`,
+                top: `${Math.max(8, (chartPoints[chartHoverIdx].y / chartSvgHeight) * 100 - 16)}%`
+              }">
                 <div class="line-chart-tooltip-date">{{ chartPoints[chartHoverIdx].date }}</div>
-                <div class="line-chart-tooltip-value">{{ apiMetricTab === 'cost' ? '¥' : '' }}{{ formatCompactStat(chartPoints[chartHoverIdx].value) }}{{ apiMetricTab === 'tokens' ? ' tokens' : apiMetricTab === 'requests' ? ' 次' : '' }}</div>
+                <div class="line-chart-tooltip-value">{{ apiMetricTab === 'cost' ? '¥' : '' }}{{ apiMetricTab === 'cost' ? chartPoints[chartHoverIdx].value.toFixed(2) : formatCompactStat(chartPoints[chartHoverIdx].value) }}{{ apiMetricTab === 'tokens' ? ' tokens' : apiMetricTab === 'requests' ? ' 次' : '' }}</div>
               </div>
             </div>
-            <div v-else class="profile-empty">暂无 API 用量数据</div>
             <div class="usage-chart-legend">
               <span class="legend-dot"></span>
               <span>{{ apiChartLegend }}</span>
@@ -4767,53 +4795,73 @@ onMounted(() => {
 .line-chart-wrap {
   position: relative;
   width: 100%;
-  height: 144px;
-  margin-top: 4px;
+  height: 180px;
+  margin-top: 6px;
+  border-radius: 8px;
+  overflow: hidden;
 }
 .line-chart-svg {
   width: 100%;
   height: 100%;
+  display: block;
 }
 .line-chart-tick {
-  font-size: 8px;
-  fill: rgba(255,255,255,.35);
+  font-size: 9px;
+  fill: rgba(255,255,255,.38);
   font-family: inherit;
+  letter-spacing: -.2px;
 }
 .line-chart-xlabel {
-  font-size: 7.5px;
-  fill: rgba(255,255,255,.3);
+  font-size: 8px;
+  fill: rgba(255,255,255,.32);
   font-family: inherit;
+}
+.line-chart-gridline {
+  stroke: rgba(255,255,255,.05);
+  stroke-width: 0.5;
+}
+.line-chart-hover-line {
+  stroke: rgba(215,146,47,.4);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+  pointer-events: none;
 }
 .line-chart-tooltip {
   position: absolute;
   transform: translate(-50%, -100%);
-  background: rgba(30, 25, 22, 0.95);
-  border: .5px solid rgba(215, 146, 47, 0.4);
-  border-radius: 6px;
-  padding: 5px 9px;
+  background: rgba(30, 25, 22, 0.96);
+  border: .5px solid rgba(215, 146, 47, 0.45);
+  border-radius: 8px;
+  padding: 7px 11px;
   pointer-events: none;
   z-index: 10;
   white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(0,0,0,.3);
+  box-shadow: 0 6px 20px rgba(0,0,0,.35);
+  backdrop-filter: blur(8px);
+  min-width: 80px;
+  text-align: center;
 }
 .line-chart-tooltip-date {
-  font-size: 9px;
-  color: rgba(255,255,255,.5);
-  margin-bottom: 2px;
+  font-size: 10px;
+  color: rgba(255,255,255,.55);
+  margin-bottom: 3px;
 }
 .line-chart-tooltip-value {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 700;
   color: #f0a63a;
+  letter-spacing: -.3px;
 }
 
 /* Light 主题折线图覆盖 */
-:root[data-theme='light'] .line-chart-tick { fill: rgba(0,0,0,.35); }
-:root[data-theme='light'] .line-chart-xlabel { fill: rgba(0,0,0,.3); }
+:root[data-theme='light'] .line-chart-tick { fill: rgba(0,0,0,.38); }
+:root[data-theme='light'] .line-chart-xlabel { fill: rgba(0,0,0,.32); }
+:root[data-theme='light'] .line-chart-gridline { stroke: rgba(0,0,0,.06); }
+:root[data-theme='light'] .line-chart-hover-line { stroke: rgba(215,146,47,.35); }
 :root[data-theme='light'] .line-chart-tooltip {
-  background: rgba(255,255,255,.96);
+  background: rgba(255,255,255,.97);
   border-color: rgba(215,146,47,.3);
-  box-shadow: 0 4px 12px rgba(0,0,0,.1);
+  box-shadow: 0 6px 20px rgba(0,0,0,.1);
 }
 :root[data-theme='light'] .line-chart-tooltip-date { color: rgba(0,0,0,.5); }
 :root[data-theme='light'] .line-chart-tooltip-value { color: #c47a12; }

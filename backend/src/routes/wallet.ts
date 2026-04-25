@@ -1154,18 +1154,31 @@ export function registerWalletRoutes(app: FastifyInstance) {
       }
     }
 
+    // 补全完整日期范围（从 since 到今天），没有数据的日期补零
+    const dailyFull: Array<{ date: string; tokens: number; requests: number; costCny: number }> = []
+    const cursor = new Date(since)
+    cursor.setHours(0, 0, 0, 0)
+    const today = new Date()
+    today.setHours(23, 59, 59, 999)
+    while (cursor <= today) {
+      const dateStr = cursor.toISOString().slice(0, 10)
+      const stat = byDay[dateStr]
+      dailyFull.push({
+        date: dateStr,
+        tokens: stat?.tokens || 0,
+        requests: stat?.requests || 0,
+        costCny: stat ? Math.round(stat.costCny * 10000) / 10000 : 0,
+      })
+      cursor.setDate(cursor.getDate() + 1)
+    }
+
     const apiKeys = await app.prisma.apiKey.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } })
     return {
       totalTokens,
       totalRequests,
       totalCostCny: Math.round(totalCostCny * 10000) / 10000,
       avgLatencyMs: latencyCount ? Math.round(totalLatency / latencyCount) : 0,
-      daily: Object.entries(byDay).map(([date, stat]) => ({
-        date,
-        tokens: stat.tokens,
-        requests: stat.requests,
-        costCny: Math.round(stat.costCny * 10000) / 10000,
-      })),
+      daily: dailyFull,
       providerStats: Object.entries(providerStats).map(([provider, stat]) => ({
         provider,
         tokens: stat.tokens,
