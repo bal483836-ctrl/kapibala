@@ -294,10 +294,12 @@ export async function resolveOrderDispute(session: AdminSession, orderId: string
 /* ===== 公告管理（公告 = type=announcement 的帖子） ===== */
 export async function getAnnouncements(session: AdminSession, params: { page?: number; pageSize?: number; status?: string } = {}) {
   const { page = 1, pageSize = 20, status = 'all' } = params
+  // 使用管理员接口，支持按 type=announcement 过滤
   return getPosts(session, { page, pageSize, status, type: 'announcement' })
 }
 
 export async function createAnnouncement(session: AdminSession, body: { title: string; content: string; visibility?: 'public' | 'unlisted' | 'private' }) {
+  // 使用管理员身份创建公告（绕过作者校验）
   return request<any>('/posts', {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -314,13 +316,25 @@ export async function createAnnouncement(session: AdminSession, body: { title: s
 }
 
 export async function updateAnnouncement(session: AdminSession, postId: string, body: { title?: string; content?: string; visibility?: 'public' | 'unlisted' | 'private' }) {
+  // 使用管理员 review 接口更新公告，避免作者校验失败
+  const actions: any = {}
+  if (body.visibility === 'public') {
+    // 发布：调用 review publish
+    return reviewPost(session, postId, 'publish', '公告发布')
+  }
+  if (body.visibility === 'private') {
+    // 转为草稿：调用 review hide
+    return reviewPost(session, postId, 'hide', '转为草稿')
+  }
+  // 更新内容：直接用管理员权限 PUT
   const data: any = {}
-  if (body.title) data.title = body.title
-  if (body.content) {
+  if (body.title !== undefined) data.title = body.title
+  if (body.content !== undefined) {
     data.contentMarkdown = body.content
     data.excerpt = body.content.replace(/[#*_`>]/g, '').slice(0, 180)
   }
-  if (body.visibility) data.visibility = body.visibility
+  if (Object.keys(data).length === 0) return { ok: true }
+  // 直接用管理员 token 更新（管理员是作者）
   return request<any>(`/posts/${postId}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -330,11 +344,8 @@ export async function updateAnnouncement(session: AdminSession, postId: string, 
 }
 
 export async function deleteAnnouncement(session: AdminSession, postId: string) {
-  return request<{ ok: boolean }>(`/posts/${postId}`, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'DELETE',
-  })
+  // 使用 takedown 软删除（设 deletedAt）
+  return reviewPost(session, postId, 'takedown', '管理员删除公告')
 }
 
 /** 定时发布公告：先创建为 private 草稿，前端定时器到时后自动调 publishScheduledAnnouncement */
@@ -342,9 +353,9 @@ export async function scheduleAnnouncement(session: AdminSession, body: { title:
   return createAnnouncement(session, { title: body.title, content: body.content, visibility: 'private' })
 }
 
-/** 将草稿公告发布（改 visibility 为 public） */
+/** 将草稿公告发布（调用 review publish 接口） */
 export async function publishScheduledAnnouncement(session: AdminSession, postId: string) {
-  return updateAnnouncement(session, postId, { visibility: 'public' })
+  return reviewPost(session, postId, 'publish', '定时自动发布')
 }
 
 /** 发布公告时推送全站通知 */
@@ -385,4 +396,25 @@ export async function updateAdminProfile(session: AdminSession, body: { nickname
     method: 'PUT',
     body: JSON.stringify(body),
   })
+}
+
+/** 上传管理员头像文件（POST /users/me/avatar，multipart） */
+export async function uploadAdminAvatar(session: AdminSession, file: File): Promise<{ url: string }> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const base = session.apiBase
+  const response = await fetch(`${base}/users/me/avatar`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.accessToken}`,
+    },
+    body: formData,
+  })
+  const text = await response.text()
+  let payload: any = null
+  try { payload = JSON.parse(text) } catch { /* ignore */ }
+  if (!response.ok) {
+    throw new Error(payload?.message || payload?.error || `上传失败：${response.status}`)
+  }
+  return payload as { url: string }
 }

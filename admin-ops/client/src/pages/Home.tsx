@@ -49,6 +49,7 @@ import {
   pushAnnouncementNotification,
   getOverviewExtended,
   updateAdminProfile,
+  uploadAdminAvatar,
 } from '@/lib/admin-api'
 import { renderMarkdown } from '@/lib/render-markdown'
 import { LivePreview } from '@/components/LivePreview'
@@ -111,33 +112,55 @@ export default function Home() {
   const [profileNickname, setProfileNickname] = useState('')
   const [profileAvatar, setProfileAvatar] = useState('')
   const [profileSaving, setProfileSaving] = useState(false)
+  const [profileAvatarFile, setProfileAvatarFile] = useState<File | null>(null)
+  const [profileAvatarPreview, setProfileAvatarPreview] = useState('')
+  const avatarFileInputRef = useRef<HTMLInputElement>(null)
 
   function openProfileEditor() {
     if (!session) return
     setProfileNickname(session.user.nickname || session.user.username || '')
     setProfileAvatar(session.user.avatar || '')
+    setProfileAvatarFile(null)
+    setProfileAvatarPreview('')
     setProfileEditing(true)
+  }
+
+  function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setProfileAvatarFile(file)
+    const reader = new FileReader()
+    reader.onload = ev => setProfileAvatarPreview(ev.target?.result as string)
+    reader.readAsDataURL(file)
   }
 
   async function saveProfile() {
     if (!session || profileSaving) return
     setProfileSaving(true)
     try {
+      let avatarUrl = profileAvatar.trim() || undefined
+      // 如果选择了本地文件，先上传到服务器
+      if (profileAvatarFile) {
+        const uploadResult = await uploadAdminAvatar(session, profileAvatarFile)
+        avatarUrl = uploadResult.url
+      }
       const updated = await updateAdminProfile(session, {
         nickname: profileNickname.trim() || undefined,
-        avatar: profileAvatar.trim() || undefined,
+        avatar: avatarUrl,
       })
       const newSession = {
         ...session,
         user: {
           ...session.user,
           nickname: updated.nickname || session.user.nickname,
-          avatar: updated.avatar || profileAvatar || session.user.avatar,
+          avatar: updated.avatar || avatarUrl || session.user.avatar,
         }
       }
       setSession(newSession)
       localStorage.setItem('admin_session', JSON.stringify(newSession))
       setProfileEditing(false)
+      setProfileAvatarFile(null)
+      setProfileAvatarPreview('')
       showToast('资料已更新')
     } catch (e: any) {
       showToast('保存失败：' + e.message)
@@ -266,12 +289,34 @@ export default function Home() {
               <div style={{ background: '#fff', borderRadius: 12, padding: 24, width: 380, maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.15)' }} onClick={e => e.stopPropagation()}>
                 <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 16 }}>编辑管理员资料</div>
                 <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                  {profileAvatar ? (
-                    <img src={profileAvatar.startsWith('http') ? profileAvatar : `${session.apiBase?.replace('/api', '') || ''}${profileAvatar}`} style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8' }} />
+                  {/* 头像预览：优先显示本地预览，其次已保存的头像 */}
+                  {(profileAvatarPreview || profileAvatar) ? (
+                    <img
+                      src={profileAvatarPreview || (profileAvatar.startsWith('http') ? profileAvatar : `${session.apiBase?.replace('/api', '') || ''}${profileAvatar}`)}
+                      style={{ width: 72, height: 72, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8', display: 'block', margin: '0 auto 8px' }}
+                    />
                   ) : (
-                    <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 24, fontWeight: 700, margin: '0 auto' }}>
+                    <div style={{ width: 72, height: 72, borderRadius: '50%', background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 28, fontWeight: 700, margin: '0 auto 8px' }}>
                       {(profileNickname || 'K').charAt(0).toUpperCase()}
                     </div>
+                  )}
+                  {/* 本地文件上传按鈕 */}
+                  <input
+                    ref={avatarFileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp,image/avif"
+                    style={{ display: 'none' }}
+                    onChange={handleAvatarFileChange}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => avatarFileInputRef.current?.click()}
+                  >
+                    {profileAvatarFile ? `已选择: ${profileAvatarFile.name.slice(0, 20)}` : '选择本地图片'}
+                  </button>
+                  {profileAvatarFile && (
+                    <button type="button" className="btn btn-xs" style={{ marginLeft: 4, color: '#dc2626' }} onClick={() => { setProfileAvatarFile(null); setProfileAvatarPreview(''); if (avatarFileInputRef.current) avatarFileInputRef.current.value = '' }}>清除</button>
                   )}
                 </div>
                 <div style={{ marginBottom: 12 }}>
@@ -279,9 +324,9 @@ export default function Home() {
                   <input className="fi" value={profileNickname} onChange={e => setProfileNickname(e.target.value)} placeholder="输入昵称" />
                 </div>
                 <div style={{ marginBottom: 16 }}>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: '#1a1d26', display: 'block', marginBottom: 4 }}>头像 URL</label>
-                  <input className="fi" value={profileAvatar} onChange={e => setProfileAvatar(e.target.value)} placeholder="输入头像图片地址" />
-                  <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 4 }}>支持 http(s):// 开头的图片链接，或服务器本地路径如 /uploads/avatars/...</div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#1a1d26', display: 'block', marginBottom: 4 }}>头像 URL（可选）</label>
+                  <input className="fi" value={profileAvatar} onChange={e => { setProfileAvatar(e.target.value); setProfileAvatarFile(null); setProfileAvatarPreview('') }} placeholder="或直接输入头像图片地址" />
+                  <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 4 }}>上传本地图片优先，也可输入 http(s):// 开头的外链</div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                   <button className="btn btn-sm" onClick={() => setProfileEditing(false)}>取消</button>
@@ -712,6 +757,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
 
   const handleTakedown = async (id: string) => {
     try {
+      // 下架 = 设为 PRIVATE，不删除
       await reviewPost(session, id, 'hide', '公告下架')
       showToast('公告已下架')
       reload()
@@ -720,10 +766,11 @@ function OpsNotice({ session }: { session: AdminSession }) {
     }
   }
 
-  const handleRestore = async (id: string, p: any) => {
+  const handleRestore = async (id: string, _p: any) => {
     try {
-      await reviewPost(session, id, 'publish', '重新发布')
-      showToast('公告已重新发布')
+      // 发布 = 设为 PUBLIC
+      await reviewPost(session, id, 'publish', '公告发布')
+      showToast('公告已发布')
       reload()
     } catch (e: any) {
       showToast(e.message || '发布失败')
@@ -807,27 +854,25 @@ function OpsNotice({ session }: { session: AdminSession }) {
             </div>
           </div>
 
-          {/* Markdown 编辑器 */}
+          {/* Markdown 编辑器（无工具栏） */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <label className="fl" style={{ margin: 0 }}>公告内容（Markdown）</label>
+              <label className="fl" style={{ margin: 0 }}>公告内容（支持 Markdown）</label>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button type="button" className={`btn btn-xs ${!previewMode ? 'btn-p' : ''}`} onClick={() => setPreviewMode(false)}>编辑</button>
                 <button type="button" className={`btn btn-xs ${previewMode ? 'btn-p' : ''}`} onClick={() => setPreviewMode(true)}>预览</button>
               </div>
             </div>
             {!previewMode ? (
-              <div className="md-editor-wrap">
-                <MdToolbar textareaRef={textareaRef} value={content} onChange={setContent} />
-                <textarea
-                  ref={textareaRef}
-                  className="fi md-editor-textarea"
-                  rows={8}
-                  value={content}
-                  onChange={e => setContent(e.target.value)}
-                  placeholder="请输入公告正文，支持 Markdown 格式…"
-                />
-              </div>
+              <textarea
+                ref={textareaRef}
+                className="fi"
+                rows={8}
+                value={content}
+                onChange={e => setContent(e.target.value)}
+                placeholder="请输入公告正文，支持 Markdown 格式…"
+                style={{ resize: 'vertical', fontFamily: 'var(--font-mono)', fontSize: 12 }}
+              />
             ) : (
               <div className="md-preview-wrap">
                 {content.trim() ? (
@@ -906,10 +951,14 @@ function OpsNotice({ session }: { session: AdminSession }) {
                           </div>
                         </div>
                         {!editPreview ? (
-                          <div className="md-editor-wrap">
-                            <MdToolbar textareaRef={editTextareaRef} value={editContent} onChange={setEditContent} />
-                            <textarea ref={editTextareaRef} className="fi md-editor-textarea" rows={5} value={editContent} onChange={e => setEditContent(e.target.value)} />
-                          </div>
+                          <textarea
+                            ref={editTextareaRef}
+                            className="fi"
+                            rows={5}
+                            value={editContent}
+                            onChange={e => setEditContent(e.target.value)}
+                            style={{ resize: 'vertical', fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                          />
                         ) : (
                           <div className="md-preview-wrap" style={{ minHeight: 80 }}>
                             {editContent.trim() ? (
