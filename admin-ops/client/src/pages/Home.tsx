@@ -50,6 +50,9 @@ import {
   getOverviewExtended,
   updateAdminProfile,
   uploadAdminAvatar,
+  setOnTokenRefreshed,
+  refreshAdminToken,
+  getAdminMe,
 } from '@/lib/admin-api'
 import { renderMarkdown } from '@/lib/render-markdown'
 import { LivePreview } from '@/components/LivePreview'
@@ -170,6 +173,36 @@ export default function Home() {
   }
 
   const meta = useMemo(() => adminFindMeta(current), [current])
+
+  /* ===== Token 自动刷新注册 ===== */
+  useEffect(() => {
+    // 注册 token 刷新回调：当 request() 自动刷新后，同步更新内存 session
+    setOnTokenRefreshed((newToken: string) => {
+      setSession(prev => {
+        if (!prev) return prev
+        const updated = { ...prev, accessToken: newToken }
+        localStorage.setItem('admin_session', JSON.stringify(updated))
+        return updated
+      })
+    })
+  }, [])
+
+  /* ===== 页面加载时验证 session 有效性 ===== */
+  useEffect(() => {
+    if (!session) return
+    // 尝试调用 /auth/me，如果 401 则先尝试 refresh，再失败则清除 session
+    getAdminMe(session)
+      .catch(async (e: any) => {
+        if (e?.code === 'AUTH_EXPIRED' || e?.message?.includes('登录已过期')) {
+          // request() 内部已处理过刷新，到这里说明 refresh 也失败了
+          localStorage.removeItem('admin_session')
+          setSession(null)
+        } else {
+          // 网络错误等，不强制登出
+        }
+      })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function handleLogin() {
     if (!loginUser.trim() || !loginPwd.trim()) { showToast('请输入用户名和密码'); return }

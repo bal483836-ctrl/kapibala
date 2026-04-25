@@ -32,18 +32,63 @@ export type AdminListResult<T> = {
   items: T[]
 }
 
+/* ===== Token 刷新 ===== */
+let _refreshing: Promise<string> | null = null
+
+/** 使用 refresh cookie 换取新 access token */
+export async function refreshAdminToken(apiBase: string): Promise<string> {
+  if (_refreshing) return _refreshing
+  _refreshing = (async () => {
+    const base = apiBase || resolveApiBase()
+    const res = await fetch(`${base}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    })
+    if (!res.ok) throw new Error('登录已过期，请重新登录')
+    const data = await res.json()
+    return data.accessToken as string
+  })()
+  try {
+    return await _refreshing
+  } finally {
+    _refreshing = null
+  }
+}
+
 /* ===== 通用请求 ===== */
 async function request<T>(path: string, options: RequestInit & { apiBase?: string; accessToken?: string } = {}): Promise<T> {
   const { apiBase, accessToken, headers, ...rest } = options
   const base = apiBase || resolveApiBase()
-  const response = await fetch(`${base}${path}`, {
-    ...rest,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      ...(headers || {}),
-    },
-  })
+
+  async function doFetch(token: string | undefined) {
+    return fetch(`${base}${path}`, {
+      ...rest,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(headers || {}),
+      },
+    })
+  }
+
+  let response = await doFetch(accessToken)
+
+  // 401 时自动尝试刷新 token 并重试一次
+  if (response.status === 401 && accessToken) {
+    try {
+      const newToken = await refreshAdminToken(base)
+      // 通知调用方更新 session（通过全局回调）
+      if (typeof _onTokenRefreshed === 'function') _onTokenRefreshed(newToken)
+      response = await doFetch(newToken)
+    } catch {
+      // 刷新失败，抛出登录过期错误，让 Home 组件清除 session
+      const err = new Error('登录已过期，请重新登录')
+      ;(err as any).code = 'AUTH_EXPIRED'
+      throw err
+    }
+  }
 
   const text = await response.text()
   let payload: any = null
@@ -63,6 +108,12 @@ async function request<T>(path: string, options: RequestInit & { apiBase?: strin
     throw new Error(payload?.message || payload?.error || `请求失败：${response.status}`)
   }
   return payload as T
+}
+
+/* ===== Token 刷新回调（由 Home 组件注册，用于同步更新内存 session） ===== */
+let _onTokenRefreshed: ((newToken: string) => void) | null = null
+export function setOnTokenRefreshed(cb: (newToken: string) => void) {
+  _onTokenRefreshed = cb
 }
 
 /* ===== 认证 ===== */
