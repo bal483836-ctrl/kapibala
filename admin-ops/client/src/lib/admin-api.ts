@@ -46,7 +46,19 @@ async function request<T>(path: string, options: RequestInit & { apiBase?: strin
   })
 
   const text = await response.text()
-  const payload = text ? JSON.parse(text) : null
+  let payload: any = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      // 后端返回了非 JSON 内容（如 HTML 错误页），直接抛出状态码错误
+      if (!response.ok) {
+        throw new Error(`请求失败：${response.status} ${response.statusText}`)
+      }
+      // 2xx 但非 JSON，返回 null
+      return null as unknown as T
+    }
+  }
   if (!response.ok) {
     throw new Error(payload?.message || payload?.error || `请求失败：${response.status}`)
   }

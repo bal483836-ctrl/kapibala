@@ -81,9 +81,14 @@ function useApi<T>(fetcher: () => Promise<T>, deps: any[] = []) {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 用 ref 保存最新 fetcher，避免闭包过期
+  const fetcherRef = useRef(fetcher)
+  useEffect(() => { fetcherRef.current = fetcher })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(() => {
     setLoading(true); setError('')
-    fetcher().then(setData).catch(e => setError(e.message)).finally(() => setLoading(false))
+    fetcherRef.current().then(setData).catch((e: any) => setError(e?.message || String(e))).finally(() => setLoading(false))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   useEffect(() => { reload() }, [reload])
   return { data, loading, error, reload, setData }
@@ -386,10 +391,12 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
   const chartPadY = 20
   const drawW = chartW - chartPadX * 2
   const drawH = chartH - chartPadY * 2
-  const maxVal = cumulativeData.length > 0 ? Math.max(...cumulativeData.map(d => d.total), 1) : 1
-  const minVal = cumulativeData.length > 0 ? Math.min(...cumulativeData.map(d => d.total)) : 0
+  type ChartPoint = { label: string; total: number; newCount: number }
+  type SvgPoint = { x: number; y: number; label: string; total: number; newCount: number }
+  const maxVal = cumulativeData.length > 0 ? Math.max(...(cumulativeData as ChartPoint[]).map((d) => d.total), 1) : 1
+  const minVal = cumulativeData.length > 0 ? Math.min(...(cumulativeData as ChartPoint[]).map((d) => d.total)) : 0
   const range = Math.max(maxVal - minVal, 1)
-  const points = cumulativeData.map((d, i) => {
+  const points: SvgPoint[] = (cumulativeData as ChartPoint[]).map((d, i) => {
     const x = chartPadX + (cumulativeData.length > 1 ? (i / (cumulativeData.length - 1)) * drawW : drawW / 2)
     const y = chartPadY + drawH - ((d.total - minVal) / range) * drawH
     return { x, y, ...d }
