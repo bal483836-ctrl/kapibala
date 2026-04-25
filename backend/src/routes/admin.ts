@@ -1918,12 +1918,18 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.get('/admin/profile', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const adminId = req.user!.sub
-    const profile = await app.prisma.adminProfile.findUnique({ where: { adminId } })
-    return {
-      adminId,
-      displayName: profile?.displayName ?? '管理员',
-      avatar: profile?.avatar ?? null,
-      bio: profile?.bio ?? null,
+    if (!app.prisma.adminProfile) throw app.httpErrors.serviceUnavailable('AdminProfile 表未就绪，请执行 prisma migrate deploy')
+    try {
+      const profile = await app.prisma.adminProfile.findUnique({ where: { adminId } })
+      return {
+        adminId,
+        displayName: profile?.displayName ?? '管理员',
+        avatar: profile?.avatar ?? null,
+        bio: profile?.bio ?? null,
+      }
+    } catch (e: any) {
+      if (e.code === 'P2021') throw app.httpErrors.serviceUnavailable('AdminProfile 表不存在，请执行 prisma migrate deploy')
+      throw e
     }
   })
 
@@ -1931,6 +1937,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.put('/admin/profile', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const adminId = req.user!.sub
+    if (!app.prisma.adminProfile) throw app.httpErrors.serviceUnavailable('AdminProfile 表未就绪，请执行 prisma migrate deploy')
     const body = z.object({
       displayName: z.string().min(1).max(50).optional(),
       avatar: z.string().url().or(z.string().startsWith('/')).optional().nullable(),
@@ -1942,16 +1949,21 @@ export function registerAdminRoutes(app: FastifyInstance) {
     if (body.avatar !== undefined) data.avatar = body.avatar
     if (body.bio !== undefined) data.bio = body.bio
 
-    const profile = await app.prisma.adminProfile.upsert({
-      where: { adminId },
-      update: { ...data, updatedAt: new Date() },
-      create: { adminId, displayName: '管理员', ...data },
-    })
-    return {
-      adminId: profile.adminId,
-      displayName: profile.displayName,
-      avatar: profile.avatar,
-      bio: profile.bio,
+    try {
+      const profile = await app.prisma.adminProfile.upsert({
+        where: { adminId },
+        update: { ...data, updatedAt: new Date() },
+        create: { adminId, displayName: '管理员', ...data },
+      })
+      return {
+        adminId: profile.adminId,
+        displayName: profile.displayName,
+        avatar: profile.avatar,
+        bio: profile.bio,
+      }
+    } catch (e: any) {
+      if (e.code === 'P2021') throw app.httpErrors.serviceUnavailable('AdminProfile 表不存在，请执行 prisma migrate deploy')
+      throw e
     }
   })
 
@@ -1959,6 +1971,8 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.post('/admin/profile/avatar', { preHandler: app.authenticate }, async (req, reply) => {
     requireAdmin(app, req.user)
     const adminId = req.user!.sub
+    if (!app.prisma.adminProfile) throw app.httpErrors.serviceUnavailable('AdminProfile 表未就绪，请执行 prisma migrate deploy')
+
     const data = await req.file()
     if (!data) return reply.badRequest('请上传图片文件')
 
@@ -1981,19 +1995,26 @@ export function registerAdminRoutes(app: FastifyInstance) {
       return reply.badRequest('头像文件不能超过 5MB')
     }
 
-    // 清理旧的管理员头像文件
-    const existing = await app.prisma.adminProfile.findUnique({ where: { adminId }, select: { avatar: true } })
-    if (existing?.avatar && existing.avatar.startsWith('/uploads/avatars/')) {
-      const oldPath = path.join(uploadsRoot, existing.avatar.replace('/uploads/', ''))
-      await fsp.unlink(oldPath).catch(() => {})
-    }
+    try {
+      // 清理旧的管理员头像文件
+      const existing = await app.prisma.adminProfile.findUnique({ where: { adminId }, select: { avatar: true } })
+      if (existing?.avatar && existing.avatar.startsWith('/uploads/avatars/')) {
+        const oldPath = path.join(uploadsRoot, existing.avatar.replace('/uploads/', ''))
+        await fsp.unlink(oldPath).catch(() => {})
+      }
 
-    const avatarUrl = `/uploads/${key}`
-    await app.prisma.adminProfile.upsert({
-      where: { adminId },
-      update: { avatar: avatarUrl, updatedAt: new Date() },
-      create: { adminId, displayName: '管理员', avatar: avatarUrl },
-    })
-    return { url: avatarUrl }
+      const avatarUrl = `/uploads/${key}`
+      await app.prisma.adminProfile.upsert({
+        where: { adminId },
+        update: { avatar: avatarUrl, updatedAt: new Date() },
+        create: { adminId, displayName: '管理员', avatar: avatarUrl },
+      })
+      return { url: avatarUrl }
+    } catch (e: any) {
+      // 数据库写入失败时，清理已上传的临时文件，避免孤立文件积累
+      await fsp.unlink(full).catch(() => {})
+      if (e.code === 'P2021') throw app.httpErrors.serviceUnavailable('AdminProfile 表不存在，请执行 prisma migrate deploy')
+      throw e
+    }
   })
 }
