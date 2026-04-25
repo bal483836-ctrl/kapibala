@@ -863,35 +863,18 @@ const apiChartLegend = computed(() => apiMetricTab.value === 'cost' ? '费用' :
 const apiMonthlyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.monthlyUsedTokens / Math.max(1, apiQuotaDraft.value.monthlyLimitTokens)) * 100)))
 const apiDailyQuotaPct = computed(() => Math.min(100, Math.round((apiQuotaDraft.value.dailyUsedTokens / Math.max(1, apiQuotaDraft.value.dailyLimitTokens)) * 100)))
 
-// ── K/M 额度输入辅助 ──
-function tokensToKM(value: number): string {
-  if (value >= 1_000_000) {
-    const m = value / 1_000_000
-    return m === Math.floor(m) ? `${m}M` : `${parseFloat(m.toFixed(2))}M`
-  }
-  const k = value / 1_000
-  return k === Math.floor(k) ? `${k}K` : `${parseFloat(k.toFixed(1))}K`
-}
-function kmToTokens(input: string): number {
-  const s = input.trim().toUpperCase()
-  const mMatch = s.match(/^([\d.]+)\s*M$/)
-  if (mMatch) return Math.round(parseFloat(mMatch[1]) * 1_000_000)
-  const kMatch = s.match(/^([\d.]+)\s*K$/)
-  if (kMatch) return Math.round(parseFloat(kMatch[1]) * 1_000)
-  const num = parseFloat(s)
-  return isNaN(num) ? 0 : Math.round(num)
-}
-const dailyLimitDisplay = computed({
-  get: () => tokensToKM(apiQuotaDraft.value.dailyLimitTokens),
-  set: (v: string) => { apiQuotaDraft.value.dailyLimitTokens = kmToTokens(v) }
+// ── M 单位额度输入辅助（tokens ↔ M） ──
+const dailyLimitM = computed({
+  get: () => +(apiQuotaDraft.value.dailyLimitTokens / 1_000_000).toFixed(2),
+  set: (v: number) => { apiQuotaDraft.value.dailyLimitTokens = Math.round((v || 0) * 1_000_000) }
 })
-const monthlyLimitDisplay = computed({
-  get: () => tokensToKM(apiQuotaDraft.value.monthlyLimitTokens),
-  set: (v: string) => { apiQuotaDraft.value.monthlyLimitTokens = kmToTokens(v) }
+const monthlyLimitM = computed({
+  get: () => +(apiQuotaDraft.value.monthlyLimitTokens / 1_000_000).toFixed(2),
+  set: (v: number) => { apiQuotaDraft.value.monthlyLimitTokens = Math.round((v || 0) * 1_000_000) }
 })
-const createKeyQuotaDisplay = computed({
-  get: () => tokensToKM(Number(createKeyForm.value.quotaTokens || 0)),
-  set: (v: string) => { createKeyForm.value.quotaTokens = kmToTokens(v) }
+const createKeyQuotaM = computed({
+  get: () => +(Number(createKeyForm.value.quotaTokens || 0) / 1_000_000).toFixed(2),
+  set: (v: number) => { createKeyForm.value.quotaTokens = Math.round((v || 0) * 1_000_000) }
 })
 
 const apiModelUsageRows = computed(() => {
@@ -2412,10 +2395,10 @@ onMounted(() => {
               <span class="api-state-pill on">已启用</span>
             </div>
             <div class="quota-card-input-row">
-              <input v-model="dailyLimitDisplay" class="api-config-input api-config-input--large" type="text" placeholder="50K" />
-              <span class="quota-unit-label">/ 天</span>
+              <input v-model.number="dailyLimitM" class="api-config-input api-config-input--large" type="number" min="0.01" max="200" step="0.01" />
+              <span class="quota-unit-label">M / 天</span>
             </div>
-            <div class="api-form-hint">输入如 50K、80K、1M · 范围 10K ~ 200K</div>
+            <div class="api-form-hint">范围 0.01M ~ 200M · 当前 {{ formatTokenUnit(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-used-meta">今日已用: {{ formatCompactStat(apiQuotaDraft.dailyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.dailyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill quota-progress-fill--green" :style="{ width: `${apiDailyQuotaPct}%` }"></div>
@@ -2428,10 +2411,10 @@ onMounted(() => {
               <span class="api-state-pill on">已启用</span>
             </div>
             <div class="quota-card-input-row">
-              <input v-model="monthlyLimitDisplay" class="api-config-input api-config-input--large" type="text" placeholder="500K" />
-              <span class="quota-unit-label">/ 月</span>
+              <input v-model.number="monthlyLimitM" class="api-config-input api-config-input--large" type="number" min="0.1" max="1000" step="0.1" />
+              <span class="quota-unit-label">M / 月</span>
             </div>
-            <div class="api-form-hint">输入如 500K、1M、2M · 范围 100K ~ 2M</div>
+            <div class="api-form-hint">范围 0.1M ~ 1000M · 当前 {{ formatTokenUnit(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-used-meta">本月已用: {{ formatCompactStat(apiQuotaDraft.monthlyUsedTokens) }} / {{ formatCompactStat(apiQuotaDraft.monthlyLimitTokens) }}</div>
             <div class="quota-progress-track quota-progress-track--thin">
               <div class="quota-progress-fill" :style="{ width: `${apiMonthlyQuotaPct}%` }"></div>
@@ -2633,8 +2616,11 @@ onMounted(() => {
               <!-- 额度 -->
               <div style="margin-bottom:10px">
                 <label class="kv-field-label">额度</label>
-                <input v-model="createKeyQuotaDisplay" class="fi" type="text" placeholder="500K" style="width:160px;font-size:12px" />
-                <div class="kv-field-hint">输入如 100K、500K、1M</div>
+                <div class="quota-card-input-row" style="width:200px">
+                  <input v-model.number="createKeyQuotaM" class="fi" type="number" min="0.01" step="0.01" style="font-size:12px" />
+                  <span class="quota-unit-label">M</span>
+                </div>
+                <div class="kv-field-hint">当前 {{ formatTokenUnit(Number(createKeyForm.quotaTokens || 0)) }}</div>
               </div>
               <!-- 速率限制 -->
               <div style="margin-bottom:10px">
@@ -4954,8 +4940,10 @@ onMounted(() => {
 .api-form-hint{margin-top:4px;font-size:9.5px;line-height:1.45;color:#857b74}.api-form-hint--tight{margin-top:5px}.quota-card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .api-state-pill{display:inline-flex;align-items:center;justify-content:center;height:18px;padding:0 7px;border-radius:7px;font-size:9.5px;font-weight:700;background:rgba(255,255,255,.05);color:#c3b39f;white-space:nowrap}
 .api-state-pill.on{background:rgba(86,173,88,.16);color:#63d17e}.api-state-pill.warn{background:rgba(241,167,95,.15);color:#f0ab62}.api-state-pill.danger{background:rgba(209,99,99,.14);color:#ef8c8c}
-.quota-card-input-row{display:flex;align-items:center;gap:8px}.api-config-input{width:100%;height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:11.5px}.api-config-input--large{height:32px;font-size:12px;font-weight:500;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 10px}
-.quota-unit-label{font-size:10.5px;color:#8f857d;white-space:nowrap}.quota-used-meta{margin-top:7px;font-size:9.5px;color:#a59a90}
+.quota-card-input-row{display:flex;align-items:center;gap:8px}.api-config-input{width:100%;height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.02);color:#f3ece4;font-size:11.5px}.api-config-input--large{height:36px;font-size:14px;font-weight:600;color:#f1b071;background:rgba(255,255,255,.015);border-color:rgba(255,255,255,.08);padding:0 12px;letter-spacing:.3px}
+.api-config-input--large:focus{border-color:rgba(241,167,95,.5);box-shadow:0 0 0 2px rgba(241,167,95,.12);outline:none}
+.api-config-input--large::-webkit-inner-spin-button,.api-config-input--large::-webkit-outer-spin-button{opacity:1;height:28px;cursor:pointer}
+.quota-unit-label{font-size:12px;font-weight:600;color:#c9a87c;white-space:nowrap;letter-spacing:.5px}.quota-used-meta{margin-top:7px;font-size:9.5px;color:#a59a90}
 .api-choice-row{display:flex;gap:8px;margin-top:10px}.api-choice-row--wrap{flex-wrap:wrap}
 .api-choice-pill,.api-check-pill{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);font-size:12px;color:#bdb2a8;cursor:pointer}
 .api-choice-pill.on,.api-check-pill.on{border-color:rgba(241,167,95,.45);background:rgba(241,167,95,.16);color:#f0ab62}.api-check-pill input{margin-right:6px}.api-choice-label{margin-top:12px}
