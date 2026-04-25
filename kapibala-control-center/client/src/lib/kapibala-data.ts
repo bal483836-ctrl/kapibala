@@ -109,6 +109,19 @@ export interface MetricPoint {
   ai: number;
 }
 
+export interface UserGrowthPoint {
+  date: string;
+  total: number;
+  newToday: number;
+}
+
+export interface DashboardStats {
+  totalUsers: number;
+  todayNewUsers: number;
+  totalContent: number;
+  pendingCount: number;
+}
+
 export interface KapibalaState {
   notices: NoticeItem[];
   feedbacks: FeedbackItem[];
@@ -122,6 +135,8 @@ export interface KapibalaState {
   orders: OrderItem[];
   liveEvents: LiveEvent[];
   metrics: MetricPoint[];
+  userGrowth: UserGrowthPoint[];
+  dashboardStats: DashboardStats;
 }
 
 export const STORAGE_KEY = "kapibala-control-center::state";
@@ -418,4 +433,26 @@ export const initialState: KapibalaState = {
     { day: "T5", users: 1170, reviews: 28, orders: 48, ai: 160 },
     { day: "T6", users: 1250, reviews: 31, orders: 52, ai: 174 },
   ],
+  userGrowth: generateUserGrowthData(),
+  dashboardStats: {
+    totalUsers: 12847,
+    todayNewUsers: 63,
+    totalContent: 3926,
+    pendingCount: 0,
+  },
 };
+
+function generateUserGrowthData(): UserGrowthPoint[] {
+  const points: UserGrowthPoint[] = [];
+  const now = new Date();
+  let total = 8200;
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    const dateStr = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+    const newToday = Math.floor(80 + Math.random() * 240);
+    total += newToday;
+    points.push({ date: dateStr, total, newToday });
+  }
+  return points;
+}

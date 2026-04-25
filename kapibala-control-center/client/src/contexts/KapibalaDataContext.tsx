@@ -48,6 +48,10 @@ interface KapibalaDataContextValue {
     activeRecommendations: number;
     openOrders: number;
     pendingAudits: number;
+    totalUsers: number;
+    todayNewUsers: number;
+    totalContent: number;
+    pendingCount: number;
   };
   createNotice: (payload: CreateNoticePayload) => void;
   publishNotice: (noticeId: string) => void;
@@ -615,15 +619,26 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const metrics = useMemo(
-    () => ({
-      pendingFeedbacks: state.feedbacks.filter((item) => item.status !== "已回复").length,
-      publishedNotices: state.notices.filter((item) => item.status === "已发布").length,
-      activeRecommendations:
-        state.recommendations.posts.filter((item) => item.status === "推荐中").length +
-        state.recommendations.videos.filter((item) => item.status === "推荐中").length,
-      openOrders: state.orders.filter((item) => item.status !== "已完成").length,
-      pendingAudits: state.audits.filter((item) => item.status !== "已通过").length,
-    }),
+    () => {
+      const pendingFeedbacks = state.feedbacks.filter((item) => item.status !== "已回复").length;
+      const pendingAudits = state.audits.filter((item) => item.status !== "已通过").length;
+      const openOrders = state.orders.filter((item) => item.status !== "已完成").length;
+      const pendingCount = pendingFeedbacks + pendingAudits + openOrders;
+      const latestGrowth = state.userGrowth[state.userGrowth.length - 1];
+      return {
+        pendingFeedbacks,
+        publishedNotices: state.notices.filter((item) => item.status === "已发布").length,
+        activeRecommendations:
+          state.recommendations.posts.filter((item) => item.status === "推荐中").length +
+          state.recommendations.videos.filter((item) => item.status === "推荐中").length,
+        openOrders,
+        pendingAudits,
+        totalUsers: latestGrowth?.total ?? state.dashboardStats.totalUsers,
+        todayNewUsers: latestGrowth?.newToday ?? state.dashboardStats.todayNewUsers,
+        totalContent: state.dashboardStats.totalContent,
+        pendingCount,
+      };
+    },
     [state],
   );
 

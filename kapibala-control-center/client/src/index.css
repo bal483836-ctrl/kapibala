@@ -839,4 +839,162 @@
       grid-column: 2;
     }
   }
+
+  /* ─── Collapsible Hero ─── */
+  .archive-main-scrollable {
+    max-height: calc(100vh - 6rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(212, 152, 98, 0.25) transparent;
+  }
+
+  .archive-hero-collapsible {
+    border: 1px solid rgba(95, 79, 48, 0.12);
+    border-radius: 1.4rem;
+    background: linear-gradient(180deg, rgba(255, 252, 246, 0.82), rgba(247, 241, 230, 0.78));
+    box-shadow:
+      0 16px 46px rgba(76, 58, 34, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.48);
+    overflow: hidden;
+    transition: all 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dark .archive-hero-collapsible {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, rgba(19, 23, 32, 0.84), rgba(15, 18, 26, 0.82));
+    box-shadow:
+      0 22px 50px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .archive-hero-expanded {
+    transition: opacity 280ms ease, max-height 380ms cubic-bezier(0.22, 1, 0.36, 1);
+    max-height: 32rem;
+    opacity: 1;
+    overflow: hidden;
+  }
+
+  .archive-hero-compact {
+    transition: opacity 280ms ease, max-height 380ms cubic-bezier(0.22, 1, 0.36, 1);
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
+
+  .archive-hero-collapsed .archive-hero-expanded {
+    max-height: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .archive-hero-collapsed .archive-hero-compact {
+    max-height: 4rem;
+    opacity: 1;
+  }
+
+  .archive-hero-compact-inner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.85rem 1.25rem;
+  }
+
+  .archive-hero-compact-divider {
+    width: 1px;
+    height: 1.1rem;
+    background: rgba(95, 79, 48, 0.22);
+  }
+
+  .dark .archive-hero-compact-divider {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .archive-hero-compact-notice {
+    flex: 1;
+    font-family: var(--font-serif);
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ─── Enhanced Metric Card ─── */
+  .archive-metric-card-enhanced {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .archive-metric-card-enhanced::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, rgba(214, 166, 99, 0.6), rgba(101, 152, 185, 0.4));
+    opacity: 0;
+    transition: opacity 220ms ease;
+  }
+
+  .archive-metric-card-enhanced:hover::before {
+    opacity: 1;
+  }
+
+  /* ─── Ops Stat Row ─── */
+  .archive-ops-stat-row {
+    padding: 0.85rem 0;
+    border-bottom: 1px dashed rgba(95, 79, 48, 0.14);
+  }
+
+  .archive-ops-stat-row:last-child {
+    border-bottom: none;
+  }
+
+  .dark .archive-ops-stat-row {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
+
+  /* ─── Chart Tooltip ─── */
+  .archive-chart-tooltip {
+    border-radius: 0.85rem;
+    border: 1px solid rgba(95, 79, 48, 0.14);
+    background: linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(247, 241, 230, 0.94));
+    padding: 0.75rem 0.95rem;
+    box-shadow: 0 12px 32px rgba(76, 58, 34, 0.12);
+    font-size: 0.84rem;
+    line-height: 1.6;
+  }
+
+  .dark .archive-chart-tooltip {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: linear-gradient(180deg, rgba(22, 26, 36, 0.96), rgba(16, 20, 28, 0.94));
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.36);
+  }
+
+  .archive-chart-tooltip-label {
+    font-weight: 600;
+    margin-bottom: 0.3rem;
+    color: var(--foreground);
+  }
+
+  .archive-chart-tooltip-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--muted-foreground);
+  }
+
+  .archive-chart-tooltip-row strong {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+
+  .archive-chart-tooltip-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
 }

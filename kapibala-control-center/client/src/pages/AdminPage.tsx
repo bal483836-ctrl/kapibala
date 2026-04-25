@@ -1,12 +1,22 @@
 /*
  * Neo-Archive Ops 页面风格提醒：
- * 后台必须像“档案指挥舱”，不是普通卡片堆叠仪表盘。
+ * 后台必须像"档案指挥舱"，不是普通卡片堆叠仪表盘。
  * 每个操作都要指向一个真实回写结果：公告、反馈、推荐、审核或订单。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -27,9 +37,14 @@ import {
   ChartNoAxesCombined,
   ClipboardCheck,
   FileClock,
+  FileText,
+  Lightbulb,
   MessageCircleMore,
   MoonStar,
   ShieldHalf,
+  TrendingUp,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -47,6 +62,33 @@ const navItems: { key: AdminView; label: string; desc: string; icon: React.Compo
   { key: "content", label: "内容调度", desc: "推荐位、审核与加推控制", icon: Boxes },
   { key: "orders", label: "订单处理", desc: "订单状态与通知回写", icon: BriefcaseBusiness },
 ];
+
+/* ─── Collapsible Hero Hook ─── */
+function useHeroCollapse(threshold = 120) {
+  const [collapsed, setCollapsed] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+
+    let ticking = false;
+    const handler = () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(() => {
+          setCollapsed(el.scrollTop > threshold);
+          ticking = false;
+        });
+      }
+    };
+
+    el.addEventListener("scroll", handler, { passive: true });
+    return () => el.removeEventListener("scroll", handler);
+  }, [threshold]);
+
+  return { collapsed, mainRef };
+}
 
 export default function AdminPage() {
   const {
@@ -80,6 +122,8 @@ export default function AdminPage() {
     channel: "全站公告",
     highlight: "",
   });
+
+  const { collapsed, mainRef } = useHeroCollapse(100);
 
   const latestNotice = useMemo(() => getLatestPublishedNotice(state.notices), [state.notices]);
   const selectedFeedback =
@@ -140,47 +184,112 @@ export default function AdminPage() {
     toast(status === "已发布" ? "公告已创建并发布到前台" : "公告草稿已保存");
   };
 
+  /* ─── Custom Tooltip for User Growth Chart ─── */
+  const UserGrowthTooltip = useCallback(({ active, payload, label }: any) => {
+    if (!active || !payload?.length) return null;
+    return (
+      <div className="archive-chart-tooltip">
+        <p className="archive-chart-tooltip-label">{label}</p>
+        <p className="archive-chart-tooltip-row">
+          <span className="archive-chart-tooltip-dot" style={{ background: "#d49862" }} />
+          用户总量：<strong>{payload[0]?.value?.toLocaleString()}</strong>
+        </p>
+      </div>
+    );
+  }, []);
+
   const renderOverview = () => (
     <div className="space-y-6">
-      <section className="grid gap-4 md:grid-cols-2 2xl:grid-cols-5">
+      {/* ── Dashboard Stats Cards ── */}
+      <section className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
         {[
-          { label: "已发布公告", value: metrics.publishedNotices, note: "前台公告区实时承接" },
-          { label: "待处理反馈", value: metrics.pendingFeedbacks, note: "优先需要回写私信" },
-          { label: "推荐中内容", value: metrics.activeRecommendations, note: "影响首页与频道排序" },
-          { label: "未完结订单", value: metrics.openOrders, note: "会进入前台订单抽屉" },
-          { label: "待处理审核", value: metrics.pendingAudits, note: "建议按影响范围优先" },
-        ].map((item) => (
-          <article key={item.label} className="archive-metric-card">
-            <p className="archive-metric-label">{item.label}</p>
-            <p className="archive-metric-value">{item.value}</p>
-            <p className="thread-meta">{item.note}</p>
-          </article>
-        ))}
+          {
+            label: "用户总数",
+            value: metrics.totalUsers.toLocaleString(),
+            note: "平台累计注册用户",
+            icon: Users,
+            color: "text-sky-500",
+          },
+          {
+            label: "今日新注册",
+            value: `+${metrics.todayNewUsers}`,
+            note: "今日 00:00 起新增",
+            icon: UserPlus,
+            color: "text-emerald-500",
+          },
+          {
+            label: "内容总数",
+            value: metrics.totalContent.toLocaleString(),
+            note: "帖子、视频、资源、工具、Idea",
+            icon: FileText,
+            color: "text-amber-500",
+          },
+          {
+            label: "待处理",
+            value: metrics.pendingCount,
+            note: "反馈 + 审核 + 未完结订单",
+            icon: Lightbulb,
+            color: "text-rose-400",
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <article key={item.label} className="archive-metric-card archive-metric-card-enhanced">
+              <div className="flex items-start justify-between">
+                <p className="archive-metric-label">{item.label}</p>
+                <Icon className={`h-5 w-5 ${item.color}`} />
+              </div>
+              <p className="archive-metric-value">{item.value}</p>
+              <p className="thread-meta">{item.note}</p>
+            </article>
+          );
+        })}
       </section>
 
+      {/* ── User Growth Line Chart ── */}
       <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
         <article className="archive-panel p-6">
           <div className="archive-panel-head px-0 pt-0">
             <div>
-              <p className="section-eyebrow">业务趋势</p>
-              <h3 className="section-title">最近 6 个周期的后台负载</h3>
+              <p className="section-eyebrow">用户增长</p>
+              <h3 className="section-title">近 30 天用户总量趋势</h3>
             </div>
-            <ActivitySquare className="h-5 w-5 text-sky-500" />
+            <TrendingUp className="h-5 w-5 text-sky-500" />
           </div>
           <div className="h-[22rem] pt-2">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={state.metrics} margin={{ top: 12, right: 12, left: -16, bottom: 0 }}>
+              <LineChart data={state.userGrowth} margin={{ top: 12, right: 12, left: -8, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="opsArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#d49862" stopOpacity={0.45} />
-                    <stop offset="100%" stopColor="#d49862" stopOpacity={0.02} />
+                  <linearGradient id="userLineGrad" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#d49862" />
+                    <stop offset="100%" stopColor="#6598b9" />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="4 6" stroke="rgba(120,120,120,0.18)" vertical={false} />
-                <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.62 }} />
-                <Tooltip />
-                <Area type="monotone" dataKey="users" stroke="#d49862" strokeWidth={3} fill="url(#opsArea)" />
-              </AreaChart>
+                <XAxis
+                  dataKey="date"
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: "currentColor", opacity: 0.62, fontSize: 12 }}
+                  interval="preserveStartEnd"
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: "currentColor", opacity: 0.5, fontSize: 11 }}
+                  tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v)}
+                  width={48}
+                />
+                <RechartsTooltip content={<UserGrowthTooltip />} />
+                <Line
+                  type="monotone"
+                  dataKey="total"
+                  stroke="url(#userLineGrad)"
+                  strokeWidth={2.5}
+                  dot={false}
+                  activeDot={{ r: 5, strokeWidth: 2, fill: "#d49862" }}
+                />
+              </LineChart>
             </ResponsiveContainer>
           </div>
         </article>
@@ -208,6 +317,62 @@ export default function AdminPage() {
                 </div>
                 <span className="thread-meta whitespace-nowrap">{event.time}</span>
               </article>
+            ))}
+          </div>
+        </article>
+      </section>
+
+      {/* ── Original Ops Metrics (kept for backward compat) ── */}
+      <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+        <article className="archive-panel p-6">
+          <div className="archive-panel-head px-0 pt-0">
+            <div>
+              <p className="section-eyebrow">业务趋势</p>
+              <h3 className="section-title">最近 6 个周期的后台负载</h3>
+            </div>
+            <ActivitySquare className="h-5 w-5 text-sky-500" />
+          </div>
+          <div className="h-[22rem] pt-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={state.metrics} margin={{ top: 12, right: 12, left: -16, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="opsArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#d49862" stopOpacity={0.45} />
+                    <stop offset="100%" stopColor="#d49862" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="4 6" stroke="rgba(120,120,120,0.18)" vertical={false} />
+                <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.62 }} />
+                <RechartsTooltip />
+                <Area type="monotone" dataKey="users" stroke="#d49862" strokeWidth={3} fill="url(#opsArea)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+
+        <article className="archive-panel p-6">
+          <div className="archive-panel-head px-0 pt-0">
+            <div>
+              <p className="section-eyebrow">运营指标</p>
+              <h3 className="section-title">当前待处理事项分布</h3>
+            </div>
+            <ShieldHalf className="h-5 w-5 text-amber-500" />
+          </div>
+          <div className="space-y-4 pt-2">
+            {[
+              { label: "已发布公告", value: metrics.publishedNotices, note: "前台公告区实时承接" },
+              { label: "待处理反馈", value: metrics.pendingFeedbacks, note: "优先需要回写私信" },
+              { label: "推荐中内容", value: metrics.activeRecommendations, note: "影响首页与频道排序" },
+              { label: "未完结订单", value: metrics.openOrders, note: "会进入前台订单抽屉" },
+              { label: "待处理审核", value: metrics.pendingAudits, note: "建议按影响范围优先" },
+            ].map((item) => (
+              <div key={item.label} className="archive-ops-stat-row">
+                <div className="flex items-center justify-between">
+                  <span className="archive-metric-label">{item.label}</span>
+                  <strong className="text-xl font-semibold" style={{ fontFamily: '"Noto Serif SC", serif' }}>{item.value}</strong>
+                </div>
+                <p className="thread-meta mt-0.5">{item.note}</p>
+              </div>
             ))}
           </div>
         </article>
@@ -717,24 +882,35 @@ export default function AdminPage() {
             </nav>
           </aside>
 
-          <main className="space-y-6">
-            <section className="archive-panel overflow-hidden p-0">
-              <div className="grid lg:grid-cols-[1.15fr_0.85fr]">
-                <div className="p-6 lg:p-7">
-                  <p className="section-eyebrow">后台工作台</p>
-                  <h2 className="archive-display-subtitle">把原型中的公告、反馈、推荐、审核和订单管理，变成一套真正可联动的控制界面。</h2>
-                  <p className="archive-lead mt-4 max-w-3xl text-foreground/76">
-                    当前后台已接入统一共享业务层。你在这里执行的发布、回复、加推、审核与状态变更，会立即影响前台 rebuild live 页面，并通过消息中心、公告区、推荐位和订单区表现出来。
-                  </p>
-                </div>
-                <div className="relative min-h-[18rem] overflow-hidden border-l border-black/8 dark:border-white/8">
-                  <img src={heroImage} alt="后台工作台视觉素材" className="h-full w-full object-cover" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[rgba(16,14,11,0.84)] via-[rgba(16,14,11,0.45)] to-transparent dark:from-[rgba(4,8,12,0.86)]" />
-                  <div className="absolute inset-x-0 bottom-0 p-6 text-white">
-                    <p className="section-eyebrow text-white/70">当前联动主公告</p>
-                    <h3 className="text-2xl font-semibold" style={{ fontFamily: '"Noto Serif SC", serif' }}>{latestNotice.title}</h3>
-                    <p className="mt-2 text-sm leading-7 text-white/80">{latestNotice.highlight}</p>
+          <main ref={mainRef} className="archive-main-scrollable space-y-6">
+            {/* ── Collapsible Hero Section ── */}
+            <section className={`archive-hero-collapsible ${collapsed ? "archive-hero-collapsed" : ""}`}>
+              <div className="archive-hero-expanded">
+                <div className="grid lg:grid-cols-[1.15fr_0.85fr]">
+                  <div className="p-6 lg:p-7">
+                    <p className="section-eyebrow">后台工作台</p>
+                    <h2 className="archive-display-subtitle">把原型中的公告、反馈、推荐、审核和订单管理，变成一套真正可联动的控制界面。</h2>
+                    <p className="archive-lead mt-4 max-w-3xl text-foreground/76">
+                      当前后台已接入统一共享业务层。你在这里执行的发布、回复、加推、审核与状态变更，会立即影响前台 rebuild live 页面，并通过消息中心、公告区、推荐位和订单区表现出来。
+                    </p>
                   </div>
+                  <div className="relative min-h-[18rem] overflow-hidden border-l border-black/8 dark:border-white/8">
+                    <img src={heroImage} alt="后台工作台视觉素材" className="h-full w-full object-cover" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[rgba(16,14,11,0.84)] via-[rgba(16,14,11,0.45)] to-transparent dark:from-[rgba(4,8,12,0.86)]" />
+                    <div className="absolute inset-x-0 bottom-0 p-6 text-white">
+                      <p className="section-eyebrow text-white/70">当前联动主公告</p>
+                      <h3 className="text-2xl font-semibold" style={{ fontFamily: '"Noto Serif SC", serif' }}>{latestNotice.title}</h3>
+                      <p className="mt-2 text-sm leading-7 text-white/80">{latestNotice.highlight}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="archive-hero-compact">
+                <div className="archive-hero-compact-inner">
+                  <p className="section-eyebrow">后台工作台</p>
+                  <span className="archive-hero-compact-divider" />
+                  <p className="archive-hero-compact-notice">{latestNotice.title}</p>
+                  <Badge variant="outline" className="archive-mini-badge">{latestNotice.status}</Badge>
                 </div>
               </div>
             </section>
