@@ -945,31 +945,33 @@ export function registerAdminRoutes(app: FastifyInstance) {
       payload: { reason: body.reason || null }
     })
 
-    // 根据审核动作发送不同的通知
-    const postNotifyTitle =
-      body.action === 'approve' || body.action === 'publish' ? `恭喜！你的内容《${post.title}》已通过审核`
-      : body.action === 'takedown' || body.action === 'hide' ? `你的内容《${post.title}》未通过审核`
-      : body.action === 'restore' ? `你的内容《${post.title}》已恢复发布`
-      : body.action === 'feature' ? `你的内容《${post.title}》已被推荐`
-      : `你的内容《${post.title}》状态已更新`
-    const postNotifyBody =
-      body.action === 'approve' || body.action === 'publish'
-        ? `你提交的内容《${post.title}》已通过平台审核，现已在社区公开展示。感谢你的优质创作！`
-      : body.action === 'takedown' || body.action === 'hide'
-        ? `很遗憾，你提交的内容《${post.title}》未通过平台审核。${body.reason ? `打回原因：${body.reason}` : '如有疑问请联系管理员。'}${body.reason ? ' 请根据以上原因修改后重新提交。' : ''}`
-      : body.action === 'restore'
-        ? `你的内容《${post.title}》已被恢复发布，现已在社区公开展示。`
-      : body.action === 'feature'
-        ? `你的内容《${post.title}》因质量优秀已被编辑推荐，将获得更多曝光。继续加油！`
-      : body.reason || `后台已对你的内容执行 ${body.action} 处理。`
-    await notifyUser(
-      app,
-      post.authorId,
-      postNotifyTitle,
-      postNotifyBody,
-      `/post/${post.id}`,
-      { action: body.action, sourceType: 'post', reason: body.reason || null }
-    )
+    // 公告类型帖子由管理员直接管理，不向作者发送审核通知
+    if (post.type !== 'ANNOUNCEMENT') {
+      const postNotifyTitle =
+        body.action === 'approve' || body.action === 'publish' ? `恭喜！你的内容《${post.title}》已通过审核`
+        : body.action === 'takedown' || body.action === 'hide' ? `你的内容《${post.title}》未通过审核`
+        : body.action === 'restore' ? `你的内容《${post.title}》已恢复发布`
+        : body.action === 'feature' ? `你的内容《${post.title}》已被推荐`
+        : `你的内容《${post.title}》状态已更新`
+      const postNotifyBody =
+        body.action === 'approve' || body.action === 'publish'
+          ? `你提交的内容《${post.title}》已通过平台审核，现已在社区公开展示。感谢你的优质创作！`
+        : body.action === 'takedown' || body.action === 'hide'
+          ? `很遗憾，你提交的内容《${post.title}》未通过平台审核。${body.reason ? `打回原因：${body.reason}` : '如有疑问请联系管理员。'}${body.reason ? ' 请根据以上原因修改后重新提交。' : ''}`
+        : body.action === 'restore'
+          ? `你的内容《${post.title}》已被恢复发布，现已在社区公开展示。`
+        : body.action === 'feature'
+          ? `你的内容《${post.title}》因质量优秀已被编辑推荐，将获得更多曝光。继续加油！`
+        : body.reason || `后台已对你的内容执行 ${body.action} 处理。`
+      await notifyUser(
+        app,
+        post.authorId,
+        postNotifyTitle,
+        postNotifyBody,
+        `/post/${post.id}`,
+        { action: body.action, sourceType: 'post', reason: body.reason || null }
+      )
+    }
 
     return { item: serializePost(updated) }
   })
@@ -1743,7 +1745,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
 
     // 获取所有活跃用户 ID
     const users = await app.prisma.user.findMany({
-      where: { status: { not: 'SUSPENDED' } },
+      where: { deletedAt: null },
       select: { id: true },
     })
 
