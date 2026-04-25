@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { publishTrackEvent } from '../services/community-events.js'
 
 const CreateReportBody = z.object({
   targetType: z.enum(['post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service']),
@@ -109,6 +110,15 @@ export function registerReportRoutes(app: FastifyInstance) {
         },
       },
     })
+
+    // 埋点：提交举报
+    publishTrackEvent({
+      eventName: 'moderation.report.submitted',
+      category: 'moderation',
+      userId: req.user!.sub,
+      properties: { targetType: body.targetType, targetId: body.targetId, reason: body.reason },
+      context: { platform: 'api', ip: req.ip },
+    }).catch(() => undefined)
 
     return { ok: true, id: created.id, status: String(created.status).toLowerCase(), duplicated: false }
   })

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { nanoid } from 'nanoid'
+import { publishTrackEvent } from '../services/community-events.js'
 import { sendSmsCode, verifySmsCode, sendEmailCode, verifyEmailCode } from '../services/sms.js'
 import { hashPassword, issueSession, publicUser, rotateSession, verifyPassword } from '../services/auth.js'
 import { env, refreshCookieOptions } from '../config/index.js'
@@ -62,6 +63,14 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
     const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
     reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+    // 埋点：用户注册
+    publishTrackEvent({
+      eventName: 'user.registered',
+      category: 'user',
+      userId: user.id,
+      properties: { method: phone ? 'phone' : 'email', hasPassword: !!password },
+      context: { platform: 'api', ip: req.ip, userAgent: req.headers['user-agent'] },
+    }).catch(() => undefined)
     return { accessToken, user: publicUser(user) }
   })
 
@@ -125,6 +134,14 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const accessToken = app.jwt.sign({ sub: user.id, role: user.role }, { expiresIn: env.JWT_EXPIRES_IN })
     const { refreshToken } = await issueSession({ id: user.id, role: user.role }, req.headers['user-agent'], req.ip)
     reply.setCookie(env.REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions)
+    // 埋点：用户登录
+    publishTrackEvent({
+      eventName: 'user.login',
+      category: 'user',
+      userId: user.id,
+      properties: { method },
+      context: { platform: 'api', ip: req.ip, userAgent: req.headers['user-agent'] },
+    }).catch(() => undefined)
     return { accessToken, user: publicUser(user) }
   })
 

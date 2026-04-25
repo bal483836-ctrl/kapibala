@@ -36,6 +36,7 @@ import { registerWsRoutes } from './routes/ws.js'
 import { registerAdminRoutes } from './routes/admin.js'
 import { registerReportRoutes } from './routes/reports.js'
 import { registerColumnRoutes } from './routes/column.js'
+import { registerTrackRoutes } from './routes/track.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
@@ -154,6 +155,7 @@ export async function buildApp() {
     registerAdminRoutes(scoped)
     registerReportRoutes(scoped)
     registerColumnRoutes(scoped)
+    registerTrackRoutes(scoped)
   }, { prefix: '/api' })
 
   if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {

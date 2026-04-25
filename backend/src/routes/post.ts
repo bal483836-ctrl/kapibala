@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
+import { publishTrackEvent } from '../services/community-events.js'
 import { getPublicPostsCacheKey, shouldCachePublicPostsQuery } from '../lib/hot-path.js'
 
 const CreatePost = z.object({
@@ -274,6 +275,15 @@ export function registerPostRoutes(app: FastifyInstance) {
       }).catch(() => undefined)
     }
 
+    // 埋点：点赞帖子
+    publishTrackEvent({
+      eventName: 'community.post.liked',
+      category: 'community',
+      userId: req.user!.sub,
+      properties: { postId: id, authorId: updated.authorId },
+      context: { platform: 'api', ip: req.ip },
+    }).catch(() => undefined)
+
     return { liked: true, likes: updated.likesCount }
   })
 
@@ -290,6 +300,14 @@ export function registerPostRoutes(app: FastifyInstance) {
 
     await app.prisma.bookmark.create({ data: { userId: req.user!.sub, postId: id } })
     await app.prisma.post.update({ where: { id }, data: { collectsCount: { increment: 1 } } })
+    // 埋点：收藏帖子
+    publishTrackEvent({
+      eventName: 'community.post.bookmarked',
+      category: 'community',
+      userId: req.user!.sub,
+      properties: { postId: id },
+      context: { platform: 'api', ip: req.ip },
+    }).catch(() => undefined)
     return { bookmarked: true }
   })
 
@@ -401,6 +419,15 @@ export function registerPostRoutes(app: FastifyInstance) {
         })
       )
     )
+
+    // 埋点：评论帖子
+    publishTrackEvent({
+      eventName: 'community.post.commented',
+      category: 'community',
+      userId: req.user!.sub,
+      properties: { postId: id, commentId: comment.id, isReply: !!body.parentId },
+      context: { platform: 'api', ip: req.ip },
+    }).catch(() => undefined)
 
     return {
       id: comment.id,

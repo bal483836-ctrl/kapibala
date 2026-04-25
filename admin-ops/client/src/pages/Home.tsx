@@ -55,6 +55,11 @@ import {
   setOnTokenRefreshed,
   refreshAdminToken,
   getAdminMe,
+  getTrackOverview,
+  getTrackEvents,
+  getTrackRules,
+  updateTrackRule,
+  getTrackRealtimeStream,
 } from '@/lib/admin-api'
 import { renderMarkdown } from '@/lib/render-markdown'
 import { LivePreview } from '@/components/LivePreview'
@@ -398,7 +403,7 @@ export default function Home() {
           <div className="admin-content">
             {current === 'dashboard.overview' && <DashboardOverview session={session} nav={setCurrent} />}
             {current === 'ops.notice' && <OpsNotice session={session} />}
-            {current === 'ops.stats' && <OpsStats session={session} />}
+            {current === 'ops.tracking' && <OpsTracking session={session} />}
             {current === 'ops.feedback' && <OpsFeedback session={session} />}
             {current === 'content.audit' && <ContentAudit session={session} />}
             {current === 'content.report' && <ContentReport session={session} />}
@@ -1061,54 +1066,378 @@ function OpsNotice({ session }: { session: AdminSession }) {
 }
 
 /* ============================================================
-   运营管理 · 数据统计（从概览API获取）
+   运营管理 · 社区埋点（事件采集、行为追踪与规则配置）
    ============================================================ */
-function OpsStats({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getOverview(session, 30), [session])
+const TRACK_CATEGORY_LABELS: Record<string, string> = {
+  content: '内容创作',
+  community: '社区互动',
+  resource: '资源行为',
+  social: '社交关系',
+  search: '搜索行为',
+  ai: 'AI 使用',
+  user: '用户生命周期',
+  moderation: '举报/风控',
+  other: '其他',
+}
 
-  if (loading) return <Loading />
-  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
-  if (!data) return <Empty />
+const TRACK_CATEGORY_COLORS: Record<string, string> = {
+  content: '#3b82f6',
+  community: '#22c55e',
+  resource: '#f59e0b',
+  social: '#8b5cf6',
+  search: '#06b6d4',
+  ai: '#ec4899',
+  user: '#10b981',
+  moderation: '#ef4444',
+  other: '#9ca3af',
+}
 
-  const { cards, series } = data
-  const datasets = [
-    { label: '用户增长', data: series?.users || [], color: '#3b82f6', key: 'count' },
-    { label: '内容供给', data: series?.posts || [], color: '#22c55e', key: 'count' },
-    { label: '交易转化', data: series?.transactions || [], color: '#f59e0b', key: 'count' },
-    { label: 'AI 调用量', data: series?.resources || [], color: '#8b5cf6', key: 'count' },
-  ]
+function OpsTracking({ session }: { session: AdminSession }) {
+  const [tab, setTab] = useState<'overview' | 'events' | 'rules' | 'stream'>('overview')
+  const [eventFilter, setEventFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [streamPaused, setStreamPaused] = useState(false)
+  const [seedLoading, setSeedLoading] = useState(false)
+
+  const overview = useApi(() => getTrackOverview(session), [session])
+  const events = useApi(() => getTrackEvents(session, {
+    eventName: eventFilter || undefined,
+    category: categoryFilter !== 'all' ? categoryFilter : undefined,
+    pageSize: 30,
+  }), [session, eventFilter, categoryFilter])
+  const rules = useApi(() => getTrackRules(session), [session])
+  const stream = useApi(() => getTrackRealtimeStream(session, 50), [session])
+
+  // 定时刷新实时流
+  useEffect(() => {
+    if (tab !== 'stream' || streamPaused) return
+    const t = setInterval(() => stream.reload(), 5000)
+    return () => clearInterval(t)
+  }, [tab, streamPaused, stream.reload])
+
+  async function handleSeedRules() {
+    setSeedLoading(true)
+    try {
+      await fetch(`${session.apiBase}/admin/track/seed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.accessToken}` },
+      })
+      showToast('默认规则已初始化')
+      rules.reload()
+    } catch (e: any) {
+      showToast('初始化失败：' + e.message)
+    } finally {
+      setSeedLoading(false)
+    }
+  }
+
+  async function handleRuleToggle(rule: any) {
+    try {
+      await updateTrackRule(session, rule.id, { enabled: !rule.enabled })
+      showToast(rule.enabled ? '已禁用该事件采集' : '已启用该事件采集')
+      rules.reload()
+    } catch (e: any) {
+      showToast('操作失败：' + e.message)
+    }
+  }
+
+  async function handleSampleRateChange(rule: any, rate: number) {
+    try {
+      await updateTrackRule(session, rule.id, { sampleRate: rate })
+      showToast(`采样率已更新为 ${Math.round(rate * 100)}%`)
+      rules.reload()
+    } catch (e: any) {
+      showToast('操作失败：' + e.message)
+    }
+  }
+
+  const ov = overview.data
+  const maxCategoryCount = ov?.categories ? Math.max(...ov.categories.map((c: any) => c.count), 1) : 1
+  const maxHourCount = ov?.recentHours ? Math.max(...ov.recentHours.map((h: any) => h.count), 1) : 1
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      {/* 核心指标卡片 */}
-      <div className="admin-grid-4">
-        <div className="admin-metric"><div className="admin-metric-label">总用户</div><div className="admin-metric-value">{cards?.totalUsers ?? 0}</div></div>
-        <div className="admin-metric"><div className="admin-metric-label">总帖子</div><div className="admin-metric-value">{cards?.totalPosts ?? 0}</div></div>
-        <div className="admin-metric"><div className="admin-metric-label">总订单</div><div className="admin-metric-value">{cards?.totalOrders ?? 0}</div></div>
-        <div className="admin-metric"><div className="admin-metric-label">交易总额</div><div className="admin-metric-value">¥{(cards?.transactionVolume ?? 0).toLocaleString()}</div></div>
+      {/* Tab 切换 */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {[{ key: 'overview', label: '事件总览' }, { key: 'events', label: '事件明细' }, { key: 'rules', label: '采集规则' }, { key: 'stream', label: '实时流' }].map(t => (
+          <button key={t.key} className={`btn btn-sm ${tab === t.key ? 'btn-p' : ''}`} onClick={() => setTab(t.key as any)}>{t.label}</button>
+        ))}
+        <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={() => { overview.reload(); events.reload(); rules.reload(); stream.reload() }}>刷新</button>
       </div>
 
-      {/* 图表 */}
-      <div className="admin-grid-2">
-        {datasets.map(ds => (
-          <div className="admin-card" key={ds.label}>
-            <div className="admin-card-head"><div><div className="admin-card-title">{ds.label}</div></div></div>
-            <div className="admin-chart-wrap" style={{ display: 'flex', alignItems: 'flex-end', gap: 4, padding: '12px 16px' }}>
-              {ds.data.length > 0 ? ds.data.map((v: any, i: number) => {
-                const max = Math.max(...ds.data.map((x: any) => x[ds.key] || x.count || 0), 1)
-                const val = v[ds.key] || v.count || 0
-                return (
-                  <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                    <div style={{ fontSize: 9, color: '#7f8ba3' }}>{val}</div>
-                    <div style={{ width: '100%', maxWidth: 32, background: ds.color, borderRadius: 4, height: `${(val / max) * 120}px`, minHeight: 6, opacity: 0.8 }} />
-                    <div style={{ fontSize: 8, color: '#9ca3af' }}>{v.label?.slice(-5) || ''}</div>
-                  </div>
-                )
-              }) : <Empty text="暂无趋势数据" />}
+      {/* ===== 事件总览 ===== */}
+      {tab === 'overview' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {overview.loading ? <Loading /> : overview.error ? (
+            <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{overview.error} <button className="btn btn-xs" onClick={overview.reload}>重试</button></div>
+          ) : (
+            <>
+              {/* 核心指标卡片 */}
+              <div className="admin-grid-4">
+                <div className="admin-metric dashboard-metric-enhanced">
+                  <div className="admin-metric-label">今日事件总数</div>
+                  <div className="admin-metric-value">{(ov?.totalToday ?? 0).toLocaleString()}</div>
+                  <div className="admin-metric-trend">所有类型事件之和</div>
+                </div>
+                <div className="admin-metric dashboard-metric-enhanced">
+                  <div className="admin-metric-label">今日活跃用户</div>
+                  <div className="admin-metric-value">{(ov?.activeUsersToday ?? 0).toLocaleString()}</div>
+                  <div className="admin-metric-trend">产生至少一次行为</div>
+                </div>
+                <div className="admin-metric dashboard-metric-enhanced">
+                  <div className="admin-metric-label">最高频事件</div>
+                  <div className="admin-metric-value" style={{ fontSize: 13, wordBreak: 'break-all' }}>{ov?.topEvent || '-'}</div>
+                  <div className="admin-metric-trend">今日最多触发</div>
+                </div>
+                <div className="admin-metric dashboard-metric-enhanced">
+                  <div className="admin-metric-label">风控事件</div>
+                  <div className="admin-metric-value" style={{ color: (ov?.anomalyCount ?? 0) > 0 ? '#dc2626' : undefined }}>{ov?.anomalyCount ?? 0}</div>
+                  <div className="admin-metric-trend">近 24h moderation 类</div>
+                </div>
+              </div>
+
+              {/* 分类柱状图 */}
+              <div className="admin-card">
+                <div className="admin-card-head">
+                  <div><div className="admin-card-title">今日事件分类分布</div><div className="admin-card-sub">各行为分类的事件数量</div></div>
+                </div>
+                <div style={{ padding: '8px 16px 16px', display: 'flex', alignItems: 'flex-end', gap: 8, minHeight: 120 }}>
+                  {(ov?.categories || []).length > 0 ? (ov?.categories || []).map((cat: any) => (
+                    <div key={cat.name} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                      <div style={{ fontSize: 10, color: '#374151', fontWeight: 600 }}>{cat.count}</div>
+                      <div style={{
+                        width: '100%',
+                        maxWidth: 48,
+                        background: TRACK_CATEGORY_COLORS[cat.name] || '#9ca3af',
+                        borderRadius: '4px 4px 0 0',
+                        height: `${Math.max((cat.count / maxCategoryCount) * 100, 4)}px`,
+                        opacity: 0.85,
+                        transition: 'height 0.3s',
+                      }} />
+                      <div style={{ fontSize: 9, color: '#7f8ba3', textAlign: 'center', lineHeight: 1.3 }}>{TRACK_CATEGORY_LABELS[cat.name] || cat.name}</div>
+                      {cat.trend !== 0 && (
+                        <div style={{ fontSize: 9, color: cat.trend > 0 ? '#16a34a' : '#dc2626' }}>{cat.trend > 0 ? `+${cat.trend}%` : `${cat.trend}%`}</div>
+                      )}
+                    </div>
+                  )) : <Empty text="暂无今日数据" />}
+                </div>
+              </div>
+
+              {/* 近 24 小时折线图 */}
+              <div className="admin-card">
+                <div className="admin-card-head">
+                  <div><div className="admin-card-title">近 24 小时事件趋势</div><div className="admin-card-sub">每小时事件总量</div></div>
+                </div>
+                <div style={{ padding: '8px 16px 16px', display: 'flex', alignItems: 'flex-end', gap: 2, minHeight: 80 }}>
+                  {(ov?.recentHours || []).map((h: any, i: number) => (
+                    <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                      <div style={{
+                        width: '100%',
+                        background: 'linear-gradient(180deg, #d49862, #6598b9)',
+                        borderRadius: '2px 2px 0 0',
+                        height: `${Math.max((h.count / maxHourCount) * 80, h.count > 0 ? 4 : 2)}px`,
+                        opacity: 0.8,
+                      }} />
+                      {(i === 0 || i === 11 || i === 23) && (
+                        <div style={{ fontSize: 8, color: '#9ca3af' }}>{h.hour}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ===== 事件明细 ===== */}
+      {tab === 'events' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {/* 筛选栏 */}
+          <div className="admin-card" style={{ padding: '12px 16px' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="fi"
+                style={{ width: 200, height: 32, fontSize: 12 }}
+                placeholder="搜索事件名..."
+                value={eventFilter}
+                onChange={e => setEventFilter(e.target.value)}
+              />
+              <select
+                className="fi"
+                style={{ width: 140, height: 32, fontSize: 12 }}
+                value={categoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+              >
+                <option value="all">全部分类</option>
+                {Object.entries(TRACK_CATEGORY_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>{v}</option>
+                ))}
+              </select>
+              <button className="btn btn-xs" onClick={events.reload}>查询</button>
+              <span style={{ fontSize: 11, color: '#7f8ba3', marginLeft: 'auto' }}>共 {events.data?.total ?? 0} 条</span>
             </div>
           </div>
-        ))}
-      </div>
+
+          {events.loading ? <Loading /> : events.error ? (
+            <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{events.error}</div>
+          ) : (
+            <div className="admin-card admin-table-card">
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead><tr><th>时间</th><th>事件名</th><th>分类</th><th>用户</th><th>属性摘要</th></tr></thead>
+                  <tbody>
+                    {(events.data?.items || []).map((ev: any) => (
+                      <tr key={ev.id}>
+                        <td style={{ fontSize: 11, color: '#7f8ba3', whiteSpace: 'nowrap' }}>{formatTime(ev.createdAt)}</td>
+                        <td>
+                          <span style={{
+                            display: 'inline-block',
+                            padding: '2px 6px',
+                            borderRadius: 4,
+                            background: `${TRACK_CATEGORY_COLORS[ev.category] || '#9ca3af'}18`,
+                            color: TRACK_CATEGORY_COLORS[ev.category] || '#374151',
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}>{ev.eventName}</span>
+                        </td>
+                        <td><span className="tag t-bl" style={{ fontSize: 10 }}>{TRACK_CATEGORY_LABELS[ev.category] || ev.category}</span></td>
+                        <td style={{ fontSize: 11 }}>{ev.user?.nickname || ev.user?.username || (ev.userId ? ev.userId.slice(0, 8) + '...' : '匿名')}</td>
+                        <td style={{ fontSize: 10, color: '#7f8ba3', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ev.properties ? Object.entries(ev.properties as Record<string, unknown>).slice(0, 3).map(([k, v]) => `${k}=${String(v).slice(0, 20)}`).join(' · ') : '-'}
+                        </td>
+                      </tr>
+                    ))}
+                    {(!events.data?.items || events.data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无事件数据</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===== 采集规则 ===== */}
+      {tab === 'rules' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 12, color: '#7f8ba3' }}>共 {rules.data?.items?.length ?? 0} 条规则 · 控制哪些事件需要采集及采样率</div>
+            <button className="btn btn-xs btn-p" onClick={handleSeedRules} disabled={seedLoading}>
+              {seedLoading ? '初始化中...' : '同步默认规则'}
+            </button>
+          </div>
+
+          {rules.loading ? <Loading /> : rules.error ? (
+            <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{rules.error}</div>
+          ) : (
+            <div className="admin-card admin-table-card">
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead><tr><th>事件名</th><th>分类</th><th>说明</th><th>采样率</th><th>保留天数</th><th>状态</th><th>操作</th></tr></thead>
+                  <tbody>
+                    {(rules.data?.items || []).map((rule: any) => (
+                      <tr key={rule.id} style={{ opacity: rule.enabled ? 1 : 0.5 }}>
+                        <td style={{ fontSize: 11, fontWeight: 600, color: '#374151' }}>{rule.eventName}</td>
+                        <td><span className="tag t-bl" style={{ fontSize: 10 }}>{TRACK_CATEGORY_LABELS[rule.category] || rule.category}</span></td>
+                        <td style={{ fontSize: 11, color: '#6b7280', maxWidth: 180 }}>{rule.description || '-'}</td>
+                        <td style={{ fontSize: 12 }}>
+                          <select
+                            className="fi"
+                            style={{ width: 80, height: 26, fontSize: 11, padding: '2px 4px' }}
+                            value={rule.sampleRate}
+                            onChange={e => handleSampleRateChange(rule, parseFloat(e.target.value))}
+                          >
+                            <option value="1">100%</option>
+                            <option value="0.5">50%</option>
+                            <option value="0.3">30%</option>
+                            <option value="0.1">10%</option>
+                            <option value="0.01">1%</option>
+                          </select>
+                        </td>
+                        <td style={{ fontSize: 11 }}>{rule.retentionDays}天</td>
+                        <td><Tag text={rule.enabled ? '启用' : '禁用'} /></td>
+                        <td>
+                          <button
+                            className={`btn btn-xs ${rule.enabled ? '' : 'btn-p'}`}
+                            style={rule.enabled ? { background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' } : {}}
+                            onClick={() => handleRuleToggle(rule)}
+                          >
+                            {rule.enabled ? '禁用' : '启用'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {(!rules.data?.items || rules.data.items.length === 0) && (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>
+                        暂无规则 · <button className="btn btn-xs btn-p" onClick={handleSeedRules}>点击初始化默认规则</button>
+                      </td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===== 实时事件流 ===== */}
+      {tab === 'stream' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ fontSize: 12, color: '#7f8ba3' }}>最近 50 条事件 · 每 5 秒自动刷新</div>
+            <button
+              className={`btn btn-xs ${streamPaused ? 'btn-p' : ''}`}
+              onClick={() => setStreamPaused(p => !p)}
+            >
+              {streamPaused ? '▶ 恢复刷新' : '⏸ 暂停刷新'}
+            </button>
+            <button className="btn btn-xs" onClick={stream.reload} style={{ marginLeft: 'auto' }}>手动刷新</button>
+          </div>
+
+          {stream.loading && !stream.data ? <Loading /> : (
+            <div className="admin-card" style={{ padding: 0 }}>
+              <div style={{ maxHeight: 480, overflow: 'auto' }}>
+                {(stream.data?.items || []).map((ev: any, idx: number) => (
+                  <div
+                    key={ev.id}
+                    style={{
+                      display: 'flex',
+                      gap: 10,
+                      padding: '8px 16px',
+                      borderBottom: '1px solid #f3f4f6',
+                      alignItems: 'flex-start',
+                      background: idx === 0 ? '#fffbf5' : 'transparent',
+                      transition: 'background 0.5s',
+                    }}
+                  >
+                    <div style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: TRACK_CATEGORY_COLORS[ev.category] || '#9ca3af',
+                      marginTop: 5,
+                      flexShrink: 0,
+                    }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: TRACK_CATEGORY_COLORS[ev.category] || '#374151' }}>{ev.eventName}</span>
+                        <span style={{ fontSize: 10, color: '#9ca3af' }}>{formatTime(ev.createdAt)}</span>
+                        {ev.user && <span style={{ fontSize: 10, color: '#6b7280' }}>{ev.user.nickname || ev.user.username}</span>}
+                      </div>
+                      {ev.properties && Object.keys(ev.properties).length > 0 && (
+                        <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 2 }}>
+                          {Object.entries(ev.properties as Record<string, unknown>).slice(0, 4).map(([k, v]) => `${k}: ${String(v).slice(0, 30)}`).join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {(!stream.data?.items || stream.data.items.length === 0) && <Empty text="暂无事件数据，等待采集..." />}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -2167,39 +2496,79 @@ function ProductRecommend({ session }: { session: AdminSession }) {
 
 
 /* ============================================================
-   系统 · 操作日志（真实API）
+   系统 · 操作日志（真实API + 筛选功能）
    ============================================================ */
 function SystemLogs({ session }: { session: AdminSession }) {
   const [page, setPage] = useState(1)
-  const { data, loading, error, reload } = useApi(() => getAuditLogs(session, { page, pageSize: 30 }), [session, page])
+  const [entityTypeFilter, setEntityTypeFilter] = useState('')
+  const [actionFilter, setActionFilter] = useState('')
+  const { data, loading, error, reload } = useApi(
+    () => getAuditLogs(session, {
+      page,
+      pageSize: 30,
+      entityType: entityTypeFilter || undefined,
+      action: actionFilter || undefined,
+    }),
+    [session, page, entityTypeFilter, actionFilter]
+  )
+
+  const ENTITY_TYPES = ['user', 'post', 'note', 'resource', 'withdrawal', 'report', 'announcement', 'order']
+  const ACTION_TYPES = ['approve', 'reject', 'takedown', 'restore', 'suspend', 'activate', 'feature', 'publish', 'delete']
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* 筛选栏 */}
+      <div className="admin-card" style={{ padding: '12px 16px' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select
+            className="fi"
+            style={{ width: 140, height: 32, fontSize: 12 }}
+            value={entityTypeFilter}
+            onChange={e => { setEntityTypeFilter(e.target.value); setPage(1) }}
+          >
+            <option value="">全部对象类型</option>
+            {ENTITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <select
+            className="fi"
+            style={{ width: 140, height: 32, fontSize: 12 }}
+            value={actionFilter}
+            onChange={e => { setActionFilter(e.target.value); setPage(1) }}
+          >
+            <option value="">全部动作</option>
+            {ACTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <button className="btn btn-xs" onClick={() => { setEntityTypeFilter(''); setActionFilter(''); setPage(1) }}>清除筛选</button>
+          <button className="btn btn-xs" onClick={reload} style={{ marginLeft: 'auto' }}>刷新</button>
+          <span style={{ fontSize: 11, color: '#7f8ba3' }}>共 {data?.total ?? 0} 条</span>
+        </div>
+      </div>
+
       <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <div className="admin-card-title">操作日志</div>
-            <div className="admin-card-sub">只读审计日志 — 共 {data?.total ?? 0} 条记录</div>
-          </div>
-          <button className="btn btn-xs" onClick={reload}>刷新</button>
+        <div style={{ padding: '14px 14px 0' }}>
+          <div className="admin-card-title">操作日志</div>
+          <div className="admin-card-sub">只读审计日志 — 全部管理员操作均有留痕</div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象类型</th><th>对象ID</th></tr></thead>
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象类型</th><th>对象ID</th><th>详情</th></tr></thead>
             <tbody>
               {(data?.items || []).map((l: any) => (
                 <tr key={l.id}>
-                  <td>{formatTime(l.createdAt)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{formatTime(l.createdAt)}</td>
                   <td><strong>{l.actor?.nickname || l.actor?.username || '-'}</strong></td>
-                  <td>{l.action}</td>
+                  <td><span className={`tag ${l.action?.includes('reject') || l.action?.includes('suspend') || l.action?.includes('takedown') ? 't-rd' : l.action?.includes('approve') || l.action?.includes('activate') || l.action?.includes('publish') ? 't-gn' : 't-am'}`}>{l.action}</span></td>
                   <td>{l.entityType}</td>
                   <td style={{ fontSize: 10, color: '#7f8ba3' }}>{l.entityId?.slice(0, 12) || '-'}</td>
+                  <td style={{ fontSize: 10, color: '#7f8ba3', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {l.payload ? (typeof l.payload === 'object' ? Object.entries(l.payload).slice(0, 2).map(([k, v]) => `${k}=${String(v).slice(0, 15)}`).join(' · ') : String(l.payload).slice(0, 40)) : '-'}
+                  </td>
                 </tr>
               ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无日志</td></tr>}
+              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无日志</td></tr>}
             </tbody>
           </table>
         </div>
@@ -2217,16 +2586,21 @@ function SystemLogs({ session }: { session: AdminSession }) {
 }
 
 /* ============================================================
-   系统 · 异常反馈（系统监控 + 用户管理）
+   系统 · 异常反馈（系统监控 + 用户风控）
    ============================================================ */
 function SystemAnomaly({ session }: { session: AdminSession }) {
   const monitor = useApi(() => getSystemMonitor(session), [session])
-  const users = useApi(() => getUsers(session, { pageSize: 20, status: 'all' }), [session])
+  const [userQuery, setUserQuery] = useState('')
+  const [userStatus, setUserStatus] = useState('all')
+  const [userPage, setUserPage] = useState(1)
+  const users = useApi(
+    () => getUsers(session, { pageSize: 20, status: userStatus, query: userQuery || undefined, page: userPage }),
+    [session, userStatus, userQuery, userPage]
+  )
 
-  if (monitor.loading || users.loading) return <Loading />
+  if (monitor.loading) return <Loading />
 
   const sys = monitor.data || {} as any
-  const suspendedUsers = (users.data?.items || []).filter((u: any) => u.status === 'suspended' || u.status === 'banned')
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -2254,43 +2628,95 @@ function SystemAnomaly({ session }: { session: AdminSession }) {
             <div className="admin-metric-value" style={{ fontSize: 14 }}>{sys.uptime ? `${Math.floor(sys.uptime / 3600)}h` : '-'}</div>
           </div>
         </div>
+        {sys.memory && (
+          <div style={{ padding: '0 16px 16px', display: 'flex', gap: 16 }}>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>内存占用：{sys.memory.used ?? '-'} MB / {sys.memory.total ?? '-'} MB</div>
+            {sys.version && <div style={{ fontSize: 11, color: '#6b7280' }}>Node.js {sys.version}</div>}
+          </div>
+        )}
       </div>
 
       {/* 用户风控 */}
       <div className="admin-card">
         <div className="admin-card-head">
-          <div><div className="admin-card-title">用户风控管理</div><div className="admin-card-sub">可疑用户冻结与解冻（共 {users.data?.total ?? 0} 用户）</div></div>
+          <div><div className="admin-card-title">用户风控管理</div><div className="admin-card-sub">搜索、冻结与解冻用户（共 {users.data?.total ?? 0} 用户）</div></div>
+          <button className="btn btn-xs" onClick={users.reload}>刷新</button>
         </div>
-        <div className="admin-list">
-          {(users.data?.items || []).slice(0, 15).map((u: any) => (
-            <div className="admin-risk-card" key={u.id}>
-              <div className="admin-risk-top">
-                <div>
-                  <div className="admin-risk-title">{u.nickname || u.username}</div>
-                  <div style={{ fontSize: 11, color: '#6b7280', marginTop: 3 }}>角色：{u.role} · 注册：{formatTime(u.createdAt)}</div>
+
+        {/* 搜索栏 */}
+        <div style={{ padding: '0 16px 12px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input
+            className="fi"
+            style={{ width: 180, height: 32, fontSize: 12 }}
+            placeholder="搜索用户名/邮筱..."
+            value={userQuery}
+            onChange={e => { setUserQuery(e.target.value); setUserPage(1) }}
+          />
+          <select
+            className="fi"
+            style={{ width: 120, height: 32, fontSize: 12 }}
+            value={userStatus}
+            onChange={e => { setUserStatus(e.target.value); setUserPage(1) }}
+          >
+            <option value="all">全部状态</option>
+            <option value="active">正常</option>
+            <option value="suspended">已冻结</option>
+          </select>
+        </div>
+
+        {users.loading ? <Loading /> : (
+          <div className="admin-list">
+            {(users.data?.items || []).map((u: any) => (
+              <div className="admin-risk-card" key={u.id}>
+                <div className="admin-risk-top">
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                    {u.avatar && <img src={u.avatar} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />}
+                    <div>
+                      <div className="admin-risk-title">{u.nickname || u.username}</div>
+                      <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>
+                        @{u.username} · {u.role} · 注册 {formatTime(u.createdAt)}
+                      </div>
+                    </div>
+                  </div>
+                  <Tag text={u.status} />
                 </div>
-                <Tag text={u.status} />
+                <div className="admin-risk-desc" style={{ marginTop: 6 }}>
+                  <span style={{ marginRight: 12 }}>邮筱：{u.email || '-'}</span>
+                  {u._count && (
+                    <span style={{ fontSize: 10, color: '#9ca3af' }}>
+                      帖子 {u._count.posts ?? 0} · 粉丝 {u._count.followers ?? 0}
+                    </span>
+                  )}
+                </div>
+                <div className="admin-inline-actions" style={{ marginTop: 8 }}>
+                  {u.status !== 'suspended' ? (
+                    <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
+                      updateUserStatus(session, u.id, 'suspend', '风控冻结')
+                        .then(() => { showToast(`已冻结 ${u.nickname || u.username}`); users.reload() })
+                        .catch(e => showToast(e.message))
+                    }}>冻结账号</button>
+                  ) : (
+                    <button className="btn btn-xs btn-p" onClick={() => {
+                      updateUserStatus(session, u.id, 'activate', '解除冻结')
+                        .then(() => { showToast(`已解冻 ${u.nickname || u.username}`); users.reload() })
+                        .catch(e => showToast(e.message))
+                    }}>解冻账号</button>
+                  )}
+                </div>
               </div>
-              <div className="admin-risk-desc">邮箱：{u.email || '-'}</div>
-              <div className="admin-inline-actions" style={{ marginTop: 8 }}>
-                {u.status !== 'suspended' ? (
-                  <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                    updateUserStatus(session, u.id, 'suspend', '风控冻结')
-                      .then(() => { showToast(`已冻结 ${u.nickname || u.username}`); users.reload() })
-                      .catch(e => showToast(e.message))
-                  }}>冻结账号</button>
-                ) : (
-                  <button className="btn btn-xs btn-p" onClick={() => {
-                    updateUserStatus(session, u.id, 'activate', '解除冻结')
-                      .then(() => { showToast(`已解冻 ${u.nickname || u.username}`); users.reload() })
-                      .catch(e => showToast(e.message))
-                  }}>解冻账号</button>
-                )}
-              </div>
-            </div>
-          ))}
-          {(!users.data?.items || users.data.items.length === 0) && <Empty text="暂无用户数据" />}
-        </div>
+            ))}
+            {(!users.data?.items || users.data.items.length === 0) && <Empty text="暂无用户数据" />}
+          </div>
+        )}
+
+        {/* 分页 */}
+        {users.data && users.data.total > 20 && (
+          <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'center', gap: 8 }}>
+            <button className="btn btn-xs" disabled={userPage <= 1} onClick={() => setUserPage(p => p - 1)}>上一页</button>
+            <span style={{ fontSize: 12, color: '#7f8ba3', lineHeight: '28px' }}>第 {userPage} 页</span>
+            <button className="btn btn-xs" disabled={!users.data.hasMore} onClick={() => setUserPage(p => p + 1)}>下一页</button>
+          </div>
+        )}
       </div>
     </div>
   )

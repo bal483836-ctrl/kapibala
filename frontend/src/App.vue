@@ -11,10 +11,13 @@ import DetailRouter from '@/components/modals/DetailRouter.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useInboxStore } from '@/stores/inbox'
 import { useUiStore } from '@/stores/ui'
+import { tracker, trackEvent } from '@/lib/track'
+import { useRouter } from 'vue-router'
 
 const auth = useAuthStore()
 const inbox = useInboxStore()
 const ui = useUiStore()
+const router = useRouter()
 
 let socket: WebSocket | null = null
 let heartbeat: number | null = null
@@ -101,20 +104,36 @@ onMounted(async () => {
   ui.initTheme()
   await auth.restoreSession()
   await inbox.hydrate()
-  if (auth.isLoggedIn) connectRealtime()
+  if (auth.isLoggedIn) {
+    connectRealtime()
+    // 恢复会话后识别用户
+    tracker.identify(auth.user?.id ?? null)
+  }
   ui.bindGlobalHotkeys()
+  // 路由变化时上报页面浏览事件
+  router.afterEach((to) => {
+    trackEvent('community.post.viewed', {
+      page: to.name as string,
+      path: to.path,
+    })
+  })
 })
 
 watch(() => auth.accessToken, async (token, previous) => {
   if (token && token !== previous) {
     await inbox.hydrate(true)
     connectRealtime()
+    // 登录后识别用户
+    tracker.identify(auth.user?.id ?? null)
+    trackEvent('user.login', { method: 'session_restore' })
     return
   }
 
   if (!token && previous) {
     closeRealtime()
     inbox.reset()
+    // 退出后清除用户标识
+    tracker.identify(null)
   }
 })
 

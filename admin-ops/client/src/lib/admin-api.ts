@@ -471,3 +471,98 @@ export async function uploadAdminAvatar(session: AdminSession, file: File): Prom
   }
   return payload as { url: string }
 }
+
+/* ===== 社区埋点管理 ===== */
+
+export type TrackEventItem = {
+  id: string
+  eventName: string
+  category: string
+  userId: string | null
+  properties: Record<string, unknown>
+  context: {
+    platform: string
+    page?: string
+    ip?: string
+  }
+  createdAt: string
+}
+
+export type TrackRuleItem = {
+  id: string
+  eventName: string
+  category: string
+  enabled: boolean
+  sampleRate: number
+  retentionDays: number
+  description: string
+  updatedAt: string
+}
+
+/** 获取埋点事件总览（按分类统计） */
+export async function getTrackOverview(session: AdminSession) {
+  return request<{
+    totalToday: number
+    activeUsersToday: number
+    topEvent: string
+    anomalyCount: number
+    categories: Array<{ name: string; count: number; trend: number }>
+    recentHours: Array<{ hour: string; count: number }>
+  }>('/admin/track/overview', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 获取埋点事件列表（分页+筛选） */
+export async function getTrackEvents(session: AdminSession, params: {
+  page?: number
+  pageSize?: number
+  eventName?: string
+  category?: string
+  userId?: string
+  startDate?: string
+  endDate?: string
+} = {}) {
+  const { page = 1, pageSize = 30, eventName, category, userId, startDate, endDate } = params
+  let url = `/admin/track/events?page=${page}&pageSize=${pageSize}`
+  if (eventName) url += `&eventName=${encodeURIComponent(eventName)}`
+  if (category && category !== 'all') url += `&category=${encodeURIComponent(category)}`
+  if (userId) url += `&userId=${encodeURIComponent(userId)}`
+  if (startDate) url += `&startDate=${encodeURIComponent(startDate)}`
+  if (endDate) url += `&endDate=${encodeURIComponent(endDate)}`
+  return request<AdminListResult<TrackEventItem>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 获取埋点规则列表 */
+export async function getTrackRules(session: AdminSession) {
+  return request<{ items: TrackRuleItem[] }>('/admin/track/rules', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 更新埋点规则（开关/采样率） */
+export async function updateTrackRule(session: AdminSession, ruleId: string, body: {
+  enabled?: boolean
+  sampleRate?: number
+  retentionDays?: number
+}) {
+  return request<{ item: TrackRuleItem }>(`/admin/track/rules/${ruleId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+/** 获取实时事件流（最近 N 条） */
+export async function getTrackRealtimeStream(session: AdminSession, limit = 50) {
+  return request<{ items: TrackEventItem[] }>(`/admin/track/stream?limit=${limit}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}

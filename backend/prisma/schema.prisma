@@ -182,6 +182,7 @@ model User {
   ideaCommentLikes IdeaCommentLike[]
   ideaLikes      IdeaLike[]
   ideaBookmarks  IdeaBookmark[]
+  trackEvents    TrackEvent[]   @relation("TrackEventUser")
 
   @@index([phone])
   @@index([email])
@@ -1311,4 +1312,38 @@ model IdeaBookmark {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([ideaId, userId])
   @@index([userId])
+}
+
+// ===== 社区埋点 =====
+model TrackEvent {
+  id         String   @id @default(cuid())
+  eventName  String
+  category   String
+  userId     String?
+  sessionId  String?
+  properties Json?
+  context    Json?
+  createdAt  DateTime @default(now())
+
+  user User? @relation("TrackEventUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventName, createdAt])
+  @@index([category, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model TrackRule {
+  id            String   @id @default(cuid())
+  eventName     String   @unique
+  category      String
+  enabled       Boolean  @default(true)
+  sampleRate    Float    @default(1.0)
+  retentionDays Int      @default(90)
+  description   String   @default("")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([category])
+  @@index([enabled])
 }

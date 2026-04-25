@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { publicUser } from '../services/auth.js'
+import { publishTrackEvent } from '../services/community-events.js'
 
 type AdminActor = { sub: string; role?: string }
 
@@ -837,6 +838,17 @@ export function registerAdminRoutes(app: FastifyInstance) {
         : body.reason || '你的账号已恢复使用，如有疑问可联系平台客服。',
       '/profile'
     )
+
+    // 埋点：用户被冻结
+    if (body.action === 'suspend') {
+      publishTrackEvent({
+        eventName: 'moderation.user.suspended',
+        category: 'moderation',
+        userId: req.user?.sub,
+        properties: { targetUserId: id, reason: body.reason || null },
+        context: { platform: 'api' },
+      }).catch(() => undefined)
+    }
 
     return {
       item: serializeAdminUser({
