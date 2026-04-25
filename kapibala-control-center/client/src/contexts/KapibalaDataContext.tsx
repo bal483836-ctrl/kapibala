@@ -1,6 +1,6 @@
 /*
  * Neo-Archive Ops 状态上下文：
- * 这里统一处理前后台共享业务动作，保证“操作—回写—同步”的闭环真实发生。
+ * 这里统一处理前后台共享业务动作，保证"操作—回写—同步"的闭环真实发生。
  */
 
 import {
@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -21,10 +22,12 @@ import {
   futureLabel,
   initialState,
   nowLabel,
+  type AdminProfile,
   type FeedbackItem,
   type FeedbackStatus,
   type KapibalaState,
   type MessageThread,
+  type NoticeItem,
   type NoticeStatus,
   type OrderStatus,
   type RecommendationItem,
@@ -35,9 +38,20 @@ import {
 interface CreateNoticePayload {
   title: string;
   summary: string;
+  body: string;
   channel: string;
   highlight: string;
   status: NoticeStatus;
+  scheduledAt?: string;
+}
+
+interface UpdateNoticePayload {
+  id: string;
+  title: string;
+  summary: string;
+  body: string;
+  channel: string;
+  highlight: string;
 }
 
 interface KapibalaDataContextValue {
@@ -54,7 +68,12 @@ interface KapibalaDataContextValue {
     pendingCount: number;
   };
   createNotice: (payload: CreateNoticePayload) => void;
+  updateNotice: (payload: UpdateNoticePayload) => void;
   publishNotice: (noticeId: string) => void;
+  unpublishNotice: (noticeId: string) => void;
+  deleteNotice: (noticeId: string) => void;
+  scheduleNotice: (noticeId: string, scheduledAt: string) => void;
+  updateAdminProfile: (profile: Partial<AdminProfile>) => void;
   submitFeedback: (payload: { user: string; category: string; content: string }) => void;
   replyFeedback: (feedbackId: string, reply: string) => void;
   updateFeedbackStatus: (feedbackId: string, status: FeedbackStatus) => void;
@@ -95,6 +114,10 @@ function loadStoredState(): KapibalaState {
         ...initialState.recommendations,
         ...(parsed.recommendations ?? {}),
       },
+      adminProfile: {
+        ...initialState.adminProfile,
+        ...(parsed.adminProfile ?? {}),
+      },
     };
   } catch {
     return initialState;
@@ -115,6 +138,8 @@ function upsertThread(
     id?: string;
     tab: ThreadTab;
     name: string;
+    avatar?: string;
+    official?: boolean;
     title: string;
     preview: string;
     meta: string;
@@ -130,6 +155,8 @@ function upsertThread(
       id: input.id ?? nanoid(),
       tab: input.tab,
       name: input.name,
+      avatar: input.avatar,
+      official: input.official,
       title: input.title,
       preview: input.preview,
       meta: input.meta,
@@ -153,6 +180,8 @@ function upsertThread(
       preview: input.preview,
       meta: input.meta,
       tag: input.tag,
+      avatar: input.avatar ?? thread.avatar,
+      official: input.official ?? thread.official,
       status: input.status ?? thread.status,
       unread: true,
       messages: [...thread.messages, input.message],
@@ -160,8 +189,33 @@ function upsertThread(
   });
 }
 
+/** Push a notice publication into the thread list with Markdown body */
+function pushNoticeThread(
+  threads: MessageThread[],
+  notice: NoticeItem,
+  adminProfile: AdminProfile,
+) {
+  return upsertThread(threads, {
+    tab: "notice",
+    name: "平台公告",
+    avatar: adminProfile.avatar,
+    official: true,
+    title: notice.title,
+    preview: notice.summary,
+    meta: `${notice.channel} · 刚刚`,
+    tag: "通知",
+    message: {
+      role: "system",
+      text: `${notice.title} 已正式发布：${notice.highlight}`,
+      time: nowLabel(),
+      bodyMarkdown: notice.body,
+    },
+  });
+}
+
 export function KapibalaDataProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<KapibalaState>(() => loadStoredState());
+  const schedulerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     persistState(state);
@@ -184,6 +238,67 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  /* ── Scheduled notice auto-publisher ── */
+  useEffect(() => {
+    if (schedulerRef.current) {
+      clearInterval(schedulerRef.current);
+    }
+
+    schedulerRef.current = setInterval(() => {
+      setState((current) => {
+        const now = Date.now();
+        let changed = false;
+        let nextThreads = current.threads;
+        const nextNotices = current.notices.map((notice) => {
+          if (notice.status === "草稿" && notice.scheduledAt) {
+            const scheduled = new Date(notice.scheduledAt).getTime();
+            if (scheduled <= now) {
+              changed = true;
+              nextThreads = pushNoticeThread(
+                nextThreads,
+                { ...notice, status: "已发布" },
+                current.adminProfile,
+              );
+              return {
+                ...notice,
+                status: "已发布" as const,
+                publishedAt: nowLabel(),
+                updatedAt: nowLabel(),
+                scheduledAt: undefined,
+              };
+            }
+          }
+          return notice;
+        });
+
+        if (!changed) {
+          return current;
+        }
+
+        return {
+          ...current,
+          notices: nextNotices,
+          threads: nextThreads,
+          liveEvents: [
+            createLiveEvent(
+              "定时公告已自动发布",
+              "到达预定时间，公告已同步到前台与消息中心。",
+              "定时调度",
+              "notice",
+            ),
+            ...current.liveEvents,
+          ],
+        };
+      });
+    }, 10_000); // check every 10 seconds
+
+    return () => {
+      if (schedulerRef.current) {
+        clearInterval(schedulerRef.current);
+      }
+    };
+  }, []);
+
   const commit = useCallback(
     (recipe: (draft: KapibalaState) => KapibalaState) => {
       setState((current) => recipe(current));
@@ -200,7 +315,11 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
           notices: [created, ...current.notices],
           liveEvents: [
             createLiveEvent(
-              payload.status === "已发布" ? "已创建并发布公告" : "已保存公告草稿",
+              payload.status === "已发布"
+                ? "已创建并发布公告"
+                : payload.scheduledAt
+                  ? "已创建定时公告"
+                  : "已保存公告草稿",
               `${payload.title} 已进入${payload.channel}发布队列。`,
               "运营中心",
               "notice",
@@ -210,23 +329,46 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
         };
 
         if (payload.status === "已发布") {
-          nextState.threads = upsertThread(current.threads, {
-            tab: "notice",
-            name: "平台公告",
-            title: payload.title,
-            preview: payload.summary,
-            meta: `${payload.channel} · 刚刚`,
-            tag: "通知",
-            message: {
-              role: "system",
-              text: `${payload.title} 已发布：${payload.highlight}`,
-              time: nowLabel(),
-            },
-          });
+          nextState.threads = pushNoticeThread(
+            current.threads,
+            created,
+            current.adminProfile,
+          );
         }
 
         return nextState;
       });
+    },
+    [commit],
+  );
+
+  const updateNotice = useCallback(
+    (payload: UpdateNoticePayload) => {
+      commit((current) => ({
+        ...current,
+        notices: current.notices.map((item) =>
+          item.id === payload.id
+            ? {
+                ...item,
+                title: payload.title,
+                summary: payload.summary,
+                body: payload.body,
+                channel: payload.channel,
+                highlight: payload.highlight,
+                updatedAt: nowLabel(),
+              }
+            : item,
+        ),
+        liveEvents: [
+          createLiveEvent(
+            "已更新公告内容",
+            `${payload.title} 的内容已被修改。`,
+            "运营中心",
+            "notice",
+          ),
+          ...current.liveEvents,
+        ],
+      }));
     },
     [commit],
   );
@@ -246,6 +388,7 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
                 status: "已发布" as const,
                 updatedAt: nowLabel(),
                 publishedAt: nowLabel(),
+                scheduledAt: undefined,
               }
             : item,
         );
@@ -253,19 +396,11 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
         return {
           ...current,
           notices: nextNotices,
-          threads: upsertThread(current.threads, {
-            tab: "notice",
-            name: "平台公告",
-            title: target.title,
-            preview: target.summary,
-            meta: `${target.channel} · 刚刚`,
-            tag: "通知",
-            message: {
-              role: "system",
-              text: `${target.title} 已正式发布：${target.highlight}`,
-              time: nowLabel(),
-            },
-          }),
+          threads: pushNoticeThread(
+            current.threads,
+            { ...target, status: "已发布" },
+            current.adminProfile,
+          ),
           liveEvents: [
             createLiveEvent(
               "已发布公告",
@@ -277,6 +412,102 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
           ],
         };
       });
+    },
+    [commit],
+  );
+
+  const unpublishNotice = useCallback(
+    (noticeId: string) => {
+      commit((current) => {
+        const target = current.notices.find((item) => item.id === noticeId);
+        if (!target) {
+          return current;
+        }
+
+        return {
+          ...current,
+          notices: current.notices.map((item) =>
+            item.id === noticeId
+              ? { ...item, status: "已下架" as const, updatedAt: nowLabel() }
+              : item,
+          ),
+          liveEvents: [
+            createLiveEvent(
+              "已下架公告",
+              `${target.title} 已从前台下架。`,
+              "运营中心",
+              "notice",
+            ),
+            ...current.liveEvents,
+          ],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const deleteNotice = useCallback(
+    (noticeId: string) => {
+      commit((current) => {
+        const target = current.notices.find((item) => item.id === noticeId);
+        if (!target) {
+          return current;
+        }
+
+        return {
+          ...current,
+          notices: current.notices.filter((item) => item.id !== noticeId),
+          liveEvents: [
+            createLiveEvent(
+              "已删除公告",
+              `${target.title} 已被永久删除。`,
+              "运营中心",
+              "notice",
+            ),
+            ...current.liveEvents,
+          ],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const scheduleNotice = useCallback(
+    (noticeId: string, scheduledAt: string) => {
+      commit((current) => {
+        const target = current.notices.find((item) => item.id === noticeId);
+        if (!target) {
+          return current;
+        }
+
+        return {
+          ...current,
+          notices: current.notices.map((item) =>
+            item.id === noticeId
+              ? { ...item, scheduledAt, updatedAt: nowLabel() }
+              : item,
+          ),
+          liveEvents: [
+            createLiveEvent(
+              "已设置定时发布",
+              `${target.title} 将在 ${scheduledAt} 自动发布。`,
+              "运营中心",
+              "notice",
+            ),
+            ...current.liveEvents,
+          ],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const updateAdminProfile = useCallback(
+    (profile: Partial<AdminProfile>) => {
+      commit((current) => ({
+        ...current,
+        adminProfile: { ...current.adminProfile, ...profile },
+      }));
     },
     [commit],
   );
@@ -297,14 +528,14 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
             tag: "通知",
             message: {
               role: "system",
-              text: `已收到你的反馈：“${payload.content}”，运营团队会在后台继续跟进。`,
+              text: `已收到你的反馈："${payload.content}"，运营团队会在后台继续跟进。`,
               time: nowLabel(),
             },
           }),
           liveEvents: [
             createLiveEvent(
               "前台提交了新反馈",
-              `${payload.user} 提交了“${payload.category}”相关建议。`,
+              `${payload.user} 提交了"${payload.category}"相关建议。`,
               payload.user,
               "feedback",
             ),
@@ -647,7 +878,12 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
       state,
       metrics,
       createNotice,
+      updateNotice,
       publishNotice,
+      unpublishNotice,
+      deleteNotice,
+      scheduleNotice,
+      updateAdminProfile,
       submitFeedback,
       replyFeedback,
       updateFeedbackStatus,
@@ -664,7 +900,12 @@ export function KapibalaDataProvider({ children }: { children: ReactNode }) {
       state,
       metrics,
       createNotice,
+      updateNotice,
       publishNotice,
+      unpublishNotice,
+      deleteNotice,
+      scheduleNotice,
+      updateAdminProfile,
       submitFeedback,
       replyFeedback,
       updateFeedbackStatus,
@@ -711,5 +952,5 @@ export function getFeedbackPlaceholder(item?: FeedbackItem) {
     return item.reply;
   }
 
-  return `你好，关于你反馈的“${item.category}”问题，我们已完成初步排查，下一步会继续验证并回写处理结果。`;
+  return `你好，关于你反馈的"${item.category}"问题，我们已完成初步排查，下一步会继续验证并回写处理结果。`;
 }

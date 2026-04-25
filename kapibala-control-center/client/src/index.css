@@ -997,4 +997,255 @@
     border-radius: 999px;
     flex-shrink: 0;
   }
+
+  /* ─── Official Badge ─── */
+  .archive-official-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 0.15rem 0.5rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    background: linear-gradient(135deg, rgba(214, 166, 99, 0.22), rgba(101, 152, 185, 0.18));
+    color: rgba(180, 120, 60, 0.92);
+    border: 1px solid rgba(212, 152, 98, 0.24);
+  }
+
+  .dark .archive-official-badge {
+    background: linear-gradient(135deg, rgba(214, 166, 99, 0.14), rgba(101, 152, 185, 0.1));
+    color: rgba(214, 180, 130, 0.88);
+    border-color: rgba(212, 152, 98, 0.18);
+  }
+
+  /* ─── Notice Card in List ─── */
+  .archive-notice-card {
+    padding: 1rem 1.05rem;
+    border-radius: 1.2rem;
+    border: 1px solid rgba(95, 79, 48, 0.1);
+    background: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 4px 16px rgba(76, 58, 34, 0.04);
+    transition: transform 180ms ease, border-color 180ms ease;
+  }
+
+  .archive-notice-card:hover {
+    transform: translateY(-1px);
+    border-color: rgba(212, 152, 98, 0.34);
+  }
+
+  .dark .archive-notice-card {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  }
+
+  /* ─── Notice Status Badge Variants ─── */
+  .archive-badge-published {
+    background: rgba(34, 197, 94, 0.12) !important;
+    color: rgba(22, 163, 74, 0.9) !important;
+    border-color: rgba(34, 197, 94, 0.24) !important;
+  }
+
+  .archive-badge-unpublished {
+    background: rgba(239, 68, 68, 0.1) !important;
+    color: rgba(220, 38, 38, 0.85) !important;
+    border-color: rgba(239, 68, 68, 0.2) !important;
+  }
+
+  .archive-badge-draft {
+    background: rgba(168, 162, 158, 0.12) !important;
+    color: var(--muted-foreground) !important;
+    border-color: rgba(168, 162, 158, 0.2) !important;
+  }
+
+  .dark .archive-badge-published {
+    background: rgba(34, 197, 94, 0.08) !important;
+    color: rgba(74, 222, 128, 0.88) !important;
+    border-color: rgba(34, 197, 94, 0.16) !important;
+  }
+
+  .dark .archive-badge-unpublished {
+    background: rgba(239, 68, 68, 0.08) !important;
+    color: rgba(248, 113, 113, 0.85) !important;
+    border-color: rgba(239, 68, 68, 0.14) !important;
+  }
+
+  /* ─── Markdown Editor ─── */
+  .archive-md-editor {
+    border-radius: 1.2rem;
+    border: 1px solid rgba(95, 79, 48, 0.14);
+    background: rgba(255, 255, 255, 0.5);
+    overflow: hidden;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .archive-md-editor:focus-within {
+    border-color: rgba(212, 152, 98, 0.4);
+    box-shadow: 0 0 0 4px rgba(212, 152, 98, 0.1);
+  }
+
+  .dark .archive-md-editor {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .archive-md-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid rgba(95, 79, 48, 0.1);
+    background: rgba(255, 255, 255, 0.3);
+  }
+
+  .dark .archive-md-toolbar {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .archive-md-toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.6rem;
+    color: var(--muted-foreground);
+    transition: all 150ms ease;
+  }
+
+  .archive-md-toolbar-btn:hover {
+    background: rgba(212, 152, 98, 0.12);
+    color: var(--foreground);
+  }
+
+  .archive-md-toolbar-btn-active {
+    background: rgba(212, 152, 98, 0.18);
+    color: var(--foreground);
+  }
+
+  .archive-md-textarea {
+    width: 100%;
+    min-height: 16rem;
+    padding: 1rem;
+    border: none;
+    background: transparent;
+    color: var(--foreground);
+    font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+    font-size: 0.88rem;
+    line-height: 1.7;
+    resize: vertical;
+  }
+
+  .archive-md-textarea:focus {
+    outline: none;
+  }
+
+  .archive-md-textarea::placeholder {
+    color: var(--muted-foreground);
+    opacity: 0.6;
+  }
+
+  .archive-md-preview {
+    min-height: 16rem;
+    padding: 1rem;
+    overflow-y: auto;
+    max-height: 28rem;
+  }
+
+  .archive-md-preview img {
+    max-width: 100%;
+    border-radius: 0.75rem;
+    margin: 0.75rem 0;
+  }
+
+  .archive-md-preview pre {
+    border-radius: 0.75rem;
+    padding: 0.85rem 1rem;
+    background: rgba(0, 0, 0, 0.04);
+    overflow-x: auto;
+  }
+
+  .dark .archive-md-preview pre {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .archive-md-preview blockquote {
+    border-left: 3px solid rgba(212, 152, 98, 0.5);
+    padding-left: 1rem;
+    margin-left: 0;
+    color: var(--muted-foreground);
+  }
+
+  /* ─── Message Markdown Body ─── */
+  .archive-message-markdown {
+    border-top: 1px dashed rgba(95, 79, 48, 0.16);
+    padding-top: 0.75rem;
+  }
+
+  .archive-message-markdown img {
+    max-width: 100%;
+    border-radius: 0.75rem;
+    margin: 0.5rem 0;
+  }
+
+  .archive-message-markdown pre {
+    border-radius: 0.6rem;
+    padding: 0.7rem 0.85rem;
+    background: rgba(0, 0, 0, 0.04);
+    overflow-x: auto;
+    font-size: 0.82rem;
+  }
+
+  .dark .archive-message-markdown {
+    border-top-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .dark .archive-message-markdown pre {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .archive-message-markdown blockquote {
+    border-left: 3px solid rgba(212, 152, 98, 0.5);
+    padding-left: 0.75rem;
+    margin-left: 0;
+    color: var(--muted-foreground);
+  }
+
+  /* ─── Sidebar Clickable Card ─── */
+  .archive-sidebar-card-clickable {
+    cursor: pointer;
+    transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+  }
+
+  .archive-sidebar-card-clickable:hover {
+    transform: translateY(-1px);
+    border-color: rgba(212, 152, 98, 0.34);
+  }
+
+  .archive-ops-stat-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.85rem 0;
+    border-bottom: 1px dashed rgba(95, 79, 48, 0.14);
+    font-size: 0.94rem;
+  }
+
+  .archive-ops-stat-item:last-child {
+    border-bottom: none;
+  }
+
+  .archive-ops-stat-item span {
+    color: var(--muted-foreground);
+  }
+
+  .archive-ops-stat-item strong {
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .dark .archive-ops-stat-item {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
 }

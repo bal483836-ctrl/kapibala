@@ -6,7 +6,7 @@
 
 import { nanoid } from "nanoid";
 
-export type NoticeStatus = "已发布" | "草稿";
+export type NoticeStatus = "已发布" | "草稿" | "已下架";
 export type FeedbackStatus = "待处理" | "处理中" | "已回复";
 export type AuditStatus = "待审核" | "待补充" | "已通过";
 export type OrderStatus = "待收货" | "待补充信息" | "已延长收货" | "已完成" | "退款中";
@@ -17,10 +17,12 @@ export interface NoticeItem {
   id: string;
   title: string;
   summary: string;
+  body: string;
   channel: string;
   status: NoticeStatus;
   updatedAt: string;
   publishedAt?: string;
+  scheduledAt?: string;
   highlight: string;
 }
 
@@ -38,12 +40,15 @@ export interface ThreadMessage {
   role: "peer" | "self" | "system";
   text: string;
   time: string;
+  bodyMarkdown?: string;
 }
 
 export interface MessageThread {
   id: string;
   tab: ThreadTab;
   name: string;
+  avatar?: string;
+  official?: boolean;
   title: string;
   preview: string;
   meta: string;
@@ -122,6 +127,11 @@ export interface DashboardStats {
   pendingCount: number;
 }
 
+export interface AdminProfile {
+  name: string;
+  avatar: string;
+}
+
 export interface KapibalaState {
   notices: NoticeItem[];
   feedbacks: FeedbackItem[];
@@ -137,9 +147,13 @@ export interface KapibalaState {
   metrics: MetricPoint[];
   userGrowth: UserGrowthPoint[];
   dashboardStats: DashboardStats;
+  adminProfile: AdminProfile;
 }
 
 export const STORAGE_KEY = "kapibala-control-center::state";
+
+export const DEFAULT_ADMIN_AVATAR =
+  "https://api.dicebear.com/9.x/bottts-neutral/svg?seed=kapibala-admin&radius=12";
 
 export function nowLabel() {
   const now = new Date();
@@ -197,21 +211,80 @@ export function createFeedbackItem(input: {
 export function createNoticeItem(input: {
   title: string;
   summary: string;
+  body: string;
   channel: string;
   highlight: string;
   status: NoticeStatus;
+  scheduledAt?: string;
 }): NoticeItem {
   return {
     id: nanoid(),
     title: input.title,
     summary: input.summary,
+    body: input.body,
     channel: input.channel,
     highlight: input.highlight,
     status: input.status,
+    scheduledAt: input.scheduledAt,
     updatedAt: nowLabel(),
     publishedAt: input.status === "已发布" ? nowLabel() : undefined,
   };
 }
+
+const SEED_NOTICE_BODY_1 = `## 视频专区 Banner 改版预告
+
+我们即将对首页视频聚合入口进行**全面升级**，主要变化包括：
+
+1. 切换为**专题式推荐**布局
+2. 补充学习路径关联说明
+3. 新增视频完播率指标展示
+
+![Banner 预览](https://images.unsplash.com/photo-1633356122544-f134324a6cee?w=800&h=400&fit=crop)
+
+### 技术细节
+
+- 推荐算法从协同过滤升级为 \`hybrid embedding + reranker\`
+- 前端使用 \`IntersectionObserver\` 实现懒加载
+- 支持 \`WebP\` 格式自动降级
+
+> 本次改版预计将视频点击率提升 **15-20%**，同时降低首屏加载时间约 **300ms**。
+
+如有疑问请通过站内信联系运营团队。
+`;
+
+const SEED_NOTICE_BODY_2 = `## 学习树新增高效注意力分支
+
+本次更新为学习树补充了以下关键节点：
+
+- **FlashAttention** v1/v2/v3 对比
+- **MQA**（Multi-Query Attention）工程取舍
+- **GQA**（Grouped-Query Attention）实践指南
+
+### 关联视频内容
+
+| 视频标题 | 时长 | 难度 |
+|---------|------|------|
+| Flash Attention 完整解析 | 45min | 进阶 |
+| MQA vs GQA 工程实战 | 30min | 中级 |
+| 注意力机制从零实现 | 60min | 入门 |
+
+\`\`\`python
+# FlashAttention 伪代码示例
+def flash_attention(Q, K, V, block_size=64):
+    """分块计算注意力，减少 HBM 访问"""
+    O = torch.zeros_like(Q)
+    for i in range(0, Q.shape[0], block_size):
+        q_block = Q[i:i+block_size]
+        for j in range(0, K.shape[0], block_size):
+            k_block = K[j:j+block_size]
+            v_block = V[j:j+block_size]
+            attn = q_block @ k_block.T / sqrt(d)
+            O[i:i+block_size] += softmax(attn) @ v_block
+    return O
+\`\`\`
+
+等待运营确认发布时间后将同步到前台。
+`;
 
 export const initialState: KapibalaState = {
   notices: [
@@ -219,6 +292,7 @@ export const initialState: KapibalaState = {
       id: "notice-1",
       title: "视频专区 Banner 改版预告",
       summary: "将首页视频聚合入口切换为专题式推荐，并补充学习路径关联说明。",
+      body: SEED_NOTICE_BODY_1,
       channel: "全站公告",
       status: "已发布",
       updatedAt: "04/20 09:15",
@@ -229,6 +303,7 @@ export const initialState: KapibalaState = {
       id: "notice-2",
       title: "学习树新增高效注意力分支",
       summary: "补充 FlashAttention、MQA、GQA 的工程取舍节点，并关联视频内容。",
+      body: SEED_NOTICE_BODY_2,
       channel: "学习频道",
       status: "草稿",
       updatedAt: "04/20 08:20",
@@ -258,6 +333,7 @@ export const initialState: KapibalaState = {
       id: "thread-notice-1",
       tab: "notice",
       name: "平台公告",
+      official: true,
       title: "视频专区 Banner 已切换新样式",
       preview: "新版 Banner 已上线，前台视频聚合入口与推荐位一并更新。",
       meta: "运营中心 · 10 分钟前",
@@ -268,6 +344,7 @@ export const initialState: KapibalaState = {
           role: "system",
           text: "新版视频专区 Banner 已在前台生效，关联推荐内容同步刷新。",
           time: "10:00",
+          bodyMarkdown: SEED_NOTICE_BODY_1,
         },
       ],
     },
@@ -439,6 +516,10 @@ export const initialState: KapibalaState = {
     todayNewUsers: 63,
     totalContent: 3926,
     pendingCount: 0,
+  },
+  adminProfile: {
+    name: "Kapibala 运营",
+    avatar: DEFAULT_ADMIN_AVATAR,
   },
 };
 

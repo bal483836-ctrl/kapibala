@@ -17,9 +17,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Streamdown } from "streamdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { ThemeToggle } from "@/components/ops/ThemeToggle";
 import {
   getFeedbackPlaceholder,
@@ -27,21 +29,34 @@ import {
   useKapibalaData,
 } from "@/contexts/KapibalaDataContext";
 import { useTheme } from "@/contexts/ThemeContext";
+import type { NoticeItem } from "@/lib/kapibala-data";
 import {
   ActivitySquare,
   ArrowLeft,
   BellRing,
+  Bold,
   BookCheck,
   Boxes,
   BriefcaseBusiness,
+  Calendar,
   ChartNoAxesCombined,
   ClipboardCheck,
+  Code,
+  Eye,
   FileClock,
   FileText,
+  Heading2,
+  ImageIcon,
+  Italic,
   Lightbulb,
+  Link2,
+  List,
+  ListOrdered,
   MessageCircleMore,
   MoonStar,
+  Pencil,
   ShieldHalf,
+  Trash2,
   TrendingUp,
   UserPlus,
   Users,
@@ -61,6 +76,18 @@ const navItems: { key: AdminView; label: string; desc: string; icon: React.Compo
   { key: "feedback", label: "反馈桌", desc: "查看前台反馈并回写私信", icon: MessageCircleMore },
   { key: "content", label: "内容调度", desc: "推荐位、审核与加推控制", icon: Boxes },
   { key: "orders", label: "订单处理", desc: "订单状态与通知回写", icon: BriefcaseBusiness },
+];
+
+/* ─── Markdown Toolbar Actions ─── */
+const mdActions = [
+  { icon: Heading2, label: "标题", before: "## ", after: "" },
+  { icon: Bold, label: "加粗", before: "**", after: "**" },
+  { icon: Italic, label: "斜体", before: "*", after: "*" },
+  { icon: List, label: "无序列表", before: "- ", after: "" },
+  { icon: ListOrdered, label: "有序列表", before: "1. ", after: "" },
+  { icon: Code, label: "代码块", before: "```\n", after: "\n```" },
+  { icon: Link2, label: "链接", before: "[", after: "](url)" },
+  { icon: ImageIcon, label: "图片", before: "![alt](", after: ")" },
 ];
 
 /* ─── Collapsible Hero Hook ─── */
@@ -95,7 +122,12 @@ export default function AdminPage() {
     state,
     metrics,
     createNotice,
+    updateNotice,
     publishNotice,
+    unpublishNotice,
+    deleteNotice,
+    scheduleNotice,
+    updateAdminProfile,
     replyFeedback,
     updateFeedbackStatus,
     setRecommendationStage,
@@ -116,11 +148,26 @@ export default function AdminPage() {
   const [loginOtp, setLoginOtp] = useState("246810");
   const [remember, setRemember] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+
+  /* ── Notice editor state ── */
+  const [editingNotice, setEditingNotice] = useState<NoticeItem | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
   const [draftNotice, setDraftNotice] = useState({
     title: "",
     summary: "",
+    body: "",
     channel: "全站公告",
     highlight: "",
+  });
+  const [scheduleTime, setScheduleTime] = useState("");
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+
+  /* ── Admin profile editor ── */
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
+  const [profileDraft, setProfileDraft] = useState({
+    name: state.adminProfile.name,
+    avatar: state.adminProfile.avatar,
   });
 
   const { collapsed, mainRef } = useHeroCollapse(100);
@@ -173,6 +220,25 @@ export default function AdminPage() {
     toast("已退出后台安全会话");
   };
 
+  /* ── Markdown toolbar insert ── */
+  const insertMarkdown = (before: string, after: string) => {
+    const ta = bodyRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const text = draftNotice.body;
+    const selected = text.substring(start, end);
+    const replacement = `${before}${selected || "文本"}${after}`;
+    const next = text.substring(0, start) + replacement + text.substring(end);
+    setDraftNotice((c) => ({ ...c, body: next }));
+    requestAnimationFrame(() => {
+      ta.focus();
+      const cursorPos = start + before.length + (selected || "文本").length + after.length;
+      ta.setSelectionRange(cursorPos, cursorPos);
+    });
+  };
+
+  /* ── Notice CRUD handlers ── */
   const handleCreateNotice = (status: "草稿" | "已发布") => {
     if (!draftNotice.title.trim() || !draftNotice.summary.trim() || !draftNotice.highlight.trim()) {
       toast("请填写公告标题、摘要与同步说明");
@@ -180,8 +246,71 @@ export default function AdminPage() {
     }
 
     createNotice({ ...draftNotice, status });
-    setDraftNotice({ title: "", summary: "", channel: "全站公告", highlight: "" });
+    setDraftNotice({ title: "", summary: "", body: "", channel: "全站公告", highlight: "" });
+    setIsCreating(false);
+    setPreviewMode(false);
     toast(status === "已发布" ? "公告已创建并发布到前台" : "公告草稿已保存");
+  };
+
+  const handleSaveEdit = () => {
+    if (!editingNotice) return;
+    updateNotice({
+      id: editingNotice.id,
+      title: draftNotice.title,
+      summary: draftNotice.summary,
+      body: draftNotice.body,
+      channel: draftNotice.channel,
+      highlight: draftNotice.highlight,
+    });
+    setEditingNotice(null);
+    setPreviewMode(false);
+    toast("公告内容已更新");
+  };
+
+  const startEdit = (notice: NoticeItem) => {
+    setEditingNotice(notice);
+    setIsCreating(false);
+    setDraftNotice({
+      title: notice.title,
+      summary: notice.summary,
+      body: notice.body || "",
+      channel: notice.channel,
+      highlight: notice.highlight,
+    });
+    setPreviewMode(false);
+  };
+
+  const startCreate = () => {
+    setIsCreating(true);
+    setEditingNotice(null);
+    setDraftNotice({ title: "", summary: "", body: "", channel: "全站公告", highlight: "" });
+    setPreviewMode(false);
+    setScheduleTime("");
+  };
+
+  const handleSchedule = (noticeId: string) => {
+    if (!scheduleTime) {
+      toast("请选择定时发布时间");
+      return;
+    }
+    const scheduled = new Date(scheduleTime);
+    if (scheduled.getTime() <= Date.now()) {
+      toast("定时发布时间必须在当前时间之后");
+      return;
+    }
+    scheduleNotice(noticeId, scheduled.toISOString());
+    setScheduleTime("");
+    toast(`公告已设置为 ${scheduled.toLocaleString("zh-CN")} 自动发布`);
+  };
+
+  const handleSaveProfile = () => {
+    if (!profileDraft.name.trim()) {
+      toast("管理员昵称不能为空");
+      return;
+    }
+    updateAdminProfile(profileDraft);
+    setShowProfileEditor(false);
+    toast("管理员资料已更新");
   };
 
   /* ─── Custom Tooltip for User Growth Chart ─── */
@@ -198,6 +327,98 @@ export default function AdminPage() {
     );
   }, []);
 
+  /* ─── Markdown Editor Component ─── */
+  const renderMarkdownEditor = () => (
+    <div className="space-y-3">
+      <input
+        value={draftNotice.title}
+        onChange={(e) => setDraftNotice((c) => ({ ...c, title: e.target.value }))}
+        className="archive-input"
+        placeholder="公告标题"
+      />
+      <textarea
+        value={draftNotice.summary}
+        onChange={(e) => setDraftNotice((c) => ({ ...c, summary: e.target.value }))}
+        className="archive-input min-h-16 resize-none"
+        placeholder="公告摘要，用于前台公告条与通知卡片。"
+      />
+      <select
+        value={draftNotice.channel}
+        onChange={(e) => setDraftNotice((c) => ({ ...c, channel: e.target.value }))}
+        className="archive-input"
+      >
+        <option>全站公告</option>
+        <option>学习频道</option>
+        <option>视频频道</option>
+        <option>交易中心</option>
+      </select>
+
+      {/* ── Markdown Body Editor with Toolbar ── */}
+      <div className="archive-md-editor">
+        <div className="archive-md-toolbar">
+          <div className="flex flex-wrap gap-1">
+            {mdActions.map((action) => {
+              const Icon = action.icon;
+              return (
+                <button
+                  key={action.label}
+                  type="button"
+                  title={action.label}
+                  className="archive-md-toolbar-btn"
+                  onClick={() => insertMarkdown(action.before, action.after)}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className={`archive-md-toolbar-btn ${previewMode ? "archive-md-toolbar-btn-active" : ""}`}
+            onClick={() => setPreviewMode(!previewMode)}
+            title={previewMode ? "编辑" : "预览"}
+          >
+            {previewMode ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            <span className="text-xs ml-1">{previewMode ? "编辑" : "预览"}</span>
+          </button>
+        </div>
+
+        {previewMode ? (
+          <div className="archive-md-preview prose prose-sm dark:prose-invert max-w-none">
+            {draftNotice.body.trim() ? (
+              <Streamdown>{draftNotice.body}</Streamdown>
+            ) : (
+              <p className="text-muted-foreground">暂无内容，请切换到编辑模式撰写。</p>
+            )}
+          </div>
+        ) : (
+          <textarea
+            ref={bodyRef}
+            value={draftNotice.body}
+            onChange={(e) => setDraftNotice((c) => ({ ...c, body: e.target.value }))}
+            className="archive-md-textarea"
+            placeholder="使用 Markdown 撰写公告正文，支持标题、加粗、列表、代码块、图片、链接等..."
+          />
+        )}
+      </div>
+
+      <textarea
+        value={draftNotice.highlight}
+        onChange={(e) => setDraftNotice((c) => ({ ...c, highlight: e.target.value }))}
+        className="archive-input min-h-16 resize-none"
+        placeholder="写一条同步说明，例如：前台公告区与视频推荐流已同步更新。"
+      />
+    </div>
+  );
+
+  /* ─── Notice Status Badge Color ─── */
+  const noticeStatusClass = (status: string) => {
+    if (status === "已发布") return "archive-badge-published";
+    if (status === "已下架") return "archive-badge-unpublished";
+    return "archive-badge-draft";
+  };
+
+  /* ─── Render Views ─── */
   const renderOverview = () => (
     <div className="space-y-6">
       {/* ── Dashboard Stats Cards ── */}
@@ -358,20 +579,17 @@ export default function AdminPage() {
             </div>
             <ShieldHalf className="h-5 w-5 text-amber-500" />
           </div>
-          <div className="space-y-4 pt-2">
+          <div className="archive-ops-stat-row">
             {[
-              { label: "已发布公告", value: metrics.publishedNotices, note: "前台公告区实时承接" },
-              { label: "待处理反馈", value: metrics.pendingFeedbacks, note: "优先需要回写私信" },
-              { label: "推荐中内容", value: metrics.activeRecommendations, note: "影响首页与频道排序" },
-              { label: "未完结订单", value: metrics.openOrders, note: "会进入前台订单抽屉" },
-              { label: "待处理审核", value: metrics.pendingAudits, note: "建议按影响范围优先" },
-            ].map((item) => (
-              <div key={item.label} className="archive-ops-stat-row">
-                <div className="flex items-center justify-between">
-                  <span className="archive-metric-label">{item.label}</span>
-                  <strong className="text-xl font-semibold" style={{ fontFamily: '"Noto Serif SC", serif' }}>{item.value}</strong>
-                </div>
-                <p className="thread-meta mt-0.5">{item.note}</p>
+              { label: "待处理反馈", value: metrics.pendingFeedbacks },
+              { label: "待审核内容", value: metrics.pendingAudits },
+              { label: "未完结订单", value: metrics.openOrders },
+              { label: "已发布公告", value: metrics.publishedNotices },
+              { label: "推荐中内容", value: metrics.activeRecommendations },
+            ].map((row) => (
+              <div key={row.label} className="archive-ops-stat-item">
+                <span>{row.label}</span>
+                <strong>{row.value}</strong>
               </div>
             ))}
           </div>
@@ -381,91 +599,164 @@ export default function AdminPage() {
   );
 
   const renderNoticeCenter = () => (
-    <div className="grid gap-6 xl:grid-cols-[1fr_0.92fr]">
-      <section className="archive-panel p-6">
-        <div className="archive-panel-head px-0 pt-0">
+    <div className="grid gap-6 xl:grid-cols-[1fr_1.08fr]">
+      {/* ── Left: Notice List ── */}
+      <section className="archive-panel overflow-hidden">
+        <div className="archive-panel-head border-b border-black/8 px-5 pt-5 dark:border-white/8">
           <div>
-            <p className="section-eyebrow">当前主公告</p>
-            <h3 className="section-title">前台正在展示的公告</h3>
+            <p className="section-eyebrow">公告列表</p>
+            <h3 className="section-title">全部公告与状态管理</h3>
           </div>
-          <BellRing className="h-5 w-5 text-amber-500" />
+          <Button className="archive-primary-button gap-2" onClick={startCreate}>
+            <FileClock className="h-4 w-4" />
+            新建公告
+          </Button>
         </div>
-        <div className="archive-notice-strip mt-2">
-          <div>
-            <p className="archive-notice-title">{latestNotice.title}</p>
-            <p className="archive-notice-summary">{latestNotice.summary}</p>
-          </div>
-          <Badge variant="outline" className="archive-status-badge">
-            {latestNotice.status}
-          </Badge>
-        </div>
-        <div className="mt-6 space-y-4">
-          {state.notices.map((notice) => (
-            <article key={notice.id} className="archive-content-card">
-              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="thread-title">{notice.title}</p>
-                  <p className="thread-preview">{notice.summary}</p>
+        <ScrollArea className="h-[42rem] px-3">
+          <div className="space-y-2 py-3">
+            {state.notices.map((notice) => (
+              <article key={notice.id} className="archive-notice-card">
+                <div className="mb-2 flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="thread-title">{notice.title}</p>
+                    <p className="thread-preview">{notice.summary}</p>
+                    <p className="thread-meta mt-1">
+                      {notice.channel} · {notice.updatedAt}
+                      {notice.scheduledAt ? ` · 定时 ${new Date(notice.scheduledAt).toLocaleString("zh-CN")}` : ""}
+                    </p>
+                  </div>
+                  <Badge variant="outline" className={`archive-mini-badge ${noticeStatusClass(notice.status)}`}>
+                    {notice.status}
+                  </Badge>
                 </div>
-                <Badge variant="outline" className="archive-mini-badge">
-                  {notice.status}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="thread-meta">{notice.channel} · {notice.updatedAt}</p>
-                {notice.status === "草稿" ? (
-                  <Button variant="outline" className="archive-secondary-button" onClick={() => publishNotice(notice.id)}>
-                    立即发布
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" className="archive-secondary-button h-7 text-xs" onClick={() => startEdit(notice)}>
+                    <Pencil className="mr-1 h-3 w-3" />编辑
                   </Button>
-                ) : null}
-              </div>
-            </article>
-          ))}
-        </div>
+                  {notice.status === "草稿" && (
+                    <>
+                      <Button className="archive-primary-button h-7 text-xs" onClick={() => publishNotice(notice.id)}>
+                        发布
+                      </Button>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="datetime-local"
+                          className="archive-input h-7 text-xs w-auto"
+                          value={scheduleTime}
+                          onChange={(e) => setScheduleTime(e.target.value)}
+                        />
+                        <Button variant="outline" className="archive-secondary-button h-7 text-xs gap-1" onClick={() => handleSchedule(notice.id)}>
+                          <Calendar className="h-3 w-3" />定时
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                  {notice.status === "已发布" && (
+                    <Button variant="outline" className="archive-secondary-button h-7 text-xs" onClick={() => { unpublishNotice(notice.id); toast("公告已下架"); }}>
+                      下架
+                    </Button>
+                  )}
+                  <Button variant="outline" className="archive-secondary-button h-7 text-xs text-rose-500 hover:text-rose-600" onClick={() => { deleteNotice(notice.id); toast("公告已删除"); }}>
+                    <Trash2 className="mr-1 h-3 w-3" />删除
+                  </Button>
+                </div>
+              </article>
+            ))}
+            {!state.notices.length && (
+              <div className="archive-empty-state">暂无公告，点击右上角新建。</div>
+            )}
+          </div>
+        </ScrollArea>
       </section>
 
+      {/* ── Right: Editor / Preview ── */}
       <section className="archive-panel p-6">
-        <div className="archive-panel-head px-0 pt-0">
-          <div>
-            <p className="section-eyebrow">新建公告</p>
-            <h3 className="section-title">直接创建并同步到前台</h3>
-          </div>
-          <FileClock className="h-5 w-5 text-sky-500" />
-        </div>
-        <div className="space-y-3">
-          <input
-            value={draftNotice.title}
-            onChange={(event) => setDraftNotice((current) => ({ ...current, title: event.target.value }))}
-            className="archive-input"
-            placeholder="公告标题"
-          />
-          <textarea
-            value={draftNotice.summary}
-            onChange={(event) => setDraftNotice((current) => ({ ...current, summary: event.target.value }))}
-            className="archive-input min-h-28 resize-none"
-            placeholder="公告摘要，用于前台公告条与通知卡片。"
-          />
-          <select
-            value={draftNotice.channel}
-            onChange={(event) => setDraftNotice((current) => ({ ...current, channel: event.target.value }))}
-            className="archive-input"
-          >
-            <option>全站公告</option>
-            <option>学习频道</option>
-            <option>视频频道</option>
-            <option>交易中心</option>
-          </select>
-          <textarea
-            value={draftNotice.highlight}
-            onChange={(event) => setDraftNotice((current) => ({ ...current, highlight: event.target.value }))}
-            className="archive-input min-h-24 resize-none"
-            placeholder="写一条同步说明，例如：前台公告区与视频推荐流已同步更新。"
-          />
-          <div className="flex flex-wrap gap-3 pt-2">
-            <Button variant="outline" className="archive-secondary-button" onClick={() => handleCreateNotice("草稿")}>保存草稿</Button>
-            <Button className="archive-primary-button" onClick={() => handleCreateNotice("已发布")}>创建并发布</Button>
-          </div>
-        </div>
+        {isCreating ? (
+          <>
+            <div className="archive-panel-head px-0 pt-0">
+              <div>
+                <p className="section-eyebrow">新建公告</p>
+                <h3 className="section-title">使用 Markdown 撰写并发布</h3>
+              </div>
+              <FileClock className="h-5 w-5 text-sky-500" />
+            </div>
+            {renderMarkdownEditor()}
+            <div className="flex flex-wrap gap-3 pt-4">
+              <Button variant="outline" className="archive-secondary-button" onClick={() => handleCreateNotice("草稿")}>
+                保存草稿
+              </Button>
+              <Button className="archive-primary-button" onClick={() => handleCreateNotice("已发布")}>
+                创建并发布
+              </Button>
+              <Button variant="outline" className="archive-secondary-button" onClick={() => { setIsCreating(false); setPreviewMode(false); }}>
+                取消
+              </Button>
+            </div>
+          </>
+        ) : editingNotice ? (
+          <>
+            <div className="archive-panel-head px-0 pt-0">
+              <div>
+                <p className="section-eyebrow">编辑公告</p>
+                <h3 className="section-title">{editingNotice.title}</h3>
+              </div>
+              <Badge variant="outline" className={`archive-mini-badge ${noticeStatusClass(editingNotice.status)}`}>
+                {editingNotice.status}
+              </Badge>
+            </div>
+            {renderMarkdownEditor()}
+            <div className="flex flex-wrap gap-3 pt-4">
+              <Button className="archive-primary-button" onClick={handleSaveEdit}>
+                保存修改
+              </Button>
+              <Button variant="outline" className="archive-secondary-button" onClick={() => { setEditingNotice(null); setPreviewMode(false); }}>
+                取消
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="archive-panel-head px-0 pt-0">
+              <div>
+                <p className="section-eyebrow">公告预览</p>
+                <h3 className="section-title">选择一条公告查看详情</h3>
+              </div>
+              <BellRing className="h-5 w-5 text-amber-500" />
+            </div>
+            {latestNotice ? (
+              <div className="space-y-4">
+                <div className="archive-notice-strip mt-2">
+                  <div>
+                    <p className="archive-notice-title">{latestNotice.title}</p>
+                    <p className="archive-notice-summary">{latestNotice.summary}</p>
+                  </div>
+                  <Badge variant="outline" className={`archive-status-badge ${noticeStatusClass(latestNotice.status)}`}>
+                    {latestNotice.status}
+                  </Badge>
+                </div>
+                {latestNotice.body ? (
+                  <div className="archive-md-preview prose prose-sm dark:prose-invert max-w-none">
+                    <Streamdown>{latestNotice.body}</Streamdown>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">该公告暂无 Markdown 正文内容。</p>
+                )}
+                <div className="space-y-2">
+                  <div className="archive-kv-row">
+                    <span>同步说明</span>
+                    <strong>{latestNotice.highlight}</strong>
+                  </div>
+                  <div className="archive-kv-row">
+                    <span>发布时间</span>
+                    <strong>{latestNotice.publishedAt ?? "未发布"}</strong>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="archive-empty-state">暂无公告，点击新建开始。</div>
+            )}
+          </>
+        )}
       </section>
     </div>
   );
@@ -855,11 +1146,60 @@ export default function AdminPage() {
 
         <div className="archive-admin-grid">
           <aside className="archive-sidebar">
-            <div className="archive-sidebar-card">
-              <p className="section-eyebrow">运行状态</p>
-              <h2 className="section-title">{loginUser}</h2>
-              <p className="thread-preview">已通过安全登录。当前后台会把所有关键动作直接回写到前台 rebuild live。</p>
-            </div>
+            {/* ── Admin Profile Card (clickable to edit) ── */}
+            <button
+              type="button"
+              className="archive-sidebar-card archive-sidebar-card-clickable w-full text-left"
+              onClick={() => {
+                setProfileDraft({ name: state.adminProfile.name, avatar: state.adminProfile.avatar });
+                setShowProfileEditor(!showProfileEditor);
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <Avatar className="size-10">
+                  <AvatarImage src={state.adminProfile.avatar} alt={state.adminProfile.name} />
+                  <AvatarFallback>{state.adminProfile.name.slice(0, 2)}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="section-title truncate">{state.adminProfile.name}</h2>
+                    <Badge className="archive-official-badge">官方</Badge>
+                  </div>
+                  <p className="thread-meta">点击编辑头像与昵称</p>
+                </div>
+              </div>
+            </button>
+
+            {/* ── Profile Editor Popover ── */}
+            {showProfileEditor && (
+              <div className="archive-panel p-4 space-y-3">
+                <p className="section-eyebrow">管理员资料</p>
+                <input
+                  value={profileDraft.name}
+                  onChange={(e) => setProfileDraft((c) => ({ ...c, name: e.target.value }))}
+                  className="archive-input"
+                  placeholder="管理员昵称"
+                />
+                <input
+                  value={profileDraft.avatar}
+                  onChange={(e) => setProfileDraft((c) => ({ ...c, avatar: e.target.value }))}
+                  className="archive-input"
+                  placeholder="头像 URL"
+                />
+                <div className="flex items-center gap-3">
+                  <Avatar className="size-12">
+                    <AvatarImage src={profileDraft.avatar} alt="预览" />
+                    <AvatarFallback>{profileDraft.name.slice(0, 2)}</AvatarFallback>
+                  </Avatar>
+                  <p className="text-xs text-muted-foreground">头像预览</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button className="archive-primary-button flex-1" onClick={handleSaveProfile}>保存</Button>
+                  <Button variant="outline" className="archive-secondary-button" onClick={() => setShowProfileEditor(false)}>取消</Button>
+                </div>
+              </div>
+            )}
+
             <nav className="space-y-2">
               {navItems.map((item) => {
                 const Icon = item.icon;
