@@ -342,71 +342,73 @@ export async function resolveOrderDispute(session: AdminSession, orderId: string
   })
 }
 
-/* ===== 公告管理（公告 = type=announcement 的帖子） ===== */
+/* ===== 公告管理（公告独立于帖子审核流程） ===== */
 export async function getAnnouncements(session: AdminSession, params: { page?: number; pageSize?: number; status?: string } = {}) {
   const { page = 1, pageSize = 20, status = 'all' } = params
-  // 使用管理员接口，支持按 type=announcement 过滤
-  return getPosts(session, { page, pageSize, status, type: 'announcement' })
+  let url = `/admin/announcements?page=${page}&pageSize=${pageSize}&status=${status}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
 }
 
-export async function createAnnouncement(session: AdminSession, body: { title: string; content: string; visibility?: 'public' | 'unlisted' | 'private' }) {
-  // 使用管理员身份创建公告（绕过作者校验）
-  return request<any>('/posts', {
+export async function createAnnouncement(session: AdminSession, body: { title: string; content: string; visibility?: 'public' | 'private' }) {
+  return request<{ item: any }>('/admin/announcements', {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
     method: 'POST',
     body: JSON.stringify({
       title: body.title,
       contentMarkdown: body.content,
-      excerpt: body.content.replace(/[#*_`>]/g, '').slice(0, 180),
-      type: 'announcement',
-      visibility: body.visibility || 'public',
-      tags: ['公告'],
+      visibility: body.visibility === 'private' ? 'PRIVATE' : 'PUBLIC',
     }),
   })
 }
 
-export async function updateAnnouncement(session: AdminSession, postId: string, body: { title?: string; content?: string; visibility?: 'public' | 'unlisted' | 'private' }) {
-  // 使用管理员 review 接口更新公告，避免作者校验失败
-  const actions: any = {}
-  if (body.visibility === 'public') {
-    // 发布：调用 review publish
-    return reviewPost(session, postId, 'publish', '公告发布')
-  }
-  if (body.visibility === 'private') {
-    // 转为草稿：调用 review hide
-    return reviewPost(session, postId, 'hide', '转为草稿')
-  }
-  // 更新内容：直接用管理员权限 PUT
-  const data: any = {}
-  if (body.title !== undefined) data.title = body.title
-  if (body.content !== undefined) {
-    data.contentMarkdown = body.content
-    data.excerpt = body.content.replace(/[#*_`>]/g, '').slice(0, 180)
-  }
-  if (Object.keys(data).length === 0) return { ok: true }
-  // 直接用管理员 token 更新（管理员是作者）
-  return request<any>(`/posts/${postId}`, {
+export async function updateAnnouncement(session: AdminSession, postId: string, body: { title?: string; content?: string }) {
+  return request<{ item: any }>(`/admin/announcements/${postId}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
     method: 'PUT',
-    body: JSON.stringify(data),
+    body: JSON.stringify({
+      ...(body.title !== undefined ? { title: body.title } : {}),
+      ...(body.content !== undefined ? { contentMarkdown: body.content } : {}),
+    }),
+  })
+}
+
+export async function publishAnnouncement(session: AdminSession, postId: string) {
+  return request<{ item: any }>(`/admin/announcements/${postId}/publish`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+  })
+}
+
+export async function unpublishAnnouncement(session: AdminSession, postId: string) {
+  return request<{ item: any }>(`/admin/announcements/${postId}/unpublish`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
   })
 }
 
 export async function deleteAnnouncement(session: AdminSession, postId: string) {
-  // 使用 takedown 软删除（设 deletedAt）
-  return reviewPost(session, postId, 'takedown', '管理员删除公告')
+  return request<{ ok: boolean }>(`/admin/announcements/${postId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'DELETE',
+  })
 }
 
-/** 定时发布公告：先创建为 private 草稿，前端定时器到时后自动调 publishScheduledAnnouncement */
+/** 定时发布：先创建为草稿，前端定时器到时调用 publishAnnouncement */
 export async function scheduleAnnouncement(session: AdminSession, body: { title: string; content: string; scheduledAt: string }) {
   return createAnnouncement(session, { title: body.title, content: body.content, visibility: 'private' })
 }
 
-/** 将草稿公告发布（调用 review publish 接口） */
+/** 将草稿公告发布 */
 export async function publishScheduledAnnouncement(session: AdminSession, postId: string) {
-  return reviewPost(session, postId, 'publish', '定时自动发布')
+  return publishAnnouncement(session, postId)
 }
 
 /** 发布公告时推送全站通知 */

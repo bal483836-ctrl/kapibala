@@ -1725,6 +1725,121 @@ export function registerAdminRoutes(app: FastifyInstance) {
     }
   })
 
+  /* ===== 公告管理 CRUD（独立于帖子审核流程） ===== */
+
+  /** 获取公告列表 */
+  app.get('/admin/announcements', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(20),
+      status: z.enum(['all', 'published', 'draft', 'hidden']).default('all'),
+    }).parse(req.query || {})
+
+    const where: any = { type: 'ANNOUNCEMENT' }
+    if (q.status === 'published') { where.deletedAt = null; where.visibility = 'PUBLIC' }
+    if (q.status === 'draft') { where.deletedAt = null; where.visibility = 'PRIVATE' }
+    if (q.status === 'hidden') { where.deletedAt = null; where.visibility = 'UNLISTED' }
+    if (q.status === 'all') where.deletedAt = null
+
+    const [total, items] = await Promise.all([
+      app.prisma.post.count({ where }),
+      app.prisma.post.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: true, noteSources: true },
+      })
+    ])
+    return { total, page: q.page, pageSize: q.pageSize, hasMore: q.page * q.pageSize < total, items: items.map(serializePostDetail) }
+  })
+
+  /** 创建公告（管理员直接发布，不走审核） */
+  app.post('/admin/announcements', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      title: z.string().min(1).max(200),
+      contentMarkdown: z.string().default(''),
+      visibility: z.enum(['PUBLIC', 'PRIVATE']).default('PUBLIC'),
+    }).parse(req.body || {})
+
+    const post = await app.prisma.post.create({
+      data: {
+        authorId: req.user!.sub,
+        title: body.title,
+        contentMarkdown: body.contentMarkdown,
+        excerpt: body.contentMarkdown.replace(/[#*_`>\[\]]/g, '').slice(0, 200),
+        type: 'ANNOUNCEMENT',
+        visibility: body.visibility,
+        publishedAt: body.visibility === 'PUBLIC' ? new Date() : null,
+        tags: ['公告'],
+      },
+      include: { author: true, noteSources: true },
+    })
+    return { item: serializePostDetail(post) }
+  })
+
+  /** 更新公告内容 */
+  app.put('/admin/announcements/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      title: z.string().min(1).max(200).optional(),
+      contentMarkdown: z.string().optional(),
+    }).parse(req.body || {})
+
+    const post = await app.prisma.post.findUnique({ where: { id } })
+    if (!post || post.type !== 'ANNOUNCEMENT') throw app.httpErrors.notFound('公告不存在')
+
+    const data: any = {}
+    if (body.title !== undefined) data.title = body.title
+    if (body.contentMarkdown !== undefined) {
+      data.contentMarkdown = body.contentMarkdown
+      data.excerpt = body.contentMarkdown.replace(/[#*_`>\[\]]/g, '').slice(0, 200)
+    }
+    const updated = await app.prisma.post.update({ where: { id }, data, include: { author: true, noteSources: true } })
+    return { item: serializePostDetail(updated) }
+  })
+
+  /** 发布公告（草稿 → PUBLIC） */
+  app.post('/admin/announcements/:id/publish', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const post = await app.prisma.post.findUnique({ where: { id } })
+    if (!post || post.type !== 'ANNOUNCEMENT') throw app.httpErrors.notFound('公告不存在')
+    const updated = await app.prisma.post.update({
+      where: { id },
+      data: { visibility: 'PUBLIC', publishedAt: post.publishedAt || new Date(), deletedAt: null },
+      include: { author: true, noteSources: true },
+    })
+    return { item: serializePostDetail(updated) }
+  })
+
+  /** 下架公告（PUBLIC → PRIVATE，不删除） */
+  app.post('/admin/announcements/:id/unpublish', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const post = await app.prisma.post.findUnique({ where: { id } })
+    if (!post || post.type !== 'ANNOUNCEMENT') throw app.httpErrors.notFound('公告不存在')
+    const updated = await app.prisma.post.update({
+      where: { id },
+      data: { visibility: 'PRIVATE', deletedAt: null },
+      include: { author: true, noteSources: true },
+    })
+    return { item: serializePostDetail(updated) }
+  })
+
+  /** 删除公告（硬删除） */
+  app.delete('/admin/announcements/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const post = await app.prisma.post.findUnique({ where: { id } })
+    if (!post || post.type !== 'ANNOUNCEMENT') throw app.httpErrors.notFound('公告不存在')
+    await app.prisma.post.delete({ where: { id } })
+    return { ok: true }
+  })
+
   /* ===== 公告发布时推送全站通知 ===== */
   app.post('/admin/announcements/notify', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)

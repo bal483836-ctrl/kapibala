@@ -44,6 +44,8 @@ import {
   createAnnouncement,
   updateAnnouncement,
   deleteAnnouncement,
+  publishAnnouncement,
+  unpublishAnnouncement,
   scheduleAnnouncement,
   publishScheduledAnnouncement,
   pushAnnouncementNotification,
@@ -693,7 +695,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
   const { data, loading, error, reload } = useApi(() => getAnnouncements(session, { pageSize: 50 }), [session])
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
-  const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public')
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public')
   const [submitting, setSubmitting] = useState(false)
   const [previewMode, setPreviewMode] = useState(false)
   const [editingId, setEditingId] = useState('')
@@ -731,8 +733,15 @@ function OpsNotice({ session }: { session: AdminSession }) {
     if (!content.trim()) { showToast('请输入公告内容'); return }
     setSubmitting(true)
     try {
-      await createAnnouncement(session, { title: title.trim(), content: content.trim(), visibility })
-      showToast(visibility === 'private' ? '草稿已保存' : '公告发布成功')
+      const result = await createAnnouncement(session, { title: title.trim(), content: content.trim(), visibility })
+      const postId = result?.item?.id
+      // 公开发布时自动推送全站通知
+      if (visibility !== 'private' && postId) {
+        try {
+          await pushAnnouncementNotification(session, { postId, title: title.trim(), summary: content.trim().slice(0, 200), contentMarkdown: content.trim() })
+        } catch { /* 通知推送失败不阻断发布 */ }
+      }
+      showToast(visibility === 'private' ? '草稿已保存' : '公告发布成功，已推送全站通知')
       setTitle(''); setContent(''); setVisibility('public'); setPreviewMode(false)
       reload()
     } catch (e: any) {
@@ -751,7 +760,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
     setSubmitting(true)
     try {
       const result = await scheduleAnnouncement(session, { title: title.trim(), content: content.trim(), scheduledAt: scheduleTime })
-      const postId = result?.id || result?.item?.id
+      const postId = (result as any)?.item?.id || (result as any)?.id
       if (postId) {
         scheduledRef.current.set(postId, { scheduledAt, title: title.trim() })
       }
@@ -790,8 +799,7 @@ function OpsNotice({ session }: { session: AdminSession }) {
 
   const handleTakedown = async (id: string) => {
     try {
-      // 下架 = 设为 PRIVATE，不删除
-      await reviewPost(session, id, 'hide', '公告下架')
+      await unpublishAnnouncement(session, id)
       showToast('公告已下架')
       reload()
     } catch (e: any) {
@@ -799,11 +807,17 @@ function OpsNotice({ session }: { session: AdminSession }) {
     }
   }
 
-  const handleRestore = async (id: string, _p: any) => {
+  const handleRestore = async (id: string, p: any) => {
     try {
-      // 发布 = 设为 PUBLIC
-      await reviewPost(session, id, 'publish', '公告发布')
-      showToast('公告已发布')
+      const result = await publishAnnouncement(session, id)
+      const postId = result?.item?.id || id
+      const postTitle = p?.title || result?.item?.title || ''
+      const postContent = p?.contentMarkdown || p?.excerpt || ''
+      // 发布时推送全站通知
+      try {
+        await pushAnnouncementNotification(session, { postId, title: postTitle, summary: postContent.slice(0, 200), contentMarkdown: postContent })
+      } catch { /* 通知推送失败不阻断 */ }
+      showToast('公告已发布，已推送全站通知')
       reload()
     } catch (e: any) {
       showToast(e.message || '发布失败')
