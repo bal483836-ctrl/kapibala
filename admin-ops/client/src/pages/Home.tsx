@@ -299,7 +299,7 @@ export default function Home() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div className="secure-badge">
-            {session.user.nickname || session.user.username} · {session.user.role}
+            {adminProfile?.displayName || session.user.username} · {session.user.role}
           </div>
           <button className="btn btn-sm" onClick={handleLogout}>退出</button>
         </div>
@@ -507,7 +507,7 @@ function DashboardOverview({ session, nav }: { session: AdminSession; nav: (k: s
             <div style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ fontSize: 10, color: '#c8842e', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 6 }}>Kapibala Admin</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: '#1a1d26' }}>欢迎回来，{session.user.nickname || session.user.username}</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: '#1a1d26' }}>欢迎回来，{adminProfile?.displayName || session.user.username}</div>
                 <div style={{ fontSize: 12, color: '#7f8ba3', marginTop: 6 }}>今日新增 {todayNew} 位用户，平台运行{system?.redis === 'up' && system?.postgres === 'up' ? '正常' : '异常'}，待处理事项 {pendingCount} 件</div>
               </div>
               <div style={{ fontSize: 32 }}>🛡️</div>

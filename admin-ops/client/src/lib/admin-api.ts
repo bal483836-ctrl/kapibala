@@ -465,14 +465,32 @@ export async function uploadAdminAvatar(session: AdminSession, file: File): Prom
   const formData = new FormData()
   formData.append('file', file)
   const base = session.apiBase
-  const response = await fetch(`${base}/admin/profile/avatar`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      Authorization: `Bearer ${session.accessToken}`,
-    },
-    body: formData,
-  })
+
+  async function doUpload(token: string) {
+    return fetch(`${base}/admin/profile/avatar`, {
+      method: 'POST',
+      credentials: 'include',
+      // 注意：不设置 Content-Type，让浏览器自动设置 multipart/form-data boundary
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    })
+  }
+
+  let response = await doUpload(session.accessToken)
+
+  // 401 时自动刷新 token 并重试一次（与 request() 保持一致）
+  if (response.status === 401) {
+    try {
+      const newToken = await refreshAdminToken(base)
+      if (typeof _onTokenRefreshed === 'function') _onTokenRefreshed(newToken)
+      response = await doUpload(newToken)
+    } catch {
+      const err = new Error('登录已过期，请重新登录')
+      ;(err as any).code = 'AUTH_EXPIRED'
+      throw err
+    }
+  }
+
   const text = await response.text()
   let payload: any = null
   try { payload = JSON.parse(text) } catch { /* ignore */ }
