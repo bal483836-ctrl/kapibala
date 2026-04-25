@@ -361,6 +361,9 @@ model Post {
   rewardPoints    Int       @default(0)
   rewardAmount    Decimal   @default(0) @db.Decimal(14,2)
   score           Float     @default(0)
+  reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
+  reviewNote      String?                           // 审核建议内容
+  publishedWithSuggestion Boolean @default(false)  // 用户忽略建议直接发布
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   publishedAt     DateTime?
@@ -1244,6 +1247,11 @@ model Idea {
 
   // 硬件配置
   hardware     String?
+
+  // 审核状态
+  reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
+  reviewNote      String?                           // 审核建议内容
+  publishedWithSuggestion Boolean @default(false)  // 用户忽略建议直接发布
 
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

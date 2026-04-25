@@ -439,4 +439,40 @@ export function registerPostRoutes(app: FastifyInstance) {
       author: comment.author ? { id: comment.author.id, nickname: comment.author.nickname, avatar: comment.author.avatar } : undefined
     }
   })
+
+  // 用户忽略建议直接发布帖子
+  app.post('/posts/:id/publish-with-suggestion', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const post = await app.prisma.post.findUnique({ where: { id } })
+    if (!post) throw app.httpErrors.notFound('内容不存在')
+    if (post.authorId !== userId) throw app.httpErrors.forbidden('无权操作')
+    if ((post as any).reviewStatus !== 'suggested') throw app.httpErrors.badRequest('当前状态不允许直接发布')
+    await app.prisma.post.update({
+      where: { id },
+      data: {
+        reviewStatus: 'approved',
+        publishedWithSuggestion: true,
+        visibility: 'PUBLIC',
+        publishedAt: post.publishedAt || new Date(),
+        deletedAt: null,
+      } as any
+    })
+    return { ok: true }
+  })
+
+  // 用户忽略建议直接发布服务
+  app.post('/services/:id/publish-with-suggestion', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const service = await app.prisma.service.findUnique({ where: { id } })
+    if (!service) throw app.httpErrors.notFound('服务不存在')
+    if (service.authorId !== userId) throw app.httpErrors.forbidden('无权操作')
+    if (service.status !== 'DRAFT') throw app.httpErrors.badRequest('当前状态不允许直接发布')
+    await app.prisma.service.update({
+      where: { id },
+      data: { status: 'ACTIVE' }
+    })
+    return { ok: true }
+  })
 }

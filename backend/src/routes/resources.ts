@@ -1387,4 +1387,23 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return { liked: true, likes: comment.likesCount + 1 }
   })
 
+  // 用户忽略建议直接发布 idea
+  app.post('/ideas/:id/publish-with-suggestion', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id } })
+    if (!idea) throw app.httpErrors.notFound('Idea 不存在')
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('无权操作')
+    if ((idea as any).reviewStatus !== 'suggested') throw app.httpErrors.badRequest('当前状态不允许直接发布')
+    await app.prisma.idea.update({
+      where: { id },
+      data: {
+        reviewStatus: 'approved',
+        publishedWithSuggestion: true,
+        publishedAt: new Date(),
+      } as any
+    })
+    return { ok: true }
+  })
+
 }

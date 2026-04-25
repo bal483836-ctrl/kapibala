@@ -43,7 +43,8 @@ export const UserApi = {
     const fd = new FormData()
     fd.append('file', file)
     return apiPost<{ url: string }>('/users/me/avatar', fd)
-  }
+  },
+  myContents: (take = 100) => apiGet<{ items: any[]; total: number }>('/users/me/contents', { take })
 }
 
 // -------- Posts (plaza / home / author) --------
@@ -58,7 +59,8 @@ export const PostApi = {
   comments: (id: string) => apiGet<Comment[]>(`/posts/${id}/comments`),
   addComment: (id: string, content: string, parentId?: string) => apiPost<Comment>(`/posts/${id}/comments`, { content, parentId }),
   hot: () => apiGet<Post[]>('/posts/hot'),
-  trending: () => apiGet<Array<{ tag: string; count: number }>>('/posts/trending-tags')
+  trending: () => apiGet<Array<{ tag: string; count: number }>>('/posts/trending-tags'),
+  publishWithSuggestion: (id: string) => apiPost<{ ok: boolean }>(`/posts/${id}/publish-with-suggestion`)
 }
 
 // -------- Notes --------
@@ -179,7 +181,8 @@ export const IdeaApi = {
   addComment: (id: string, content: string, parentId?: string) =>
     apiPost<IdeaCommentItem>(`/ideas/${id}/comments`, { content, parentId }),
   likeComment: (ideaId: string, commentId: string) =>
-    apiPost<{ liked: boolean; likes: number }>(`/ideas/${ideaId}/comments/${commentId}/like`)
+    apiPost<{ liked: boolean; likes: number }>(`/ideas/${ideaId}/comments/${commentId}/like`),
+  publishWithSuggestion: (id: string) => apiPost<{ ok: boolean }>(`/ideas/${id}/publish-with-suggestion`)
 }
 
 // -------- Learning / Knowledge Tree --------

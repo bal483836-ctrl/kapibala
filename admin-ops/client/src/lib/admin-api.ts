@@ -188,7 +188,7 @@ export async function getPosts(session: AdminSession, params: { page?: number; p
   })
 }
 
-export async function reviewPost(session: AdminSession, postId: string, action: 'approve' | 'takedown' | 'restore' | 'feature' | 'unfeature' | 'hide' | 'publish', reason?: string) {
+export async function reviewPost(session: AdminSession, postId: string, action: 'approve' | 'takedown' | 'restore' | 'feature' | 'unfeature' | 'hide' | 'publish' | 'suggest' | 'reject', reason?: string) {
   return request<{ item: any }>(`/admin/content/posts/${postId}/review`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -244,7 +244,7 @@ export async function getResources(session: AdminSession, params: { page?: numbe
   })
 }
 
-export async function reviewResource(session: AdminSession, type: string, resourceId: string, action: 'approve' | 'reject' | 'pause' | 'publish', reason?: string) {
+export async function reviewResource(session: AdminSession, type: string, resourceId: string, action: 'approve' | 'reject' | 'pause' | 'publish' | 'suggest', reason?: string) {
   return request<{ item: any }>(`/admin/content/resources/${type}/${resourceId}/review`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
@@ -687,5 +687,45 @@ export async function seedTrackRules(session: AdminSession) {
     accessToken: session.accessToken,
     method: 'POST',
     body: JSON.stringify({}),
+  })
+}
+
+/* ===== 内容管理 — Idea ===== */
+export async function getIdeas(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string } = {}) {
+  const { page = 1, pageSize = 20, query, status = 'all' } = params
+  let url = `/admin/content/resources?page=${page}&pageSize=${pageSize}&type=idea&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function reviewIdea(session: AdminSession, ideaId: string, action: 'approve' | 'reject' | 'suggest', reason?: string) {
+  return request<{ item: any }>(`/admin/content/resources/idea/${ideaId}/review`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ action, reason }),
+  })
+}
+
+/* ===== 内容管理 — 服务 ===== */
+export async function getServices(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string } = {}) {
+  const { page = 1, pageSize = 20, query, status = 'all' } = params
+  let url = `/admin/content/resources?page=${page}&pageSize=${pageSize}&type=service&status=${status}`
+  if (query) url += `&query=${encodeURIComponent(query)}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function reviewService(session: AdminSession, serviceId: string, action: 'approve' | 'reject' | 'suggest', reason?: string) {
+  return request<{ item: any }>(`/admin/content/resources/service/${serviceId}/review`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ action, reason }),
   })
 }

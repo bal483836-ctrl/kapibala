@@ -469,13 +469,14 @@ async function updateModeratableVideo(app: FastifyInstance, id: string, publish:
   })
 }
 
-function normalizeResourceReviewStatus(action: 'approve' | 'reject' | 'pause' | 'publish') {
+function normalizeResourceReviewStatus(action: 'approve' | 'reject' | 'pause' | 'publish' | 'suggest') {
   if (action === 'reject') return 'rejected'
   if (action === 'pause') return 'paused'
+  if (action === 'suggest') return 'suggested'
   return 'published'
 }
 
-function normalizeResourceProjectionVisibility(action: 'approve' | 'reject' | 'pause' | 'publish'): 'PUBLIC' | 'PRIVATE' {
+function normalizeResourceProjectionVisibility(action: 'approve' | 'reject' | 'pause' | 'publish' | 'suggest'): 'PUBLIC' | 'PRIVATE' {
   return action === 'approve' || action === 'publish' ? 'PUBLIC' : 'PRIVATE'
 }
 
@@ -932,7 +933,10 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.post('/admin/content/posts/:id/review', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const { id } = req.params as { id: string }
-    const body = z.object({ action: z.enum(['approve', 'takedown', 'restore', 'feature', 'unfeature', 'hide', 'publish']), reason: z.string().max(300).optional() }).parse(req.body)
+    const body = z.object({
+      action: z.enum(['approve', 'takedown', 'restore', 'feature', 'unfeature', 'hide', 'publish', 'suggest', 'reject']),
+      reason: z.string().max(500).optional()
+    }).parse(req.body)
 
     const post = await app.prisma.post.findUnique({ where: { id }, include: { author: true, noteSources: true } })
     if (!post) throw app.httpErrors.notFound('内容不存在')
@@ -940,15 +944,29 @@ export function registerAdminRoutes(app: FastifyInstance) {
     const data: Prisma.PostUpdateInput = {}
     if (body.action === 'approve' || body.action === 'restore' || body.action === 'publish') {
       data.deletedAt = null
+      data.reviewStatus = 'approved'
+      data.reviewNote = null
       if (body.action !== 'restore') {
         data.visibility = 'PUBLIC'
         data.publishedAt = post.publishedAt || new Date()
       }
     }
-    if (body.action === 'takedown') data.deletedAt = new Date()
+    if (body.action === 'suggest') {
+      // 建议：内容退回草稿状态，用户可选择直接发布或修改后重新提交
+      data.deletedAt = null
+      data.visibility = 'PRIVATE'
+      data.reviewStatus = 'suggested'
+      data.reviewNote = body.reason || null
+    }
+    if (body.action === 'reject' || body.action === 'takedown') {
+      data.deletedAt = new Date()
+      data.reviewStatus = 'rejected'
+      data.reviewNote = body.reason || null
+    }
     if (body.action === 'hide') {
       data.deletedAt = null
       data.visibility = 'PRIVATE'
+      data.reviewStatus = 'rejected'
     }
     if (body.action === 'feature') data.featured = true
     if (body.action === 'unfeature') data.featured = false
@@ -967,14 +985,17 @@ export function registerAdminRoutes(app: FastifyInstance) {
     if (post.type !== 'ANNOUNCEMENT') {
       const postNotifyTitle =
         body.action === 'approve' || body.action === 'publish' ? `恭喜！你的内容《${post.title}》已通过审核`
-        : body.action === 'takedown' || body.action === 'hide' ? `你的内容《${post.title}》未通过审核`
+        : body.action === 'suggest' ? `你的内容《${post.title}》有审核建议`
+        : body.action === 'reject' || body.action === 'takedown' || body.action === 'hide' ? `你的内容《${post.title}》未通过审核`
         : body.action === 'restore' ? `你的内容《${post.title}》已恢复发布`
         : body.action === 'feature' ? `你的内容《${post.title}》已被推荐`
         : `你的内容《${post.title}》状态已更新`
       const postNotifyBody =
         body.action === 'approve' || body.action === 'publish'
           ? `你提交的内容《${post.title}》已通过平台审核，现已在社区公开展示。感谢你的优质创作！`
-        : body.action === 'takedown' || body.action === 'hide'
+        : body.action === 'suggest'
+          ? `你提交的内容《${post.title}》有审核建议：${body.reason || '请查看详情'}。你可以选择直接发布或根据建议修改后重新提交审核。`
+        : body.action === 'reject' || body.action === 'takedown' || body.action === 'hide'
           ? `很遗憾，你提交的内容《${post.title}》未通过平台审核。${body.reason ? `打回原因：${body.reason}` : '如有疑问请联系管理员。'}${body.reason ? ' 请根据以上原因修改后重新提交。' : ''}`
         : body.action === 'restore'
           ? `你的内容《${post.title}》已被恢复发布，现已在社区公开展示。`
@@ -1170,13 +1191,20 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.post('/admin/content/resources/:type/:id/review', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const { type, id } = req.params as { type: string; id: string }
-    const body = z.object({ action: z.enum(['approve', 'reject', 'pause', 'publish']), reason: z.string().max(300).optional() }).parse(req.body)
+    const body = z.object({
+      action: z.enum(['approve', 'reject', 'pause', 'publish', 'suggest']),
+      reason: z.string().max(500).optional()
+    }).parse(req.body)
     const actorId = req.user!.sub
 
     if (type === 'service') {
       const record = await app.prisma.service.findUnique({ where: { id }, include: { author: true } })
       if (!record) throw app.httpErrors.notFound('服务不存在')
-      const nextStatus = body.action === 'approve' || body.action === 'publish' ? 'ACTIVE' : body.action === 'pause' ? 'PAUSED' : 'REJECTED'
+      // suggest 状态：退回草稿（DRAFT）
+      const nextStatus = body.action === 'approve' || body.action === 'publish' ? 'ACTIVE'
+        : body.action === 'pause' ? 'PAUSED'
+        : body.action === 'suggest' ? 'DRAFT'
+        : 'REJECTED'
       const updated = await app.prisma.service.update({ where: { id }, data: { status: nextStatus as any }, include: { author: true } })
       await Promise.all([
         createAuditLog(app, { actorId, entityType: 'service', entityId: id, action: `admin.content.resource.${body.action}`, payload: { reason: body.reason, type } }),
@@ -1184,11 +1212,14 @@ export function registerAdminRoutes(app: FastifyInstance) {
           const svcName = record.title || '未命名服务'
           const svcTitle =
             body.action === 'approve' || body.action === 'publish' ? `恭喜！你的服务《${svcName}》已通过审核`
+            : body.action === 'suggest' ? `你的服务《${svcName}》有审核建议`
             : body.action === 'reject' ? `你的服务《${svcName}》未通过审核`
             : `你的服务《${svcName}》状态已更新`
           const svcBody =
             body.action === 'approve' || body.action === 'publish'
               ? `你提交的服务《${svcName}》已通过平台审核，现已在社区公开展示。感谢你的优质贡献！`
+            : body.action === 'suggest'
+              ? `你提交的服务《${svcName}》有审核建议：${body.reason || '请查看详情'}。你可以选择直接发布或根据建议修改后重新提交审核。`
             : body.action === 'reject'
               ? `很遗憾，你提交的服务《${svcName}》未通过平台审核。${body.reason ? `打回原因：${body.reason} 请根据以上原因修改后重新提交。` : '如有疑问请联系管理员。'}`
             : body.reason || `平台已对你的服务执行 ${body.action} 操作。`
@@ -1227,12 +1258,15 @@ export function registerAdminRoutes(app: FastifyInstance) {
         ? (() => {
             const resNotifyTitle =
               body.action === 'approve' || body.action === 'publish' ? `恭喜！你的${title}已通过审核`
+              : body.action === 'suggest' ? `你的${title}有审核建议`
               : body.action === 'reject' ? `你的${title}未通过审核`
               : body.action === 'pause' ? `你的${title}已被暂停展示`
               : `你的${title}状态已更新`
             const resNotifyBody =
               body.action === 'approve' || body.action === 'publish'
                 ? `你提交的${title}已通过平台审核，现已在社区公开展示。感谢你的优质贡献！`
+              : body.action === 'suggest'
+                ? `你提交的${title}有审核建议：${body.reason || '请查看详情'}。你可以选择直接发布或根据建议修改后重新提交审核。`
               : body.action === 'reject'
                 ? `很遗憾，你提交的${title}未通过平台审核。${body.reason ? `打回原因：${body.reason} 请根据以上原因修改后重新提交。` : '如有疑问请联系管理员。'}`
               : body.action === 'pause'

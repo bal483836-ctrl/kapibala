@@ -68,6 +68,10 @@ import {
   updateTrackAlert,
   deleteTrackAlert,
   seedTrackRules,
+  getIdeas,
+  reviewIdea,
+  getServices,
+  reviewService,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -1520,123 +1524,328 @@ function OpsFeedback({ session }: { session: AdminSession }) {
 
 
 /* ============================================================
-   内容管理 · 内容审核（分屏布局，真实API）
+   内容管理 · 内容审核（胶囊Tab + 双栏布局 + 通过/建议/驳回）
    ============================================================ */
-function ContentAudit({ session }: { session: AdminSession }) {
-  const [tab, setTab] = useState<'posts' | 'notes'>('posts')
-  const [selectedId, setSelectedId] = useState<string>('')
-  const [rejectReason, setRejectReason] = useState('')
-  const [showRejectInput, setShowRejectInput] = useState(false)
-  const posts = useApi(() => getPosts(session, { pageSize: 20, status: 'all' }), [session])
-  const notes = useApi(() => getNotes(session, { pageSize: 20, status: 'all' }), [session])
 
-  const items = tab === 'posts' ? (posts.data?.items || []) : (notes.data?.items || [])
-  const loading = tab === 'posts' ? posts.loading : notes.loading
-  const reload = tab === 'posts' ? posts.reload : notes.reload
-  const selected = items.find((x: any) => x.id === selectedId) || items[0]
+// 审核状态标签颜色映射
+function ReviewStatusBadge({ status }: { status: string }) {
+  const map: Record<string, { label: string; color: string; bg: string }> = {
+    pending:   { label: '待审核', color: '#92400e', bg: '#fef3c7' },
+    approved:  { label: '已通过', color: '#065f46', bg: '#d1fae5' },
+    rejected:  { label: '已驳回', color: '#991b1b', bg: '#fee2e2' },
+    suggested: { label: '建议中', color: '#1e40af', bg: '#dbeafe' },
+    paused:    { label: '已暂停', color: '#6b7280', bg: '#f3f4f6' },
+  }
+  const cfg = map[status] || { label: status, color: '#6b7280', bg: '#f3f4f6' }
+  return (
+    <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 999, color: cfg.color, background: cfg.bg, whiteSpace: 'nowrap' }}>
+      {cfg.label}
+    </span>
+  )
+}
 
-  // 注意：正文 / 封面 / 视频 / 标签的展示已经下放给 <LivePreview>，
-  // 由它自己决定从 selected 或远端 detail 拉取，所以这里不再做字段摊平。
+// 文件/视频预览区
+function ResourcePreviewPanel({ item }: { item: any }) {
+  if (!item) return null
+  const kind = item.sourceType || item.type || ''
+  const fileUrl = item.fileUrl || item.url || item.embedUrl || item.repoUrl || null
+  const cover = item.cover || item.thumbnail || null
+  const desc = item.description || item.tagline || item.excerpt || ''
+  const tags: string[] = Array.isArray(item.tags) ? item.tags : []
+  const fileSize = item.fileSize ? `${(item.fileSize / 1024 / 1024).toFixed(2)} MB` : null
+  const fileFormat = item.format || item.fileType || null
 
-  const handleReject = () => {
-    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
-    const action = tab === 'posts' ? 'takedown' : 'make_private'
-    const fn = tab === 'posts' ? reviewPost : reviewNote
-    fn(session, selected.id, action as any, rejectReason.trim())
-      .then(() => { showToast('已打回，已通知作者'); setShowRejectInput(false); setRejectReason(''); reload() })
-      .catch(e => showToast(e.message))
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      {/* 封面图 */}
+      {cover && <img src={cover} alt="封面" style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 8 }} />}
+      {/* 视频播放 */}
+      {kind === 'video' && fileUrl && (
+        <video controls style={{ width: '100%', borderRadius: 8, maxHeight: 300 }} src={fileUrl}>
+          <p>您的浏览器不支持视频播放</p>
+        </video>
+      )}
+      {/* 文件信息 */}
+      {kind !== 'video' && fileUrl && (
+        <div style={{ padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>文件信息</div>
+          <div style={{ fontSize: 12, color: '#64748b', display: 'grid', gap: 4 }}>
+            {fileFormat && <div>格式：{fileFormat}</div>}
+            {fileSize && <div>大小：{fileSize}</div>}
+            <div style={{ marginTop: 4 }}>
+              <a href={fileUrl} target="_blank" rel="noreferrer" className="btn btn-xs" style={{ display: 'inline-block' }}>下载文件</a>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 描述 */}
+      {desc && <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.6 }}>{desc}</div>}
+      {/* 标签 */}
+      {tags.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          {tags.map((t, i) => <span key={i} style={{ fontSize: 10, padding: '2px 6px', background: '#f1f5f9', borderRadius: 4, color: '#64748b' }}>{t}</span>)}
+        </div>
+      )}
+      {/* 元信息 */}
+      <div style={{ fontSize: 11, color: '#9ca3af', display: 'grid', gap: 2 }}>
+        {item.author && <div>作者：{item.author.nickname || item.author.username || item.author.name || '-'}</div>}
+        {item.createdAt && <div>提交时间：{new Date(item.createdAt).toLocaleString('zh-CN')}</div>}
+        {item.publishedAt && <div>发布时间：{new Date(item.publishedAt).toLocaleString('zh-CN')}</div>}
+        {item.viewsCount != null && <div>浏览：{item.viewsCount} · 点赞：{item.likesCount ?? 0}</div>}
+      </div>
+    </div>
+  )
+}
+
+// 审核操作面板（通过/建议/驳回）
+function ReviewActionPanel({
+  onApprove, onSuggest, onReject, loading
+}: {
+  onApprove: () => void
+  onSuggest: (note: string) => void
+  onReject: (reason: string) => void
+  loading?: boolean
+}) {
+  const [mode, setMode] = useState<null | 'suggest' | 'reject'>(null)
+  const [text, setText] = useState('')
+
+  const handleSubmit = () => {
+    if (!text.trim()) { showToast(mode === 'reject' ? '请填写驳回原因' : '请填写审核建议'); return }
+    if (mode === 'suggest') onSuggest(text.trim())
+    else if (mode === 'reject') onReject(text.trim())
+    setText('')
+    setMode(null)
   }
 
-  if (loading) return <Loading />
+  return (
+    <div style={{ borderTop: '1px solid #e5e7eb', paddingTop: 16, marginTop: 8 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 10 }}>审核操作</div>
+      {!mode && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-sm btn-p"
+            disabled={loading}
+            onClick={onApprove}
+            style={{ background: '#059669', borderColor: '#059669' }}
+          >✓ 通过</button>
+          <button
+            className="btn btn-sm"
+            disabled={loading}
+            onClick={() => { setMode('suggest'); setText('') }}
+            style={{ background: '#2563eb', color: '#fff', borderColor: '#2563eb' }}
+          >💡 建议</button>
+          <button
+            className="btn btn-sm"
+            disabled={loading}
+            onClick={() => { setMode('reject'); setText('') }}
+            style={{ background: '#dc2626', color: '#fff', borderColor: '#dc2626' }}
+          >✗ 驳回</button>
+        </div>
+      )}
+      {mode && (
+        <div style={{ padding: 12, borderRadius: 8, border: `1px solid ${mode === 'reject' ? '#fca5a5' : '#93c5fd'}`, background: mode === 'reject' ? '#fef2f2' : '#eff6ff' }}>
+          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: mode === 'reject' ? '#dc2626' : '#1d4ed8' }}>
+            {mode === 'reject' ? '驳回原因（必填，将通知作者并退回草稿）' : '审核建议（将通知作者，作者可选择直接发布或修改后重审）'}
+          </div>
+          <textarea
+            value={text}
+            onChange={e => setText(e.target.value)}
+            placeholder={mode === 'reject' ? '请输入驳回原因，例如：内容不符合社区规范...' : '请输入审核建议，例如：建议补充更多技术细节...'}
+            rows={3}
+            style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: `1px solid ${mode === 'reject' ? '#fca5a5' : '#93c5fd'}`, resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+          />
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button
+              className="btn btn-xs"
+              style={{ background: mode === 'reject' ? '#dc2626' : '#2563eb', color: '#fff' }}
+              onClick={handleSubmit}
+              disabled={loading}
+            >确认{mode === 'reject' ? '驳回' : '发送建议'}</button>
+            <button className="btn btn-xs" onClick={() => { setMode(null); setText('') }}>取消</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+type AuditTab = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea'
+const AUDIT_TABS: { key: AuditTab; label: string }[] = [
+  { key: 'post',    label: '帖子' },
+  { key: 'video',   label: '视频' },
+  { key: 'model',   label: '模型' },
+  { key: 'dataset', label: '数据集' },
+  { key: 'skill',   label: 'Skills' },
+  { key: 'mcp',     label: 'MCP' },
+  { key: 'service', label: '服务' },
+  { key: 'idea',    label: 'Idea' },
+]
+
+function ContentAudit({ session }: { session: AdminSession }) {
+  const [tab, setTab] = useState<AuditTab>('post')
+  const [selectedId, setSelectedId] = useState<string>('')
+  const [actionLoading, setActionLoading] = useState(false)
+
+  // 各类型数据加载
+  const postsApi   = useApi(() => getPosts(session, { pageSize: 50, status: 'all' }), [session])
+  const resourcesApi = useApi(() => getResources(session, { pageSize: 50, type: tab === 'post' ? 'all' : tab, status: 'all' }), [session, tab])
+  const ideasApi   = useApi(() => getIdeas(session, { pageSize: 50, status: 'all' }), [session])
+  const servicesApi = useApi(() => getServices(session, { pageSize: 50, status: 'all' }), [session])
+
+  // 根据当前 tab 选择数据源
+  const getTabData = () => {
+    if (tab === 'post') return { items: postsApi.data?.items || [], loading: postsApi.loading, reload: postsApi.reload }
+    if (tab === 'idea') return { items: ideasApi.data?.items || [], loading: ideasApi.loading, reload: ideasApi.reload }
+    if (tab === 'service') return { items: servicesApi.data?.items || [], loading: servicesApi.loading, reload: servicesApi.reload }
+    return { items: resourcesApi.data?.items || [], loading: resourcesApi.loading, reload: resourcesApi.reload }
+  }
+  const { items: allItems, loading, reload } = getTabData()
+
+  // 待审核置顶，已审核在后
+  const isPending = (item: any) => {
+    const rs = item.reviewStatus || item.status || ''
+    return rs === 'pending' || rs === '' || rs === 'PENDING'
+  }
+  const items = [
+    ...allItems.filter(isPending),
+    ...allItems.filter((i: any) => !isPending(i)),
+  ]
+
+  const selected = items.find((x: any) => x.id === selectedId) || items[0]
+
+  // 切换 tab 时清空选中
+  const handleTabChange = (t: AuditTab) => {
+    setTab(t)
+    setSelectedId('')
+  }
+
+  // 执行审核动作
+  const doAction = async (action: 'approve' | 'suggest' | 'reject', note?: string) => {
+    if (!selected) return
+    setActionLoading(true)
+    try {
+      if (tab === 'post') {
+        await reviewPost(session, selected.id, action === 'reject' ? 'reject' : action, note)
+      } else if (tab === 'idea') {
+        await reviewIdea(session, selected.id, action as any, note)
+      } else if (tab === 'service') {
+        await reviewService(session, selected.id, action as any, note)
+      } else {
+        await reviewResource(session, tab, selected.id, action === 'reject' ? 'reject' : action as any, note)
+      }
+      const msg = action === 'approve' ? '审核通过，已通知作者'
+        : action === 'suggest' ? '建议已发送，已通知作者'
+        : '已驳回，内容退回草稿，已通知作者'
+      showToast(msg)
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '操作失败')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  // 右侧预览：帖子用 LivePreview，其他用 ResourcePreviewPanel
+  const renderPreview = () => {
+    if (!selected) return <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>请从左侧选择内容</div>
+    return (
+      <div style={{ display: 'grid', gap: 12 }}>
+        {/* 顶栏元信息 */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 15, color: '#111827', marginBottom: 2 }}>
+              {selected.title || selected.name || selected.displayName || '无标题'}
+            </div>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>
+              {selected.author?.nickname || selected.author?.username || '-'}
+              {selected.createdAt ? ` · ${new Date(selected.createdAt).toLocaleDateString('zh-CN')}` : ''}
+              {selected.type ? ` · ${selected.type}` : ''}
+              {selected.category ? ` · ${selected.category}` : ''}
+            </div>
+          </div>
+          <ReviewStatusBadge status={selected.reviewStatus || (selected.status === 'ACTIVE' ? 'approved' : selected.status === 'REJECTED' ? 'rejected' : 'pending')} />
+        </div>
+
+        {/* 内容预览 */}
+        {tab === 'post'
+          ? <LivePreview item={selected} itemId={selected.id} fetchDetail={(id) => getPostDetail(session, id)} />
+          : <ResourcePreviewPanel item={selected} />
+        }
+
+        {/* 审核操作面板 */}
+        <ReviewActionPanel
+          loading={actionLoading}
+          onApprove={() => doAction('approve')}
+          onSuggest={(note) => doAction('suggest', note)}
+          onReject={(reason) => doAction('reject', reason)}
+        />
+      </div>
+    )
+  }
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      {/* Tab 切换 */}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button className={`btn btn-sm ${tab === 'posts' ? 'btn-p' : ''}`} onClick={() => { setTab('posts'); setSelectedId(''); setShowRejectInput(false) }}>帖子审核</button>
-        <button className={`btn btn-sm ${tab === 'notes' ? 'btn-p' : ''}`} onClick={() => { setTab('notes'); setSelectedId(''); setShowRejectInput(false) }}>笔记审核</button>
+      {/* 胶囊 Tab 栏 */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 4, padding: '4px', background: '#f1f5f9', borderRadius: 999, flexWrap: 'wrap' }}>
+          {AUDIT_TABS.map(t => (
+            <button
+              key={t.key}
+              onClick={() => handleTabChange(t.key)}
+              style={{
+                padding: '5px 14px',
+                borderRadius: 999,
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: 12,
+                fontWeight: tab === t.key ? 600 : 400,
+                background: tab === t.key ? '#fff' : 'transparent',
+                color: tab === t.key ? '#1e293b' : '#64748b',
+                boxShadow: tab === t.key ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                transition: 'all 0.15s',
+              }}
+            >{t.label}</button>
+          ))}
+        </div>
         <button className="btn btn-xs" onClick={reload} style={{ marginLeft: 'auto' }}>刷新</button>
       </div>
 
-      <div className="admin-split">
-        <div className="admin-select-list">
-          {items.map((a: any) => (
-            <div key={a.id} className={`admin-select-item ${(selectedId || items[0]?.id) === a.id ? 'active' : ''}`} onClick={() => { setSelectedId(a.id); setShowRejectInput(false) }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong style={{ fontSize: 12 }}>{a.title || '无标题'}</strong>
-                <Tag text={a.status} />
-              </div>
-              <p style={{ fontSize: 11, color: '#7f8ba3' }}>{a.author?.nickname || a.author?.username || '-'} · {tab === 'posts' ? '帖子' : '笔记'}</p>
-            </div>
-          ))}
-          {items.length === 0 && <Empty text="暂无待审核内容" />}
-        </div>
-        {selected && (
-          <div className="admin-preview" style={{ display: 'grid', gap: 12 }}>
-            {/* 顶栏：状态 + 类型 + 统计数据（管理员专属元信息，不在前台展示） */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-              <div className="admin-card-sub" style={{ fontSize: 11, color: '#6b7280' }}>
-                {tab === 'posts' ? '帖子' : '笔记'} {selected.type ? `· ${selected.type}` : ''}
-                {selected.category ? ` · ${selected.category}` : ''}
-              </div>
-              <Tag text={selected.status} />
-            </div>
-
-            {/* 1:1 还原前台发布页（Markdown 管线、代码高亮、KaTeX、同款 CSS） */}
-            <LivePreview
-              item={selected}
-              itemId={selected.id}
-              fetchDetail={(id) =>
-                tab === 'posts'
-                  ? getPostDetail(session, id)
-                  : getNoteDetail(session, id)
-              }
-            />
-
-            {/* 管理员操作条（前台隐藏） */}
-            <div className="admin-inline-actions" style={{ marginTop: 4 }}>
-              {tab === 'posts' ? (
-                <>
-                  <button className="btn btn-xs btn-p" onClick={() => {
-                    reviewPost(session, selected.id, 'approve', '审核通过').then(() => { showToast('审核通过，已通知作者'); reload() }).catch(e => showToast(e.message))
-                  }}>通过</button>
-                  <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setShowRejectInput(true); setRejectReason('') }}>打回</button>
-                  <button className="btn btn-xs" onClick={() => {
-                    reviewPost(session, selected.id, 'feature', '编辑推荐').then(() => { showToast('已设为推荐'); reload() }).catch(e => showToast(e.message))
-                  }}>推荐</button>
-                </>
-              ) : (
-                <>
-                  <button className="btn btn-xs btn-p" onClick={() => {
-                    reviewNote(session, selected.id, 'make_public', '审核通过').then(() => { showToast('已设为公开'); reload() }).catch(e => showToast(e.message))
-                  }}>设为公开</button>
-                  <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setShowRejectInput(true); setRejectReason('') }}>打回</button>
-                  <button className="btn btn-xs" onClick={() => {
-                    reviewNote(session, selected.id, 'pin', '置顶').then(() => { showToast('已置顶'); reload() }).catch(e => showToast(e.message))
-                  }}>置顶</button>
-                </>
-              )}
-            </div>
-
-            {showRejectInput && (
-              <div style={{ marginTop: 4, padding: 12, background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca' }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
-                <textarea
-                  value={rejectReason}
-                  onChange={e => setRejectReason(e.target.value)}
-                  placeholder="请输入打回理由，例如：内容不符合社区规范、包含不当信息等"
-                  rows={3}
-                  style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }}
-                />
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={handleReject}>确认打回</button>
-                  <button className="btn btn-xs" onClick={() => setShowRejectInput(false)}>取消</button>
+      {/* 双栏布局 */}
+      {loading ? <Loading /> : (
+        <div className="admin-split">
+          {/* 左侧：待审核列表 */}
+          <div className="admin-select-list" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
+            {items.length === 0 && <Empty text="暂无内容" />}
+            {items.map((item: any) => {
+              const rs = item.reviewStatus || (item.status === 'ACTIVE' ? 'approved' : item.status === 'REJECTED' ? 'rejected' : 'pending')
+              const isActive = (selectedId || items[0]?.id) === item.id
+              return (
+                <div
+                  key={item.id}
+                  className={`admin-select-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setSelectedId(item.id)}
+                  style={{ borderLeft: rs === 'pending' ? '3px solid #f59e0b' : rs === 'approved' ? '3px solid #10b981' : rs === 'suggested' ? '3px solid #3b82f6' : '3px solid #ef4444' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                    <strong style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.title || item.name || item.displayName || '无标题'}
+                    </strong>
+                    <ReviewStatusBadge status={rs} />
+                  </div>
+                  <p style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>
+                    {item.author?.nickname || item.author?.username || item.author?.name || '-'}
+                  </p>
                 </div>
-              </div>
-            )}
+              )
+            })}
           </div>
-        )}
-      </div>
+
+          {/* 右侧：内容预览 + 审核操作 */}
+          <div className="admin-preview" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
+            {renderPreview()}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

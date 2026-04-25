@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AuthApi, PostApi, UserApi, WalletApi } from '@/api/endpoints'
+import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -25,11 +25,12 @@ const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
 type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'security' | 'privacy'
-type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns'
+type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns' | 'ideas'
 type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
 type FollowTab = 'following' | 'followers' | 'subscriptions'
 type CreateTab = 'content' | 'stats'
-type CreateContentType = 'all' | 'article' | 'video' | 'resource' | 'column'
+type CreateContentType = 'all' | 'article' | 'video' | 'resource' | 'column' | 'idea' | 'service'
+type ResourceSubType = 'all' | 'model' | 'dataset' | 'skill' | 'mcp'
 type ApiPanelTab = 'usage' | 'quota' | 'keys' | 'routes' | 'market'
 type ApiMetricTab = 'tokens' | 'cost' | 'requests'
 
@@ -40,8 +41,12 @@ interface ContentRow {
   likes: string
   time: string
   refUrl: string
-  kind: 'article' | 'video' | 'resource' | 'column'
+  kind: 'article' | 'video' | 'resource' | 'column' | 'idea' | 'service'
   status: 'published' | 'draft'
+  reviewStatus?: string
+  reviewNote?: string
+  publishedWithSuggestion?: boolean
+  resourceSubType?: string
 }
 
 interface SocialProfileRow {
@@ -62,6 +67,7 @@ const historyTab = ref<HistoryTab>('all')
 const followTab = ref<FollowTab>('following')
 const createTab = ref<CreateTab>('content')
 const createContentType = ref<CreateContentType>('all')
+const resourceSubType = ref<ResourceSubType>('all')
 const apiPanelTab = ref<ApiPanelTab>('usage')
 const apiWindowDays = ref<7 | 30>(7)
 
@@ -710,8 +716,15 @@ const contentSummaryCards = computed(() => {
 })
 
 const filteredContents = computed(() => {
-  if (createContentType.value === 'all') return myPosts.value
-  return myPosts.value.filter((item) => item.kind === createContentType.value)
+  let list = myPosts.value
+  if (createContentType.value !== 'all') {
+    list = list.filter((item) => item.kind === createContentType.value)
+  }
+  // 资源子分类过滤
+  if (createContentType.value === 'resource' && resourceSubType.value !== 'all') {
+    list = list.filter((item) => item.resourceSubType === resourceSubType.value)
+  }
+  return list
 })
 
 const createStatsCards = computed(() => [
@@ -1496,10 +1509,10 @@ async function loadProfileCollections() {
   if (!auth.isLoggedIn || !auth.user?.id) return
   collectionsLoading.value = true
   try {
-    const [bookmarkResult, historyResult, postsResult] = await Promise.allSettled([
+    const [bookmarkResult, historyResult, contentsResult] = await Promise.allSettled([
       UserApi.bookmarks(20),
       UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value),
-      PostApi.list({ page: 1, pageSize: 20, author: auth.user.id } as any)
+      UserApi.myContents(100)
     ])
 
     if (bookmarkResult.status === 'fulfilled') {
@@ -1515,24 +1528,45 @@ async function loadProfileCollections() {
       historyItems.value = historyResult.value
     }
 
-    if (postsResult.status === 'fulfilled') {
-      myPosts.value = postsResult.value.items.map((post: any) => ({
-        id: post.id,
-        title: post.title,
-        views: formatCompactStat(post.viewsCount || post.views || 0),
-        likes: formatCompactStat(post.likesCount || post.likes || 0),
-        time: formatRelativeTime(post.createdAt),
-        refUrl: `/post/${post.id}`,
-        kind: 'article',
-        status: 'published'
+    if (contentsResult.status === 'fulfilled') {
+      const items = contentsResult.value?.items || []
+      myPosts.value = items.map((item: any) => ({
+        id: item.id,
+        title: item.title || item.name || '无标题',
+        views: formatCompactStat(item.viewsCount || item.views || 0),
+        likes: formatCompactStat(item.likesCount || item.likes || 0),
+        time: formatRelativeTime(item.createdAt),
+        refUrl: item.refUrl || `/${item.type || 'post'}/${item.id}`,
+        kind: (item.type === 'post' ? 'article' : item.type === 'video' ? 'video' : item.type === 'idea' ? 'idea' : item.type === 'service' ? 'service' : item.type === 'resource' ? 'resource' : 'article') as ContentRow['kind'],
+        status: (item.reviewStatus === 'approved' || item.status === 'ACTIVE' || item.status === 'published') ? 'published' : 'draft',
+        reviewStatus: item.reviewStatus || (item.status === 'ACTIVE' ? 'approved' : item.status === 'REJECTED' ? 'rejected' : item.status === 'PENDING' ? 'pending' : 'pending'),
+        reviewNote: item.reviewNote || undefined,
+        publishedWithSuggestion: item.publishedWithSuggestion || false,
+        resourceSubType: item.resourceSubType || item.sourceType || undefined,
       }))
       profileStats.value = {
         ...profileStats.value,
-        posts: postsResult.value.total || postsResult.value.items.length
+        posts: items.filter((i: any) => i.type === 'post').length
       }
+    } else {
+      // 降级处理：旧接口不存在时回退到只加载帖子
+      try {
+        const postsData = await PostApi.list({ page: 1, pageSize: 20, author: auth.user?.id } as any)
+        myPosts.value = (postsData.items || []).map((post: any) => ({
+          id: post.id,
+          title: post.title,
+          views: formatCompactStat(post.viewsCount || 0),
+          likes: formatCompactStat(post.likesCount || 0),
+          time: formatRelativeTime(post.createdAt),
+          refUrl: `/post/${post.id}`,
+          kind: 'article' as ContentRow['kind'],
+          status: 'published' as const,
+          reviewStatus: 'approved',
+        }))
+      } catch (_) { /* 静默降级 */ }
     }
 
-    const failures = [bookmarkResult, historyResult, postsResult].filter((item) => item.status === 'rejected') as PromiseRejectedResult[]
+    const failures = [bookmarkResult, historyResult, contentsResult].filter((item) => item.status === 'rejected') as PromiseRejectedResult[]
     const criticalFailures = failures.filter((item) => {
       const message = String((item.reason as any)?.message || '')
       return !message.includes('localhost:5432')
@@ -1785,6 +1819,23 @@ function openProfileRef(refUrl: string) {
     return
   }
   window.open(refUrl, '_blank', 'noopener,noreferrer')
+}
+
+async function handlePublishWithSuggestion(item: ContentRow) {
+  try {
+    if (item.kind === 'idea') {
+      await IdeaApi.publishWithSuggestion(item.id)
+    } else if (item.kind === 'article') {
+      await PostApi.publishWithSuggestion(item.id)
+    } else {
+      ui.toast('该类型内容暂不支持直接发布', 'warning')
+      return
+    }
+    ui.toast('已直接发布（已标记忽略建议）', 'success')
+    await loadProfileCollections()
+  } catch (e: any) {
+    ui.toast(e?.message || '发布失败', 'error')
+  }
 }
 
 function resolveApiMarketReviewTool(model: ApiMarketModel) {
@@ -2215,27 +2266,75 @@ onMounted(() => {
               <div v-if="item.change" class="stat-chg">{{ item.change }}</div>
             </div>
           </div>
+          <!-- 一级 Tab：内容类型 -->
           <div class="seg-tabs wrap-gap">
             <button class="btn btn-sm" :class="createContentType === 'all' ? 'btn-p' : 'btn-g'" @click="createContentType = 'all'">全部</button>
             <button class="btn btn-sm" :class="createContentType === 'article' ? 'btn-p' : 'btn-g'" @click="createContentType = 'article'">📄 文章</button>
             <button class="btn btn-sm" :class="createContentType === 'video' ? 'btn-p' : 'btn-g'" @click="createContentType = 'video'">🎥 视频</button>
             <button class="btn btn-sm" :class="createContentType === 'resource' ? 'btn-p' : 'btn-g'" @click="createContentType = 'resource'">🤖 资源</button>
             <button class="btn btn-sm" :class="createContentType === 'column' ? 'btn-p' : 'btn-g'" @click="createContentType = 'column'">📚 专栏</button>
+            <button class="btn btn-sm" :class="createContentType === 'idea' ? 'btn-p' : 'btn-g'" @click="createContentType = 'idea'">💡 Idea</button>
+            <button class="btn btn-sm" :class="createContentType === 'service' ? 'btn-p' : 'btn-g'" @click="createContentType = 'service'">🛎 服务</button>
+          </div>
+          <!-- 资源二级 Tab -->
+          <div v-if="createContentType === 'resource'" class="seg-tabs wrap-gap" style="margin-top: -4px; padding-left: 8px">
+            <span style="font-size: 11px; color: #9ca3af; align-self: center">子类型：</span>
+            <button class="btn btn-xs" :class="resourceSubType === 'all' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'all'">全部</button>
+            <button class="btn btn-xs" :class="resourceSubType === 'model' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'model'">模型</button>
+            <button class="btn btn-xs" :class="resourceSubType === 'dataset' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'dataset'">数据集</button>
+            <button class="btn btn-xs" :class="resourceSubType === 'skill' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'skill'">Skills</button>
+            <button class="btn btn-xs" :class="resourceSubType === 'mcp' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'mcp'">MCP</button>
           </div>
           <div class="create-content-list">
             <div v-for="item in filteredContents" :key="item.id" class="crt-item">
               <div class="crt-item-head">
                 <div class="crt-item-copy">
                   <div class="crt-item-line">
-                    <span class="art-status" :class="{ draft: item.status === 'draft' }">{{ item.status === 'draft' ? '草稿' : '已发布' }}</span>
-                    <span class="art-icon">{{ item.kind === 'article' ? '📄' : item.kind === 'video' ? '🎥' : item.kind === 'resource' ? '🤖' : '📚' }}</span>
+                    <!-- 审核状态角标 -->
+                    <span
+                      class="art-status"
+                      :class="{
+                        draft: item.reviewStatus === 'pending' || item.reviewStatus === 'rejected',
+                        'review-suggested': item.reviewStatus === 'suggested',
+                        'review-approved': item.reviewStatus === 'approved',
+                      }"
+                    >
+                      {{
+                        item.reviewStatus === 'pending' ? '待审核'
+                        : item.reviewStatus === 'approved' ? '已通过'
+                        : item.reviewStatus === 'suggested' ? '建议中'
+                        : item.reviewStatus === 'rejected' ? '已驳回'
+                        : item.status === 'draft' ? '草稿' : '已发布'
+                      }}
+                    </span>
+                    <span class="art-icon">{{ item.kind === 'article' ? '📄' : item.kind === 'video' ? '🎥' : item.kind === 'resource' ? '🤖' : item.kind === 'idea' ? '💡' : item.kind === 'service' ? '🛎' : '📚' }}</span>
                     <span class="art-title">{{ item.title }}</span>
                   </div>
                   <div class="art-meta">发布于 {{ item.time }} · 👁 {{ item.views }} · 👍 {{ item.likes }}</div>
+                  <!-- 审核建议内容展示 -->
+                  <div v-if="item.reviewStatus === 'suggested' && item.reviewNote" class="review-note-box">
+                    <span class="review-note-label">📝 审核建议：</span>{{ item.reviewNote }}
+                  </div>
+                  <div v-if="item.reviewStatus === 'rejected' && item.reviewNote" class="review-note-box review-note-rejected">
+                    <span class="review-note-label">❌ 驳回原因：</span>{{ item.reviewNote }}
+                  </div>
                 </div>
                 <div class="crt-acts">
                   <button class="btn btn-g btn-xs" @click="openProfileRef(item.refUrl)">查看</button>
-                  <button class="btn btn-g btn-xs" @click="ui.toast('编辑能力将在对应内容中心继续完善', 'info')">编辑</button>
+                  <!-- 建议态：直接发布 or 修改后重审 -->
+                  <template v-if="item.reviewStatus === 'suggested'">
+                    <button
+                      class="btn btn-xs"
+                      style="background: #059669; color: #fff; border-color: #059669"
+                      @click="handlePublishWithSuggestion(item)"
+                    >直接发布</button>
+                    <button
+                      class="btn btn-xs"
+                      style="background: #2563eb; color: #fff; border-color: #2563eb"
+                      @click="ui.toast('请修改内容后重新提交审核', 'info')"
+                    >修改后重审</button>
+                  </template>
+                  <button v-else class="btn btn-g btn-xs" @click="ui.toast('编辑能力将在对应内容中心继续完善', 'info')">编辑</button>
                 </div>
               </div>
             </div>
@@ -4342,6 +4441,38 @@ onMounted(() => {
 .art-status.draft {
   background: rgba(148, 163, 184, 0.16);
   color: var(--tx3);
+}
+
+.art-status.review-approved {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.art-status.review-suggested {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+}
+
+.review-note-box {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: rgba(37, 99, 235, 0.07);
+  color: #1e40af;
+  border-left: 3px solid #3b82f6;
+}
+
+.review-note-box.review-note-rejected {
+  background: rgba(220, 38, 38, 0.07);
+  color: #991b1b;
+  border-left-color: #ef4444;
+}
+
+.review-note-label {
+  font-weight: 600;
+  margin-right: 4px;
 }
 
 .art-icon {

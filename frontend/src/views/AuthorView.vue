@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { PostApi, IdeaApi, UserApi } from '@/api/endpoints'
 
 const route = useRoute()
 const router = useRouter()
@@ -132,12 +133,8 @@ console.log(resp.choices[0].message.content);`,
 }
 
 // ── 帖子列表 ──
-const profileTab = ref<'posts' | 'videos' | 'resources' | 'columns'>('posts')
-const myPosts = ref([
-  { title: '从零实现LLaMA3：GQA深度解析', views: '2.4k', likes: '891', time: '2小时前' },
-  { title: 'RAG 系统从 Naive 到 Advanced', views: '1.8k', likes: '1.0k', time: '1天前' },
-  { title: 'Flash Attention v3 全面解析', views: '3.1k', likes: '1.2k', time: '3天前' },
-])
+const profileTab = ref<'posts' | 'videos' | 'resources' | 'columns' | 'ideas'>('posts')
+const myPosts = ref<Array<{ id?: string; title: string; views: string; likes: string; time: string; kind?: string; refUrl?: string }>>([])
 
 // ── 收藏夹 ──
 const favorites = ref([
@@ -197,8 +194,34 @@ function logout() {
   ui.toast('已退出登录', 'info')
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (route.query.tab) activePanel.value = route.query.tab as Panel
+  // 加载访客可见的公开内容
+  const authorId = (route.params.id as string) || auth.user?.id
+  if (!authorId) return
+  try {
+    const [postsRes, ideasRes] = await Promise.allSettled([
+      PostApi.list({ page: 1, pageSize: 20, author: authorId } as any),
+      IdeaApi.list({ author: authorId, status: 'approved', pageSize: 20 })
+    ])
+    const posts = postsRes.status === 'fulfilled'
+      ? (postsRes.value.items || []).map((p: any) => ({
+          id: p.id, title: p.title,
+          views: String(p.viewsCount || 0), likes: String(p.likesCount || 0),
+          time: new Date(p.createdAt).toLocaleDateString('zh-CN'),
+          kind: 'article', refUrl: `/post/${p.id}`
+        }))
+      : []
+    const ideas = ideasRes.status === 'fulfilled'
+      ? ((ideasRes.value as any).items || []).map((i: any) => ({
+          id: i.id, title: i.name || i.title || '无标题',
+          views: String(i.viewsCount || 0), likes: String(i.likesCount || 0),
+          time: new Date(i.createdAt).toLocaleDateString('zh-CN'),
+          kind: 'idea', refUrl: `/ideas/${i.id}`
+        }))
+      : []
+    myPosts.value = [...posts, ...ideas]
+  } catch (_) { /* 静默降级 */ }
 })
 </script>
 
@@ -270,20 +293,38 @@ onMounted(() => {
             </div>
             <!-- 内容标签 -->
             <div style="display:flex; border-bottom:.5px solid var(--bd); margin:0 -24px; padding:0 24px">
-              <div v-for="t in [{ id:'posts', label:'帖子' }, { id:'videos', label:'视频' }, { id:'resources', label:'资源' }, { id:'columns', label:'专栏' }]" :key="t.id"
+              <div v-for="t in [{ id:'posts', label:'帖子' }, { id:'videos', label:'视频' }, { id:'resources', label:'资源' }, { id:'columns', label:'专栏' }, { id:'ideas', label:'Idea' }]" :key="t.id"
                    class="profile-tab" :class="{ on: profileTab === t.id }"
                    @click="profileTab = t.id as any">{{ t.label }}</div>
             </div>
             <div style="padding-top:12px">
-              <div v-for="post in myPosts" :key="post.title"
-                   class="post-row" @click="router.push('/post/1')">
-                <div style="font-size:13.5px; font-weight:500; color:var(--tx); margin-bottom:4px">{{ post.title }}</div>
-                <div style="display:flex; gap:11px; font-size:10.5px; color:var(--tx3)">
-                  <span>👁 {{ post.views }}</span>
-                  <span>👍 {{ post.likes }}</span>
-                  <span style="margin-left:auto">{{ post.time }}</span>
+              <template v-if="profileTab === 'posts'">
+                <div v-for="post in myPosts.filter(p => p.kind === 'article' || !p.kind)" :key="post.title"
+                     class="post-row" @click="post.refUrl ? router.push(post.refUrl) : router.push('/post/' + post.id)">
+                  <div style="font-size:13.5px; font-weight:500; color:var(--tx); margin-bottom:4px">{{ post.title }}</div>
+                  <div style="display:flex; gap:11px; font-size:10.5px; color:var(--tx3)">
+                    <span>👁 {{ post.views }}</span>
+                    <span>👍 {{ post.likes }}</span>
+                    <span style="margin-left:auto">{{ post.time }}</span>
+                  </div>
                 </div>
-              </div>
+                <div v-if="!myPosts.filter(p => p.kind === 'article' || !p.kind).length" style="font-size:12px; color:var(--tx3); padding:16px 0; text-align:center">暂无帖子</div>
+              </template>
+              <template v-else-if="profileTab === 'ideas'">
+                <div v-for="idea in myPosts.filter(p => p.kind === 'idea')" :key="idea.title"
+                     class="post-row" @click="idea.refUrl ? router.push(idea.refUrl) : undefined">
+                  <div style="font-size:13.5px; font-weight:500; color:var(--tx); margin-bottom:4px">💡 {{ idea.title }}</div>
+                  <div style="display:flex; gap:11px; font-size:10.5px; color:var(--tx3)">
+                    <span>👁 {{ idea.views }}</span>
+                    <span>👍 {{ idea.likes }}</span>
+                    <span style="margin-left:auto">{{ idea.time }}</span>
+                  </div>
+                </div>
+                <div v-if="!myPosts.filter(p => p.kind === 'idea').length" style="font-size:12px; color:var(--tx3); padding:16px 0; text-align:center">暂无公开 Idea</div>
+              </template>
+              <template v-else>
+                <div style="font-size:12px; color:var(--tx3); padding:16px 0; text-align:center">该分类内容将陆续开放</div>
+              </template>
             </div>
           </div>
         </div>

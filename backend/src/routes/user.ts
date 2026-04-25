@@ -384,4 +384,117 @@ export function registerUserRoutes(app: FastifyInstance) {
       subscriptions
     }
   })
+
+  // 获取用户自己的内容列表（含审核状态）
+  app.get('/users/me/contents', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const q = (req.query as any) || {}
+    const type = q.type as string | undefined  // all | post | idea | service | resource
+    const page = Math.max(1, parseInt(q.page || '1', 10))
+    const pageSize = Math.min(50, Math.max(1, parseInt(q.pageSize || '20', 10)))
+    const skip = (page - 1) * pageSize
+
+    const results: any[] = []
+
+    if (!type || type === 'all' || type === 'post') {
+      const posts = await app.prisma.post.findMany({
+        where: { authorId: userId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, title: true, visibility: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true }
+      })
+      posts.forEach((p: any) => results.push({
+        id: p.id, kind: 'post', title: p.title,
+        reviewStatus: p.reviewStatus || (p.visibility === 'PUBLIC' ? 'approved' : 'pending'),
+        reviewNote: p.reviewNote || null,
+        publishedWithSuggestion: p.publishedWithSuggestion || false,
+        cover: p.cover || null,
+        createdAt: p.createdAt, publishedAt: p.publishedAt,
+        refUrl: `/post/${p.id}`
+      }))
+    }
+
+    if (!type || type === 'all' || type === 'idea') {
+      const ideas = await app.prisma.idea.findMany({
+        where: { authorId: userId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, slug: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true }
+      })
+      ideas.forEach((i: any) => results.push({
+        id: i.id, kind: 'idea', title: i.name,
+        reviewStatus: i.reviewStatus || 'pending',
+        reviewNote: i.reviewNote || null,
+        publishedWithSuggestion: i.publishedWithSuggestion || false,
+        cover: i.cover || null,
+        createdAt: i.createdAt, publishedAt: i.publishedAt,
+        refUrl: `/ideas/${i.slug}`
+      }))
+    }
+
+    if (!type || type === 'all' || type === 'service') {
+      const services = await app.prisma.service.findMany({
+        where: { authorId: userId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, title: true, status: true, createdAt: true, cover: true }
+      })
+      services.forEach((s: any) => {
+        const reviewStatus = s.status === 'ACTIVE' ? 'approved'
+          : s.status === 'REJECTED' ? 'rejected'
+          : s.status === 'DRAFT' ? 'suggested'
+          : 'pending'
+        results.push({
+          id: s.id, kind: 'service', title: s.title,
+          reviewStatus,
+          reviewNote: null,
+          publishedWithSuggestion: false,
+          cover: s.cover || null,
+          createdAt: s.createdAt, publishedAt: null,
+          refUrl: `/plaza/services/${s.id}`
+        })
+      })
+    }
+
+    // 资源类（通过 SearchProjection 获取审核状态）
+    if (!type || type === 'all' || type === 'resource') {
+      const resourceTypes = ['model', 'dataset', 'skill', 'mcp', 'video', 'tool']
+      for (const rt of resourceTypes) {
+        let items: any[] = []
+        if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
+        else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
+        else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+        else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+        else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true } })
+        else if (rt === 'tool') items = await app.prisma.tool.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+        if (!items.length) continue
+        const projections = await app.prisma.searchProjection.findMany({
+          where: { sourceType: rt, sourceId: { in: items.map((i: any) => i.id) } },
+          select: { sourceId: true, visibility: true, payload: true }
+        })
+        const projMap = new Map(projections.map((p: any) => [p.sourceId, p]))
+        items.forEach((item: any) => {
+          const proj = projMap.get(item.id)
+          const action = (proj?.payload as any)?.moderationAction
+          const reviewStatus = action === 'approve' || action === 'publish' ? 'approved'
+            : action === 'reject' ? 'rejected'
+            : action === 'suggest' ? 'suggested'
+            : action === 'pause' ? 'paused'
+            : 'pending'
+          results.push({
+            id: item.id, kind: rt,
+            title: item.displayName || item.name || item.title || '未命名',
+            reviewStatus,
+            reviewNote: (proj?.payload as any)?.reason || null,
+            publishedWithSuggestion: false,
+            cover: null,
+            createdAt: item.createdAt, publishedAt: null,
+            refUrl: `/${rt === 'mcp' ? 'mcp' : rt + 's'}/${item.id}`
+          })
+        })
+      }
+    }
+
+    results.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    const total = results.length
+    const items = results.slice(skip, skip + pageSize)
+    return { total, page, pageSize, hasMore: skip + pageSize < total, items }
+  })
 }
