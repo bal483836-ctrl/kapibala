@@ -1747,10 +1747,10 @@ export function registerAdminRoutes(app: FastifyInstance) {
       select: { id: true },
     })
 
-    // 批量创建通知
+    // 批量创建通知（使用 PUBLISH 类型区分审核类 SYSTEM 通知）
     const notifications = users.map(u => ({
       userId: u.id,
-      type: 'SYSTEM' as const,
+      type: 'PUBLISH' as const,
       title: body.title,
       body: body.summary.slice(0, 500),
       avatar: adminAvatar,

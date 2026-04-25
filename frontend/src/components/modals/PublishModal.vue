@@ -312,7 +312,7 @@ watch(() => ui.publishOpen, (v) => {
     kind.value = pk as any
     step.value = 'form'
     if (pk === 'video') loadUserColumns()
-    if (pk === 'column') loadUserContent()
+    if ((pk as string) === 'column') loadUserContent()
   } else {
     step.value = 'selector'
   }

@@ -144,8 +144,23 @@ function avatarStyle(item: MessageCenterItem | null) {
   return { background: resolveDmPresentation(item).avatarColor }
 }
 
+const API_ORIGIN = (() => {
+  const base = import.meta.env.VITE_API_BASE || '/api'
+  if (base.startsWith('http')) {
+    try { return new URL(base).origin } catch { return '' }
+  }
+  return ''
+})()
+
+function resolveAvatarSrc(avatar: string | null | undefined): string {
+  if (!avatar) return ''
+  if (avatar.startsWith('http') || avatar.startsWith('//')) return avatar
+  // 相对路径：拼接后端 origin
+  return API_ORIGIN ? `${API_ORIGIN}${avatar}` : avatar
+}
+
 function hasRealAvatar(item: MessageCenterItem | null): boolean {
-  return !!(item?.actorAvatar && item.actorAvatar.startsWith('http'))
+  return !!(item?.actorAvatar)
 }
 
 function isOfficial(item: MessageCenterItem | null): boolean {
@@ -374,8 +389,8 @@ async function confirmOrder() {
             @click="select(item.id)"
           >
               <div class="msg-thread-top">
-              <div class="msg-thread-ava" :style="hasRealAvatar(item) ? {} : avatarStyle(item)">
-                <img v-if="hasRealAvatar(item)" :src="item.actorAvatar!" class="msg-thread-ava-img" />
+              <div class="msg-thread-ava" :class="{ 'is-official': isOfficial(item) }" :style="hasRealAvatar(item) ? {} : avatarStyle(item)">
+                <img v-if="hasRealAvatar(item)" :src="resolveAvatarSrc(item.actorAvatar)" class="msg-thread-ava-img" />
                 <template v-else>{{ item.actorLabel }}</template>
               </div>
 
@@ -407,8 +422,8 @@ async function confirmOrder() {
           <div class="msg-chat on">
             <div class="msg-chat-head">
               <div class="msg-chat-profile">
-                <div class="msg-chat-ava" :style="hasRealAvatar(activeItem) ? {} : avatarStyle(activeItem)">
-                  <img v-if="hasRealAvatar(activeItem)" :src="activeItem.actorAvatar!" class="msg-chat-ava-img" />
+                <div class="msg-chat-ava" :class="{ 'is-official': isOfficial(activeItem) }" :style="hasRealAvatar(activeItem) ? {} : avatarStyle(activeItem)">
+                  <img v-if="hasRealAvatar(activeItem)" :src="resolveAvatarSrc(activeItem.actorAvatar)" class="msg-chat-ava-img" />
                   <template v-else>{{ activeItem.actorLabel }}</template>
                 </div>
                 <div>
@@ -951,6 +966,13 @@ async function confirmOrder() {
   height:100%;
   border-radius:50%;
   object-fit:cover;
+}
+
+/* ── 官方公告头像金色边框 ── */
+.msg-thread-ava.is-official,
+.msg-chat-ava.is-official{
+  border:2px solid #f0d58c;
+  box-shadow:0 0 0 1px rgba(200,132,46,.25);
 }
 
 /* ── Markdown 详情卡片 ── */

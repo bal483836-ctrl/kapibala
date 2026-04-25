@@ -874,7 +874,7 @@ const monthlyLimitM = computed({
 })
 const createKeyQuotaM = computed({
   get: () => +(Number(createKeyForm.value.quotaTokens || 0) / 1_000_000).toFixed(2),
-  set: (v: number) => { createKeyForm.value.quotaTokens = Math.round((v || 0) * 1_000_000) }
+  set: (v: number) => { createKeyForm.value.quotaTokens = String(Math.round((v || 0) * 1_000_000)) }
 })
 
 const apiModelUsageRows = computed(() => {
