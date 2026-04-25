@@ -52,6 +52,7 @@ import {
   getOverviewExtended,
   updateAdminProfile,
   uploadAdminAvatar,
+  getAdminProfile,
   setOnTokenRefreshed,
   refreshAdminToken,
   getAdminMe,
@@ -117,7 +118,8 @@ export default function Home() {
   const [loginLoading, setLoginLoading] = useState(false)
   const [loginError, setLoginError] = useState('')
 
-  /* 管理员资料编辑 */
+  /* 管理员独立资料（AdminProfile，与社区账号完全隔离） */
+  const [adminProfile, setAdminProfile] = useState<{ displayName: string; avatar: string | null; bio: string | null } | null>(null)
   const [profileEditing, setProfileEditing] = useState(false)
   const [profileNickname, setProfileNickname] = useState('')
   const [profileAvatar, setProfileAvatar] = useState('')
@@ -126,10 +128,18 @@ export default function Home() {
   const [profileAvatarPreview, setProfileAvatarPreview] = useState('')
   const avatarFileInputRef = useRef<HTMLInputElement>(null)
 
-  function openProfileEditor() {
+  async function openProfileEditor() {
     if (!session) return
-    setProfileNickname(session.user.nickname || session.user.username || '')
-    setProfileAvatar(session.user.avatar || '')
+    // 从服务器加载 AdminProfile（不是 session.user）
+    try {
+      const p = await getAdminProfile(session)
+      setAdminProfile(p)
+      setProfileNickname(p.displayName || '')
+      setProfileAvatar(p.avatar || '')
+    } catch {
+      setProfileNickname(adminProfile?.displayName || session.user.username || '')
+      setProfileAvatar(adminProfile?.avatar || '')
+    }
     setProfileAvatarFile(null)
     setProfileAvatarPreview('')
     setProfileEditing(true)
@@ -155,23 +165,15 @@ export default function Home() {
         avatarUrl = uploadResult.url
       }
       const updated = await updateAdminProfile(session, {
-        nickname: profileNickname.trim() || undefined,
-        avatar: avatarUrl,
+        displayName: profileNickname.trim() || undefined,
+        avatar: avatarUrl ?? null,
       })
-      const newSession = {
-        ...session,
-        user: {
-          ...session.user,
-          nickname: updated.nickname || session.user.nickname,
-          avatar: updated.avatar || avatarUrl || session.user.avatar,
-        }
-      }
-      setSession(newSession)
-      localStorage.setItem('admin_session', JSON.stringify(newSession))
+      // 只更新 AdminProfile 状态，不修改 session.user（社区账号）
+      setAdminProfile({ displayName: updated.displayName, avatar: updated.avatar, bio: updated.bio })
       setProfileEditing(false)
       setProfileAvatarFile(null)
       setProfileAvatarPreview('')
-      showToast('资料已更新')
+      showToast('管理员资料已更新（社区账号不受影响）')
     } catch (e: any) {
       showToast('保存失败：' + e.message)
     } finally {
@@ -308,14 +310,14 @@ export default function Home() {
         <aside className="admin-side">
           <div className="admin-brand" style={{ cursor: 'pointer' }} onClick={openProfileEditor} title="点击编辑管理员资料">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {session.user.avatar ? (
-                <img src={session.user.avatar.startsWith('http') ? session.user.avatar : `${session.apiBase?.replace('/api', '') || ''}${session.user.avatar}`} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8' }} />
+              {(adminProfile?.avatar || null) ? (
+                <img src={(adminProfile!.avatar!).startsWith('http') ? adminProfile!.avatar! : `${session.apiBase?.replace('/api', '') || ''}${adminProfile!.avatar}`} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: '2px solid #ede4d8' }} />
               ) : (
-                <div className="admin-brand-icon">K</div>
+                <div className="admin-brand-icon">{(adminProfile?.displayName || session.user.username || 'K').charAt(0).toUpperCase()}</div>
               )}
               <div>
                 <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {session.user.nickname || session.user.username}
+                  {adminProfile?.displayName || session.user.username}
                   <span style={{ fontSize: 9, fontWeight: 700, color: '#b8860b', background: 'linear-gradient(135deg,#fff8e1,#ffecb3)', border: '1px solid #f0d58c', borderRadius: 3, padding: '1px 5px' }}>官方</span>
                 </div>
                 <div style={{ fontSize: 10, color: '#7f8ba3', marginTop: 2 }}>{session.user.role} · 点击编辑资料</div>

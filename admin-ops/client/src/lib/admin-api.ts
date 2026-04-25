@@ -440,10 +440,19 @@ export async function getSystemMonitor(session: AdminSession) {
   })
 }
 
-/* ===== 管理员资料 ===== */
-/** 更新管理员昵称和头像（复用 PUT /users/me） */
-export async function updateAdminProfile(session: AdminSession, body: { nickname?: string; avatar?: string }) {
-  return request<any>('/users/me', {
+/* ===== 管理员独立资料（AdminProfile，与社区账号完全隔离） ===== */
+
+/** 获取管理员后台展示资料 */
+export async function getAdminProfile(session: AdminSession): Promise<{ adminId: string; displayName: string; avatar: string | null; bio: string | null }> {
+  return request<any>('/admin/profile', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 更新管理员后台展示资料（不影响社区账号） */
+export async function updateAdminProfile(session: AdminSession, body: { displayName?: string; avatar?: string | null; bio?: string | null }) {
+  return request<any>('/admin/profile', {
     apiBase: session.apiBase,
     accessToken: session.accessToken,
     method: 'PUT',
@@ -451,13 +460,14 @@ export async function updateAdminProfile(session: AdminSession, body: { nickname
   })
 }
 
-/** 上传管理员头像文件（POST /users/me/avatar，multipart） */
+/** 上传管理员头像文件（POST /admin/profile/avatar，multipart，存入独立路径） */
 export async function uploadAdminAvatar(session: AdminSession, file: File): Promise<{ url: string }> {
   const formData = new FormData()
   formData.append('file', file)
   const base = session.apiBase
-  const response = await fetch(`${base}/users/me/avatar`, {
+  const response = await fetch(`${base}/admin/profile/avatar`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       Authorization: `Bearer ${session.accessToken}`,
     },

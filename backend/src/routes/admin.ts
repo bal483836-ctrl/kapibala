@@ -1,6 +1,12 @@
 import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
+import { nanoid } from 'nanoid'
+import { createWriteStream, promises as fsp } from 'node:fs'
+import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { env } from '../config/index.js'
 import { publicUser } from '../services/auth.js'
 import { publishTrackEvent } from '../services/community-events.js'
 
@@ -1904,5 +1910,90 @@ export function registerAdminRoutes(app: FastifyInstance) {
     }
 
     return { ok: true, notified: notifications.length }
+  })
+
+  /* ===== 管理员独立资料（AdminProfile，与社区 User 表完全隔离） ===== */
+
+  /** 获取管理员展示资料 */
+  app.get('/admin/profile', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const adminId = req.user!.sub
+    const profile = await app.prisma.adminProfile.findUnique({ where: { adminId } })
+    return {
+      adminId,
+      displayName: profile?.displayName ?? '管理员',
+      avatar: profile?.avatar ?? null,
+      bio: profile?.bio ?? null,
+    }
+  })
+
+  /** 更新管理员展示资料（upsert） */
+  app.put('/admin/profile', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const adminId = req.user!.sub
+    const body = z.object({
+      displayName: z.string().min(1).max(50).optional(),
+      avatar: z.string().url().or(z.string().startsWith('/')).optional().nullable(),
+      bio: z.string().max(200).optional().nullable(),
+    }).parse(req.body || {})
+
+    const data: any = {}
+    if (body.displayName !== undefined) data.displayName = body.displayName
+    if (body.avatar !== undefined) data.avatar = body.avatar
+    if (body.bio !== undefined) data.bio = body.bio
+
+    const profile = await app.prisma.adminProfile.upsert({
+      where: { adminId },
+      update: { ...data, updatedAt: new Date() },
+      create: { adminId, displayName: '管理员', ...data },
+    })
+    return {
+      adminId: profile.adminId,
+      displayName: profile.displayName,
+      avatar: profile.avatar,
+      bio: profile.bio,
+    }
+  })
+
+  /** 上传管理员头像（multipart，存入本地文件系统并更新 AdminProfile.avatar） */
+  app.post('/admin/profile/avatar', { preHandler: app.authenticate }, async (req, reply) => {
+    requireAdmin(app, req.user)
+    const adminId = req.user!.sub
+    const data = await req.file()
+    if (!data) return reply.badRequest('请上传图片文件')
+
+    const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']
+    if (!allowed.includes(data.mimetype)) return reply.badRequest('仅支持 JPEG/PNG/GIF/WebP/AVIF 格式')
+
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    const uploadsRoot = path.resolve(here, '../../', env.UPLOAD_DIR)
+    await fsp.mkdir(uploadsRoot, { recursive: true })
+
+    const ext = path.extname(data.filename) || '.png'
+    const key = `avatars/admin_${adminId}_${nanoid(8)}${ext}`
+    const full = path.join(uploadsRoot, key)
+    await fsp.mkdir(path.dirname(full), { recursive: true })
+    await pipeline(data.file, createWriteStream(full))
+
+    const stat = await fsp.stat(full)
+    if (stat.size > 5 * 1024 * 1024) {
+      await fsp.unlink(full).catch(() => {})
+      return reply.badRequest('头像文件不能超过 5MB')
+    }
+
+    // 清理旧的管理员头像文件
+    const existing = await app.prisma.adminProfile.findUnique({ where: { adminId }, select: { avatar: true } })
+    if (existing?.avatar && existing.avatar.startsWith('/uploads/avatars/')) {
+      const oldPath = path.join(uploadsRoot, existing.avatar.replace('/uploads/', ''))
+      await fsp.unlink(oldPath).catch(() => {})
+    }
+
+    const avatarUrl = `/uploads/${key}`
+    await app.prisma.adminProfile.upsert({
+      where: { adminId },
+      update: { avatar: avatarUrl, updatedAt: new Date() },
+      create: { adminId, displayName: '管理员', avatar: avatarUrl },
+    })
+    return { url: avatarUrl }
   })
 }

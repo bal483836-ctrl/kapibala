@@ -104,10 +104,11 @@ async function getProfileStats(app: FastifyInstance, userId: string) {
   if (cached) return cached
 
   const [posts, notes, likes, views, followers, following, favorites, subscribers] = await Promise.all([
-    app.prisma.post.count({ where: { authorId: userId, deletedAt: null } }),
+    // 公告由管理员独立管理，不计入社区用户的帖子数据
+    app.prisma.post.count({ where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
     app.prisma.note.count({ where: { ownerId: userId } }),
-    app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: userId, deletedAt: null } }),
-    app.prisma.post.aggregate({ _sum: { viewsCount: true }, where: { authorId: userId, deletedAt: null } }),
+    app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
+    app.prisma.post.aggregate({ _sum: { viewsCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
     app.prisma.follow.count({ where: { toUserId: userId } }),
     app.prisma.follow.count({ where: { fromUserId: userId } }),
     app.prisma.bookmark.count({ where: { userId } }),
@@ -195,12 +196,14 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
 export function registerUserRoutes(app: FastifyInstance) {
   app.get('/users/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
-    const user = await app.prisma.user.findUnique({
-      where: { id },
-      include: {
-        _count: { select: { posts: true, followers: true, follows: true } }
-      }
-    })
+    const [user, postsCount] = await Promise.all([
+      app.prisma.user.findUnique({
+        where: { id },
+        include: { _count: { select: { followers: true, follows: true } } }
+      }),
+      // 公告由管理员独立管理，不计入社区用户的帖子数
+      app.prisma.post.count({ where: { authorId: id, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } })
+    ])
     if (!user) throw app.httpErrors.notFound('用户不存在')
     let isFollowing = false
     if (req.user?.sub) {
@@ -211,7 +214,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       ...publicUser(user),
       followers: user._count.followers,
       following: user._count.follows,
-      postsCount: user._count.posts,
+      postsCount,
       isFollowing
     }
   })

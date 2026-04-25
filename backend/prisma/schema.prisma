@@ -1347,3 +1347,16 @@ model TrackRule {
   @@index([category])
   @@index([enabled])
 }
+
+// ===== Admin Profile (独立于社区账号) =====
+// 管理员在后台系统的展示资料，与社区 User 表完全隔离
+// adminId 对应 User.id（role=ADMIN/MODERATOR），但资料字段独立维护
+model AdminProfile {
+  id          String   @id @default(cuid())
+  adminId     String   @unique          // 对应 User.id，仅用于关联身份，不共享资料
+  displayName String   @default("管理员") // 后台展示名称，不影响社区昵称
+  avatar      String?                   // 后台头像 URL，不影响社区头像
+  bio         String?                   // 后台简介
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

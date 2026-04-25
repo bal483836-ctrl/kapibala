@@ -62,7 +62,8 @@ export function registerPostRoutes(app: FastifyInstance) {
       })
       .parse(req.query)
 
-    const where: any = { deletedAt: null, visibility: 'PUBLIC' }
+    // 排除公告类型帖子：公告由管理员独立管理，不应出现在社区帖子流中
+    const where: any = { deletedAt: null, visibility: 'PUBLIC', type: { not: 'ANNOUNCEMENT' } }
     const useCache = shouldCachePublicPostsQuery(q, req.user?.sub)
     const cacheKey = useCache ? getPublicPostsCacheKey(q) : null
     if (q.tag) where.tags = { has: q.tag }
