@@ -21,7 +21,10 @@ export const AuthApi = {
   oauthUrl: (provider: 'wechat' | 'qq' | 'google' | 'github') => apiGet<{ url: string }>(`/auth/oauth/${provider}/url`),
   bindMethod: (method: string, token: string) => apiPost('/auth/bind', { method, token }),
   bindPhoneSendCode: (phone: string) => apiPost<{ ok: boolean }>('/auth/bind-phone/send-code', { phone }),
-  bindPhoneVerify: (phone: string, code: string) => apiPost<{ ok: boolean; user: UserProfile }>('/auth/bind-phone/verify', { phone, code })
+  bindPhoneVerify: (phone: string, code: string) => apiPost<{ ok: boolean; user: UserProfile }>('/auth/bind-phone/verify', { phone, code }),
+  identityVerifySendCode: () => apiPost<{ ok: boolean; phoneMasked: string }>('/auth/identity-verify/send-code'),
+  identityVerifyConfirm: (code: string) => apiPost<{ ok: boolean; verified: boolean }>('/auth/identity-verify/confirm', { code }),
+  changePassword: (body: { oldPassword?: string; newPassword: string; verifyCode: string }) => apiPost<{ ok: boolean }>('/auth/change-password', body)
 }
 
 // -------- Users --------

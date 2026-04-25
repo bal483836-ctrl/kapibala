@@ -179,13 +179,129 @@ const hasPendingCards = computed(() => walletBankAccounts.value.some((item) => i
 
 // ── 账号安全 ──
 const securityForm = ref({
-  oldPassword: '',
-  newPassword: '',
-  confirmPassword: '',
   twoFactor: false,
   loginAlert: true,
 })
-const securitySaving = ref(false)
+
+// ── 修改密码（折叠 + 手机验证） ──
+type PwdStep = 'collapsed' | 'verify' | 'form'
+const pwdStep = ref<PwdStep>('collapsed')
+const pwdVerifyCode = ref('')
+const pwdVerifySending = ref(false)
+const pwdVerifyConfirming = ref(false)
+const pwdVerifyCountdown = ref(0)
+const pwdPhoneMasked = ref('')
+let pwdVerifyTimer: ReturnType<typeof setInterval> | null = null
+
+const pwdForm = ref({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+  verifyCode: ''  // 保存验证通过时的验证码，用于提交改密
+})
+const pwdSaving = ref(false)
+
+const passwordStrengthPwd = computed(() => {
+  const len = pwdForm.value.newPassword.length
+  if (!len) return { level: '', label: '', width: '0%' }
+  if (len < 8) return { level: 'weak', label: '弱', width: `${Math.min(len * 8, 100)}%` }
+  if (len < 12) return { level: 'medium', label: '中等', width: `${Math.min(len * 8, 100)}%` }
+  return { level: 'strong', label: '强', width: '100%' }
+})
+
+function startPwdVerifyCountdown() {
+  pwdVerifyCountdown.value = 60
+  if (pwdVerifyTimer) clearInterval(pwdVerifyTimer)
+  pwdVerifyTimer = setInterval(() => {
+    pwdVerifyCountdown.value--
+    if (pwdVerifyCountdown.value <= 0) {
+      clearInterval(pwdVerifyTimer!)
+      pwdVerifyTimer = null
+    }
+  }, 1000)
+}
+
+async function openPwdChange() {
+  if (!auth.user?.phone) {
+    ui.toast('请先绑定手机号后再修改密码', 'error')
+    return
+  }
+  pwdStep.value = 'verify'
+  // 自动发送验证码
+  await sendPwdVerifyCode()
+}
+
+async function sendPwdVerifyCode() {
+  pwdVerifySending.value = true
+  try {
+    const res = await AuthApi.identityVerifySendCode()
+    pwdPhoneMasked.value = res.phoneMasked
+    ui.toast('验证码已发送', 'success')
+    startPwdVerifyCountdown()
+  } catch (error: any) {
+    ui.toast(error?.message || '发送失败', 'error')
+  } finally {
+    pwdVerifySending.value = false
+  }
+}
+
+async function confirmPwdVerify() {
+  const code = pwdVerifyCode.value.replace(/\s+/g, '')
+  if (!code || code.length !== 6) {
+    ui.toast('请输入 6 位验证码', 'error'); return
+  }
+  pwdVerifyConfirming.value = true
+  try {
+    await AuthApi.identityVerifyConfirm(code)
+    // 验证通过，进入密码修改表单
+    pwdForm.value.verifyCode = code  // 保存验证码用于后续提交
+    pwdStep.value = 'form'
+    ui.toast('身份验证通过', 'success')
+  } catch (error: any) {
+    ui.toast(error?.message || '验证失败', 'error')
+  } finally {
+    pwdVerifyConfirming.value = false
+  }
+}
+
+async function changePassword() {
+  if (!pwdForm.value.newPassword) {
+    ui.toast('请输入新密码', 'error'); return
+  }
+  if (pwdForm.value.newPassword.length < 8) {
+    ui.toast('密码长度不能少于 8 位', 'error'); return
+  }
+  if (pwdForm.value.newPassword !== pwdForm.value.confirmPassword) {
+    ui.toast('两次密码不一致', 'error'); return
+  }
+  const code = pwdForm.value.verifyCode.replace(/\s+/g, '')
+  if (!code || code.length !== 6) {
+    ui.toast('请输入 6 位手机验证码', 'error'); return
+  }
+  pwdSaving.value = true
+  try {
+    await AuthApi.changePassword({
+      oldPassword: pwdForm.value.oldPassword || undefined,
+      newPassword: pwdForm.value.newPassword,
+      verifyCode: code
+    })
+    ui.toast('密码修改成功', 'success')
+    resetPwdState()
+  } catch (error: any) {
+    ui.toast(error?.message || '修改失败', 'error')
+  } finally {
+    pwdSaving.value = false
+  }
+}
+
+function resetPwdState() {
+  pwdStep.value = 'collapsed'
+  pwdVerifyCode.value = ''
+  pwdPhoneMasked.value = ''
+  pwdVerifyCountdown.value = 0
+  if (pwdVerifyTimer) { clearInterval(pwdVerifyTimer); pwdVerifyTimer = null }
+  pwdForm.value = { oldPassword: '', newPassword: '', confirmPassword: '', verifyCode: '' }
+}
 
 // ── 手机号绑定 ──
 const phoneBindMode = ref<'idle' | 'editing'>('idle')
@@ -262,35 +378,7 @@ const bindings = ref({
   google: false,
 })
 
-const passwordStrength = computed(() => {
-  const len = securityForm.value.newPassword.length
-  if (!len) return { level: '', label: '', width: '0%' }
-  if (len < 8) return { level: 'weak', label: '弱', width: `${Math.min(len * 8, 100)}%` }
-  if (len < 12) return { level: 'medium', label: '中等', width: `${Math.min(len * 8, 100)}%` }
-  return { level: 'strong', label: '强', width: '100%' }
-})
-
-async function changePassword() {
-  if (!securityForm.value.oldPassword || !securityForm.value.newPassword) {
-    ui.toast('请填写完整密码信息', 'error'); return
-  }
-  if (securityForm.value.newPassword !== securityForm.value.confirmPassword) {
-    ui.toast('两次密码不一致', 'error'); return
-  }
-  if (securityForm.value.newPassword.length < 8) {
-    ui.toast('密码长度不能少于8位', 'error'); return
-  }
-  securitySaving.value = true
-  try {
-    await new Promise(r => setTimeout(r, 600))
-    securityForm.value.oldPassword = ''
-    securityForm.value.newPassword = ''
-    securityForm.value.confirmPassword = ''
-    ui.toast('密码修改成功', 'success')
-  } finally {
-    securitySaving.value = false
-  }
-}
+// passwordStrength 和 changePassword 已移至上方 pwdStep 流程中
 
 function toggleBinding(platform: keyof typeof bindings.value) {
   if (bindings.value[platform]) {
@@ -2648,31 +2736,74 @@ onMounted(() => {
             <div class="ppanel-title">账号安全</div>
           </div>
 
-          <!-- 修改密码 -->
+          <!-- 修改密码（折叠 + 手机验证） -->
           <div class="soft-card">
-            <div class="sec-card-title">修改密码</div>
-            <div class="sec-form-row">
-              <label class="sec-label">当前密码</label>
-              <input class="fi" type="password" v-model="securityForm.oldPassword" placeholder="请输入当前密码" />
-            </div>
-            <div class="sec-form-row">
-              <label class="sec-label">新密码</label>
-              <input class="fi" type="password" v-model="securityForm.newPassword" placeholder="至少 8 位，包含字母和数字" />
-            </div>
-            <div class="sec-form-row">
-              <label class="sec-label">确认新密码</label>
-              <input class="fi" type="password" v-model="securityForm.confirmPassword" placeholder="再次输入新密码" />
-            </div>
-            <div v-if="securityForm.newPassword" class="sec-strength-row">
-              <span class="sec-strength-label">密码强度</span>
-              <div class="sec-strength-bar">
-                <div class="sec-strength-fill" :class="'strength-' + passwordStrength.level" :style="{ width: passwordStrength.width }"></div>
+            <div class="sec-pwd-header" @click="pwdStep === 'collapsed' ? openPwdChange() : resetPwdState()">
+              <div class="sec-pwd-header-left">
+                <div class="sec-card-title" style="margin-bottom:0">修改密码</div>
+                <div class="sec-pwd-header-desc">{{ pwdStep === 'collapsed' ? '修改密码需要先进行手机号身份验证' : '正在修改密码...' }}</div>
               </div>
-              <span class="sec-strength-text" :class="'text-' + passwordStrength.level">{{ passwordStrength.label }}</span>
+              <div class="sec-pwd-toggle-icon" :class="{ 'sec-pwd-toggle-open': pwdStep !== 'collapsed' }">▸</div>
             </div>
-            <button class="btn btn-p btn-sm" style="margin-top:12px" :disabled="securitySaving" @click="changePassword">
-              {{ securitySaving ? '修改中...' : '确认修改' }}
-            </button>
+
+            <!-- Step 1: 手机验证 -->
+            <div v-if="pwdStep === 'verify'" class="sec-pwd-body">
+              <div class="sec-phone-hint">验证码已发送至 {{ pwdPhoneMasked || '您的手机' }}，请输入验证码确认身份。</div>
+              <div class="sec-form-row">
+                <label class="sec-label">验证码</label>
+                <div class="sec-code-row">
+                  <input class="fi sec-code-input" v-model="pwdVerifyCode" placeholder="6 位验证码" maxlength="6" />
+                  <button class="btn btn-g btn-sm sec-code-btn" :disabled="pwdVerifySending || pwdVerifyCountdown > 0" @click="sendPwdVerifyCode">
+                    {{ pwdVerifyCountdown > 0 ? `${pwdVerifyCountdown}s` : (pwdVerifySending ? '发送中...' : '重新发送') }}
+                  </button>
+                </div>
+              </div>
+              <div class="sec-phone-actions">
+                <button class="btn btn-p btn-sm" :disabled="pwdVerifyConfirming" @click="confirmPwdVerify">
+                  {{ pwdVerifyConfirming ? '验证中...' : '确认验证' }}
+                </button>
+                <button class="btn btn-g btn-sm" @click="resetPwdState">取消</button>
+              </div>
+            </div>
+
+            <!-- Step 2: 修改密码表单 -->
+            <div v-if="pwdStep === 'form'" class="sec-pwd-body">
+              <div class="sec-pwd-verified-badge">✅ 身份已验证</div>
+              <div class="sec-form-row">
+                <label class="sec-label">当前密码</label>
+                <input class="fi" type="password" v-model="pwdForm.oldPassword" placeholder="无密码可留空，直接设置新密码" />
+              </div>
+              <div class="sec-form-row">
+                <label class="sec-label">新密码</label>
+                <input class="fi" type="password" v-model="pwdForm.newPassword" placeholder="至少 8 位，包含字母和数字" />
+              </div>
+              <div class="sec-form-row">
+                <label class="sec-label">确认新密码</label>
+                <input class="fi" type="password" v-model="pwdForm.confirmPassword" placeholder="再次输入新密码" />
+              </div>
+              <div v-if="pwdForm.newPassword" class="sec-strength-row">
+                <span class="sec-strength-label">密码强度</span>
+                <div class="sec-strength-bar">
+                  <div class="sec-strength-fill" :class="'strength-' + passwordStrengthPwd.level" :style="{ width: passwordStrengthPwd.width }"></div>
+                </div>
+                <span class="sec-strength-text" :class="'text-' + passwordStrengthPwd.level">{{ passwordStrengthPwd.label }}</span>
+              </div>
+              <div class="sec-form-row">
+                <label class="sec-label">手机验证码（提交时需要）</label>
+                <div class="sec-code-row">
+                  <input class="fi sec-code-input" v-model="pwdForm.verifyCode" placeholder="6 位验证码" maxlength="6" />
+                  <button class="btn btn-g btn-sm sec-code-btn" :disabled="pwdVerifySending || pwdVerifyCountdown > 0" @click="sendPwdVerifyCode">
+                    {{ pwdVerifyCountdown > 0 ? `${pwdVerifyCountdown}s` : (pwdVerifySending ? '发送中...' : '发送验证码') }}
+                  </button>
+                </div>
+              </div>
+              <div class="sec-phone-actions">
+                <button class="btn btn-p btn-sm" :disabled="pwdSaving" @click="changePassword">
+                  {{ pwdSaving ? '修改中...' : '确认修改' }}
+                </button>
+                <button class="btn btn-g btn-sm" @click="resetPwdState">取消</button>
+              </div>
+            </div>
           </div>
 
           <!-- 手机号绑定 -->
@@ -4668,6 +4799,49 @@ onMounted(() => {
   font-size: 12px; color: var(--tx2); cursor: pointer;
 }
 .sec-radio-item input[type="radio"] { accent-color: var(--amber); }
+
+/* ── 修改密码折叠卡片 ── */
+.sec-pwd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  padding: 2px 0;
+  user-select: none;
+  transition: opacity .15s;
+}
+.sec-pwd-header:hover { opacity: .8; }
+.sec-pwd-header-left { flex: 1; }
+.sec-pwd-header-desc {
+  font-size: 11px;
+  color: var(--tx3);
+  margin-top: 3px;
+}
+.sec-pwd-toggle-icon {
+  font-size: 14px;
+  color: var(--tx3);
+  transition: transform .2s ease;
+  flex-shrink: 0;
+  margin-left: 12px;
+}
+.sec-pwd-toggle-open {
+  transform: rotate(90deg);
+}
+.sec-pwd-body {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: .5px solid var(--bd);
+  animation: mIn .17s ease;
+}
+.sec-pwd-verified-badge {
+  font-size: 11.5px;
+  color: #22c55e;
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  background: rgba(34, 197, 94, 0.06);
+  border: .5px solid rgba(34, 197, 94, 0.15);
+  border-radius: 6px;
+}
 
 /* ── 手机号绑定 ── */
 .sec-phone-form {

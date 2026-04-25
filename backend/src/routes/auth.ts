@@ -379,4 +379,54 @@ export function registerAuthRoutes(app: FastifyInstance) {
     })
     return { ok: true, user: publicUser(user) }
   })
+
+  // ── 身份验证（向已绑定手机号发送验证码） ───────────────
+  app.post('/auth/identity-verify/send-code', { preHandler: app.authenticate }, async (req, reply) => {
+    const userId = req.user!.sub
+    const user = await app.prisma.user.findUnique({ where: { id: userId } })
+    if (!user || !user.phone) return reply.code(400).send({ message: '请先绑定手机号' })
+    await sendSmsCode(user.phone)
+    return { ok: true, phoneMasked: user.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2') }
+  })
+
+  app.post('/auth/identity-verify/confirm', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = z.object({ code: z.string().length(6) }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: '请输入 6 位验证码' })
+    const userId = req.user!.sub
+    const user = await app.prisma.user.findUnique({ where: { id: userId } })
+    if (!user || !user.phone) return reply.code(400).send({ message: '请先绑定手机号' })
+    const ok = await verifySmsCode(user.phone, body.data.code)
+    if (!ok) return reply.code(400).send({ message: '验证码无效或已过期' })
+    return { ok: true, verified: true }
+  })
+
+  // ── 修改密码（需先通过身份验证） ─────────────────
+  app.post('/auth/change-password', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = z.object({
+      oldPassword: z.string().optional(),
+      newPassword: z.string().min(8),
+      verifyCode: z.string().length(6)
+    }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ message: body.error.issues[0].message })
+    const { oldPassword, newPassword, verifyCode } = body.data
+    const userId = req.user!.sub
+
+    const user = await app.prisma.user.findUnique({ where: { id: userId } })
+    if (!user || !user.phone) return reply.code(400).send({ message: '请先绑定手机号' })
+
+    // 验证手机验证码
+    const codeOk = await verifySmsCode(user.phone, verifyCode)
+    if (!codeOk) return reply.code(400).send({ message: '手机验证码无效或已过期' })
+
+    // 如果已有密码，需要验证旧密码
+    if (user.passwordHash) {
+      if (!oldPassword) return reply.code(400).send({ message: '请输入当前密码' })
+      const pwOk = await verifyPassword(user.passwordHash, oldPassword)
+      if (!pwOk) return reply.code(400).send({ message: '当前密码不正确' })
+    }
+
+    const hash = await hashPassword(newPassword)
+    await app.prisma.user.update({ where: { id: userId }, data: { passwordHash: hash } })
+    return { ok: true }
+  })
 }
