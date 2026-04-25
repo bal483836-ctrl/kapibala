@@ -1219,11 +1219,14 @@ async function handleAvatarChange(event: Event) {
 
 async function saveProfile() {
   try {
+    // 1. 上传头像（如果有选择新头像）
+    let uploadedAvatarUrl: string | null = null
     if (selectedAvatarFile.value) {
       const upload = await UserApi.uploadAvatar(selectedAvatarFile.value)
-      auth.user = { ...(auth.user || {}), avatar: upload.url } as any
+      uploadedAvatarUrl = upload.url
     }
 
+    // 2. 更新个人资料
     const basePayload = {
       nickname: editForm.value.nickname,
       bio: editForm.value.bio,
@@ -1244,6 +1247,7 @@ async function saveProfile() {
       profile = await UserApi.update(basePayload)
     }
 
+    // 3. 合并用户数据，确保上传的头像 URL 不被覆盖
     auth.user = {
       ...(auth.user || {}),
       ...profile,
@@ -1252,11 +1256,19 @@ async function saveProfile() {
       github: editForm.value.github,
       website: editForm.value.website,
       location: editForm.value.location,
-      tags: parseTags(editForm.value.tags)
+      tags: parseTags(editForm.value.tags),
+      ...(uploadedAvatarUrl ? { avatar: uploadedAvatarUrl } : {})
     } as any
     localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
+
+    // 4. 清理状态
     editMode.value = false
     selectedAvatarFile.value = null
+    avatarPreview.value = null
+
+    // 5. 从后端重新拉取最新用户数据确保全局同步
+    try { await auth.fetchMe() } catch { /* 静默失败，本地数据已更新 */ }
+
     ui.toast('个人资料已保存', 'success')
   } catch (error: any) {
     ui.toast(error?.message || '保存失败，请稍后重试', 'error')

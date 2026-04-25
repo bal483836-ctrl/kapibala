@@ -33,6 +33,10 @@ export default defineConfig(({ mode }) => {
           target: env.VITE_API_BASE || 'http://localhost:4000',
           changeOrigin: true
         },
+        '/uploads': {
+          target: env.VITE_API_BASE || 'http://localhost:4000',
+          changeOrigin: true
+        },
         '/socket.io': {
           target: env.VITE_WS_BASE || 'http://localhost:4000',
           ws: true,
