@@ -2205,29 +2205,33 @@ onMounted(() => {
       <section v-if="activePanel === 'info'" class="ppanel info-panel">
         <template v-if="!editMode">
           <div class="profile-cover" :style="getCoverStyle(coverPreview || auth.user?.coverImage)">
-            <!-- 配色选择器浮层 -->
-            <div v-if="showColorPicker" class="cover-color-picker" @click.stop>
-              <div class="cover-color-picker-title">选择配色</div>
-              <div class="cover-color-grid">
-                <button
-                  v-for="(color, i) in PRESET_COVER_COLORS"
-                  :key="i"
-                  class="cover-color-swatch"
-                  :class="{ active: (coverPreview || auth.user?.coverImage) === `gradient:${color}` }"
-                  :style="{ background: color }"
-                  :title="`配色 ${i + 1}`"
-                  @click="applyPresetColor(color)"
-                />
+            <!-- 背景设置悬浮菜单 -->
+            <div class="cover-setting-wrap">
+              <button class="cover-setting-btn" title="背景设置">🎨</button>
+              <div class="cover-setting-menu">
+                <!-- 系统配色 -->
+                <div class="cover-menu-section">
+                  <div class="cover-menu-label">系统配色</div>
+                  <div class="cover-color-grid">
+                    <button
+                      v-for="(color, i) in PRESET_COVER_COLORS"
+                      :key="i"
+                      class="cover-color-swatch"
+                      :class="{ active: (coverPreview || auth.user?.coverImage) === `gradient:${color}` }"
+                      :style="{ background: color }"
+                      :title="`配色 ${i + 1}`"
+                      @click="applyPresetColor(color)"
+                    />
+                  </div>
+                </div>
+                <!-- 上传图片 -->
+                <div class="cover-menu-section">
+                  <label class="cover-menu-upload">
+                    🖼️ 上传自定义图片
+                    <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
+                  </label>
+                </div>
               </div>
-            </div>
-            <div class="cover-btns">
-              <button class="cover-change-btn" title="系统配色" @click.stop="showColorPicker = !showColorPicker">
-                🎨 系统配色
-              </button>
-              <label class="cover-change-btn" title="上传图片">
-                🖼️ 上传图片
-                <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
-              </label>
             </div>
           </div>
           <div class="profile-body">
@@ -3995,52 +3999,80 @@ onMounted(() => {
   margin-bottom: 0;
 }
 
-.cover-btns {
+/* 背景设置悬浮菜单 */
+.cover-setting-wrap {
   position: absolute;
   bottom: 10px;
   right: 12px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
 }
-.cover-change-btn {
-  position: static;
-  display: inline-flex;
+.cover-setting-btn {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: 20px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: rgba(255, 255, 255, 0.9);
-  font-size: 12px;
+  font-size: 16px;
   cursor: pointer;
-  transition: background 0.2s;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  user-select: none;
-  white-space: nowrap;
+  transition: background 0.2s, transform 0.15s;
+  line-height: 1;
+  padding: 0;
 }
-.cover-change-btn:hover {
+.cover-setting-btn:hover {
   background: rgba(0, 0, 0, 0.75);
+  transform: scale(1.08);
 }
-/* 配色选择器浮层 */
-.cover-color-picker {
+.cover-setting-menu {
+  display: none;
   position: absolute;
-  bottom: 48px;
-  right: 12px;
-  background: rgba(20, 20, 20, 0.92);
-  backdrop-filter: blur(12px);
+  bottom: 42px;
+  right: 0;
+  background: rgba(18, 18, 18, 0.94);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
   padding: 12px;
-  z-index: 10;
-  min-width: 200px;
+  z-index: 20;
+  min-width: 210px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
 }
-.cover-color-picker-title {
+.cover-setting-wrap:hover .cover-setting-menu {
+  display: block;
+}
+.cover-menu-section {
+  margin-bottom: 10px;
+}
+.cover-menu-section:last-child {
+  margin-bottom: 0;
+}
+.cover-menu-label {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.5);
-  margin-bottom: 8px;
+  color: rgba(255, 255, 255, 0.45);
+  margin-bottom: 7px;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.cover-menu-upload {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+  width: 100%;
+  box-sizing: border-box;
+}
+.cover-menu-upload:hover {
+  background: rgba(255, 255, 255, 0.13);
 }
 .cover-color-grid {
   display: grid;
