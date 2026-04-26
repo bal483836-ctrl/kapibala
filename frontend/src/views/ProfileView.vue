@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi } from '@/api/endpoints'
+import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi, NoteApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -85,6 +85,186 @@ const editForm = ref({
 const tagInput = ref('')
 const avatarPreview = ref<string | null>(null)
 const selectedAvatarFile = ref<File | null>(null)
+
+// ── 背景图裁剪 ──
+const coverPreview = ref<string | null>(null)
+const showCoverCropper = ref(false)
+const cropperSrcUrl = ref('')
+const cropperCanvas = ref<HTMLCanvasElement | null>(null)
+const cropperImg = ref<HTMLImageElement | null>(null)
+const cropperDragging = ref(false)
+const cropperResizing = ref(false)
+const cropBox = ref({ x: 0, y: 0, w: 0, h: 0 })
+const cropDragStart = ref({ mx: 0, my: 0, bx: 0, by: 0 })
+const cropResizeStart = ref({ mx: 0, my: 0, bw: 0, bh: 0, bx: 0, by: 0 })
+const cropImgNaturalSize = ref({ w: 1, h: 1 })
+const cropImgDisplaySize = ref({ w: 1, h: 1, offX: 0, offY: 0 })
+
+function openCoverCropper(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) return
+  target.value = ''
+  const url = URL.createObjectURL(file)
+  cropperSrcUrl.value = url
+  showCoverCropper.value = true
+  setTimeout(() => initCropper(url), 50)
+}
+
+function initCropper(url: string) {
+  const canvas = cropperCanvas.value
+  if (!canvas) return
+  const img = new Image()
+  img.onload = () => {
+    cropperImg.value = img
+    cropImgNaturalSize.value = { w: img.naturalWidth, h: img.naturalHeight }
+    const maxW = canvas.parentElement!.clientWidth - 32
+    const maxH = 420
+    const scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1)
+    const dw = Math.round(img.naturalWidth * scale)
+    const dh = Math.round(img.naturalHeight * scale)
+    canvas.width = maxW
+    canvas.height = Math.max(dh, 200)
+    const offX = Math.round((maxW - dw) / 2)
+    const offY = Math.round((canvas.height - dh) / 2)
+    cropImgDisplaySize.value = { w: dw, h: dh, offX, offY }
+    // 初始裁剪框：3:1 宽高比，居中
+    const boxH = Math.min(Math.round(dw / 3), dh)
+    const boxW = Math.min(dw, Math.round(boxH * 3))
+    cropBox.value = {
+      x: offX + Math.round((dw - boxW) / 2),
+      y: offY + Math.round((dh - boxH) / 2),
+      w: boxW,
+      h: boxH
+    }
+    drawCropper()
+  }
+  img.src = url
+}
+
+function drawCropper() {
+  const canvas = cropperCanvas.value
+  const img = cropperImg.value
+  if (!canvas || !img) return
+  const ctx = canvas.getContext('2d')!
+  const { w: dw, h: dh, offX, offY } = cropImgDisplaySize.value
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, offX, offY, dw, dh)
+  // 遮罩
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  // 裁剪框镂空
+  const { x, y, w, h } = cropBox.value
+  ctx.clearRect(x, y, w, h)
+  ctx.drawImage(img, offX, offY, dw, dh)
+  // 边框
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = 2
+  ctx.strokeRect(x, y, w, h)
+  // 三等分线
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'
+  ctx.lineWidth = 1
+  for (let i = 1; i < 3; i++) {
+    ctx.beginPath(); ctx.moveTo(x + w * i / 3, y); ctx.lineTo(x + w * i / 3, y + h); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(x, y + h * i / 3); ctx.lineTo(x + w, y + h * i / 3); ctx.stroke()
+  }
+  // 四角拖拽手柄
+  ctx.fillStyle = '#fff'
+  const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]
+  corners.forEach(([cx, cy]) => { ctx.fillRect(cx - 5, cy - 5, 10, 10) })
+}
+
+function onCropMouseDown(e: MouseEvent) {
+  const canvas = cropperCanvas.value
+  if (!canvas) return
+  const rect = canvas.getBoundingClientRect()
+  const mx = e.clientX - rect.left
+  const my = e.clientY - rect.top
+  const { x, y, w, h } = cropBox.value
+  // 检测是否在角落（缩放）
+  const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]
+  for (const [cx, cy] of corners) {
+    if (Math.abs(mx - cx) < 10 && Math.abs(my - cy) < 10) {
+      cropperResizing.value = true
+      cropResizeStart.value = { mx, my, bw: w, bh: h, bx: x, by: y }
+      return
+    }
+  }
+  // 检测是否在框内（移动）
+  if (mx >= x && mx <= x + w && my >= y && my <= y + h) {
+    cropperDragging.value = true
+    cropDragStart.value = { mx, my, bx: x, by: y }
+  }
+}
+
+function onCropMouseMove(e: MouseEvent) {
+  const canvas = cropperCanvas.value
+  if (!canvas) return
+  const rect = canvas.getBoundingClientRect()
+  const mx = e.clientX - rect.left
+  const my = e.clientY - rect.top
+  const { offX, offY, w: dw, h: dh } = cropImgDisplaySize.value
+  const imgLeft = offX, imgTop = offY, imgRight = offX + dw, imgBottom = offY + dh
+
+  if (cropperDragging.value) {
+    const { mx: sx, my: sy, bx, by } = cropDragStart.value
+    const { w, h } = cropBox.value
+    let nx = bx + (mx - sx)
+    let ny = by + (my - sy)
+    nx = Math.max(imgLeft, Math.min(imgRight - w, nx))
+    ny = Math.max(imgTop, Math.min(imgBottom - h, ny))
+    cropBox.value = { ...cropBox.value, x: nx, y: ny }
+    drawCropper()
+  } else if (cropperResizing.value) {
+    const { mx: sx, my: sy, bw, bh, bx, by } = cropResizeStart.value
+    let nw = bw + (mx - sx)
+    let nh = bh + (my - sy)
+    nw = Math.max(60, Math.min(imgRight - bx, nw))
+    nh = Math.max(20, Math.min(imgBottom - by, nh))
+    cropBox.value = { x: bx, y: by, w: nw, h: nh }
+    drawCropper()
+  }
+}
+
+function onCropMouseUp() {
+  cropperDragging.value = false
+  cropperResizing.value = false
+}
+
+function confirmCrop() {
+  const canvas = cropperCanvas.value
+  const img = cropperImg.value
+  if (!canvas || !img) return
+  const { x, y, w, h } = cropBox.value
+  const { offX, offY, w: dw, h: dh } = cropImgDisplaySize.value
+  const scaleX = cropImgNaturalSize.value.w / dw
+  const scaleY = cropImgNaturalSize.value.h / dh
+  const sx = (x - offX) * scaleX
+  const sy = (y - offY) * scaleY
+  const sw = w * scaleX
+  const sh = h * scaleY
+  const outCanvas = document.createElement('canvas')
+  const outW = Math.min(1500, Math.round(sw))
+  const outH = Math.round(sh * outW / sw)
+  outCanvas.width = outW
+  outCanvas.height = outH
+  const ctx = outCanvas.getContext('2d')!
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
+  coverPreview.value = outCanvas.toDataURL('image/jpeg', 0.92)
+  showCoverCropper.value = false
+  URL.revokeObjectURL(cropperSrcUrl.value)
+}
+
+function cancelCrop() {
+  showCoverCropper.value = false
+  URL.revokeObjectURL(cropperSrcUrl.value)
+}
+
+async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
+  const res = await fetch(dataUrl)
+  const blob = await res.blob()
+  return new File([blob], filename, { type: 'image/jpeg' })
+}
 
 const balanceVisible = ref(false)
 const balance = ref(0)
@@ -1240,7 +1420,15 @@ async function saveProfile() {
       uploadedAvatarUrl = upload.url
     }
 
-    // 2. 更新个人资料
+    // 2. 上传背景图（如果有裁剪后的预览）
+    let uploadedCoverUrl: string | null = null
+    if (coverPreview.value) {
+      const coverFile = await dataUrlToFile(coverPreview.value, 'cover.jpg')
+      const upload = await NoteApi.uploadAttachmentFile(coverFile)
+      uploadedCoverUrl = upload.url
+    }
+
+    // 3. 更新个人资料
     const basePayload = {
       nickname: editForm.value.nickname,
       bio: editForm.value.bio,
@@ -1251,7 +1439,8 @@ async function saveProfile() {
       headline: editForm.value.headline,
       github: editForm.value.github,
       website: editForm.value.website,
-      location: editForm.value.location
+      location: editForm.value.location,
+      ...(uploadedCoverUrl ? { coverImage: uploadedCoverUrl } : {})
     }
 
     let profile: UserProfile
@@ -1261,7 +1450,7 @@ async function saveProfile() {
       profile = await UserApi.update(basePayload)
     }
 
-    // 3. 合并用户数据，确保上传的头像 URL 不被覆盖
+    // 4. 合并用户数据，确保上传的头像/背景 URL 不被覆盖
     auth.user = {
       ...(auth.user || {}),
       ...profile,
@@ -1271,16 +1460,18 @@ async function saveProfile() {
       website: editForm.value.website,
       location: editForm.value.location,
       tags: editForm.value.tags.slice(0, 6),
-      ...(uploadedAvatarUrl ? { avatar: uploadedAvatarUrl } : {})
+      ...(uploadedAvatarUrl ? { avatar: uploadedAvatarUrl } : {}),
+      ...(uploadedCoverUrl ? { coverImage: uploadedCoverUrl } : {})
     } as any
     localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
 
-    // 4. 清理状态
+    // 5. 清理状态
     editMode.value = false
     selectedAvatarFile.value = null
     avatarPreview.value = null
+    coverPreview.value = null
 
-    // 5. 从后端重新拉取最新用户数据确保全局同步
+    // 6. 从后端重新拉取最新用户数据确保全局同步
     try { await auth.fetchMe() } catch { /* 静默失败，本地数据已更新 */ }
 
     ui.toast('个人资料已保存', 'success')
@@ -1953,7 +2144,12 @@ onMounted(() => {
     <div class="pmain">
       <section v-if="activePanel === 'info'" class="ppanel info-panel">
         <template v-if="!editMode">
-          <div class="profile-cover"></div>
+          <div class="profile-cover" :style="auth.user?.coverImage ? { backgroundImage: `url(${auth.user.coverImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
+            <label class="cover-change-btn" title="设置背景图">
+              🖼️ 设置背景
+              <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
+            </label>
+          </div>
           <div class="profile-body">
             <div class="profile-hero">
               <div class="profile-avatar-wrap">
@@ -2029,6 +2225,15 @@ onMounted(() => {
               <button class="btn btn-p btn-sm" @click="saveProfile()">✅ 保存</button>
             </div>
           </div>
+          <!-- 背景图编辑区 -->
+          <div class="profile-cover-edit"
+            :style="coverPreview ? { backgroundImage: `url(${coverPreview})`, backgroundSize: 'cover', backgroundPosition: 'center' } : auth.user?.coverImage ? { backgroundImage: `url(${auth.user.coverImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
+            <label class="cover-change-btn cover-change-btn-edit" title="更换背景图">
+              🖼️ 更换背景
+              <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
+            </label>
+            <span v-if="coverPreview" class="cover-preview-hint">已选择新背景，保存后生效</span>
+          </div>
           <div class="profile-edit-avatar-row">
             <div class="profile-avatar-edit-wrap">
               <div class="ava a72 profile-avatar" :style="displayAvatarStyle">
@@ -2081,6 +2286,34 @@ onMounted(() => {
           <input v-model="editForm.location" class="fi" placeholder="城市 / 国家" />
         </template>
       </section>
+
+      <!-- 背景图裁剪弹窗 -->
+      <Teleport to="body">
+        <Transition name="cover-cropper">
+          <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
+            <div class="cover-cropper-modal">
+              <div class="cover-cropper-hd">
+                <span class="cover-cropper-title">🖼️ 裁剪背景图</span>
+                <span class="cover-cropper-hint">拖动裁剪框移动位置，拖动角落调整大小</span>
+              </div>
+              <div class="cover-cropper-canvas-wrap">
+                <canvas
+                  ref="cropperCanvas"
+                  class="cover-cropper-canvas"
+                  @mousedown="onCropMouseDown"
+                  @mousemove="onCropMouseMove"
+                  @mouseup="onCropMouseUp"
+                  @mouseleave="onCropMouseUp"
+                ></canvas>
+              </div>
+              <div class="cover-cropper-actions">
+                <button class="btn btn-g btn-sm" @click="cancelCrop">取消</button>
+                <button class="btn btn-p btn-sm" @click="confirmCrop">✓ 确认裁剪</button>
+              </div>
+            </div>
+          </div>
+        </Transition>
+      </Teleport>
 
       <section v-else-if="activePanel === 'wallet'" class="ppanel panel-scroll">
         <div class="ppanel-title">💰 钱包</div>
@@ -3661,9 +3894,142 @@ onMounted(() => {
 }
 
 .profile-cover {
-  height: 100px;
+  height: 160px;
   background: linear-gradient(135deg, #1a1200, #2a1c00, #1a0e1a);
   border-radius: 10px 10px 0 0;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.profile-cover-edit {
+  height: 140px;
+  background: linear-gradient(135deg, #1a1200, #2a1c00, #1a0e1a);
+  border-radius: 10px 10px 0 0;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  margin-bottom: 0;
+}
+
+.cover-change-btn {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  user-select: none;
+}
+
+.cover-change-btn:hover {
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.cover-change-btn-edit {
+  bottom: auto;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  padding: 7px 18px;
+}
+
+.cover-preview-hint {
+  position: absolute;
+  bottom: 8px;
+  left: 12px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.45);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* 裁剪弹窗 */
+.cover-cropper-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.cover-cropper-modal {
+  background: var(--s1, #1a1a1a);
+  border-radius: 14px;
+  border: 1px solid var(--bd1, rgba(255,255,255,0.08));
+  width: 100%;
+  max-width: 700px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+}
+
+.cover-cropper-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--bd1, rgba(255,255,255,0.06));
+  flex-shrink: 0;
+}
+
+.cover-cropper-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--tx, #ece4dc);
+}
+
+.cover-cropper-hint {
+  font-size: 11.5px;
+  color: var(--tx3, #7a7068);
+}
+
+.cover-cropper-canvas-wrap {
+  padding: 16px;
+  background: #111;
+  overflow: hidden;
+}
+
+.cover-cropper-canvas {
+  display: block;
+  max-width: 100%;
+  cursor: crosshair;
+  border-radius: 6px;
+}
+
+.cover-cropper-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--bd1, rgba(255,255,255,0.06));
+  flex-shrink: 0;
+}
+
+.cover-cropper-enter-active,
+.cover-cropper-leave-active {
+  transition: opacity 0.2s;
+}
+
+.cover-cropper-enter-from,
+.cover-cropper-leave-to {
+  opacity: 0;
 }
 
 .profile-body {

@@ -24,6 +24,7 @@ export interface UserProfile {
   github?: string
   location?: string
   avatarColor?: string
+  coverImage?: string
   tags?: string[]
   level?: number
   points?: number

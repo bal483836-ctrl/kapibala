@@ -230,6 +230,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       github: z.string().max(200).optional(),
       location: z.string().max(120).optional(),
       avatarColor: z.string().max(200).optional(),
+      coverImage: z.string().max(500).optional(),
       tags: z.array(z.string()).max(10).optional()
     }).parse(req.body)
     const u = await app.prisma.user.update({ where: { id: req.user!.sub }, data: body })

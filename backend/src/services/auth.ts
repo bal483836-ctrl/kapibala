@@ -18,6 +18,7 @@ type PublicUserInput = {
   github?: string | null
   location?: string | null
   avatarColor?: string | null
+  coverImage?: string | null
   tags: string[]
   level: number
   points: number
@@ -75,6 +76,7 @@ export function publicUser(u: PublicUserInput) {
     github: u.github || undefined,
     location: u.location || undefined,
     avatarColor: u.avatarColor || undefined,
+    coverImage: u.coverImage || undefined,
     tags: u.tags,
     level: u.level,
     points: u.points,

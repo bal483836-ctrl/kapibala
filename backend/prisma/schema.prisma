@@ -119,6 +119,7 @@ model User {
   github       String?
   location     String?
   avatarColor  String?
+  coverImage   String?
   level        Int      @default(1)
   points       Int      @default(0)
   role         UserRole @default(USER)
