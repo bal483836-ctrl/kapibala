@@ -98,7 +98,7 @@ const showColorPicker = ref(false)
 
 // 背景设置菜单 fixed 定位
 const coverMenuVisible = ref(false)
-const coverMenuStyle = ref({ top: '0px', right: '0px' })
+const coverMenuStyle = ref<Record<string, string>>({ top: '0px', right: '0px' })
 const coverSettingBtnRef = ref<HTMLButtonElement | null>(null)
 
 function openCoverMenu() {
@@ -106,9 +106,15 @@ function openCoverMenu() {
   if (!btn) return
   const rect = btn.getBoundingClientRect()
   // 菜单在按钮上方展开，右对齐按钮右边
+  // 计算可用高度：从按钮顶部到 banner 顶部，留 8px 间距，确保浮窗不超出 banner 上边界
+  const bannerEl = btn.closest('.profile-cover') as HTMLElement | null
+  const bannerTop = bannerEl ? bannerEl.getBoundingClientRect().top : 0
+  const availableHeight = rect.top - bannerTop - 8
   coverMenuStyle.value = {
     top: `${rect.top - 8}px`,
     right: `${window.innerWidth - rect.right}px`,
+    maxHeight: `${Math.max(availableHeight, 60)}px`,
+    overflowY: 'auto',
   }
   coverMenuVisible.value = true
 }
@@ -4459,6 +4465,8 @@ onUnmounted(() => {
   z-index: 9000;
   min-width: 210px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
 }
 .cover-menu-section {
   margin-bottom: 10px;
@@ -7168,6 +7176,8 @@ onUnmounted(() => {
   z-index: 9000;
   min-width: 210px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
 }
 .cover-setting-wrap-fixed .cover-menu-section {
   margin-bottom: 10px;
