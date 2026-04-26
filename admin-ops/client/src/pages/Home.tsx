@@ -3106,6 +3106,143 @@ function ToolStatusTag({ status }: { status: string }) {
   return <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: cfg.bg, color: cfg.color, fontWeight: 600 }}>{cfg.label}</span>
 }
 
+/** Emoji 选择器 - 功能图标选择 */
+const EMOJI_CATEGORIES = [
+  {
+    label: 'AI & 技术',
+    emojis: ['🤖', '🧠', '💡', '⚡', '🔮', '🛸', '🌐', '📡', '🔬', '🧬', '💻', '🖥️', '⌨️', '🖱️', '📱', '🔋', '💾', '📀', '🖨️', '🔌'],
+  },
+  {
+    label: '功能 & 工具',
+    emojis: ['🔧', '🔨', '⚙️', '🛠️', '🔩', '🗜️', '🔑', '🗝️', '🔐', '🔒', '🔓', '🧰', '🪛', '🪚', '🔗', '📎', '📌', '📍', '🗂️', '📁'],
+  },
+  {
+    label: '内容 & 创作',
+    emojis: ['✍️', '📝', '📄', '📃', '📋', '📊', '📈', '📉', '🗒️', '📓', '📔', '📒', '📕', '📗', '📘', '📙', '📚', '🖊️', '🖋️', '✒️'],
+  },
+  {
+    label: '媒体 & 设计',
+    emojis: ['🎨', '🖌️', '🖼️', '📸', '📷', '🎬', '🎥', '📹', '🎞️', '📽️', '🎭', '🎪', '🎤', '🎧', '🎵', '🎶', '🎼', '🎹', '🥁', '🎸'],
+  },
+  {
+    label: '数据 & 分析',
+    emojis: ['📊', '📈', '📉', '🗃️', '🗄️', '💹', '🔢', '🔣', '🔤', '🔡', '🔠', '🧮', '📐', '📏', '🗺️', '🌍', '🌎', '🌏', '🗾', '🧭'],
+  },
+  {
+    label: '通讯 & 协作',
+    emojis: ['💬', '🗨️', '🗯️', '💭', '📢', '📣', '📨', '📩', '📤', '📥', '📧', '📫', '📪', '📬', '📭', '📮', '🗳️', '📞', '☎️', '📟'],
+  },
+  {
+    label: '安全 & 隐私',
+    emojis: ['🛡️', '🔒', '🔓', '🔐', '🔑', '🗝️', '🚨', '⚠️', '🚫', '⛔', '🔞', '📵', '🚷', '🚯', '🚳', '🚱', '👁️', '🕵️', '🦺', '🪪'],
+  },
+  {
+    label: '速度 & 性能',
+    emojis: ['🚀', '⚡', '💨', '🌪️', '🏎️', '🏃', '⏱️', '⏰', '⌚', '🕐', '🔥', '💥', '✨', '🌟', '⭐', '💫', '🎯', '🏆', '🥇', '🎖️'],
+  },
+  {
+    label: '自然 & 其他',
+    emojis: ['🌱', '🌿', '🍃', '🌲', '🌳', '🌴', '🌵', '🌾', '🍀', '🌺', '🌸', '🌼', '🌻', '🌹', '🌷', '💐', '🍁', '🍂', '🍄', '🌊'],
+  },
+]
+
+function EmojiPicker({ value, onChange }: { value: string; onChange: (emoji: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [activeTab, setActiveTab] = useState(0)
+  const ref = React.useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  const filteredEmojis = search.trim()
+    ? EMOJI_CATEGORIES.flatMap(c => c.emojis).filter(e => {
+        // 简单匹配：搜索框内容匹配emoji本身或分类名
+        return EMOJI_CATEGORIES.some(c => c.emojis.includes(e) && c.label.includes(search))
+      })
+    : EMOJI_CATEGORIES[activeTab]?.emojis || []
+
+  return (
+    <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        title="点击选择图标"
+        style={{
+          width: 44, height: 44, borderRadius: 10, border: '1.5px dashed rgba(200,132,46,0.6)',
+          background: '#f9f9f9', cursor: 'pointer', fontSize: 22, display: 'flex',
+          alignItems: 'center', justifyContent: 'center', transition: 'all .15s',
+          boxShadow: open ? '0 0 0 2px rgba(200,132,46,0.3)' : 'none',
+        }}
+      >
+        {value || '🔧'}
+      </button>
+      {open && (
+        <div style={{
+          position: 'absolute', top: 50, left: 0, zIndex: 99999,
+          background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12,
+          boxShadow: '0 8px 32px rgba(0,0,0,0.15)', width: 300, padding: 12,
+        }}>
+          {/* 搜索框 */}
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="搜索分类名称..."
+            autoFocus
+            style={{ width: '100%', padding: '6px 10px', fontSize: 12, border: '1px solid #e5e7eb', borderRadius: 7, marginBottom: 8, boxSizing: 'border-box' as const, outline: 'none' }}
+          />
+          {/* 分类 Tab */}
+          {!search.trim() && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
+              {EMOJI_CATEGORIES.map((cat, i) => (
+                <button
+                  key={i} type="button"
+                  onClick={() => setActiveTab(i)}
+                  style={{
+                    padding: '2px 8px', borderRadius: 999, fontSize: 10, cursor: 'pointer', border: 'none',
+                    background: activeTab === i ? '#c8842e' : '#f3f4f6',
+                    color: activeTab === i ? '#fff' : '#6b7280',
+                    fontWeight: activeTab === i ? 600 : 400,
+                  }}
+                >{cat.label}</button>
+              ))}
+            </div>
+          )}
+          {/* Emoji 网格 */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 4, maxHeight: 200, overflowY: 'auto' }}>
+            {(search.trim() ? EMOJI_CATEGORIES.flatMap(c => c.emojis) : filteredEmojis).map((emoji, i) => (
+              <button
+                key={i} type="button"
+                onClick={() => { onChange(emoji); setOpen(false); setSearch('') }}
+                style={{
+                  width: 32, height: 32, borderRadius: 6, border: 'none',
+                  background: value === emoji ? 'rgba(200,132,46,0.15)' : 'transparent',
+                  cursor: 'pointer', fontSize: 18, display: 'flex', alignItems: 'center',
+                  justifyContent: 'center', transition: 'background .1s',
+                  outline: value === emoji ? '2px solid #c8842e' : 'none',
+                }}
+                onMouseEnter={e => (e.currentTarget.style.background = 'rgba(200,132,46,0.1)')}
+                onMouseLeave={e => (e.currentTarget.style.background = value === emoji ? 'rgba(200,132,46,0.15)' : 'transparent')}
+              >{emoji}</button>
+            ))}
+          </div>
+          {/* 当前选中 */}
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#9ca3af' }}>
+            当前：<span style={{ fontSize: 20 }}>{value || '🔧'}</span>
+            <button type="button" onClick={() => { onChange(''); setOpen(false) }} style={{ marginLeft: 'auto', fontSize: 10, color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer' }}>清除</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** 教程类型标签 */
 const TUTORIAL_TYPE_CFG: Record<string, { label: string; icon: string; color: string }> = {
   post:   { label: '帖子', icon: '📄', color: '#1e40af' },
@@ -3463,14 +3600,28 @@ function ToolFormModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, minWidth: 340 }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {features.map((f, i) => (
-                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: '#f3f4f6', minWidth: 72, position: 'relative' }}>
-                      <input value={f.icon} onChange={e => { const a = [...features]; a[i] = { ...a[i], icon: e.target.value }; setFeatures(a) }} style={{ ...inlineInput(), fontSize: 20, textAlign: 'center', width: 32 }} />
-                      <input value={f.label} onChange={e => { const a = [...features]; a[i] = { ...a[i], label: e.target.value }; setFeatures(a) }} placeholder="功能" style={{ ...inlineInput(), fontSize: 10, color: '#6b7280', textAlign: 'center', width: 60 }} />
-                      {features.length > 1 && <button type="button" onClick={() => setFeatures(features.filter((_, j) => j !== i))} style={{ position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>×</button>}
+                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 12px', borderRadius: 10, background: '#f3f4f6', minWidth: 80, position: 'relative' }}>
+                      {/* 删除按鈕 */}
+                      {features.length > 1 && (
+                        <button type="button" onClick={() => setFeatures(features.filter((_, j) => j !== i))} style={{ position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>×</button>
+                      )}
+                      {/* Emoji 选择器 */}
+                      <EmojiPicker value={f.icon} onChange={emoji => { const a = [...features]; a[i] = { ...a[i], icon: emoji }; setFeatures(a) }} />
+                      {/* 标签输入 */}
+                      <input
+                        value={f.label}
+                        onChange={e => { const a = [...features]; a[i] = { ...a[i], label: e.target.value }; setFeatures(a) }}
+                        placeholder="功能名称"
+                        style={{ ...inlineInput(), fontSize: 10, color: '#6b7280', textAlign: 'center', width: 64 }}
+                      />
                     </div>
                   ))}
                   {features.length < 8 && (
-                    <button type="button" onClick={() => setFeatures([...features, { icon: '🔧', label: '' }])} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: 'transparent', border: '1.5px dashed #c8842e', minWidth: 72, cursor: 'pointer', color: '#c8842e', fontSize: 11 }}>+</button>
+                    <button
+                      type="button"
+                      onClick={() => setFeatures([...features, { icon: '🔧', label: '' }])}
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: 'transparent', border: '1.5px dashed #c8842e', minWidth: 80, minHeight: 80, cursor: 'pointer', color: '#c8842e', fontSize: 22 }}
+                    >+</button>
                   )}
                 </div>
               </div>
