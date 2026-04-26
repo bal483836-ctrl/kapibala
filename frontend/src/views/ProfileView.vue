@@ -106,15 +106,18 @@ function openCoverMenu() {
   if (!btn) return
   const rect = btn.getBoundingClientRect()
   // 菜单在按钮上方展开，右对齐按钮右边
-  // 计算可用高度：从按钮顶部到 banner 顶部，留 8px 间距，确保浮窗不超出 banner 上边界
+  // 直接用 banner 顶部 + 8px 作为 top，并用 banner 高度 - 16px 作为 maxHeight
+  // 避免依赖 translateY(-100%) 导致的超出问题
   const bannerEl = btn.closest('.profile-cover') as HTMLElement | null
-  const bannerTop = bannerEl ? bannerEl.getBoundingClientRect().top : 0
-  const availableHeight = rect.top - bannerTop - 8
+  const bannerRect = bannerEl ? bannerEl.getBoundingClientRect() : rect
+  const menuTop = bannerRect.top + 8
+  const menuMaxHeight = bannerRect.height - 16
   coverMenuStyle.value = {
-    top: `${rect.top - 8}px`,
+    top: `${menuTop}px`,
     right: `${window.innerWidth - rect.right}px`,
-    maxHeight: `${Math.max(availableHeight, 60)}px`,
+    maxHeight: `${Math.max(menuMaxHeight, 60)}px`,
     overflowY: 'auto',
+    transform: 'none',
   }
   coverMenuVisible.value = true
 }
@@ -4456,14 +4459,13 @@ onUnmounted(() => {
 /* cover-setting-wrap-fixed 是通过 Teleport 传送到 body 的菜单，使用 fixed 定位避免父容器 overflow:hidden 裁剪 */
 .cover-setting-wrap-fixed {
   position: fixed;
-  transform: translateY(-100%);
   background: rgba(18, 18, 18, 0.96);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
-  padding: 12px;
+  padding: 10px;
   z-index: 9000;
-  min-width: 210px;
+  width: 180px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
   box-sizing: border-box;
   overscroll-behavior: contain;
@@ -4627,12 +4629,12 @@ onUnmounted(() => {
 .cover-menu-enter-from,
 .cover-menu-leave-to {
   opacity: 0;
-  transform: translateY(calc(-100% + 8px));
+  transform: translateY(-6px);
 }
 .cover-menu-enter-to,
 .cover-menu-leave-from {
   opacity: 1;
-  transform: translateY(-100%);
+  transform: translateY(0);
 }
 
 .profile-body {
@@ -7167,14 +7169,13 @@ onUnmounted(() => {
 /* 背景设置菜单（Teleport 到 body，必须用非 scoped 样式） */
 .cover-setting-wrap-fixed {
   position: fixed;
-  transform: translateY(-100%);
   background: rgba(18, 18, 18, 0.96);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
-  padding: 12px;
+  padding: 10px;
   z-index: 9000;
-  min-width: 210px;
+  width: 180px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
   box-sizing: border-box;
   overscroll-behavior: contain;
@@ -7195,11 +7196,12 @@ onUnmounted(() => {
 .cover-setting-wrap-fixed .cover-color-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  gap: 5px;
 }
 .cover-setting-wrap-fixed .cover-color-swatch {
-  width: 36px;
-  height: 36px;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
   border-radius: 6px;
   border: 2px solid transparent;
   cursor: pointer;
@@ -7243,11 +7245,11 @@ onUnmounted(() => {
 .cover-menu-enter-from,
 .cover-menu-leave-to {
   opacity: 0;
-  transform: translateY(calc(-100% + 8px));
+  transform: translateY(-6px);
 }
 .cover-menu-enter-to,
 .cover-menu-leave-from {
   opacity: 1;
-  transform: translateY(-100%);
+  transform: translateY(0);
 }
 </style>
