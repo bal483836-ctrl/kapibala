@@ -3106,50 +3106,75 @@ function ToolStatusTag({ status }: { status: string }) {
   return <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: cfg.bg, color: cfg.color, fontWeight: 600 }}>{cfg.label}</span>
 }
 
-/** Emoji 选择器 - 功能图标选择 */
-const EMOJI_CATEGORIES = [
-  {
-    label: 'AI & 技术',
-    emojis: ['🤖', '🧠', '💡', '⚡', '🔮', '🛸', '🌐', '📡', '🔬', '🧬', '💻', '🖥️', '⌨️', '🖱️', '📱', '🔋', '💾', '📀', '🖨️', '🔌'],
-  },
-  {
-    label: '功能 & 工具',
-    emojis: ['🔧', '🔨', '⚙️', '🛠️', '🔩', '🗜️', '🔑', '🗝️', '🔐', '🔒', '🔓', '🧰', '🪛', '🪚', '🔗', '📎', '📌', '📍', '🗂️', '📁'],
-  },
-  {
-    label: '内容 & 创作',
-    emojis: ['✍️', '📝', '📄', '📃', '📋', '📊', '📈', '📉', '🗒️', '📓', '📔', '📒', '📕', '📗', '📘', '📙', '📚', '🖊️', '🖋️', '✒️'],
-  },
-  {
-    label: '媒体 & 设计',
-    emojis: ['🎨', '🖌️', '🖼️', '📸', '📷', '🎬', '🎥', '📹', '🎞️', '📽️', '🎭', '🎪', '🎤', '🎧', '🎵', '🎶', '🎼', '🎹', '🥁', '🎸'],
-  },
-  {
-    label: '数据 & 分析',
-    emojis: ['📊', '📈', '📉', '🗃️', '🗄️', '💹', '🔢', '🔣', '🔤', '🔡', '🔠', '🧮', '📐', '📏', '🗺️', '🌍', '🌎', '🌏', '🗾', '🧭'],
-  },
-  {
-    label: '通讯 & 协作',
-    emojis: ['💬', '🗨️', '🗯️', '💭', '📢', '📣', '📨', '📩', '📤', '📥', '📧', '📫', '📪', '📬', '📭', '📮', '🗳️', '📞', '☎️', '📟'],
-  },
-  {
-    label: '安全 & 隐私',
-    emojis: ['🛡️', '🔒', '🔓', '🔐', '🔑', '🗝️', '🚨', '⚠️', '🚫', '⛔', '🔞', '📵', '🚷', '🚯', '🚳', '🚱', '👁️', '🕵️', '🦺', '🪪'],
-  },
-  {
-    label: '速度 & 性能',
-    emojis: ['🚀', '⚡', '💨', '🌪️', '🏎️', '🏃', '⏱️', '⏰', '⌚', '🕐', '🔥', '💥', '✨', '🌟', '⭐', '💫', '🎯', '🏆', '🥇', '🎖️'],
-  },
-  {
-    label: '自然 & 其他',
-    emojis: ['🌱', '🌿', '🍃', '🌲', '🌳', '🌴', '🌵', '🌾', '🍀', '🌺', '🌸', '🌼', '🌻', '🌹', '🌷', '💐', '🍁', '🍂', '🍄', '🌊'],
-  },
+/** AI 功能分类选择器 - 预设常用 AI 功能标签，支持自定义 */
+const AI_FEATURE_PRESETS: Array<{ icon: string; label: string }> = [
+  // 对话 & 语言
+  { icon: '💬', label: '智能对话' },
+  { icon: '🌐', label: '多语言' },
+  { icon: '🔤', label: '文本翻译' },
+  { icon: '🗣️', label: '语音识别' },
+  { icon: '📝', label: '文案写作' },
+  { icon: '📰', label: '资讯摘要' },
+  // 代码 & 开发
+  { icon: '💻', label: '代码生成' },
+  { icon: '🔍', label: '代码调试' },
+  { icon: '🧪', label: '代码测试' },
+  { icon: '📖', label: '文档生成' },
+  { icon: '⚙️', label: 'API集成' },
+  { icon: '🔧', label: '自动化' },
+  // 内容 & 创作
+  { icon: '✍️', label: '内容创作' },
+  { icon: '🎨', label: '图像生成' },
+  { icon: '🎬', label: '视频制作' },
+  { icon: '🎤', label: '语音合成' },
+  { icon: '📊', label: 'PPT生成' },
+  { icon: '📧', label: '邮件写作' },
+  // 分析 & 知识
+  { icon: '🔮', label: '智能推荐' },
+  { icon: '🧠', label: '知识问答' },
+  { icon: '📊', label: '数据分析' },
+  { icon: '🧮', label: '数学推理' },
+  { icon: '🔎', label: '智能搜索' },
+  { icon: '📊', label: '图表分析' },
+  // 工作效率
+  { icon: '⚡', label: '快速处理' },
+  { icon: '📅', label: '日程管理' },
+  { icon: '📌', label: '任务管理' },
+  { icon: '🤝', label: '团队协作' },
+  { icon: '🔔', label: '智能提醒' },
+  { icon: '📱', label: '移动端' },
+  // 安全 & 其他
+  { icon: '🛡️', label: '内容审核' },
+  { icon: '🔒', label: '隐私保护' },
+  { icon: '🎙️', label: '音频转写' },
+  { icon: '📸', label: '图像识别' },
+  { icon: '📎', label: '文件处理' },
+  { icon: '🚀', label: '一键部署' },
 ]
 
-function EmojiPicker({ value, onChange }: { value: string; onChange: (emoji: string) => void }) {
+// 分组展示预设分类
+const AI_FEATURE_GROUPS = [
+  { label: '对话 & 语言', items: ['智能对话', '多语言', '文本翻译', '语音识别', '文案写作', '资讯摘要'] },
+  { label: '代码 & 开发', items: ['代码生成', '代码调试', '代码测试', '文档生成', 'API集成', '自动化'] },
+  { label: '内容 & 创作', items: ['内容创作', '图像生成', '视频制作', '语音合成', 'PPT生成', '邮件写作'] },
+  { label: '分析 & 知识', items: ['智能推荐', '知识问答', '数据分析', '数学推理', '智能搜索', '图表分析'] },
+  { label: '工作效率', items: ['快速处理', '日程管理', '任务管理', '团队协作', '智能提醒', '移动端'] },
+  { label: '安全 & 其他', items: ['内容审核', '隐私保护', '音频转写', '图像识别', '文件处理', '一键部署'] },
+]
+
+function FeaturePicker({
+  value, label, onChangeIcon, onChangeLabel
+}: {
+  value: string
+  label: string
+  onChangeIcon: (icon: string) => void
+  onChangeLabel: (label: string) => void
+}) {
   const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState('')
-  const [activeTab, setActiveTab] = useState(0)
+  const [activeGroup, setActiveGroup] = useState(0)
+  const [customIcon, setCustomIcon] = useState('')
+  const [customLabel, setCustomLabel] = useState('')
+  const [tab, setTab] = useState<'preset' | 'custom'>('preset')
   const ref = React.useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -3161,82 +3186,136 @@ function EmojiPicker({ value, onChange }: { value: string; onChange: (emoji: str
     return () => document.removeEventListener('mousedown', handler)
   }, [open])
 
-  const filteredEmojis = search.trim()
-    ? EMOJI_CATEGORIES.flatMap(c => c.emojis).filter(e => {
-        // 简单匹配：搜索框内容匹配emoji本身或分类名
-        return EMOJI_CATEGORIES.some(c => c.emojis.includes(e) && c.label.includes(search))
-      })
-    : EMOJI_CATEGORIES[activeTab]?.emojis || []
+  const groupItems = AI_FEATURE_GROUPS[activeGroup]?.items || []
+  const presets = AI_FEATURE_PRESETS.filter(p => groupItems.includes(p.label))
+
+  const handleSelectPreset = (preset: { icon: string; label: string }) => {
+    onChangeIcon(preset.icon)
+    onChangeLabel(preset.label)
+    setOpen(false)
+  }
+
+  const handleCustomConfirm = () => {
+    if (customIcon.trim()) onChangeIcon(customIcon.trim())
+    if (customLabel.trim()) onChangeLabel(customLabel.trim())
+    setOpen(false)
+    setCustomIcon('')
+    setCustomLabel('')
+  }
 
   return (
-    <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
+    <div ref={ref} style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+      {/* 图标按鈕 */}
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        title="点击选择图标"
+        title="点击选择功能分类"
         style={{
-          width: 44, height: 44, borderRadius: 10, border: '1.5px dashed rgba(200,132,46,0.6)',
-          background: '#f9f9f9', cursor: 'pointer', fontSize: 22, display: 'flex',
+          width: 44, height: 44, borderRadius: 10,
+          border: open ? '2px solid #c8842e' : '1.5px dashed rgba(200,132,46,0.6)',
+          background: open ? 'rgba(200,132,46,0.08)' : '#f9f9f9',
+          cursor: 'pointer', fontSize: 22, display: 'flex',
           alignItems: 'center', justifyContent: 'center', transition: 'all .15s',
-          boxShadow: open ? '0 0 0 2px rgba(200,132,46,0.3)' : 'none',
+          boxShadow: open ? '0 0 0 3px rgba(200,132,46,0.2)' : 'none',
         }}
       >
         {value || '🔧'}
       </button>
+
+      {/* 标签输入 */}
+      <input
+        value={label}
+        onChange={e => onChangeLabel(e.target.value)}
+        placeholder="功能名称"
+        style={{
+          background: 'transparent', border: 'none', outline: 'none',
+          borderBottom: '1.5px dashed rgba(200,132,46,0.5)',
+          fontFamily: 'inherit', color: '#6b7280', fontSize: 10,
+          textAlign: 'center', width: 64, padding: '0 2px', cursor: 'text',
+        }}
+      />
+
+      {/* 下拉面板 */}
       {open && (
         <div style={{
-          position: 'absolute', top: 50, left: 0, zIndex: 99999,
-          background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.15)', width: 300, padding: 12,
+          position: 'absolute', top: 54, left: '50%', transform: 'translateX(-50%)',
+          zIndex: 99999, background: '#fff', border: '1px solid #e5e7eb',
+          borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,0.15)',
+          width: 340, padding: 12,
         }}>
-          {/* 搜索框 */}
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="搜索分类名称..."
-            autoFocus
-            style={{ width: '100%', padding: '6px 10px', fontSize: 12, border: '1px solid #e5e7eb', borderRadius: 7, marginBottom: 8, boxSizing: 'border-box' as const, outline: 'none' }}
-          />
-          {/* 分类 Tab */}
-          {!search.trim() && (
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
-              {EMOJI_CATEGORIES.map((cat, i) => (
-                <button
-                  key={i} type="button"
-                  onClick={() => setActiveTab(i)}
-                  style={{
-                    padding: '2px 8px', borderRadius: 999, fontSize: 10, cursor: 'pointer', border: 'none',
-                    background: activeTab === i ? '#c8842e' : '#f3f4f6',
-                    color: activeTab === i ? '#fff' : '#6b7280',
-                    fontWeight: activeTab === i ? 600 : 400,
-                  }}
-                >{cat.label}</button>
-              ))}
+          {/* Tab 切换 */}
+          <div style={{ display: 'flex', gap: 4, marginBottom: 10, borderBottom: '1px solid #f3f4f6', paddingBottom: 8 }}>
+            <button type="button" onClick={() => setTab('preset')} style={{ flex: 1, padding: '4px 0', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: tab === 'preset' ? 600 : 400, background: tab === 'preset' ? '#c8842e' : '#f3f4f6', color: tab === 'preset' ? '#fff' : '#6b7280' }}>选择预设</button>
+            <button type="button" onClick={() => setTab('custom')} style={{ flex: 1, padding: '4px 0', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: tab === 'custom' ? 600 : 400, background: tab === 'custom' ? '#c8842e' : '#f3f4f6', color: tab === 'custom' ? '#fff' : '#6b7280' }}>自定义</button>
+          </div>
+
+          {tab === 'preset' ? (
+            <>
+              {/* 分组切换 */}
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
+                {AI_FEATURE_GROUPS.map((g, i) => (
+                  <button key={i} type="button" onClick={() => setActiveGroup(i)} style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10, cursor: 'pointer', border: 'none', background: activeGroup === i ? '#c8842e' : '#f3f4f6', color: activeGroup === i ? '#fff' : '#6b7280', fontWeight: activeGroup === i ? 600 : 400 }}>{g.label}</button>
+                ))}
+              </div>
+              {/* 预设功能卡片网格 */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                {presets.map((p, i) => (
+                  <button
+                    key={i} type="button"
+                    onClick={() => handleSelectPreset(p)}
+                    style={{
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                      padding: '10px 8px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                      background: (value === p.icon && label === p.label) ? 'rgba(200,132,46,0.12)' : '#f9fafb',
+                      outline: (value === p.icon && label === p.label) ? '2px solid #c8842e' : '1px solid #f3f4f6',
+                      transition: 'all .15s',
+                    }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'rgba(200,132,46,0.08)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = (value === p.icon && label === p.label) ? 'rgba(200,132,46,0.12)' : '#f9fafb')}
+                  >
+                    <span style={{ fontSize: 24 }}>{p.icon}</span>
+                    <span style={{ fontSize: 11, color: '#374151', fontWeight: 500 }}>{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            /* 自定义输入 */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>Emoji 图标</div>
+                <input
+                  value={customIcon}
+                  onChange={e => setCustomIcon(e.target.value)}
+                  placeholder="输入一个 emoji，如 💬"
+                  autoFocus
+                  style={{ width: '100%', padding: '6px 10px', fontSize: 14, border: '1px solid #e5e7eb', borderRadius: 7, boxSizing: 'border-box' as const, outline: 'none' }}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>功能名称</div>
+                <input
+                  value={customLabel}
+                  onChange={e => setCustomLabel(e.target.value)}
+                  placeholder="输入功能名称，如 智能对话"
+                  style={{ width: '100%', padding: '6px 10px', fontSize: 12, border: '1px solid #e5e7eb', borderRadius: 7, boxSizing: 'border-box' as const, outline: 'none' }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" onClick={() => setOpen(false)} style={{ flex: 1, padding: '6px 0', borderRadius: 6, border: '1px solid #e5e7eb', background: '#f9fafb', color: '#6b7280', fontSize: 12, cursor: 'pointer' }}>取消</button>
+                <button type="button" onClick={handleCustomConfirm} style={{ flex: 1, padding: '6px 0', borderRadius: 6, border: 'none', background: '#c8842e', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>确认</button>
+              </div>
+              {/* 预览 */}
+              {(customIcon || customLabel) && (
+                <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8, borderTop: '1px solid #f3f4f6' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: '#f9fafb', border: '1px solid #e5e7eb', minWidth: 72 }}>
+                    <span style={{ fontSize: 24 }}>{customIcon || '🔧'}</span>
+                    <span style={{ fontSize: 11, color: '#374151' }}>{customLabel || '功能名称'}</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-          {/* Emoji 网格 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 4, maxHeight: 200, overflowY: 'auto' }}>
-            {(search.trim() ? EMOJI_CATEGORIES.flatMap(c => c.emojis) : filteredEmojis).map((emoji, i) => (
-              <button
-                key={i} type="button"
-                onClick={() => { onChange(emoji); setOpen(false); setSearch('') }}
-                style={{
-                  width: 32, height: 32, borderRadius: 6, border: 'none',
-                  background: value === emoji ? 'rgba(200,132,46,0.15)' : 'transparent',
-                  cursor: 'pointer', fontSize: 18, display: 'flex', alignItems: 'center',
-                  justifyContent: 'center', transition: 'background .1s',
-                  outline: value === emoji ? '2px solid #c8842e' : 'none',
-                }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'rgba(200,132,46,0.1)')}
-                onMouseLeave={e => (e.currentTarget.style.background = value === emoji ? 'rgba(200,132,46,0.15)' : 'transparent')}
-              >{emoji}</button>
-            ))}
-          </div>
-          {/* 当前选中 */}
-          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#9ca3af' }}>
-            当前：<span style={{ fontSize: 20 }}>{value || '🔧'}</span>
-            <button type="button" onClick={() => { onChange(''); setOpen(false) }} style={{ marginLeft: 'auto', fontSize: 10, color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer' }}>清除</button>
-          </div>
         </div>
       )}
     </div>
@@ -3600,19 +3679,21 @@ function ToolFormModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, minWidth: 340 }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {features.map((f, i) => (
-                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 12px', borderRadius: 10, background: '#f3f4f6', minWidth: 80, position: 'relative' }}>
+                    <div key={i} style={{ position: 'relative', padding: '8px 10px', borderRadius: 10, background: '#f3f4f6' }}>
                       {/* 删除按鈕 */}
                       {features.length > 1 && (
-                        <button type="button" onClick={() => setFeatures(features.filter((_, j) => j !== i))} style={{ position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>×</button>
+                        <button
+                          type="button"
+                          onClick={() => setFeatures(features.filter((_, j) => j !== i))}
+                          style={{ position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1, zIndex: 10 }}
+                        >×</button>
                       )}
-                      {/* Emoji 选择器 */}
-                      <EmojiPicker value={f.icon} onChange={emoji => { const a = [...features]; a[i] = { ...a[i], icon: emoji }; setFeatures(a) }} />
-                      {/* 标签输入 */}
-                      <input
-                        value={f.label}
-                        onChange={e => { const a = [...features]; a[i] = { ...a[i], label: e.target.value }; setFeatures(a) }}
-                        placeholder="功能名称"
-                        style={{ ...inlineInput(), fontSize: 10, color: '#6b7280', textAlign: 'center', width: 64 }}
+                      {/* 功能分类选择器（内含图标按鈕 + 标签输入） */}
+                      <FeaturePicker
+                        value={f.icon}
+                        label={f.label}
+                        onChangeIcon={icon => { const a = [...features]; a[i] = { ...a[i], icon }; setFeatures(a) }}
+                        onChangeLabel={label => { const a = [...features]; a[i] = { ...a[i], label }; setFeatures(a) }}
                       />
                     </div>
                   ))}
