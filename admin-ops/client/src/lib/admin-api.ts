@@ -904,3 +904,98 @@ export async function getToolTutorials(session: AdminSession, toolId: string): P
     accessToken: session.accessToken,
   })
 }
+
+// ============================================================
+// 模型市场管理 API
+// ============================================================
+
+export type AdminMarketModel = {
+  id: string
+  modelKey: string
+  provider: string
+  vendor?: string | null
+  name: string
+  description: string
+  inputPriceText: string
+  outputPriceText: string
+  contextWindow: string
+  latencyText: string
+  successRateText: string
+  maxOutputText: string
+  rating: number
+  ratingCount: number
+  capabilityTags: string[]
+  useCases: string[]
+  modalities: string[]
+  trainingCutoff?: string | null
+  rpmLimitText?: string | null
+  tpmLimitText?: string | null
+  concurrencyText?: string | null
+  featureSupportText?: string | null
+  communityReview?: { author: string; content: string; ageLabel: string } | null
+  status: 'connected' | 'available' | 'preview' | 'offline'
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export async function getMarketModels(
+  session: AdminSession,
+  params: { page?: number; pageSize?: number; query?: string; status?: string; provider?: string } = {}
+) {
+  const { page = 1, pageSize = 50, query, status = 'all', provider } = params
+  const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize), status })
+  if (query) qs.set('query', query)
+  if (provider) qs.set('provider', provider)
+  return request<AdminListResult<AdminMarketModel>>(`/admin/market-models?${qs}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function createMarketModel(session: AdminSession, body: Partial<AdminMarketModel>) {
+  return request<AdminMarketModel>('/admin/market-models', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateMarketModel(session: AdminSession, id: string, body: Partial<AdminMarketModel>) {
+  return request<AdminMarketModel>(`/admin/market-models/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function toggleMarketModelStatus(
+  session: AdminSession,
+  id: string,
+  status: 'connected' | 'available' | 'preview' | 'offline'
+) {
+  return request<AdminMarketModel>(`/admin/market-models/${id}/toggle-status`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ status }),
+  })
+}
+
+export async function deleteMarketModel(session: AdminSession, id: string) {
+  return request<{ ok: boolean }>(`/admin/market-models/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'DELETE',
+  })
+}
+
+export async function seedMarketModels(session: AdminSession) {
+  return request<{ ok: boolean; seeded: number; message: string }>('/admin/market-models/seed', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+  })
+}

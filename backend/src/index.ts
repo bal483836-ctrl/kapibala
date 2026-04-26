@@ -33,7 +33,7 @@ import { registerInboxRoutes } from './routes/inbox.js'
 import { registerMessageCenterRoutes } from './routes/message-center.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
-import { registerAdminRoutes, registerSiteConfigPublicRoutes } from './routes/admin.js'
+import { registerAdminRoutes, registerSiteConfigPublicRoutes, registerAdminMarketRoutes } from './routes/admin.js'
 import { registerReportRoutes } from './routes/reports.js'
 import { registerColumnRoutes } from './routes/column.js'
 import { registerTrackRoutes } from './routes/track.js'
@@ -155,6 +155,7 @@ export async function buildApp() {
     registerUploadRoutes(scoped)
     registerWsRoutes(scoped)
     registerAdminRoutes(scoped)
+    registerAdminMarketRoutes(scoped)
     registerReportRoutes(scoped)
     registerColumnRoutes(scoped)
     registerTrackRoutes(scoped)

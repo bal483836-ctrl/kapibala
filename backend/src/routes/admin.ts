@@ -425,8 +425,8 @@ async function upsertResourceProjection(app: FastifyInstance, input: {
   excerpt?: string | null
   tags?: string[]
   visibility: 'PUBLIC' | 'PRIVATE'
-  moderationAction: 'approve' | 'reject' | 'pause' | 'publish'
-  reason?: string
+  moderationAction: 'approve' | 'reject' | 'pause' | 'publish' | 'suggest'
+  reason?: string | null
 }) {
   await app.prisma.searchProjection.upsert({
     where: { sourceType_sourceId: { sourceType: input.sourceType, sourceId: input.sourceId } },
@@ -1716,7 +1716,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
         tags: Array.isArray(record.tags) ? record.tags.map((t: unknown) => String(t)) : [],
         visibility: 'PUBLIC',
         moderationAction: 'approve',
-        reason: body.note || null,
+        reason: body.note || undefined,
       })
     }
 
@@ -2712,5 +2712,274 @@ export function registerSiteConfigPublicRoutes(app: FastifyInstance) {
     } catch {
       return { key, value: null, updatedAt: null }
     }
+  })
+}
+
+// ============================================================
+// 模型市场管理 — 辅助函数与路由（追加到 registerAdminRoutes 外部）
+// ============================================================
+
+function serializeMarketModel(item: any) {
+  return {
+    id: item.id,
+    modelKey: item.modelKey,
+    provider: item.provider,
+    vendor: item.vendor ?? null,
+    name: item.name,
+    description: item.description,
+    inputPriceText: item.inputPriceText,
+    outputPriceText: item.outputPriceText,
+    contextWindow: item.contextWindow,
+    latencyText: item.latencyText,
+    successRateText: item.successRateText,
+    maxOutputText: item.maxOutputText,
+    rating: item.rating,
+    ratingCount: item.ratingCount,
+    capabilityTags: Array.isArray(item.capabilityTags) ? item.capabilityTags : [],
+    useCases: Array.isArray(item.useCases) ? item.useCases : [],
+    modalities: Array.isArray(item.modalities) ? item.modalities : [],
+    trainingCutoff: item.trainingCutoff ?? null,
+    rpmLimitText: item.rpmLimitText ?? null,
+    tpmLimitText: item.tpmLimitText ?? null,
+    concurrencyText: item.concurrencyText ?? null,
+    featureSupportText: item.featureSupportText ?? null,
+    communityReview: item.communityReview ?? null,
+    status: item.status,
+    sortOrder: item.sortOrder,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }
+}
+
+const MarketModelBodySchema = z.object({
+  modelKey: z.string().min(1).max(100),
+  provider: z.string().min(1).max(100),
+  vendor: z.string().max(100).optional().nullable(),
+  name: z.string().min(1).max(200),
+  description: z.string().max(1000).default(''),
+  inputPriceText: z.string().max(50).default(''),
+  outputPriceText: z.string().max(50).default(''),
+  contextWindow: z.string().max(50).default(''),
+  latencyText: z.string().max(50).default(''),
+  successRateText: z.string().max(50).default(''),
+  maxOutputText: z.string().max(50).default(''),
+  rating: z.number().min(0).max(5).default(0),
+  ratingCount: z.number().int().min(0).default(0),
+  capabilityTags: z.array(z.string().max(50)).max(20).default([]),
+  useCases: z.array(z.string().max(100)).max(20).default([]),
+  modalities: z.array(z.string().max(100)).max(20).default([]),
+  trainingCutoff: z.string().max(50).optional().nullable(),
+  rpmLimitText: z.string().max(50).optional().nullable(),
+  tpmLimitText: z.string().max(50).optional().nullable(),
+  concurrencyText: z.string().max(50).optional().nullable(),
+  featureSupportText: z.string().max(100).optional().nullable(),
+  communityReview: z.object({
+    author: z.string().max(100),
+    content: z.string().max(500),
+    ageLabel: z.string().max(50),
+  }).optional().nullable(),
+  status: z.enum(['connected', 'available', 'preview', 'offline']).default('available'),
+  sortOrder: z.number().int().min(0).default(0),
+})
+
+export function registerAdminMarketRoutes(app: FastifyInstance) {
+  /** 获取模型市场列表 */
+  app.get('/admin/market-models', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(50),
+      query: z.string().optional(),
+      status: z.string().default('all'),
+      provider: z.string().optional(),
+    }).parse(req.query)
+
+    const where: any = {}
+    if (q.status !== 'all') where.status = q.status
+    if (q.provider && q.provider !== 'all') where.provider = { contains: q.provider, mode: 'insensitive' }
+    if (q.query) {
+      where.OR = [
+        { name: { contains: q.query, mode: 'insensitive' } },
+        { provider: { contains: q.query, mode: 'insensitive' } },
+        { description: { contains: q.query, mode: 'insensitive' } },
+        { modelKey: { contains: q.query, mode: 'insensitive' } },
+      ]
+    }
+
+    const [total, items] = await Promise.all([
+      app.prisma.aiMarketModel.count({ where }),
+      app.prisma.aiMarketModel.findMany({
+        where,
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+    ])
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: items.map(serializeMarketModel),
+    }
+  })
+
+  /** 获取单个模型详情 */
+  app.get('/admin/market-models/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const item = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!item) throw app.httpErrors.notFound('模型不存在')
+    return serializeMarketModel(item)
+  })
+
+  /** 新建模型 */
+  app.post('/admin/market-models', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = MarketModelBodySchema.parse(req.body)
+    try {
+      const item = await app.prisma.aiMarketModel.create({
+        data: {
+          modelKey: body.modelKey,
+          provider: body.provider,
+          vendor: body.vendor ?? null,
+          name: body.name,
+          description: body.description ?? '',
+          inputPriceText: body.inputPriceText ?? '',
+          outputPriceText: body.outputPriceText ?? '',
+          contextWindow: body.contextWindow ?? '',
+          latencyText: body.latencyText ?? '',
+          successRateText: body.successRateText ?? '',
+          maxOutputText: body.maxOutputText ?? '',
+          rating: body.rating ?? 0,
+          ratingCount: body.ratingCount ?? 0,
+          capabilityTags: (body.capabilityTags ?? []) as any,
+          useCases: (body.useCases ?? []) as any,
+          modalities: (body.modalities ?? []) as any,
+          trainingCutoff: body.trainingCutoff ?? null,
+          rpmLimitText: body.rpmLimitText ?? null,
+          tpmLimitText: body.tpmLimitText ?? null,
+          concurrencyText: body.concurrencyText ?? null,
+          featureSupportText: body.featureSupportText ?? null,
+          communityReview: (body.communityReview ?? null) as any,
+          status: body.status ?? 'available',
+          sortOrder: body.sortOrder ?? 0,
+        },
+      })
+      await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: item.id, action: 'admin.market.model.create', visibility: 'admin', payload: { modelKey: item.modelKey } as any } })
+      return serializeMarketModel(item)
+    } catch (e: any) {
+      if (e.code === 'P2002') throw app.httpErrors.conflict(`modelKey "${body.modelKey}" 已存在`)
+      throw e
+    }
+  })
+
+  /** 更新模型 */
+  app.put('/admin/market-models/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = MarketModelBodySchema.partial().parse(req.body)
+    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('模型不存在')
+    try {
+      const item = await app.prisma.aiMarketModel.update({
+        where: { id },
+        data: {
+          ...(body.modelKey !== undefined && { modelKey: body.modelKey }),
+          ...(body.provider !== undefined && { provider: body.provider }),
+          ...(body.vendor !== undefined && { vendor: body.vendor }),
+          ...(body.name !== undefined && { name: body.name }),
+          ...(body.description !== undefined && { description: body.description }),
+          ...(body.inputPriceText !== undefined && { inputPriceText: body.inputPriceText }),
+          ...(body.outputPriceText !== undefined && { outputPriceText: body.outputPriceText }),
+          ...(body.contextWindow !== undefined && { contextWindow: body.contextWindow }),
+          ...(body.latencyText !== undefined && { latencyText: body.latencyText }),
+          ...(body.successRateText !== undefined && { successRateText: body.successRateText }),
+          ...(body.maxOutputText !== undefined && { maxOutputText: body.maxOutputText }),
+          ...(body.rating !== undefined && { rating: body.rating }),
+          ...(body.ratingCount !== undefined && { ratingCount: body.ratingCount }),
+          ...(body.capabilityTags !== undefined && { capabilityTags: body.capabilityTags as any }),
+          ...(body.useCases !== undefined && { useCases: body.useCases as any }),
+          ...(body.modalities !== undefined && { modalities: body.modalities as any }),
+          ...(body.trainingCutoff !== undefined && { trainingCutoff: body.trainingCutoff }),
+          ...(body.rpmLimitText !== undefined && { rpmLimitText: body.rpmLimitText }),
+          ...(body.tpmLimitText !== undefined && { tpmLimitText: body.tpmLimitText }),
+          ...(body.concurrencyText !== undefined && { concurrencyText: body.concurrencyText }),
+          ...(body.featureSupportText !== undefined && { featureSupportText: body.featureSupportText }),
+          ...(body.communityReview !== undefined && { communityReview: body.communityReview as any }),
+          ...(body.status !== undefined && { status: body.status }),
+          ...(body.sortOrder !== undefined && { sortOrder: body.sortOrder }),
+        },
+      })
+      await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: item.id, action: 'admin.market.model.update', visibility: 'admin', payload: { modelKey: item.modelKey } as any } })
+      return serializeMarketModel(item)
+    } catch (e: any) {
+      if (e.code === 'P2002') throw app.httpErrors.conflict('modelKey 已存在')
+      throw e
+    }
+  })
+
+  /** 切换上架/下架状态 */
+  app.post('/admin/market-models/:id/toggle-status', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = z.object({ status: z.enum(['connected', 'available', 'preview', 'offline']) }).parse(req.body)
+    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('模型不存在')
+    const item = await app.prisma.aiMarketModel.update({ where: { id }, data: { status: body.status } })
+    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: item.id, action: `admin.market.model.${body.status}`, visibility: 'admin', payload: { modelKey: item.modelKey } as any } })
+    return serializeMarketModel(item)
+  })
+
+  /** 删除模型 */
+  app.delete('/admin/market-models/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('模型不存在')
+    await app.prisma.aiMarketModel.delete({ where: { id } })
+    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: id, action: 'admin.market.model.delete', visibility: 'admin', payload: { modelKey: existing.modelKey } as any } })
+    return { ok: true }
+  })
+
+  /** 批量调整排序 */
+  app.post('/admin/market-models/reorder', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({ ids: z.array(z.string()).min(1).max(200) }).parse(req.body)
+    await Promise.all(body.ids.map((id, index) =>
+      app.prisma.aiMarketModel.updateMany({ where: { id }, data: { sortOrder: index } })
+    ))
+    return { ok: true }
+  })
+
+  /** 初始化默认模型数据（仅当市场为空时执行） */
+  app.post('/admin/market-models/seed', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const count = await app.prisma.aiMarketModel.count()
+    if (count > 0) return { ok: true, seeded: 0, message: '市场已有数据，跳过初始化' }
+
+    const defaultModels = [
+      { modelKey: 'gpt-4o', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o', description: '旗舰多模态模型，支持图像理解与复杂生成。', inputPriceText: '$2.50/1M', outputPriceText: '$10.00/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.5%', maxOutputText: '4096', capabilityTags: ['视觉', '函数调用'], modalities: ['图像/文本'], trainingCutoff: '2024年4月', rpmLimitText: '500 req/min', tpmLimitText: '800K tokens', concurrencyText: '50', featureSupportText: '✓ 支持', status: 'connected', communityReview: { author: 'deeplearner_zh', content: '多模态能力很强，处理图文混合任务效果出色，就是价格偏高。', ageLabel: '2天前' }, sortOrder: 0 },
+      { modelKey: 'gpt-4o-mini', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o-mini', description: '轻量高效，适合高频低成本场景。', inputPriceText: '$0.15/1M', outputPriceText: '$0.60/1M', rating: 4.5, ratingCount: 128000, contextWindow: '128K', latencyText: '190ms', successRateText: '98.9%', maxOutputText: '4096', capabilityTags: ['轻量'], status: 'available', sortOrder: 1 },
+      { modelKey: 'o1', provider: 'OpenAI', vendor: 'OpenAI', name: 'o1', description: '思考增强型模型，数学/科学/代码复杂问题首选。', inputPriceText: '$15.00/1M', outputPriceText: '$60.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '680ms', successRateText: '99.1%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available', sortOrder: 2 },
+      { modelKey: 'claude-3-5-sonnet', provider: 'Anthropic', vendor: 'Anthropic', name: 'claude-3-5-sonnet', description: '代码能力顶尖，长文档理解与安全性俱佳。', inputPriceText: '$3.00/1M', outputPriceText: '$15.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '430ms', successRateText: '99.3%', maxOutputText: '8192', capabilityTags: ['代码', '长文'], status: 'available', sortOrder: 3 },
+      { modelKey: 'deepseek-v3', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-V3', description: '国产旗舰，中文理解极强，性价比出色。', inputPriceText: '$0.27/1M', outputPriceText: '$1.10/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '4096', capabilityTags: ['中文优化', '超低价'], status: 'connected', sortOrder: 4 },
+      { modelKey: 'deepseek-r1', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-R1', description: '开源推理模型，数学竞赛级别能力突出。', inputPriceText: '$0.55/1M', outputPriceText: '$2.19/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available', sortOrder: 5 },
+      { modelKey: 'gemini-2-0-flash', provider: 'Google', vendor: 'Google', name: 'gemini-2.0-flash', description: '超快多模态模型，适合轻量交互场景。', inputPriceText: '$0.10/1M', outputPriceText: '$0.40/1M', rating: 4.7, ratingCount: 86000, contextWindow: '1M', latencyText: '180ms', successRateText: '98.7%', maxOutputText: '4096', capabilityTags: ['视觉', '多模态'], status: 'available', sortOrder: 6 },
+      { modelKey: 'qwen2-5-72b', provider: 'Qwen', vendor: '通义千问', name: 'qwen2.5-72b', description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。', inputPriceText: '$0.60/1M', outputPriceText: '$2.40/1M', rating: 4.8, ratingCount: 92000, contextWindow: '128K', latencyText: '260ms', successRateText: '99.0%', maxOutputText: '8192', capabilityTags: ['中文', '代码'], status: 'available', communityReview: { author: 'enterprise_dev', content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。', ageLabel: '1周前' }, sortOrder: 7 },
+    ]
+
+    let seeded = 0
+    for (const m of defaultModels) {
+      await app.prisma.aiMarketModel.upsert({
+        where: { modelKey: m.modelKey },
+        create: { ...m, capabilityTags: m.capabilityTags as any, useCases: [] as any, modalities: (m.modalities || []) as any, communityReview: (m.communityReview || null) as any },
+        update: {},
+      })
+      seeded++
+    }
+
+    return { ok: true, seeded, message: `已初始化 ${seeded} 个默认模型` }
   })
 }

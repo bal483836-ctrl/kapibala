@@ -90,6 +90,13 @@ import {
   deleteAdminTool,
   searchTutorials,
   getToolTutorials,
+  type AdminMarketModel,
+  getMarketModels,
+  createMarketModel,
+  updateMarketModel,
+  toggleMarketModelStatus,
+  deleteMarketModel,
+  seedMarketModels,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -2324,145 +2331,561 @@ function TradeIncome({ session }: { session: AdminSession }) {
 
 
 /* ============================================================
-   产品配置 · 模型市场（资源API type=model）
+   产品配置 · 模型市场管理（API 模型市场，完整 CRUD + 前台同款预览）
    ============================================================ */
-function ProductModels({ session }: { session: AdminSession }) {
-  const [statusFilter, setStatusFilter] = useState('pending')
-  const [expandedId, setExpandedId] = useState<string>('')
-  const [rejectId, setRejectId] = useState<string>('')
-  const [rejectReason, setRejectReason] = useState('')
-  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'model', pageSize: 30, status: statusFilter }), [session, statusFilter])
 
-  if (loading) return <Loading />
-  if (error) return (
-    <div className="admin-card" style={{ padding: 20, color: '#dc2626', display: 'flex', alignItems: 'center', gap: 12 }}>
-      <span>加载失败：{error}</span>
-      <button className="btn btn-xs" onClick={reload}>重试</button>
+/** 状态徽章 */
+function MarketModelStatusBadge({ status }: { status: string }) {
+  const map: Record<string, { label: string; bg: string; color: string }> = {
+    connected: { label: '已接入', bg: '#dcfce7', color: '#16a34a' },
+    available: { label: '可用', bg: '#dbeafe', color: '#1d4ed8' },
+    preview: { label: '预览', bg: '#fef3c7', color: '#b45309' },
+    offline: { label: '已下架', bg: '#f3f4f6', color: '#6b7280' },
+  }
+  const s = map[status] || { label: status, bg: '#f3f4f6', color: '#374151' }
+  return <span style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 600, background: s.bg, color: s.color }}>{s.label}</span>
+}
+
+/** 星级评分显示 */
+function StarRating({ value }: { value: number }) {
+  return (
+    <span style={{ color: '#f59e0b', fontSize: 13 }}>
+      {'★'.repeat(Math.round(value))}{'☆'.repeat(5 - Math.round(value))}
+      <span style={{ color: '#6b7280', fontSize: 11, marginLeft: 4 }}>{value.toFixed(1)}</span>
+    </span>
+  )
+}
+
+/** 与前台完全一致的模型卡片预览 */
+function MarketModelPreview({ model }: { model: AdminMarketModel }) {
+  const providerColor: Record<string, string> = {
+    OpenAI: '#10a37f', Anthropic: '#d97706', Google: '#4285f4', DeepSeek: '#6366f1', Qwen: '#0ea5e9',
+  }
+  const color = providerColor[model.provider] || '#6b7280'
+  return (
+    <div style={{ background: '#1a1a2e', borderRadius: 12, padding: '16px 20px', color: '#e5e7eb', fontFamily: 'system-ui, sans-serif', fontSize: 13, maxWidth: 860 }}>
+      {/* 头部 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ width: 36, height: 36, borderRadius: 8, background: '#2d2d4e', border: '1px solid #3d3d5e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>
+            {model.provider?.[0] || 'M'}
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 16, fontWeight: 700, color: '#f9fafb' }}>{model.name}</span>
+              <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 4, background: color + '22', color, border: `1px solid ${color}44` }}>{model.provider}</span>
+              {model.capabilityTags?.map(tag => (
+                <span key={tag} style={{ fontSize: 11, padding: '1px 7px', borderRadius: 4, background: '#374151', color: '#d1d5db' }}>{tag}</span>
+              ))}
+            </div>
+            <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 3 }}>{model.description}</div>
+          </div>
+        </div>
+        <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 16 }}>
+          <div style={{ fontSize: 12, color: '#9ca3af' }}>输入 <span style={{ color: '#f9fafb', fontWeight: 600 }}>{model.inputPriceText}</span></div>
+          <div style={{ fontSize: 12, color: '#9ca3af' }}>输出 <span style={{ color: '#f9fafb', fontWeight: 600 }}>{model.outputPriceText}</span></div>
+          <div style={{ marginTop: 4 }}><StarRating value={model.rating} /></div>
+          <div style={{ fontSize: 11, color: '#6b7280' }}>{(model.ratingCount / 1000).toFixed(0)}K</div>
+        </div>
+      </div>
+      {/* 性能指标 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8, marginBottom: 12 }}>
+        {[
+          { label: 'MMLU', value: model.successRateText || '-' },
+          { label: 'HumanEval', value: model.latencyText || '-' },
+          { label: '上下文', value: model.contextWindow || '-' },
+          { label: '平均延迟', value: model.latencyText || '-' },
+          { label: '可用率', value: model.successRateText || '-' },
+          { label: '最大输出', value: model.maxOutputText || '-' },
+        ].map(item => (
+          <div key={item.label} style={{ background: '#2d2d4e', borderRadius: 8, padding: '10px 8px', textAlign: 'center' }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#f9fafb' }}>{item.value}</div>
+            <div style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }}>{item.label}</div>
+          </div>
+        ))}
+      </div>
+      {/* 参数 + 限流 */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>模型参数</div>
+          {[
+            ['参数量', '未公开'],
+            ['训练截止', model.trainingCutoff || '-'],
+            ['支持语言', '100+ 种'],
+            ['多模态', model.modalities?.join('/') || '-'],
+          ].map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
+              <span style={{ color: '#6b7280' }}>{k}</span>
+              <span style={{ color: '#d1d5db' }}>{v}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>调用限制</div>
+          {[
+            ['RPM 上限', model.rpmLimitText || '-'],
+            ['TPM 上限', model.tpmLimitText || '-'],
+            ['并发请求', model.concurrencyText || '-'],
+            ['函数调用', model.featureSupportText || '-'],
+          ].map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
+              <span style={{ color: '#6b7280' }}>{k}</span>
+              <span style={{ color: '#d1d5db' }}>{v}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {/* 社区评价 */}
+      {model.communityReview && (
+        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>社区评价</div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#374151', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>
+              {model.communityReview.author?.[0]?.toUpperCase()}
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <span style={{ fontSize: 12, color: '#d1d5db', fontWeight: 600 }}>{model.communityReview.author}</span>
+                <span style={{ fontSize: 11, color: '#6b7280' }}>{model.communityReview.ageLabel}</span>
+              </div>
+              <div style={{ fontSize: 12, color: '#9ca3af', lineHeight: 1.6 }}>{model.communityReview.content}</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 模型编辑/新建表单 */
+function MarketModelForm({
+  initial, onSave, onCancel, saving,
+}: {
+  initial: Partial<AdminMarketModel>
+  onSave: (data: Partial<AdminMarketModel>) => void
+  onCancel: () => void
+  saving: boolean
+}) {
+  const [form, setForm] = useState<Partial<AdminMarketModel>>({
+    modelKey: '', provider: '', vendor: '', name: '', description: '',
+    inputPriceText: '', outputPriceText: '', contextWindow: '', latencyText: '',
+    successRateText: '', maxOutputText: '', rating: 4.5, ratingCount: 0,
+    capabilityTags: [], useCases: [], modalities: [],
+    trainingCutoff: '', rpmLimitText: '', tpmLimitText: '', concurrencyText: '',
+    featureSupportText: '', status: 'available', sortOrder: 0,
+    communityReview: null,
+    ...initial,
+  })
+  const [capTagInput, setCapTagInput] = useState('')
+  const [modalityInput, setModalityInput] = useState('')
+  const [reviewExpanded, setReviewExpanded] = useState(!!initial.communityReview)
+
+  const set = (key: keyof AdminMarketModel, val: any) => setForm(f => ({ ...f, [key]: val }))
+
+  const addTag = (list: string[], input: string, key: keyof AdminMarketModel, setInput: (v: string) => void) => {
+    const v = input.trim()
+    if (!v) return
+    set(key, [...(list || []), v])
+    setInput('')
+  }
+  const removeTag = (list: string[], idx: number, key: keyof AdminMarketModel) => {
+    set(key, list.filter((_, i) => i !== idx))
+  }
+
+  const F = ({ label, fkey, placeholder, type = 'text', half = false }: { label: string; fkey: keyof AdminMarketModel; placeholder?: string; type?: string; half?: boolean }) => (
+    <div style={{ gridColumn: half ? 'span 1' : 'span 2' }}>
+      <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>{label}</label>
+      <input
+        type={type}
+        value={String(form[fkey] ?? '')}
+        onChange={e => set(fkey, type === 'number' ? Number(e.target.value) : e.target.value)}
+        placeholder={placeholder}
+        style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', boxSizing: 'border-box' }}
+      />
     </div>
   )
 
-  const handleReject = (m: any) => {
-    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
-    reviewResource(session, 'model', m.id, 'reject', rejectReason.trim())
-      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
-      .catch(e => showToast(e.message))
+  return (
+    <div style={{ background: '#f9fafb', borderRadius: 10, padding: 20, border: '1px solid #e5e7eb' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <F label="模型 Key（唯一标识）" fkey="modelKey" placeholder="gpt-4o" half />
+        <F label="供应商（provider）" fkey="provider" placeholder="OpenAI" half />
+        <F label="供应商别名（vendor）" fkey="vendor" placeholder="OpenAI" half />
+        <F label="显示名称" fkey="name" placeholder="gpt-4o" half />
+        <div style={{ gridColumn: 'span 2' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</label>
+          <textarea
+            value={form.description ?? ''}
+            onChange={e => set('description', e.target.value)}
+            rows={2}
+            placeholder="简短描述模型的特点和适用场景"
+            style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+          />
+        </div>
+        <F label="输入价格（inputPriceText）" fkey="inputPriceText" placeholder="$2.50/1M" half />
+        <F label="输出价格（outputPriceText）" fkey="outputPriceText" placeholder="$10.00/1M" half />
+        <F label="上下文窗口" fkey="contextWindow" placeholder="128K" half />
+        <F label="平均延迟" fkey="latencyText" placeholder="320ms" half />
+        <F label="可用率" fkey="successRateText" placeholder="99.5%" half />
+        <F label="最大输出" fkey="maxOutputText" placeholder="4096" half />
+        <F label="训练截止" fkey="trainingCutoff" placeholder="2024年4月" half />
+        <F label="RPM 上限" fkey="rpmLimitText" placeholder="500 req/min" half />
+        <F label="TPM 上限" fkey="tpmLimitText" placeholder="800K tokens" half />
+        <F label="并发请求" fkey="concurrencyText" placeholder="50" half />
+        <F label="函数调用支持" fkey="featureSupportText" placeholder="✓ 支持" half />
+        <F label="评分（0-5）" fkey="rating" type="number" placeholder="4.8" half />
+        <F label="评分人数" fkey="ratingCount" type="number" placeholder="128000" half />
+        <F label="排序权重（越小越靠前）" fkey="sortOrder" type="number" placeholder="0" half />
+        <div style={{ gridColumn: 'span 1' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>状态</label>
+          <select
+            value={form.status ?? 'available'}
+            onChange={e => set('status', e.target.value)}
+            style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+          >
+            <option value="connected">已接入（connected）</option>
+            <option value="available">可用（available）</option>
+            <option value="preview">预览（preview）</option>
+            <option value="offline">下架（offline）</option>
+          </select>
+        </div>
+        {/* 能力标签 */}
+        <div style={{ gridColumn: 'span 2' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>能力标签（capabilityTags）</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+            {(form.capabilityTags || []).map((tag, i) => (
+              <span key={i} style={{ padding: '2px 8px', borderRadius: 10, background: '#e0e7ff', color: '#3730a3', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
+                {tag}
+                <button onClick={() => removeTag(form.capabilityTags!, i, 'capabilityTags')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', padding: 0, lineHeight: 1 }}>×</button>
+              </span>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              value={capTagInput}
+              onChange={e => setCapTagInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTag(form.capabilityTags!, capTagInput, 'capabilityTags', setCapTagInput) } }}
+              placeholder="输入标签后按 Enter 添加，如：视觉、代码、推理"
+              style={{ flex: 1, padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+            />
+            <button className="btn btn-xs" onClick={() => addTag(form.capabilityTags!, capTagInput, 'capabilityTags', setCapTagInput)}>添加</button>
+          </div>
+        </div>
+        {/* 多模态 */}
+        <div style={{ gridColumn: 'span 2' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>多模态（modalities）</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+            {(form.modalities || []).map((tag, i) => (
+              <span key={i} style={{ padding: '2px 8px', borderRadius: 10, background: '#fef3c7', color: '#b45309', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
+                {tag}
+                <button onClick={() => removeTag(form.modalities!, i, 'modalities')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', padding: 0, lineHeight: 1 }}>×</button>
+              </span>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              value={modalityInput}
+              onChange={e => setModalityInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTag(form.modalities!, modalityInput, 'modalities', setModalityInput) } }}
+              placeholder="如：图像/文本、语音"
+              style={{ flex: 1, padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+            />
+            <button className="btn btn-xs" onClick={() => addTag(form.modalities!, modalityInput, 'modalities', setModalityInput)}>添加</button>
+          </div>
+        </div>
+        {/* 社区评价 */}
+        <div style={{ gridColumn: 'span 2' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <label style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>社区评价（可选）</label>
+            <button className="btn btn-xs" onClick={() => setReviewExpanded(v => !v)}>{reviewExpanded ? '收起' : '展开填写'}</button>
+            {reviewExpanded && <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { set('communityReview', null); setReviewExpanded(false) }}>清除</button>}
+          </div>
+          {reviewExpanded && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, background: '#fff', borderRadius: 8, padding: 12, border: '1px solid #e5e7eb' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#6b7280', marginBottom: 3 }}>评价者用户名</label>
+                <input
+                  value={form.communityReview?.author ?? ''}
+                  onChange={e => set('communityReview', { ...(form.communityReview || {}), author: e.target.value })}
+                  placeholder="deeplearner_zh"
+                  style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#6b7280', marginBottom: 3 }}>时间标签</label>
+                <input
+                  value={form.communityReview?.ageLabel ?? ''}
+                  onChange={e => set('communityReview', { ...(form.communityReview || {}), ageLabel: e.target.value })}
+                  placeholder="2天前"
+                  style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div style={{ gridColumn: 'span 2' }}>
+                <label style={{ display: 'block', fontSize: 11, color: '#6b7280', marginBottom: 3 }}>评价内容</label>
+                <textarea
+                  value={form.communityReview?.content ?? ''}
+                  onChange={e => set('communityReview', { ...(form.communityReview || {}), content: e.target.value })}
+                  rows={2}
+                  placeholder="评价内容..."
+                  style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
+        <button className="btn btn-sm" onClick={onCancel} disabled={saving}>取消</button>
+        <button className="btn btn-sm btn-p" onClick={() => onSave(form)} disabled={saving}>
+          {saving ? '保存中...' : '保存'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** 主模型市场管理组件 */
+function ProductModels({ session }: { session: AdminSession }) {
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [providerFilter, setProviderFilter] = useState('all')
+  const [editingModel, setEditingModel] = useState<AdminMarketModel | null>(null)
+  const [isCreating, setIsCreating] = useState(false)
+  const [previewModel, setPreviewModel] = useState<AdminMarketModel | null>(null)
+  const [deletingId, setDeletingId] = useState<string>('')
+  const [saving, setSaving] = useState(false)
+  const [searchDraft, setSearchDraft] = useState('')
+
+  const { data, loading, error, reload } = useApi(
+    () => getMarketModels(session, { status: statusFilter, query: searchQuery, provider: providerFilter }),
+    [session, statusFilter, searchQuery, providerFilter]
+  )
+
+  const handleSave = async (formData: Partial<AdminMarketModel>) => {
+    if (!formData.modelKey?.trim()) { showToast('请填写模型 Key'); return }
+    if (!formData.name?.trim()) { showToast('请填写显示名称'); return }
+    if (!formData.provider?.trim()) { showToast('请填写供应商'); return }
+    setSaving(true)
+    try {
+      if (editingModel) {
+        await updateMarketModel(session, editingModel.id, formData)
+        showToast('模型已更新')
+        setEditingModel(null)
+      } else {
+        await createMarketModel(session, formData)
+        showToast('模型已创建')
+        setIsCreating(false)
+      }
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const pendingCount = statusFilter === 'pending' ? (data?.total ?? 0) : undefined
+  const handleToggleStatus = async (m: AdminMarketModel, newStatus: 'connected' | 'available' | 'preview' | 'offline') => {
+    try {
+      await toggleMarketModelStatus(session, m.id, newStatus)
+      showToast(newStatus === 'offline' ? '已下架' : '状态已更新')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '操作失败')
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteMarketModel(session, id)
+      showToast('已删除')
+      setDeletingId('')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '删除失败')
+    }
+  }
+
+  const handleSeed = async () => {
+    try {
+      const res = await seedMarketModels(session)
+      showToast(res.message)
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '初始化失败')
+    }
+  }
+
+  // 从已加载数据中提取供应商列表
+  const providers = useMemo(() => {
+    const set = new Set<string>()
+    ;(data?.items || []).forEach((m: AdminMarketModel) => { if (m.provider) set.add(m.provider) })
+    return Array.from(set)
+  }, [data])
+
+  const statusOptions = [
+    { key: 'all', label: '全部' },
+    { key: 'connected', label: '已接入' },
+    { key: 'available', label: '可用' },
+    { key: 'preview', label: '预览' },
+    { key: 'offline', label: '已下架' },
+  ]
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      {/* 预览面板 */}
+      {previewModel && (
+        <div className="admin-card" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div className="admin-card-title" style={{ margin: 0 }}>前台预览 · {previewModel.name}</div>
+            <button className="btn btn-xs" onClick={() => setPreviewModel(null)}>关闭预览</button>
+          </div>
+          <MarketModelPreview model={previewModel} />
+        </div>
+      )}
+
+      {/* 新建/编辑表单 */}
+      {(isCreating || editingModel) && (
+        <div className="admin-card" style={{ padding: 16 }}>
+          <div className="admin-card-title" style={{ marginBottom: 12 }}>
+            {editingModel ? `编辑模型：${editingModel.name}` : '新建模型'}
+          </div>
+          <MarketModelForm
+            initial={editingModel || {}}
+            onSave={handleSave}
+            onCancel={() => { setEditingModel(null); setIsCreating(false) }}
+            saving={saving}
+          />
+        </div>
+      )}
+
+      {/* 主列表 */}
       <div className="admin-card admin-table-card">
         <div style={{ padding: '14px 14px 0' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div>
               <div className="admin-card-title">模型市场管理</div>
-              <div className="admin-card-sub">
-                共 <strong>{data?.total ?? 0}</strong> 个模型资源
-                {pendingCount !== undefined && pendingCount > 0 && (
-                  <span style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 10, background: '#fef3c7', color: '#b45309', fontSize: 11, fontWeight: 600 }}>
-                    {pendingCount} 待审核
-                  </span>
-                )}
-              </div>
+              <div className="admin-card-sub">共 <strong>{data?.total ?? 0}</strong> 个模型 · 数据直接影响前台 API 配置中心展示</div>
             </div>
-            <button className="btn btn-xs" onClick={reload} style={{ marginTop: 2, flexShrink: 0 }}>刷新</button>
+            <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+              <button className="btn btn-xs" onClick={handleSeed} title="仅当市场为空时初始化默认数据">初始化默认数据</button>
+              <button className="btn btn-xs" onClick={reload}>刷新</button>
+              <button className="btn btn-xs btn-p" onClick={() => { setIsCreating(true); setEditingModel(null); setPreviewModel(null) }}>+ 新建模型</button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-            {[{ key: 'pending', label: '待审核' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已暂停' }, { key: 'rejected', label: '已拒绝' }, { key: 'all', label: '全部' }].map(t => (
-              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => { setStatusFilter(t.key); setExpandedId(''); setRejectId('') }}>{t.label}</button>
-            ))}
+          {/* 搜索 + 筛选 */}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 0, flex: '1 1 200px', maxWidth: 280 }}>
+              <input
+                value={searchDraft}
+                onChange={e => setSearchDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') setSearchQuery(searchDraft) }}
+                placeholder="搜索模型名称/Key..."
+                style={{ flex: 1, padding: '5px 10px', fontSize: 12, borderRadius: '6px 0 0 6px', border: '1px solid #e5e7eb', borderRight: 'none' }}
+              />
+              <button className="btn btn-xs" style={{ borderRadius: '0 6px 6px 0', border: '1px solid #e5e7eb', borderLeft: 'none' }} onClick={() => setSearchQuery(searchDraft)}>搜索</button>
+            </div>
+            <select
+              value={providerFilter}
+              onChange={e => setProviderFilter(e.target.value)}
+              style={{ padding: '5px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+            >
+              <option value="all">全部供应商</option>
+              {providers.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {statusOptions.map(t => (
+                <button key={t.key} className={`btn btn-xs ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
+              ))}
+            </div>
           </div>
         </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>模型名称</th>
-                <th>提交者</th>
-                <th>分类</th>
-                <th>状态</th>
-                <th>创建时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.items || []).map((m: any) => (
-                <React.Fragment key={m.id}>
-                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === m.id ? '' : m.id)}>
-                    <td>
-                      <strong style={{ color: '#B8860B' }}>{m.name || m.title || '未命名'}</strong>
-                      <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 4 }}>{expandedId === m.id ? '▲' : '▼'}</span>
-                    </td>
-                    <td>{m.submitter?.nickname || m.author?.nickname || '-'}</td>
-                    <td><span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: '#f3f4f6', color: '#374151' }}>{m.category || 'model'}</span></td>
-                    <td><Tag text={m.status} /></td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(m.createdAt)}</td>
-                    <td>
-                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
-                        {(m.status === 'pending' || m.status === 'paused' || m.status === 'rejected') && (
-                          <button className="btn btn-xs btn-p" onClick={() => {
-                            reviewResource(session, 'model', m.id, 'approve', '审核通过上架').then(() => { showToast('已上架，已通知作者'); reload() }).catch(e => showToast(e.message))
-                          }}>上架</button>
-                        )}
-                        {m.status === 'published' && (
-                          <button className="btn btn-xs" onClick={() => {
-                            reviewResource(session, 'model', m.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
-                          }}>暂停</button>
-                        )}
-                        {(m.status === 'pending' || m.status === 'published' || m.status === 'paused') && (
-                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(rejectId === m.id ? '' : m.id); setRejectReason('') }}>拒绝</button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {expandedId === m.id && (
-                    <tr><td colSpan={6} style={{ padding: 0 }}>
-                      <div style={{ padding: '14px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: (m.cover || m.icon) ? '1fr auto' : '1fr', gap: 16, alignItems: 'start' }}>
-                          <div>
-                            {(m.description || m.tagline) && (
-                              <div style={{ marginBottom: 10 }}>
-                                <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div>
-                                <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{m.description || m.tagline}</div>
-                              </div>
-                            )}
-                            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
-                              {m.url && <span>链接：<a href={m.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{m.url}</a></span>}
-                              {m.tags && <span>标签：{Array.isArray(m.tags) ? m.tags.join(', ') : m.tags}</span>}
-                              {m.downloads !== undefined && <span>下载量：{m.downloads}</span>}
-                              {m.likes !== undefined && <span>点赞：{m.likes}</span>}
+
+        {loading && <Loading />}
+        {!loading && error && (
+          <div style={{ padding: 20, color: '#dc2626', display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span>加载失败：{error}</span>
+            <button className="btn btn-xs" onClick={reload}>重试</button>
+          </div>
+        )}
+        {!loading && !error && (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th style={{ minWidth: 160 }}>模型</th>
+                  <th>供应商</th>
+                  <th>价格</th>
+                  <th>评分</th>
+                  <th>能力标签</th>
+                  <th>状态</th>
+                  <th>排序</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.items || []).map((m: AdminMarketModel) => (
+                  <React.Fragment key={m.id}>
+                    <tr>
+                      <td>
+                        <div style={{ fontWeight: 600, color: '#111827', fontSize: 13 }}>{m.name}</div>
+                        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 1 }}>{m.modelKey}</div>
+                      </td>
+                      <td>
+                        <span style={{ fontSize: 12, padding: '2px 7px', borderRadius: 4, background: '#f3f4f6', color: '#374151' }}>{m.provider}</span>
+                        {m.vendor && m.vendor !== m.provider && <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 2 }}>{m.vendor}</div>}
+                      </td>
+                      <td>
+                        <div style={{ fontSize: 11, color: '#374151' }}>输入 {m.inputPriceText}</div>
+                        <div style={{ fontSize: 11, color: '#6b7280' }}>输出 {m.outputPriceText}</div>
+                      </td>
+                      <td><StarRating value={m.rating} /></td>
+                      <td>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                          {(m.capabilityTags || []).map(tag => (
+                            <span key={tag} style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: '#e0e7ff', color: '#3730a3' }}>{tag}</span>
+                          ))}
+                        </div>
+                      </td>
+                      <td><MarketModelStatusBadge status={m.status} /></td>
+                      <td style={{ color: '#6b7280', fontSize: 12 }}>{m.sortOrder}</td>
+                      <td>
+                        <div className="admin-inline-actions">
+                          <button className="btn btn-xs" onClick={() => setPreviewModel(previewModel?.id === m.id ? null : m)}
+                            style={{ color: previewModel?.id === m.id ? '#B8860B' : undefined }}>
+                            {previewModel?.id === m.id ? '关闭预览' : '预览'}
+                          </button>
+                          <button className="btn btn-xs" onClick={() => { setEditingModel(m); setIsCreating(false); setPreviewModel(null) }}>编辑</button>
+                          {m.status !== 'offline' ? (
+                            <button className="btn btn-xs" style={{ color: '#6b7280' }} onClick={() => handleToggleStatus(m, 'offline')}>下架</button>
+                          ) : (
+                            <button className="btn btn-xs btn-p" onClick={() => handleToggleStatus(m, 'available')}>上架</button>
+                          )}
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => setDeletingId(deletingId === m.id ? '' : m.id)}>删除</button>
+                        </div>
+                        {deletingId === m.id && (
+                          <div style={{ marginTop: 6, padding: '8px 10px', background: '#fef2f2', borderRadius: 6, border: '1px solid #fecaca' }}>
+                            <div style={{ fontSize: 11, color: '#dc2626', marginBottom: 6 }}>确认删除「{m.name}」？此操作不可撤销。</div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={() => handleDelete(m.id)}>确认删除</button>
+                              <button className="btn btn-xs" onClick={() => setDeletingId('')}>取消</button>
                             </div>
                           </div>
-                          {(m.cover || m.icon) && (
-                            <img src={m.cover || m.icon} alt="" style={{ width: 120, height: 80, objectFit: 'cover', borderRadius: 6, border: '1px solid #e5e7eb', flexShrink: 0 }} />
-                          )}
-                        </div>
-                      </div>
-                    </td></tr>
-                  )}
-                  {rejectId === m.id && (
-                    <tr><td colSpan={6} style={{ padding: 0 }}>
-                      <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
-                        <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="请输入打回理由，作者将收到站内信通知" rows={3} style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }} onClick={e => e.stopPropagation()} />
-                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(m) }}>确认拒绝</button>
-                          <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
-                        </div>
-                      </div>
-                    </td></tr>
-                  )}
-                </React.Fragment>
-              ))}
-              {(!data?.items || data.items.length === 0) && (
-                <tr><td colSpan={6}>
-                  <Empty text={statusFilter === 'pending' ? '暂无待审核模型，队列已清空 ✓' : '暂无符合条件的模型资源'} />
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                        )}
+                      </td>
+                    </tr>
+                  </React.Fragment>
+                ))}
+                {(!data?.items || data.items.length === 0) && (
+                  <tr><td colSpan={8}>
+                    <div style={{ padding: 32, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
+                      暂无模型数据，点击「初始化默认数据」可快速导入预设模型，或点击「+ 新建模型」手动添加。
+                    </div>
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )

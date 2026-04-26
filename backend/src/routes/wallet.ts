@@ -1191,44 +1191,89 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   }
 
-  function buildApiMarket() {
-    const items = [
-      {
-        id: 'gpt-4o', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o', description: '旗舰多模态模型，支持图像理解与复杂生成。',
-        inputPriceText: '$2.50/1M', outputPriceText: '$10.00/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.5%', maxOutputText: '4096', capabilityTags: ['视觉', '函数调用'], modalities: ['图像/文本'], trainingCutoff: '2024年4月', rpmLimitText: '500 req/min', tpmLimitText: '800K tokens', concurrencyText: '50', featureSupportText: '✓ 支持', status: 'connected', communityReview: { author: 'deeplearner_zh', content: '多模态能力很强，处理图文混合任务效果出色，就是价格偏高。', ageLabel: '2天前' }
-      },
-      {
-        id: 'gpt-4o-mini', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o-mini', description: '轻量高效，适合高频低成本场景。', inputPriceText: '$0.15/1M', outputPriceText: '$0.60/1M', rating: 4.5, ratingCount: 128000, contextWindow: '128K', latencyText: '190ms', successRateText: '98.9%', maxOutputText: '4096', capabilityTags: ['轻量'], status: 'available'
-      },
-      {
-        id: 'o1', provider: 'OpenAI', vendor: 'OpenAI', name: 'o1', description: '思考增强型模型，数学/科学/代码复杂问题首选。', inputPriceText: '$15.00/1M', outputPriceText: '$60.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '680ms', successRateText: '99.1%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available'
-      },
-      {
-        id: 'claude-3-5-sonnet', provider: 'Anthropic', vendor: 'Anthropic', name: 'claude-3-5-sonnet', description: '代码能力顶尖，长文档理解与安全性俱佳。', inputPriceText: '$3.00/1M', outputPriceText: '$15.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '430ms', successRateText: '99.3%', maxOutputText: '8192', capabilityTags: ['代码', '长文'], status: 'available'
-      },
-      {
-        id: 'deepseek-v3', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-V3', description: '国产旗舰，中文理解极强，性价比出色。', inputPriceText: '$0.27/1M', outputPriceText: '$1.10/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '4096', capabilityTags: ['中文优化', '超低价'], status: 'connected'
-      },
-      {
-        id: 'deepseek-r1', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-R1', description: '开源推理模型，数学竞赛级别能力突出。', inputPriceText: '$0.55/1M', outputPriceText: '$2.19/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available'
-      },
-      {
-        id: 'gemini-2-0-flash', provider: 'Google', vendor: 'Google', name: 'gemini-2.0-flash', description: '超快多模态模型，适合轻量交互场景。', inputPriceText: '$0.10/1M', outputPriceText: '$0.40/1M', rating: 4.7, ratingCount: 86000, contextWindow: '1M', latencyText: '180ms', successRateText: '98.7%', maxOutputText: '4096', capabilityTags: ['视觉', '多模态'], status: 'available'
-      },
-      {
-        id: 'qwen2-5-72b', provider: 'Qwen', vendor: '通义千问', name: 'qwen2.5-72b', description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。', inputPriceText: '$0.60/1M', outputPriceText: '$2.40/1M', rating: 4.8, ratingCount: 92000, contextWindow: '128K', latencyText: '260ms', successRateText: '99.0%', maxOutputText: '8192', capabilityTags: ['中文', '代码'], status: 'available', communityReview: { author: 'enterprise_dev', content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。', ageLabel: '1周前' }
+  async function buildApiMarket() {
+    // 从数据库动态读取，如果数据库为空则回退到默认数据
+    let items: any[] = []
+    try {
+      const dbItems = await app.prisma.aiMarketModel.findMany({
+        where: { status: { not: 'offline' } },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+      })
+      if (dbItems.length > 0) {
+        items = dbItems.map((m) => ({
+          id: m.modelKey,
+          provider: m.provider,
+          vendor: m.vendor ?? undefined,
+          name: m.name,
+          description: m.description,
+          inputPriceText: m.inputPriceText,
+          outputPriceText: m.outputPriceText,
+          rating: m.rating,
+          ratingCount: m.ratingCount,
+          contextWindow: m.contextWindow,
+          latencyText: m.latencyText,
+          successRateText: m.successRateText,
+          maxOutputText: m.maxOutputText,
+          capabilityTags: Array.isArray(m.capabilityTags) ? m.capabilityTags : [],
+          useCases: Array.isArray(m.useCases) ? m.useCases : [],
+          modalities: Array.isArray(m.modalities) ? m.modalities : [],
+          trainingCutoff: m.trainingCutoff ?? undefined,
+          rpmLimitText: m.rpmLimitText ?? undefined,
+          tpmLimitText: m.tpmLimitText ?? undefined,
+          concurrencyText: m.concurrencyText ?? undefined,
+          featureSupportText: m.featureSupportText ?? undefined,
+          communityReview: m.communityReview ?? undefined,
+          status: m.status,
+        }))
       }
-    ]
+    } catch {
+      // 表不存在时回退到默认数据
+    }
+
+    // 如果数据库为空，使用内置默认数据
+    if (items.length === 0) {
+      items = [
+        { id: 'gpt-4o', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o', description: '旗舰多模态模型，支持图像理解与复杂生成。', inputPriceText: '$2.50/1M', outputPriceText: '$10.00/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.5%', maxOutputText: '4096', capabilityTags: ['视觉', '函数调用'], modalities: ['图像/文本'], trainingCutoff: '2024年4月', rpmLimitText: '500 req/min', tpmLimitText: '800K tokens', concurrencyText: '50', featureSupportText: '✓ 支持', status: 'connected', communityReview: { author: 'deeplearner_zh', content: '多模态能力很强，处理图文混合任务效果出色，就是价格偏高。', ageLabel: '2天前' } },
+        { id: 'gpt-4o-mini', provider: 'OpenAI', vendor: 'OpenAI', name: 'gpt-4o-mini', description: '轻量高效，适合高频低成本场景。', inputPriceText: '$0.15/1M', outputPriceText: '$0.60/1M', rating: 4.5, ratingCount: 128000, contextWindow: '128K', latencyText: '190ms', successRateText: '98.9%', maxOutputText: '4096', capabilityTags: ['轻量'], status: 'available' },
+        { id: 'o1', provider: 'OpenAI', vendor: 'OpenAI', name: 'o1', description: '思考增强型模型，数学/科学/代码复杂问题首选。', inputPriceText: '$15.00/1M', outputPriceText: '$60.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '680ms', successRateText: '99.1%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available' },
+        { id: 'claude-3-5-sonnet', provider: 'Anthropic', vendor: 'Anthropic', name: 'claude-3-5-sonnet', description: '代码能力顶尖，长文档理解与安全性俣佳。', inputPriceText: '$3.00/1M', outputPriceText: '$15.00/1M', rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '430ms', successRateText: '99.3%', maxOutputText: '8192', capabilityTags: ['代码', '长文'], status: 'available' },
+        { id: 'deepseek-v3', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-V3', description: '国产旗舰，中文理解极强，性价比出色。', inputPriceText: '$0.27/1M', outputPriceText: '$1.10/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '4096', capabilityTags: ['中文优化', '超低价'], status: 'connected' },
+        { id: 'deepseek-r1', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek-R1', description: '开源推理模型，数学竞赛级别能力突出。', inputPriceText: '$0.55/1M', outputPriceText: '$2.19/1M', rating: 4.8, ratingCount: 128000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8192', capabilityTags: ['推理'], status: 'available' },
+        { id: 'gemini-2-0-flash', provider: 'Google', vendor: 'Google', name: 'gemini-2.0-flash', description: '超快多模态模型，适合轻量交互场景。', inputPriceText: '$0.10/1M', outputPriceText: '$0.40/1M', rating: 4.7, ratingCount: 86000, contextWindow: '1M', latencyText: '180ms', successRateText: '98.7%', maxOutputText: '4096', capabilityTags: ['视觉', '多模态'], status: 'available' },
+        { id: 'qwen2-5-72b', provider: 'Qwen', vendor: '通义千问', name: 'qwen2.5-72b', description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。', inputPriceText: '$0.60/1M', outputPriceText: '$2.40/1M', rating: 4.8, ratingCount: 92000, contextWindow: '128K', latencyText: '260ms', successRateText: '99.0%', maxOutputText: '8192', capabilityTags: ['中文', '代码'], status: 'available', communityReview: { author: 'enterprise_dev', content: '中文理解和生成质量很高，数学也不错，开源可本地部署，企业首选。', ageLabel: '1周前' } },
+      ]
+    }
+
+    // 动态构建供应商分组
+    const providerCounts = new Map<string, number>()
+    for (const item of items) {
+      const key = String(item.provider || '').toLowerCase()
+      providerCounts.set(key, (providerCounts.get(key) || 0) + 1)
+    }
+    const providerFilterItems = [{ id: 'all', label: '全部供应商', count: items.length }]
+    const providerLabelMap: Record<string, string> = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', deepseek: 'DeepSeek', qwen: '通义千问' }
+    for (const [key, count] of providerCounts.entries()) {
+      providerFilterItems.push({ id: key, label: providerLabelMap[key] || key, count })
+    }
+
+    // 动态构建能力分组
+    const capabilityCounts = new Map<string, number>()
+    for (const item of items) {
+      for (const tag of (Array.isArray(item.capabilityTags) ? item.capabilityTags : [])) {
+        capabilityCounts.set(String(tag), (capabilityCounts.get(String(tag)) || 0) + 1)
+      }
+    }
+    const capabilityFilterItems = [{ id: 'all', label: '全部', count: items.length }]
+    for (const [tag, count] of capabilityCounts.entries()) {
+      capabilityFilterItems.push({ id: tag, label: tag, count })
+    }
+
     return {
       total: items.length,
-      providerGroups: [
-        { label: '供应商', items: [{ id: 'all', label: '全部供应商', count: items.length }, { id: 'openai', label: 'OpenAI', count: 3 }, { id: 'anthropic', label: 'Anthropic', count: 1 }, { id: 'google', label: 'Google', count: 1 }, { id: 'deepseek', label: 'DeepSeek', count: 2 }, { id: 'qwen', label: '通义千问', count: 1 }] },
-      ],
-      capabilityGroups: [
-        { label: '能力', items: [{ id: 'all', label: '全部', count: items.length }, { id: '对话', label: '对话', count: 15 }, { id: '代码', label: '代码', count: 8 }, { id: '视觉', label: '视觉', count: 6 }, { id: '推理', label: '推理', count: 4 }] },
-      ],
+      providerGroups: [{ label: '供应商', items: providerFilterItems }],
+      capabilityGroups: [{ label: '能力', items: capabilityFilterItems }],
       billingGroups: [
-        { label: '计费类型', items: [{ id: 'metered', label: '按量计费', count: 18 }, { id: 'subscription', label: '包月订阅', count: 2 }] },
+        { label: '计费类型', items: [{ id: 'metered', label: '按量计费', count: items.length }, { id: 'subscription', label: '包月订阅', count: 0 }] },
       ],
       endpoint: 'https://api.kapibala.ai/v1',
       items,
@@ -1359,7 +1404,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
         updatedAt: config.updatedAt,
       },
       routes,
-      market: buildApiMarket(),
+      market: await buildApiMarket(),
     }
   })
 
