@@ -2104,6 +2104,7 @@ onMounted(() => {
 </script>
 
 <template>
+  <div id="page-profile-root">
   <div id="page-profile" class="page on profile-page">
     <aside class="pnav">
       <div class="pnav-user">
@@ -3725,7 +3726,7 @@ onMounted(() => {
 
   <!-- 背景图裁剪弹窗（全局 Teleport）-->
   <!-- 背景图裁剪弹窗 -->
-      <Teleport to="body">
+  <Teleport to="body">
         <Transition name="cover-cropper">
           <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
             <div class="cover-cropper-modal">
@@ -3750,8 +3751,8 @@ onMounted(() => {
             </div>
           </div>
         </Transition>
-      </Teleport>
-
+  </Teleport>
+  </div>
 </template>
 
 <style scoped>
