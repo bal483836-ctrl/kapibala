@@ -4278,7 +4278,26 @@ function AnalyticsTimeseries({ session }: { session: AdminSession }) {
 
       {/* 折线图 */}
       <div className="admin-card" style={{ padding: 16, minHeight: 380 }}>
-        {loading ? <Loading /> : error ? <div style={{ color: '#ef4444' }}>{error}</div>
+        {loading ? <Loading /> : error ? (
+            /表.*不存在|does not exist|TrackDailyMetric|TrackEvent|TrackRule/i.test(error) ? (
+              <div style={{ padding: 24, background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8 }}>
+                <div style={{ color: '#c2410c', fontWeight: 600, marginBottom: 8 }}>⚠️ 埋点数据表尚未初始化</div>
+                <div style={{ color: '#7c2d12', fontSize: 13, lineHeight: 1.7 }}>
+                  需要在后端服务器运行一次数据库迁移，创建埋点相关表。
+                  <br />推荐命令：
+                  <code style={{ display: 'inline-block', background: '#fff', padding: '2px 8px', margin: '0 4px', borderRadius: 4, fontSize: 12 }}>
+                    cd backend && npx prisma migrate deploy
+                  </code>
+                  <br />或开发环境快速同步：
+                  <code style={{ display: 'inline-block', background: '#fff', padding: '2px 8px', margin: '0 4px', borderRadius: 4, fontSize: 12 }}>
+                    cd backend && npx prisma db push
+                  </code>
+                  <br />
+                  迁移 SQL 位于 <code>backend/prisma/migrations/20260426_track_v2/migration.sql</code>
+                </div>
+              </div>
+            ) : <div style={{ color: '#ef4444' }}>{error}</div>
+          )
           : eventNames.length === 0 ? <Empty text="请先选择事件" />
           : chartData.length === 0 ? <Empty text="所选时间范围内暂无数据" />
           : (

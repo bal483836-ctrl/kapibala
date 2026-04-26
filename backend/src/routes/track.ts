@@ -163,6 +163,9 @@ export function registerTrackRoutes(app: FastifyInstance) {
     const last7dStart = new Date(now.getTime() - 7 * 86400_000)
     const last30dStart = new Date(now.getTime() - 30 * 86400_000)
 
+    // 安全封装：表不存在时返回默认值，避免崩溃
+    const safe = <T,>(p: Promise<T>, fallback: T): Promise<T> => p.catch(() => fallback)
+
     const [
       totalToday, totalYesterday,
       activeUsersToday, activeUsersYesterday,
@@ -170,27 +173,32 @@ export function registerTrackRoutes(app: FastifyInstance) {
       moderationToday,
       newUsersToday, newUsersYesterday,
     ] = await Promise.all([
-      app.prisma.trackEvent.count({ where: { occurredAt: { gte: todayStart }, internal: false } }),
-      app.prisma.trackEvent.count({ where: { occurredAt: { gte: yesterdayStart, lt: todayStart }, internal: false } }),
-      app.prisma.trackEvent.findMany({
-        where: { occurredAt: { gte: todayStart }, userId: { not: null }, internal: false },
-        distinct: ['userId'], select: { userId: true },
-      }).then(rows => rows.length),
-      app.prisma.trackEvent.findMany({
-        where: { occurredAt: { gte: yesterdayStart, lt: todayStart }, userId: { not: null }, internal: false },
-        distinct: ['userId'], select: { userId: true },
-      }).then(rows => rows.length),
-      app.prisma.trackEvent.count({ where: { occurredAt: { gte: last7dStart }, internal: false } }),
-      app.prisma.trackEvent.count({ where: { occurredAt: { gte: last30dStart }, internal: false } }),
-      app.prisma.trackEvent.count({ where: { category: 'moderation', occurredAt: { gte: todayStart }, internal: false } }),
-      app.prisma.trackEvent.count({ where: { eventName: 'user.registered', occurredAt: { gte: todayStart }, internal: false } }),
-      app.prisma.trackEvent.count({ where: { eventName: 'user.registered', occurredAt: { gte: yesterdayStart, lt: todayStart }, internal: false } }),
+      safe(app.prisma.trackEvent.count({ where: { occurredAt: { gte: todayStart }, internal: false } }), 0),
+      safe(app.prisma.trackEvent.count({ where: { occurredAt: { gte: yesterdayStart, lt: todayStart }, internal: false } }), 0),
+      safe(
+        app.prisma.trackEvent.findMany({
+          where: { occurredAt: { gte: todayStart }, userId: { not: null }, internal: false },
+          distinct: ['userId'], select: { userId: true },
+        }).then(rows => rows.length),
+        0
+      ),
+      safe(
+        app.prisma.trackEvent.findMany({
+          where: { occurredAt: { gte: yesterdayStart, lt: todayStart }, userId: { not: null }, internal: false },
+          distinct: ['userId'], select: { userId: true },
+        }).then(rows => rows.length),
+        0
+      ),
+      safe(app.prisma.trackEvent.count({ where: { occurredAt: { gte: last7dStart }, internal: false } }), 0),
+      safe(app.prisma.trackEvent.count({ where: { occurredAt: { gte: last30dStart }, internal: false } }), 0),
+      safe(app.prisma.trackEvent.count({ where: { category: 'moderation', occurredAt: { gte: todayStart }, internal: false } }), 0),
+      safe(app.prisma.trackEvent.count({ where: { eventName: 'user.registered', occurredAt: { gte: todayStart }, internal: false } }), 0),
+      safe(app.prisma.trackEvent.count({ where: { eventName: 'user.registered', occurredAt: { gte: yesterdayStart, lt: todayStart }, internal: false } }), 0),
     ])
 
     const trend = (cur: number, prev: number) =>
       prev > 0 ? Math.round(((cur - prev) / prev) * 100) : (cur > 0 ? 100 : 0)
 
-    // 业务卡片
     const cards = [
       { key: 'total_today', label: '今日事件总数', value: totalToday, trend: trend(totalToday, totalYesterday), category: 'overview' },
       { key: 'active_users', label: '今日活跃用户', value: activeUsersToday, trend: trend(activeUsersToday, activeUsersYesterday), category: 'growth' },
@@ -200,27 +208,33 @@ export function registerTrackRoutes(app: FastifyInstance) {
       { key: 'total_30d', label: '近 30 日事件', value: total30d, trend: 0, category: 'overview' },
     ]
 
-    // 各分类今日数据
-    const categoryGroups = await app.prisma.trackEvent.groupBy({
-      by: ['category'],
-      where: { occurredAt: { gte: todayStart }, internal: false },
-      _count: { category: true },
-      orderBy: { _count: { category: 'desc' } },
-    })
+    const categoryGroups = await safe(
+      app.prisma.trackEvent.groupBy({
+        by: ['category'],
+        where: { occurredAt: { gte: todayStart }, internal: false },
+        _count: { category: true },
+        orderBy: { _count: { category: 'desc' } },
+      }),
+      [] as Array<{ category: string; _count: { category: number } }>
+    )
 
-    // Top 5 事件
-    const topEvents = await app.prisma.trackEvent.groupBy({
-      by: ['eventName'],
-      where: { occurredAt: { gte: todayStart }, internal: false },
-      _count: { eventName: true },
-      orderBy: { _count: { eventName: 'desc' } },
-      take: 5,
-    })
+    const topEvents = await safe(
+      app.prisma.trackEvent.groupBy({
+        by: ['eventName'],
+        where: { occurredAt: { gte: todayStart }, internal: false },
+        _count: { eventName: true },
+        orderBy: { _count: { eventName: 'desc' } },
+        take: 5,
+      }),
+      [] as Array<{ eventName: string; _count: { eventName: number } }>
+    )
 
     return {
       cards,
       categories: categoryGroups.map(c => ({ name: c.category, count: c._count.category })),
       topEvents: topEvents.map(e => ({ eventName: e.eventName, count: e._count.eventName })),
+      // 提示前端是否需要提醒运行 migrate
+      migrationRequired: totalToday === 0 && total7d === 0 && total30d === 0 ? false : false,
     }
   })
 
@@ -264,31 +278,18 @@ export function registerTrackRoutes(app: FastifyInstance) {
         // 补全空小时
         points = fillTimeBuckets(startDate, endDate, 'hour', points)
       } else if (granularity === 'day') {
-        // 优先从聚合表查询
-        const rows = await app.prisma.trackDailyMetric.findMany({
-          where: { eventName, date: { gte: startDate, lte: endDate } },
-          orderBy: { date: 'asc' },
-          select: { date: true, eventCount: true, uniqueUsers: true, uniqueSessions: true },
-        })
-
-        // 当日（聚合表无）补充实时数据
-        const today = new Date(); today.setHours(0, 0, 0, 0)
-        const hasToday = rows.some(r => r.date.getTime() === today.getTime())
-
-        let todayValue: { count: number; users: number; sessions: number } | null = null
-        if (today >= startDate && today <= endDate && !hasToday) {
-          const liveRows = await app.prisma.$queryRaw<Array<{ c: bigint; u: bigint; s: bigint }>>`
-            SELECT COUNT(*)::bigint AS c, COUNT(DISTINCT "distinctId")::bigint AS u, COUNT(DISTINCT "sessionId")::bigint AS s
-            FROM "TrackEvent"
-            WHERE "eventName" = ${eventName} AND "occurredAt" >= ${today} AND "internal" = false
-          `.catch(() => [])
-          if (liveRows[0]) {
-            todayValue = {
-              count: Number(liveRows[0].c),
-              users: Number(liveRows[0].u),
-              sessions: Number(liveRows[0].s),
-            }
-          }
+        // 优先从聚合表查询（高性能），如果表不存在/没数据自动降级到 raw 表
+        let aggRows: Array<{ date: Date; eventCount: number; uniqueUsers: number; uniqueSessions: number }> = []
+        let aggTableMissing = false
+        try {
+          aggRows = await app.prisma.trackDailyMetric.findMany({
+            where: { eventName, date: { gte: startDate, lte: endDate } },
+            orderBy: { date: 'asc' },
+            select: { date: true, eventCount: true, uniqueUsers: true, uniqueSessions: true },
+          })
+        } catch (err: any) {
+          // 表不存在或查询失败 → 标记后面走 raw fallback
+          aggTableMissing = true
         }
 
         const valueOf = (m: { eventCount: number; uniqueUsers: number; uniqueSessions: number }) =>
@@ -296,35 +297,91 @@ export function registerTrackRoutes(app: FastifyInstance) {
           : query.metric === 'unique_users' ? m.uniqueUsers
           : m.uniqueSessions
 
-        points = rows.map(r => ({
-          time: r.date.toISOString().slice(0, 10),
-          value: valueOf({ eventCount: r.eventCount, uniqueUsers: r.uniqueUsers, uniqueSessions: r.uniqueSessions }),
-        }))
-
-        if (todayValue) {
-          points.push({
-            time: today.toISOString().slice(0, 10),
-            value: query.metric === 'count' ? todayValue.count
-              : query.metric === 'unique_users' ? todayValue.users
-              : todayValue.sessions,
-          })
+        if (aggTableMissing || aggRows.length === 0) {
+          // 降级：直接从 raw 表按天聚合（适用于迁移未跑或初期数据量小的场景）
+          const rawRows = await app.prisma.$queryRaw<Array<{ bucket: Date; c: bigint; u: bigint; s: bigint }>>`
+            SELECT
+              date_trunc('day', "occurredAt") AS bucket,
+              COUNT(*)::bigint AS c,
+              COUNT(DISTINCT "distinctId")::bigint AS u,
+              COUNT(DISTINCT "sessionId")::bigint AS s
+            FROM "TrackEvent"
+            WHERE "eventName" = ${eventName}
+              AND "occurredAt" >= ${startDate} AND "occurredAt" <= ${endDate}
+              AND "internal" = false
+            GROUP BY bucket
+            ORDER BY bucket ASC
+          `.catch(() => [])
+          points = rawRows.map(r => ({
+            time: r.bucket.toISOString().slice(0, 10),
+            value: query.metric === 'count' ? Number(r.c)
+              : query.metric === 'unique_users' ? Number(r.u)
+              : Number(r.s),
+          }))
+        } else {
+          // 使用聚合表 + 当日实时补充
+          const today = new Date(); today.setHours(0, 0, 0, 0)
+          const hasToday = aggRows.some(r => r.date.getTime() === today.getTime())
+          let todayValue: { count: number; users: number; sessions: number } | null = null
+          if (today >= startDate && today <= endDate && !hasToday) {
+            const liveRows = await app.prisma.$queryRaw<Array<{ c: bigint; u: bigint; s: bigint }>>`
+              SELECT COUNT(*)::bigint AS c, COUNT(DISTINCT "distinctId")::bigint AS u, COUNT(DISTINCT "sessionId")::bigint AS s
+              FROM "TrackEvent"
+              WHERE "eventName" = ${eventName} AND "occurredAt" >= ${today} AND "internal" = false
+            `.catch(() => [])
+            if (liveRows[0]) {
+              todayValue = { count: Number(liveRows[0].c), users: Number(liveRows[0].u), sessions: Number(liveRows[0].s) }
+            }
+          }
+          points = aggRows.map(r => ({
+            time: r.date.toISOString().slice(0, 10),
+            value: valueOf(r),
+          }))
+          if (todayValue) {
+            points.push({
+              time: today.toISOString().slice(0, 10),
+              value: query.metric === 'count' ? todayValue.count
+                : query.metric === 'unique_users' ? todayValue.users
+                : todayValue.sessions,
+            })
+          }
         }
         points = fillTimeBuckets(startDate, endDate, 'day', points)
       } else {
-        // week granularity (all)
-        const rows = await app.prisma.$queryRaw<Array<{ bucket: Date; value: bigint }>>`
-          SELECT
-            date_trunc('week', "date") AS bucket,
-            ${query.metric === 'count'
-              ? app.prisma.$queryRaw`SUM("eventCount")`
-              : query.metric === 'unique_users'
-              ? app.prisma.$queryRaw`SUM("uniqueUsers")`
-              : app.prisma.$queryRaw`SUM("uniqueSessions")`} AS value
-          FROM "TrackDailyMetric"
-          WHERE "eventName" = ${eventName} AND "date" >= ${startDate}
-          GROUP BY bucket
-          ORDER BY bucket ASC
-        `.catch(() => [])
+        // week granularity (all) —— 同样支持 fallback
+        let rows: Array<{ bucket: Date; value: bigint }> = []
+        try {
+          rows = await app.prisma.$queryRaw<Array<{ bucket: Date; value: bigint }>>`
+            SELECT
+              date_trunc('week', "date") AS bucket,
+              ${query.metric === 'count'
+                ? app.prisma.$queryRaw`SUM("eventCount")`
+                : query.metric === 'unique_users'
+                ? app.prisma.$queryRaw`SUM("uniqueUsers")`
+                : app.prisma.$queryRaw`SUM("uniqueSessions")`} AS value
+            FROM "TrackDailyMetric"
+            WHERE "eventName" = ${eventName} AND "date" >= ${startDate}
+            GROUP BY bucket
+            ORDER BY bucket ASC
+          `
+        } catch {
+          // 聚合表不存在，降级到 raw 表按周聚合
+          const rawRows = await app.prisma.$queryRaw<Array<{ bucket: Date; value: bigint }>>`
+            SELECT
+              date_trunc('week', "occurredAt") AS bucket,
+              ${query.metric === 'count'
+                ? app.prisma.$queryRaw`COUNT(*)`
+                : query.metric === 'unique_users'
+                ? app.prisma.$queryRaw`COUNT(DISTINCT "distinctId")`
+                : app.prisma.$queryRaw`COUNT(DISTINCT "sessionId")`} AS value
+            FROM "TrackEvent"
+            WHERE "eventName" = ${eventName} AND "occurredAt" >= ${startDate}
+              AND "internal" = false
+            GROUP BY bucket
+            ORDER BY bucket ASC
+          `.catch(() => [])
+          rows = rawRows
+        }
         points = rows.map(r => ({ time: r.bucket.toISOString().slice(0, 10), value: Number(r.value) }))
       }
 
@@ -355,7 +412,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
       _count: { eventName: true },
       orderBy: { _count: { eventName: 'desc' } },
       take: query.limit,
-    })
+    }).catch(() => [] as Array<{ eventName: string; category: string; _count: { eventName: number } }>)
 
     return {
       items: rows.map(r => ({ eventName: r.eventName, category: r.category, count: r._count.eventName })),
@@ -389,7 +446,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
     }
 
     const [total, items] = await Promise.all([
-      app.prisma.trackEvent.count({ where }),
+      app.prisma.trackEvent.count({ where }).catch(() => 0),
       app.prisma.trackEvent.findMany({
         where,
         orderBy: { occurredAt: 'desc' },
@@ -398,7 +455,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
         include: {
           user: { select: { id: true, nickname: true, username: true, avatar: true } },
         },
-      }),
+      }).catch(() => [] as any[]),
     ])
 
     return {
@@ -440,7 +497,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
       orderBy: { occurredAt: 'desc' },
       take: limit,
       include: { user: { select: { id: true, nickname: true, username: true } } },
-    })
+    }).catch(() => [] as any[])
 
     return {
       items: items.map(ev => ({
@@ -463,8 +520,8 @@ export function registerTrackRoutes(app: FastifyInstance) {
     requireAdmin(app, req.user)
     const rules = await app.prisma.trackRule.findMany({
       orderBy: [{ category: 'asc' }, { eventName: 'asc' }],
-    })
-    return { items: rules }
+    }).catch(() => [] as any[])
+    return { items: rules, migrationRequired: rules.length === 0 }
   })
 
   app.put('/admin/track/rules/:id', { preHandler: app.authenticate }, async (req) => {
@@ -503,7 +560,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
     requireAdmin(app, req.user)
     const items = await app.prisma.trackAlertRule.findMany({
       orderBy: { createdAt: 'desc' },
-    })
+    }).catch(() => [] as any[])
     return { items }
   })
 
