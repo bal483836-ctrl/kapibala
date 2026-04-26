@@ -585,196 +585,6 @@ export async function uploadAdminAvatar(session: AdminSession, file: File): Prom
   return payload as { url: string }
 }
 
-/* ===== 社区埋点管理 ===== */
-
-export type TrackEventItem = {
-  id: string
-  eventName: string
-  category: string
-  userId: string | null
-  properties: Record<string, unknown>
-  context: {
-    platform: string
-    page?: string
-    ip?: string
-  }
-  createdAt: string
-}
-
-export type TrackRuleItem = {
-  id: string
-  eventName: string
-  category: string
-  enabled: boolean
-  sampleRate: number
-  retentionDays: number
-  description: string
-  updatedAt: string
-}
-
-/** 获取埋点事件总览（指标卡片+分类+TopN） */
-export async function getTrackOverview(session: AdminSession) {
-  return request<{
-    cards: Array<{ key: string; label: string; value: number; trend: number; category: string }>
-    categories: Array<{ name: string; count: number }>
-    topEvents: Array<{ eventName: string; count: number }>
-  }>('/admin/track/overview', {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** 获取多事件折线图时间序列 */
-export async function getTrackTimeseries(session: AdminSession, params: {
-  eventNames: string[]
-  range?: 'today' | '24h' | '7d' | '30d' | '90d' | 'all'
-  metric?: 'count' | 'unique_users' | 'unique_sessions'
-}) {
-  const range = params.range || '7d'
-  const metric = params.metric || 'count'
-  const events = params.eventNames.join(',')
-  const url = `/admin/track/timeseries?eventNames=${encodeURIComponent(events)}&range=${range}&metric=${metric}`
-  return request<{
-    range: string
-    granularity: 'hour' | 'day' | 'week'
-    metric: string
-    series: Array<{ eventName: string; points: Array<{ time: string; value: number }> }>
-  }>(url, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** Top 事件排行 */
-export async function getTrackTopEvents(session: AdminSession, params: {
-  range?: 'today' | '7d' | '30d'
-  category?: string
-  limit?: number
-} = {}) {
-  const { range = '7d', category, limit = 10 } = params
-  let url = `/admin/track/top-events?range=${range}&limit=${limit}`
-  if (category && category !== 'all') url += `&category=${category}`
-  return request<{ items: Array<{ eventName: string; category: string; count: number }> }>(url, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** 告警规则 CRUD */
-export type TrackAlertRule = {
-  id: string
-  name: string
-  eventName: string
-  windowMin: number
-  threshold: number
-  comparator: 'gt' | 'lt' | 'change_pct'
-  enabled: boolean
-  lastTriggeredAt: string | null
-  createdAt: string
-}
-
-export async function getTrackAlerts(session: AdminSession) {
-  return request<{ items: TrackAlertRule[] }>('/admin/track/alerts', {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-export async function createTrackAlert(session: AdminSession, body: {
-  name: string; eventName: string; windowMin: number; threshold: number;
-  comparator?: 'gt' | 'lt' | 'change_pct'; enabled?: boolean;
-}) {
-  return request<{ item: TrackAlertRule }>('/admin/track/alerts', {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
-}
-
-export async function updateTrackAlert(session: AdminSession, id: string, body: Partial<{
-  name: string; windowMin: number; threshold: number;
-  comparator: 'gt' | 'lt' | 'change_pct'; enabled: boolean;
-}>) {
-  return request<{ item: TrackAlertRule }>(`/admin/track/alerts/${id}`, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'PUT',
-    body: JSON.stringify(body),
-  })
-}
-
-export async function deleteTrackAlert(session: AdminSession, id: string) {
-  return request<{ ok: boolean }>(`/admin/track/alerts/${id}`, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'DELETE',
-  })
-}
-
-/** 获取埋点事件列表（分页+筛选） */
-export async function getTrackEvents(session: AdminSession, params: {
-  page?: number
-  pageSize?: number
-  eventName?: string
-  category?: string
-  userId?: string
-  startDate?: string
-  endDate?: string
-} = {}) {
-  const { page = 1, pageSize = 30, eventName, category, userId, startDate, endDate } = params
-  let url = `/admin/track/events?page=${page}&pageSize=${pageSize}`
-  if (eventName) url += `&eventName=${encodeURIComponent(eventName)}`
-  if (category && category !== 'all') url += `&category=${encodeURIComponent(category)}`
-  if (userId) url += `&userId=${encodeURIComponent(userId)}`
-  if (startDate) url += `&startDate=${encodeURIComponent(startDate)}`
-  if (endDate) url += `&endDate=${encodeURIComponent(endDate)}`
-  return request<AdminListResult<TrackEventItem>>(url, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** 获取埋点规则列表 */
-export async function getTrackRules(session: AdminSession) {
-  return request<{ items: TrackRuleItem[] }>('/admin/track/rules', {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** 更新埋点规则（开关/采样率） */
-export async function updateTrackRule(session: AdminSession, ruleId: string, body: {
-  enabled?: boolean
-  sampleRate?: number
-  retentionDays?: number
-}) {
-  return request<{ item: TrackRuleItem }>(`/admin/track/rules/${ruleId}`, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'PUT',
-    body: JSON.stringify(body),
-  })
-}
-
-/** 获取实时事件流（最近 N 条） */
-export async function getTrackRealtimeStream(session: AdminSession, limit = 50) {
-  return request<{ items: TrackEventItem[] }>(`/admin/track/stream?limit=${limit}`, {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-  })
-}
-
-/** 同步初始化默认采集规则 */
-export async function seedTrackRules(session: AdminSession) {
-  return request<{ ok: boolean; synced: number }>('/admin/track/seed', {
-    apiBase: session.apiBase,
-    accessToken: session.accessToken,
-    method: 'POST',
-    body: JSON.stringify({}),
-  })
-}
-
 /* ===== 内容管理 — Idea ===== */
 export async function getIdeas(session: AdminSession, params: { page?: number; pageSize?: number; query?: string; status?: string } = {}) {
   const { page = 1, pageSize = 20, query, status = 'all' } = params
@@ -912,4 +722,96 @@ export async function uploadSiteConfigImage(session: AdminSession, file: File): 
     throw new Error(payload?.message || payload?.error || `上传失败：${response.status}`)
   }
   return payload as { url: string }
+}
+
+/* ===== 数据统计 — 埋点数据查询（供 Analytics 模块使用）===== */
+export type TrackEventItem = {
+  id: string
+  eventName: string
+  category: string
+  userId: string | null
+  properties: Record<string, unknown>
+  context: { platform: string; page?: string; ip?: string }
+  createdAt: string
+}
+export type TrackAlertRule = {
+  id: string
+  eventName: string
+  threshold: number
+  windowMinutes: number
+  enabled: boolean
+  notifyEmail: boolean
+  notifyInApp: boolean
+  lastTriggeredAt: string | null
+  createdAt: string
+}
+
+export async function getTrackOverview(session: AdminSession) {
+  return request<{
+    cards: Array<{ key: string; label: string; value: number; trend: number; category: string }>
+    categories: Array<{ name: string; count: number }>
+    topEvents: Array<{ eventName: string; count: number }>
+  }>(`/admin/track/overview`, { apiBase: session.apiBase, accessToken: session.accessToken })
+}
+
+export async function getTrackTimeseries(session: AdminSession, params: {
+  eventNames: string[]; range: '1d' | '7d' | '30d' | '90d' | 'all'; metric: 'count' | 'users'
+}) {
+  const qs = new URLSearchParams({ events: params.eventNames.join(','), range: params.range, metric: params.metric })
+  return request<Array<{ date: string; [event: string]: number | string }>>(
+    `/admin/track/timeseries?${qs}`, { apiBase: session.apiBase, accessToken: session.accessToken }
+  )
+}
+
+export async function getTrackTopEvents(session: AdminSession, params: { range: '1d' | '7d' | '30d'; limit?: number }) {
+  const qs = new URLSearchParams({ range: params.range, limit: String(params.limit ?? 10) })
+  return request<Array<{ eventName: string; count: number; category: string }>>(
+    `/admin/track/top-events?${qs}`, { apiBase: session.apiBase, accessToken: session.accessToken }
+  )
+}
+
+export async function getTrackAlerts(session: AdminSession) {
+  return request<TrackAlertRule[]>(`/admin/track/alerts`, { apiBase: session.apiBase, accessToken: session.accessToken })
+}
+
+export async function createTrackAlert(session: AdminSession, body: {
+  eventName: string; threshold: number; windowMinutes: number; notifyEmail?: boolean; notifyInApp?: boolean
+}) {
+  return request<TrackAlertRule>(`/admin/track/alerts`, { apiBase: session.apiBase, accessToken: session.accessToken, method: 'POST', body: JSON.stringify(body) })
+}
+
+export async function updateTrackAlert(session: AdminSession, id: string, body: Partial<{
+  threshold: number; windowMinutes: number; enabled: boolean; notifyEmail: boolean; notifyInApp: boolean
+}>) {
+  return request<TrackAlertRule>(`/admin/track/alerts/${id}`, { apiBase: session.apiBase, accessToken: session.accessToken, method: 'PATCH', body: JSON.stringify(body) })
+}
+
+export async function deleteTrackAlert(session: AdminSession, id: string) {
+  return request<{ ok: boolean }>(`/admin/track/alerts/${id}`, { apiBase: session.apiBase, accessToken: session.accessToken, method: 'DELETE' })
+}
+
+export async function getTrackEvents(session: AdminSession, params: {
+  page?: number; pageSize?: number; eventName?: string; category?: string; userId?: string; startDate?: string; endDate?: string
+}) {
+  const qs = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => { if (v !== undefined) qs.set(k, String(v)) })
+  return request<{ items: TrackEventItem[]; total: number; hasMore: boolean }>(
+    `/admin/track/events?${qs}`, { apiBase: session.apiBase, accessToken: session.accessToken }
+  )
+}
+
+export async function getTrackRules(session: AdminSession) {
+  return request<any[]>(`/admin/track/rules`, { apiBase: session.apiBase, accessToken: session.accessToken })
+}
+
+export async function updateTrackRule(session: AdminSession, ruleId: string, body: { enabled?: boolean; sampleRate?: number; retentionDays?: number }) {
+  return request<any>(`/admin/track/rules/${ruleId}`, { apiBase: session.apiBase, accessToken: session.accessToken, method: 'PATCH', body: JSON.stringify(body) })
+}
+
+export async function getTrackRealtimeStream(session: AdminSession, limit = 50) {
+  return request<TrackEventItem[]>(`/admin/track/realtime?limit=${limit}`, { apiBase: session.apiBase, accessToken: session.accessToken })
+}
+
+export async function seedTrackRules(session: AdminSession) {
+  return request<{ seeded: number }>(`/admin/track/rules/seed`, { apiBase: session.apiBase, accessToken: session.accessToken, method: 'POST' })
 }
