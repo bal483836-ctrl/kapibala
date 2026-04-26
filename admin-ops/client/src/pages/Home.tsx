@@ -3045,6 +3045,7 @@ function TutorialPicker({
 }
 
 /** AI 工具编辑表单弹窗 */
+/** AI 工具所见即所得编辑弹窗 */
 function ToolFormModal({
   session, tool, onClose, onSaved
 }: {
@@ -3054,7 +3055,7 @@ function ToolFormModal({
   onSaved: () => void
 }) {
   const isNew = !tool
-  // ===== 基础字段 =====
+  // ===== 所有字段状态 =====
   const [name, setName] = useState(tool?.name || '')
   const [slug, setSlug] = useState(tool?.slug || '')
   const [tagline, setTagline] = useState(tool?.tagline || '')
@@ -3067,7 +3068,6 @@ function ToolFormModal({
   const [tagInput, setTagInput] = useState('')
   const [tags, setTags] = useState<string[]>(tool?.tags || [])
   const [status, setStatus] = useState<string>(tool?.status || 'published')
-  // ===== 详情页内容字段 =====
   const [introHeading, setIntroHeading] = useState(tool?.introHeading || '')
   const [introParagraphs, setIntroParagraphs] = useState<string[]>(tool?.introParagraphs?.length ? tool.introParagraphs : [''])
   const [features, setFeatures] = useState<Array<{ icon: string; label: string }>>(
@@ -3089,21 +3089,20 @@ function ToolFormModal({
   const [quickLinks, setQuickLinks] = useState<Array<{ icon: string; label: string; url?: string }>>(
     tool?.quickLinks?.length ? tool.quickLinks : [{ icon: '🌐', label: '', url: '' }]
   )
-  // ===== 相关教程 =====
   const [tutorials, setTutorials] = useState<Array<{ sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number; _title?: string }>>(
     tool?.tutorials?.map(t => ({ ...t, _title: undefined })) || []
   )
   const [saving, setSaving] = useState(false)
-  const [activeTab, setActiveTab] = useState<'basic' | 'intro' | 'features' | 'pricing' | 'usage' | 'faq' | 'links' | 'tutorials'>('basic')
+  const [openFaq, setOpenFaq] = useState<number | null>(null)
+  const [showTutorialPicker, setShowTutorialPicker] = useState(false)
+  const [showMeta, setShowMeta] = useState(false)
 
   useEffect(() => {
     if (tool?.id && tool.tutorials?.length) {
       getToolTutorials(session, tool.id).then(res => {
         setTutorials(res.items.map((item: any) => ({
-          sourceType: item.sourceType,
-          sourceId: item.sourceId,
-          sortOrder: item.sortOrder,
-          _title: item.detail?.title || item.sourceId,
+          sourceType: item.sourceType, sourceId: item.sourceId,
+          sortOrder: item.sortOrder, _title: item.detail?.title || item.sourceId,
         })))
       }).catch(() => {})
     }
@@ -3146,245 +3145,311 @@ function ToolFormModal({
     } finally { setSaving(false) }
   }
 
-  const fldLabel = (text: string, required = false) => (
-    <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>{text}{required && <span style={{ color: '#dc2626', marginLeft: 2 }}>*</span>}</label>
-  )
-  const fi = { width: '100%', padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #d1d5db', boxSizing: 'border-box' as const, fontFamily: 'inherit' }
-  const ta = { ...fi, resize: 'vertical' as const }
-  const addRowBtn = (onClick: () => void, label = '+ 添加一行') => (
-    <button type="button" onClick={onClick} style={{ fontSize: 12, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 6, padding: '4px 12px', cursor: 'pointer', marginTop: 6 }}>{label}</button>
-  )
-  const delBtn = (onClick: () => void) => (
-    <button type="button" onClick={onClick} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', fontSize: 16, padding: '0 4px', lineHeight: 1, flexShrink: 0 }}>✕</button>
-  )
+  const pricingLabel: Record<string, string> = { free: '免费', freemium: 'Freemium', paid: '付费' }
+  const pricingColor: Record<string, string> = { free: '#065f46', freemium: '#1e40af', paid: '#7c3aed' }
+  const pricingBg: Record<string, string> = { free: '#d1fae5', freemium: '#dbeafe', paid: '#ede9fe' }
 
-  const TABS = [
-    { key: 'basic', label: '基本信息' },
-    { key: 'intro', label: '工具介绍' },
-    { key: 'features', label: '功能特性' },
-    { key: 'pricing', label: '产品定价' },
-    { key: 'usage', label: '使用方法' },
-    { key: 'faq', label: '常见问题' },
-    { key: 'links', label: '快速链接' },
-    { key: 'tutorials', label: `相关教程${tutorials.length > 0 ? ` (${tutorials.length})` : ''}` },
-  ]
+  // 内联编辑样式 - 让输入框看起来像普通文本
+  const inlineInput = (extraStyle?: React.CSSProperties): React.CSSProperties => ({
+    background: 'transparent', border: 'none', outline: 'none',
+    borderBottom: '1.5px dashed rgba(200,132,46,0.5)', fontFamily: 'inherit',
+    color: 'inherit', fontSize: 'inherit', fontWeight: 'inherit',
+    lineHeight: 'inherit', padding: '0 2px', width: '100%',
+    cursor: 'text', ...extraStyle,
+  })
+  const inlineTA = (extraStyle?: React.CSSProperties): React.CSSProperties => ({
+    ...inlineInput(extraStyle), resize: 'none', display: 'block',
+    overflow: 'hidden', minHeight: '1.4em',
+  })
+
+  const editHint = { fontSize: 10, color: 'rgba(200,132,46,0.7)', marginLeft: 6, fontWeight: 400, fontStyle: 'italic' }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
-      <div style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 780, maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 8px 40px rgba(0,0,0,0.18)' }} onClick={e => e.stopPropagation()}>
-        {/* 标题栏 */}
-        <div style={{ padding: '14px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d26' }}>{isNew ? '➕ 新增 AI 工具' : `✏️ 编辑：${tool?.name}`}</div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#9ca3af', lineHeight: 1 }}>✕</button>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: '0' }} onClick={onClose}>
+      <div style={{ background: '#f5f3ef', width: '100%', maxWidth: 1100, display: 'flex', flexDirection: 'column', boxShadow: '0 0 60px rgba(0,0,0,0.3)', margin: '0 auto' }} onClick={e => e.stopPropagation()}>
+
+        {/* ── 顶部操作栏 ── */}
+        <div style={{ background: '#1a1d26', padding: '10px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>← 返回</button>
+            <span style={{ color: '#6b7280', fontSize: 12 }}>|</span>
+            <span style={{ color: '#e5e7eb', fontSize: 13, fontWeight: 600 }}>{isNew ? '新建 AI 工具' : `编辑：${tool?.name}`}</span>
+            <span style={{ fontSize: 10, color: 'rgba(200,132,46,0.8)', background: 'rgba(200,132,46,0.15)', padding: '2px 8px', borderRadius: 4 }}>点击虚线下划线处直接编辑</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button type="button" onClick={() => setShowMeta(!showMeta)} style={{ padding: '5px 12px', borderRadius: 6, background: showMeta ? 'rgba(200,132,46,0.3)' : 'rgba(255,255,255,0.1)', color: '#e5e7eb', fontSize: 12, border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer' }}>⚙ 元数据</button>
+            <select value={status} onChange={e => setStatus(e.target.value)} style={{ padding: '5px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', color: '#e5e7eb', fontSize: 12, border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer' }}>
+              <option value="published">✅ 已上架</option>
+              <option value="pending">⏳ 待审核</option>
+              <option value="paused">⏸ 已暂停</option>
+              <option value="rejected">❌ 已拒绝</option>
+            </select>
+            <button type="button" onClick={onClose} style={{ padding: '5px 12px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', color: '#e5e7eb', fontSize: 12, border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer' }}>取消</button>
+            <button type="button" onClick={handleSave} disabled={saving} style={{ padding: '5px 16px', borderRadius: 6, background: '#c8842e', color: '#fff', fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer' }}>{saving ? '保存中...' : (isNew ? '创建工具' : '保存修改')}</button>
+          </div>
         </div>
-        {/* Tab 导航 */}
-        <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid #e5e7eb', padding: '0 16px', overflowX: 'auto', flexShrink: 0 }}>
-          {TABS.map(t => (
-            <button key={t.key} type="button" onClick={() => setActiveTab(t.key as any)}
-              style={{ padding: '9px 14px', fontSize: 12, fontWeight: activeTab === t.key ? 700 : 400, color: activeTab === t.key ? '#c8842e' : '#6b7280', background: 'none', border: 'none', borderBottom: activeTab === t.key ? '2px solid #c8842e' : '2px solid transparent', cursor: 'pointer', marginBottom: -1, whiteSpace: 'nowrap' }}>{t.label}</button>
-          ))}
-        </div>
-        {/* 内容区 */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
 
-          {/* ── 基本信息 ── */}
-          {activeTab === 'basic' && (
-            <div style={{ display: 'grid', gap: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>{fldLabel('工具名称', true)}<input style={fi} value={name} onChange={e => setName(e.target.value)} placeholder="如：DeepSeek" /></div>
-                <div>{fldLabel('Slug（URL标识，可选）')}<input style={fi} value={slug} onChange={e => setSlug(e.target.value)} placeholder="如：deepseek（小写字母/数字/连字符）" /></div>
-              </div>
-              <div>{fldLabel('一句话简介（tagline）')}<input style={fi} value={tagline} onChange={e => setTagline(e.target.value)} placeholder="如：官方 API 兼容 OpenAI，128K 上下文，输入输出成本极低。" /></div>
-              <div>{fldLabel('详细描述', true)}<textarea style={ta} value={description} onChange={e => setDescription(e.target.value)} rows={4} placeholder="工具的功能、特点、使用场景等（显示在工具卡片和列表中）" /></div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                <div>{fldLabel('分类', true)}<input style={fi} value={category} onChange={e => setCategory(e.target.value)} placeholder="如：文本生成" /></div>
-                <div>{fldLabel('定价模式')}
-                  <select value={pricing} onChange={e => setPricing(e.target.value as any)} style={fi}>
-                    <option value="free">免费 (Free)</option>
-                    <option value="freemium">Freemium</option>
-                    <option value="paid">付费 (Paid)</option>
-                  </select>
-                </div>
-                <div>{fldLabel('发布状态')}
-                  <select value={status} onChange={e => setStatus(e.target.value)} style={fi}>
-                    <option value="published">✅ 已上架</option>
-                    <option value="pending">⏳ 待审核</option>
-                    <option value="paused">⏸ 已暂停</option>
-                    <option value="rejected">❌ 已拒绝</option>
-                  </select>
-                </div>
-              </div>
-              <div>{fldLabel('官网链接', true)}<input style={fi} value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." /></div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>{fldLabel('图标 URL（方形）')}<input style={fi} value={icon} onChange={e => setIcon(e.target.value)} placeholder="https://...（建议 64×64 以上）" /></div>
-                <div>{fldLabel('封面图 URL（宽幅）')}<input style={fi} value={cover} onChange={e => setCover(e.target.value)} placeholder="https://...（建议 16:9）" /></div>
-              </div>
-              <div>
-                {fldLabel('标签（最多10个）')}
-                <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                  {tags.map(tag => (
-                    <span key={tag} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 12, fontWeight: 600 }}>
-                      {tag}
-                      <button type="button" onClick={() => setTags(tags.filter(t => t !== tag))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#b45309', fontSize: 12, padding: 0, lineHeight: 1 }}>✕</button>
-                    </span>
-                  ))}
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input style={{ ...fi, flex: 1 }} value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())} placeholder="输入标签后按 Enter 或点击添加" />
-                  <button type="button" className="btn btn-xs" onClick={addTag} disabled={!tagInput.trim() || tags.length >= 10}>添加</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ── 工具介绍 ── */}
-          {activeTab === 'intro' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台「🔎 {工具名} 是什么」区块，支持多段落正文。</div>
-              <div>{fldLabel('介绍标题（可选，默认为「{工具名} 是什么」）')}<input style={fi} value={introHeading} onChange={e => setIntroHeading(e.target.value)} placeholder="如：DeepSeek 是什么" /></div>
-              <div>
-                {fldLabel('介绍段落（每行一段）')}
-                {introParagraphs.map((p, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'flex-start' }}>
-                    <textarea style={{ ...ta, flex: 1 }} value={p} onChange={e => { const a = [...introParagraphs]; a[i] = e.target.value; setIntroParagraphs(a) }} rows={3} placeholder={`第 ${i + 1} 段正文...`} />
-                    {introParagraphs.length > 1 && delBtn(() => setIntroParagraphs(introParagraphs.filter((_, j) => j !== i)))}
-                  </div>
-                ))}
-                {addRowBtn(() => setIntroParagraphs([...introParagraphs, '']), '+ 添加段落')}
-              </div>
-            </div>
-          )}
-
-          {/* ── 功能特性 ── */}
-          {activeTab === 'features' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台头部「功能特性网格」（最多8个图标+标签）和「⚡ 主要功能」要点列表。</div>
-              <div>
-                {fldLabel('功能特性图标卡片（显示在工具头部，最多8个）')}
-                {features.map((f, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center' }}>
-                    <input style={{ ...fi, width: 64 }} value={f.icon} onChange={e => { const a = [...features]; a[i] = { ...a[i], icon: e.target.value }; setFeatures(a) }} placeholder="🔧" />
-                    <input style={{ ...fi, flex: 1 }} value={f.label} onChange={e => { const a = [...features]; a[i] = { ...a[i], label: e.target.value }; setFeatures(a) }} placeholder="功能标签，如：智能对话" />
-                    {features.length > 1 && delBtn(() => setFeatures(features.filter((_, j) => j !== i)))}
-                  </div>
-                ))}
-                {features.length < 8 && addRowBtn(() => setFeatures([...features, { icon: '🔧', label: '' }]), '+ 添加功能卡片')}
-              </div>
-              <div>
-                {fldLabel('主要功能要点列表（格式：功能名称：功能说明）')}
-                {featureBullets.map((b, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-                    <input style={{ ...fi, flex: 1 }} value={b} onChange={e => { const a = [...featureBullets]; a[i] = e.target.value; setFeatureBullets(a) }} placeholder="如：OpenAI 兼容：官方文档明确支持 OpenAI SDK 与兼容 OpenAI API 的软件接入。" />
-                    {featureBullets.length > 1 && delBtn(() => setFeatureBullets(featureBullets.filter((_, j) => j !== i)))}
-                  </div>
-                ))}
-                {addRowBtn(() => setFeatureBullets([...featureBullets, '']), '+ 添加功能要点')}
-              </div>
-            </div>
-          )}
-
-          {/* ── 产品定价 ── */}
-          {activeTab === 'pricing' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台「💰 产品定价」区块，可设置多个定价方案，勾选高亮的方案会有特殊样式。</div>
-              {plans.map((p, i) => (
-                <div key={i} style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 12, background: p.highlight ? '#fffbeb' : '#fafafa' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>方案 {i + 1}</span>
-                    <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                      <label style={{ fontSize: 12, color: '#6b7280', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={!!p.highlight} onChange={e => { const a = [...plans]; a[i] = { ...a[i], highlight: e.target.checked }; setPlans(a) }} />
-                        高亮显示
-                      </label>
-                      {plans.length > 1 && delBtn(() => setPlans(plans.filter((_, j) => j !== i)))}
-                    </div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 8 }}>
-                    <div>{fldLabel('方案名称')}<input style={fi} value={p.name} onChange={e => { const a = [...plans]; a[i] = { ...a[i], name: e.target.value }; setPlans(a) }} placeholder="如：网页端、API、Reasoner" /></div>
-                    <div>{fldLabel('价格')}<input style={fi} value={p.price} onChange={e => { const a = [...plans]; a[i] = { ...a[i], price: e.target.value }; setPlans(a) }} placeholder="如：免费体验、$0.28/$0.42、32K 默认输出" /></div>
-                  </div>
-                  <div>{fldLabel('方案描述（可换行）')}<textarea style={ta} value={p.desc} onChange={e => { const a = [...plans]; a[i] = { ...a[i], desc: e.target.value }; setPlans(a) }} rows={3} placeholder="如：官方网页/APP\n适合快速试用\n具体额度以官网为准" /></div>
-                </div>
-              ))}
-              {plans.length < 5 && addRowBtn(() => setPlans([...plans, { name: '', price: '', desc: '' }]), '+ 添加定价方案')}
-            </div>
-          )}
-
-          {/* ── 使用方法 ── */}
-          {activeTab === 'usage' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台「📘 使用方法」区块，可设置多个步骤，以及代码示例。</div>
-              {usageSections.map((s, i) => (
-                <div key={i} style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 12, background: '#fafafa' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>步骤 {i + 1}</span>
-                    {usageSections.length > 1 && delBtn(() => setUsageSections(usageSections.filter((_, j) => j !== i)))}
-                  </div>
-                  <div style={{ marginBottom: 8 }}>{fldLabel('步骤标题')}<input style={fi} value={s.title} onChange={e => { const a = [...usageSections]; a[i] = { ...a[i], title: e.target.value }; setUsageSections(a) }} placeholder="如：方法1：网页端、方法2：API 调用" /></div>
-                  <div>{fldLabel('步骤说明')}<textarea style={ta} value={s.body} onChange={e => { const a = [...usageSections]; a[i] = { ...a[i], body: e.target.value }; setUsageSections(a) }} rows={3} placeholder="该步骤的详细说明..." /></div>
-                </div>
-              ))}
-              {addRowBtn(() => setUsageSections([...usageSections, { title: '', body: '' }]), '+ 添加使用步骤')}
-              <div>
-                {fldLabel('代码示例（可选，显示在使用方法区块底部）')}
-                <textarea style={{ ...ta, fontFamily: 'monospace', fontSize: 12 }} value={codeExample} onChange={e => setCodeExample(e.target.value)} rows={6} placeholder="# 代码示例\nfrom openai import OpenAI\nclient = OpenAI(api_key='sk-xxx', base_url='https://api.deepseek.com')" />
-              </div>
-            </div>
-          )}
-
-          {/* ── 常见问题 ── */}
-          {activeTab === 'faq' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台「❓ 常见问题」区块，点击问题可展开答案。</div>
-              {faqItems.map((f, i) => (
-                <div key={i} style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 12, background: '#fafafa' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>问题 {i + 1}</span>
-                    {faqItems.length > 1 && delBtn(() => setFaqItems(faqItems.filter((_, j) => j !== i)))}
-                  </div>
-                  <div style={{ marginBottom: 8 }}>{fldLabel('问题')}<input style={fi} value={f.q} onChange={e => { const a = [...faqItems]; a[i] = { ...a[i], q: e.target.value }; setFaqItems(a) }} placeholder="如：DeepSeek 支持哪些编程语言的 SDK？" /></div>
-                  <div>{fldLabel('答案')}<textarea style={ta} value={f.a} onChange={e => { const a = [...faqItems]; a[i] = { ...a[i], a: e.target.value }; setFaqItems(a) }} rows={3} placeholder="详细回答..." /></div>
-                </div>
-              ))}
-              {addRowBtn(() => setFaqItems([...faqItems, { q: '', a: '' }]), '+ 添加问题')}
-            </div>
-          )}
-
-          {/* ── 快速链接 ── */}
-          {activeTab === 'links' && (
-            <div style={{ display: 'grid', gap: 16 }}>
-              <div style={{ padding: '8px 12px', background: '#f0f9ff', borderRadius: 8, fontSize: 12, color: '#0369a1' }}>对应前台头部右侧的「快速链接」功能图标区（最多6个），如「智能对话」「代码生成」等入口。</div>
-              {quickLinks.map((l, i) => (
-                <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input style={{ ...fi, width: 64 }} value={l.icon} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], icon: e.target.value }; setQuickLinks(a) }} placeholder="🌐" />
-                  <input style={{ ...fi, flex: 1 }} value={l.label} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], label: e.target.value }; setQuickLinks(a) }} placeholder="链接标签，如：智能对话" />
-                  <input style={{ ...fi, flex: 2 }} value={l.url || ''} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], url: e.target.value }; setQuickLinks(a) }} placeholder="跳转链接（可选）" />
-                  {quickLinks.length > 1 && delBtn(() => setQuickLinks(quickLinks.filter((_, j) => j !== i)))}
-                </div>
-              ))}
-              {quickLinks.length < 6 && addRowBtn(() => setQuickLinks([...quickLinks, { icon: '🌐', label: '', url: '' }]), '+ 添加快速链接')}
-            </div>
-          )}
-
-          {/* ── 相关教程 ── */}
-          {activeTab === 'tutorials' && (
+        {/* ── 元数据面板（可折叠）── */}
+        {showMeta && (
+          <div style={{ background: '#fff', borderBottom: '1px solid #e5e7eb', padding: '14px 20px', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, flexShrink: 0 }}>
             <div>
-              <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 10 }}>选择已审核通过的帖子、视频或专栏作为该工具的相关教程，将显示在工具详情页右侧。</div>
-              <TutorialPicker session={session} selected={tutorials} onChange={setTutorials} />
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>Slug（URL标识）</div>
+              <input value={slug} onChange={e => setSlug(e.target.value)} placeholder="如：deepseek" style={{ width: '100%', padding: '5px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 5, boxSizing: 'border-box' as const }} />
             </div>
-          )}
-        </div>
-        {/* 底部按钮 */}
-        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', gap: 8, justifyContent: 'flex-end', flexShrink: 0 }}>
-          <button type="button" className="btn btn-sm" onClick={onClose}>取消</button>
-          <button type="button" className="btn btn-p btn-sm" onClick={handleSave} disabled={saving}>{saving ? '保存中...' : (isNew ? '创建工具' : '保存修改')}</button>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>官网链接 *</div>
+              <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '5px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 5, boxSizing: 'border-box' as const }} />
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>图标 URL（方形）</div>
+              <input value={icon} onChange={e => setIcon(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '5px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 5, boxSizing: 'border-box' as const }} />
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>封面图 URL（宽幅）</div>
+              <input value={cover} onChange={e => setCover(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '5px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 5, boxSizing: 'border-box' as const }} />
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>定价模式</div>
+              <select value={pricing} onChange={e => setPricing(e.target.value as any)} style={{ width: '100%', padding: '5px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 5 }}>
+                <option value="free">免费 (Free)</option>
+                <option value="freemium">Freemium</option>
+                <option value="paid">付费 (Paid)</option>
+              </select>
+            </div>
+            <div style={{ gridColumn: 'span 3' }}>
+              <div style={{ fontSize: 10, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>标签（最多10个，Enter添加）</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {tags.map(tag => (
+                  <span key={tag} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '2px 7px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 11 }}>
+                    {tag}
+                    <button type="button" onClick={() => setTags(tags.filter(t => t !== tag))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#b45309', fontSize: 11, padding: 0 }}>×</button>
+                  </span>
+                ))}
+                <input value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())} placeholder="输入标签后按 Enter" style={{ padding: '3px 8px', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 5, minWidth: 120 }} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── 主体内容：完全复刻前台布局 ── */}
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+
+          {/* ── 工具头部（Hero）── */}
+          <div style={{ background: '#fff', padding: '16px 24px 12px', borderBottom: '0.5px solid #e5e7eb' }}>
+            <div style={{ display: 'flex', gap: 18, alignItems: 'flex-start', marginBottom: 14 }}>
+              {/* 图标 */}
+              <div style={{ width: 80, height: 80, borderRadius: 14, background: icon ? 'transparent' : 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 42, flexShrink: 0, overflow: 'hidden', border: '1px solid #e5e7eb', position: 'relative', cursor: 'pointer' }} title="点击修改图标URL（在元数据面板中）" onClick={() => setShowMeta(true)}>
+                {icon ? <img src={icon} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} /> : '🤖'}
+                <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity .2s' }} onMouseEnter={e => (e.currentTarget.style.opacity = '1')} onMouseLeave={e => (e.currentTarget.style.opacity = '0')}>
+                  <span style={{ color: '#fff', fontSize: 11 }}>修改</span>
+                </div>
+              </div>
+              {/* 主信息 */}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 5 }}>
+                  <input value={category} onChange={e => setCategory(e.target.value)} placeholder="分类" style={{ ...inlineInput(), fontSize: 11, padding: '2px 8px', borderRadius: 6, background: '#dbeafe', color: '#1e40af', fontWeight: 600, width: 'auto', minWidth: 60, borderBottom: '1.5px dashed rgba(200,132,46,0.5)' }} />
+                  <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: pricingBg[pricing] || '#f3f4f6', color: pricingColor[pricing] || '#374151', fontWeight: 600, cursor: 'pointer' }} onClick={() => setShowMeta(true)} title="在元数据面板修改定价模式">{pricingLabel[pricing] || pricing}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <input value={name} onChange={e => setName(e.target.value)} placeholder="工具名称" style={{ ...inlineInput(), fontSize: 24, fontWeight: 650, color: '#1a1d26', lineHeight: 1.08 }} />
+                </div>
+                <input value={tagline} onChange={e => setTagline(e.target.value)} placeholder="一句话简介（tagline）" style={{ ...inlineInput(), fontSize: 11, color: '#6b7280', marginBottom: 8, lineHeight: 1.6 }} />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  <button type="button" style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#c8842e', color: '#fff', fontSize: 10.5, fontWeight: 600, border: 'none', cursor: 'default' }}>访问官网 ›</button>
+                  <button type="button" style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#f3f4f6', color: '#374151', fontSize: 10.5, border: '1px solid #e5e7eb', cursor: 'default' }}>☆ 收藏</button>
+                  <button type="button" style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#f3f4f6', color: '#374151', fontSize: 10.5, border: '1px solid #e5e7eb', cursor: 'default' }}>↗ 分享</button>
+                </div>
+              </div>
+              {/* 功能特性网格 */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, minWidth: 340 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {features.map((f, i) => (
+                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: '#f3f4f6', minWidth: 72, position: 'relative' }}>
+                      <input value={f.icon} onChange={e => { const a = [...features]; a[i] = { ...a[i], icon: e.target.value }; setFeatures(a) }} style={{ ...inlineInput(), fontSize: 20, textAlign: 'center', width: 32 }} />
+                      <input value={f.label} onChange={e => { const a = [...features]; a[i] = { ...a[i], label: e.target.value }; setFeatures(a) }} placeholder="功能" style={{ ...inlineInput(), fontSize: 10, color: '#6b7280', textAlign: 'center', width: 60 }} />
+                      {features.length > 1 && <button type="button" onClick={() => setFeatures(features.filter((_, j) => j !== i))} style={{ position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>×</button>}
+                    </div>
+                  ))}
+                  {features.length < 8 && (
+                    <button type="button" onClick={() => setFeatures([...features, { icon: '🔧', label: '' }])} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: 'transparent', border: '1.5px dashed #c8842e', minWidth: 72, cursor: 'pointer', color: '#c8842e', fontSize: 11 }}>+</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ── 主体布局（左主 + 右侧栏）── */}
+          <div style={{ display: 'flex', gap: 24, padding: '0 20px', alignItems: 'flex-start' }}>
+
+            {/* ── 左侧主内容 ── */}
+            <div style={{ flex: 1, minWidth: 0, paddingLeft: 16, paddingTop: 4 }}>
+
+              {/* 封面图 */}
+              {cover && <img src={cover} alt="" style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 10, margin: '16px 0', border: '1px solid #e5e7eb' }} />}
+              {!cover && (
+                <div onClick={() => setShowMeta(true)} style={{ margin: '12px 0', padding: '10px 14px', border: '1.5px dashed rgba(200,132,46,0.4)', borderRadius: 8, fontSize: 11, color: 'rgba(200,132,46,0.7)', cursor: 'pointer', textAlign: 'center' }}>点击「⚙ 元数据」设置封面图 URL</div>
+              )}
+
+              {/* 工具介绍 */}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  🔎 <input value={introHeading || (name ? `${name} 是什么` : '工具介绍标题')} onChange={e => setIntroHeading(e.target.value)} style={{ ...inlineInput(), fontSize: 14, fontWeight: 600, color: '#1a1d26', flex: 1 }} placeholder="介绍标题" />
+                  <span style={editHint}>标题</span>
+                </div>
+                <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
+                  {introParagraphs.map((p, i) => (
+                    <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'flex-start' }}>
+                      <textarea value={p} onChange={e => { const a = [...introParagraphs]; a[i] = e.target.value; setIntroParagraphs(a) }} placeholder={`第 ${i + 1} 段介绍文字...`} rows={2} style={{ ...inlineTA(), flex: 1, fontSize: 13, color: '#6b7280', lineHeight: 1.8 }} />
+                      {introParagraphs.length > 1 && <button type="button" onClick={() => setIntroParagraphs(introParagraphs.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 14, flexShrink: 0, padding: '2px 4px' }}>×</button>}
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => setIntroParagraphs([...introParagraphs, ''])} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 5, padding: '2px 10px', cursor: 'pointer', marginTop: 4 }}>+ 添加段落</button>
+                </div>
+              </div>
+
+              {/* 主要功能 */}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>⚡ 主要功能</div>
+                <ul style={{ margin: 0, padding: '0 0 0 18px', fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
+                  {featureBullets.map((b, i) => (
+                    <li key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, listStyle: 'disc' }}>
+                      <input value={b} onChange={e => { const a = [...featureBullets]; a[i] = e.target.value; setFeatureBullets(a) }} placeholder="功能名称：功能说明（用：分隔会加粗前半部分）" style={{ ...inlineInput(), fontSize: 13, color: '#6b7280', flex: 1 }} />
+                      {featureBullets.length > 1 && <button type="button" onClick={() => setFeatureBullets(featureBullets.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 14, flexShrink: 0 }}>×</button>}
+                    </li>
+                  ))}
+                </ul>
+                <button type="button" onClick={() => setFeatureBullets([...featureBullets, ''])} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 5, padding: '2px 10px', cursor: 'pointer', marginTop: 6, marginLeft: 18 }}>+ 添加功能要点</button>
+              </div>
+
+              {/* 产品定价 */}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>💰 产品定价</div>
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(plans.length + 1, 4)}, 1fr)`, gap: 10, marginBottom: 10 }}>
+                  {plans.map((p, i) => (
+                    <div key={i} style={{ background: '#f3f4f6', borderRadius: 10, padding: 16, border: p.highlight ? '1.5px solid #c8842e' : '0.5px solid #e5e7eb', position: 'relative' }}>
+                      <button type="button" onClick={() => setPlans(plans.filter((_, j) => j !== i))} style={{ position: 'absolute', top: 6, right: 6, background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 13, lineHeight: 1 }}>×</button>
+                      <label style={{ fontSize: 10, color: '#9ca3af', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 6, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={!!p.highlight} onChange={e => { const a = [...plans]; a[i] = { ...a[i], highlight: e.target.checked }; setPlans(a) }} />
+                        高亮
+                      </label>
+                      <input value={p.name} onChange={e => { const a = [...plans]; a[i] = { ...a[i], name: e.target.value }; setPlans(a) }} placeholder="方案名称" style={{ ...inlineInput(), fontSize: 12, fontWeight: 500, color: '#1a1d26', marginBottom: 4 }} />
+                      <input value={p.price} onChange={e => { const a = [...plans]; a[i] = { ...a[i], price: e.target.value }; setPlans(a) }} placeholder="价格" style={{ ...inlineInput(), fontSize: 16, fontWeight: 600, color: '#c8842e', marginBottom: 6 }} />
+                      <textarea value={p.desc} onChange={e => { const a = [...plans]; a[i] = { ...a[i], desc: e.target.value }; setPlans(a) }} placeholder="方案描述（可换行）" rows={3} style={{ ...inlineTA(), fontSize: 10.5, color: '#6b7280', lineHeight: 1.6 }} />
+                    </div>
+                  ))}
+                  {plans.length < 5 && (
+                    <button type="button" onClick={() => setPlans([...plans, { name: '', price: '', desc: '' }])} style={{ background: 'transparent', border: '1.5px dashed #c8842e', borderRadius: 10, padding: 16, cursor: 'pointer', color: '#c8842e', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>+ 添加方案</button>
+                  )}
+                </div>
+              </div>
+
+              {/* 使用方法 */}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>📘 使用方法</div>
+                <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
+                  {usageSections.map((s, i) => (
+                    <div key={i} style={{ marginBottom: 12, position: 'relative', paddingRight: 24 }}>
+                      <button type="button" onClick={() => setUsageSections(usageSections.filter((_, j) => j !== i))} style={{ position: 'absolute', top: 0, right: 0, background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 13 }}>×</button>
+                      <input value={s.title} onChange={e => { const a = [...usageSections]; a[i] = { ...a[i], title: e.target.value }; setUsageSections(a) }} placeholder="步骤标题（如：方法1：网页端）" style={{ ...inlineInput(), fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 4 }} />
+                      <textarea value={s.body} onChange={e => { const a = [...usageSections]; a[i] = { ...a[i], body: e.target.value }; setUsageSections(a) }} placeholder="步骤说明..." rows={2} style={{ ...inlineTA(), fontSize: 13, color: '#6b7280' }} />
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => setUsageSections([...usageSections, { title: '', body: '' }])} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 5, padding: '2px 10px', cursor: 'pointer', marginBottom: 10 }}>+ 添加步骤</button>
+                </div>
+                <div style={{ position: 'relative', background: '#f3f4f6', borderRadius: 8, padding: '10px 12px', border: '0.5px solid #e5e7eb', marginTop: 10 }}>
+                  <div style={{ fontSize: 10, color: '#9ca3af', marginBottom: 4 }}>代码示例（可选）</div>
+                  <textarea value={codeExample} onChange={e => setCodeExample(e.target.value)} placeholder="# 代码示例..." rows={5} style={{ ...inlineTA(), fontFamily: 'monospace', fontSize: 11, color: '#0f766e', lineHeight: 1.6 }} />
+                </div>
+              </div>
+
+              {/* 常见问题 */}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>❓ 常见问题</div>
+                <div>
+                  {faqItems.map((f, i) => (
+                    <div key={i} style={{ borderBottom: '0.5px solid #e5e7eb', padding: '10px 0', position: 'relative', paddingRight: 24 }}>
+                      <button type="button" onClick={() => setFaqItems(faqItems.filter((_, j) => j !== i))} style={{ position: 'absolute', top: 10, right: 0, background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 13 }}>×</button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, cursor: 'pointer' }} onClick={() => setOpenFaq(openFaq === i ? null : i)}>
+                        <span style={{ color: '#c8842e', fontSize: 11, transform: openFaq === i ? 'rotate(90deg)' : 'none', display: 'inline-block', transition: 'transform .2s' }}>▸</span>
+                        <input value={f.q} onChange={e => { const a = [...faqItems]; a[i] = { ...a[i], q: e.target.value }; setFaqItems(a) }} onClick={e => e.stopPropagation()} placeholder="问题..." style={{ ...inlineInput(), fontSize: 12, fontWeight: 500, color: '#1a1d26', flex: 1 }} />
+                      </div>
+                      {openFaq === i && (
+                        <textarea value={f.a} onChange={e => { const a = [...faqItems]; a[i] = { ...a[i], a: e.target.value }; setFaqItems(a) }} placeholder="回答..." rows={3} style={{ ...inlineTA(), fontSize: 12, color: '#6b7280', lineHeight: 1.7, paddingLeft: 16 }} />
+                      )}
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => setFaqItems([...faqItems, { q: '', a: '' }])} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 5, padding: '2px 10px', cursor: 'pointer', marginTop: 8 }}>+ 添加问题</button>
+                </div>
+              </div>
+
+              {/* 描述（作为工具卡片摘要，不显示在详情页正文，但需要填写） */}
+              <div style={{ marginBottom: 22, padding: '12px 14px', background: '#fffbeb', borderRadius: 8, border: '1px solid #fde68a' }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: '#92400e', marginBottom: 6 }}>📋 工具卡片摘要（显示在工具列表卡片中，非详情页正文）</div>
+                <textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="工具的简短描述，显示在卡片列表中..." rows={3} style={{ width: '100%', padding: '6px 8px', fontSize: 12, border: '1px solid #fde68a', borderRadius: 5, background: 'transparent', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' as const }} />
+              </div>
+
+              {/* 标签 */}
+              {tags.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 20 }}>
+                  {tags.map(tag => <span key={tag} style={{ padding: '3px 10px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 12, fontWeight: 600 }}>{tag}</span>)}
+                </div>
+              )}
+            </div>
+
+            {/* ── 右侧栏 ── */}
+            <div style={{ width: 340, flexShrink: 0, position: 'sticky', top: 12, paddingTop: 4 }}>
+
+              {/* 相关教程 */}
+              <div style={{ marginBottom: 18 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>📚 相关教程</span>
+                  <button type="button" onClick={() => setShowTutorialPicker(!showTutorialPicker)} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px solid #c8842e', borderRadius: 5, padding: '2px 8px', cursor: 'pointer' }}>{showTutorialPicker ? '收起' : '+ 管理教程'}</button>
+                </div>
+                {showTutorialPicker && (
+                  <div style={{ marginBottom: 12, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
+                    <TutorialPicker session={session} selected={tutorials} onChange={setTutorials} />
+                  </div>
+                )}
+                {tutorials.length === 0 ? (
+                  <div style={{ background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 8, padding: 12, fontSize: 12, color: '#9ca3af' }}>暂未关联教程，点击「+ 管理教程」添加</div>
+                ) : (
+                  tutorials.map((t, i) => (
+                    <div key={i} style={{ background: '#f3f4f6', border: '0.5px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div>
+                        <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 3, background: '#e5e7eb', color: '#6b7280', marginRight: 6 }}>{TUTORIAL_TYPE_CFG[t.sourceType]?.label || t.sourceType}</span>
+                        <span style={{ fontSize: 12, color: '#374151' }}>{t._title || t.sourceId}</span>
+                      </div>
+                      <button type="button" onClick={() => setTutorials(tutorials.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 13 }}>×</button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* 快速链接 */}
+              <div style={{ marginBottom: 18 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>🔗 快速链接</div>
+                {quickLinks.map((l, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#f3f4f6', borderRadius: 8, marginBottom: 6, position: 'relative' }}>
+                    <input value={l.icon} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], icon: e.target.value }; setQuickLinks(a) }} style={{ ...inlineInput(), width: 28, fontSize: 16, textAlign: 'center', flexShrink: 0 }} />
+                    <input value={l.label} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], label: e.target.value }; setQuickLinks(a) }} placeholder="链接标签" style={{ ...inlineInput(), fontSize: 11, color: '#6b7280', flex: 1 }} />
+                    <input value={l.url || ''} onChange={e => { const a = [...quickLinks]; a[i] = { ...a[i], url: e.target.value }; setQuickLinks(a) }} placeholder="URL（可选）" style={{ ...inlineInput(), fontSize: 10, color: '#9ca3af', flex: 1 }} />
+                    {quickLinks.length > 1 && <button type="button" onClick={() => setQuickLinks(quickLinks.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: 13, flexShrink: 0 }}>×</button>}
+                  </div>
+                ))}
+                {quickLinks.length < 6 && (
+                  <button type="button" onClick={() => setQuickLinks([...quickLinks, { icon: '🌐', label: '', url: '' }])} style={{ fontSize: 11, color: '#c8842e', background: 'none', border: '1px dashed #c8842e', borderRadius: 5, padding: '2px 10px', cursor: 'pointer', width: '100%', marginTop: 4 }}>+ 添加快速链接</button>
+                )}
+              </div>
+
+            </div>
+          </div>
         </div>
       </div>
     </div>
   )
 }
 
-/** AI 工具前台预览弹窗（模拟社区展示效果） */
+/** AI 工具前台预览弹窗（只读模拟） */
 function ToolPreviewModal({ tool, onClose }: { tool: AdminTool; onClose: () => void }) {
   const pricingLabel: Record<string, string> = { free: '免费', freemium: 'Freemium', paid: '付费' }
   const pricingColor: Record<string, string> = { free: '#065f46', freemium: '#1e40af', paid: '#7c3aed' }
@@ -3399,169 +3464,140 @@ function ToolPreviewModal({ tool, onClose }: { tool: AdminTool; onClose: () => v
   const faqItems = tool.faqItems || []
   const quickLinks = tool.quickLinks || []
 
-  const sectionTitle = (icon: string, text: string) => (
-    <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d26', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-      <span>{icon}</span><span>{text}</span>
-    </div>
-  )
-
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
-      <div style={{ background: '#faf9f7', borderRadius: 14, width: '100%', maxWidth: 1040, maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 12px 48px rgba(0,0,0,0.22)' }} onClick={e => e.stopPropagation()}>
-        {/* 顶部标题栏 */}
-        <div style={{ padding: '10px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fff', borderRadius: '14px 14px 0 0', flexShrink: 0 }}>
-          <span style={{ fontSize: 12, color: '#9ca3af' }}>← 前台预览效果（模拟）</span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#9ca3af' }}>✕</button>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'stretch', justifyContent: 'center' }} onClick={onClose}>
+      <div style={{ background: '#f5f3ef', width: '100%', maxWidth: 1100, display: 'flex', flexDirection: 'column', boxShadow: '0 0 60px rgba(0,0,0,0.3)', margin: '0 auto' }} onClick={e => e.stopPropagation()}>
+        <div style={{ background: '#1a1d26', padding: '10px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 13, cursor: 'pointer' }}>← 返回</button>
+            <span style={{ color: '#6b7280', fontSize: 12 }}>|</span>
+            <span style={{ color: '#e5e7eb', fontSize: 13 }}>前台预览（只读）</span>
+          </div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#9ca3af', fontSize: 18, cursor: 'pointer' }}>✕</button>
         </div>
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          {/* 工具头部 Hero */}
-          <div style={{ background: '#fff', padding: '20px 28px', borderBottom: '1px solid #f0f0f0' }}>
-            <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', marginBottom: features.length > 0 ? 16 : 0 }}>
-              {tool.icon ? (
-                <img src={tool.icon} alt="" style={{ width: 72, height: 72, borderRadius: 16, objectFit: 'cover', border: '1px solid #e5e7eb', flexShrink: 0 }} />
-              ) : (
-                <div style={{ width: 72, height: 72, borderRadius: 16, background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, flexShrink: 0 }}>🤖</div>
-              )}
+          {/* Hero */}
+          <div style={{ background: '#fff', padding: '16px 24px 12px', borderBottom: '0.5px solid #e5e7eb' }}>
+            <div style={{ display: 'flex', gap: 18, alignItems: 'flex-start', marginBottom: features.length > 0 ? 14 : 0 }}>
+              <div style={{ width: 80, height: 80, borderRadius: 14, background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 42, flexShrink: 0, overflow: 'hidden' }}>
+                {tool.icon ? <img src={tool.icon} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '🤖'}
+              </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 5 }}>
                   <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: '#dbeafe', color: '#1e40af', fontWeight: 600 }}>{tool.category}</span>
                   <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: pricingBg[tool.pricing] || '#f3f4f6', color: pricingColor[tool.pricing] || '#374151', fontWeight: 600 }}>{pricingLabel[tool.pricing] || tool.pricing}</span>
                 </div>
-                <div style={{ fontSize: 24, fontWeight: 800, color: '#1a1d26', marginBottom: 4 }}>{tool.name}</div>
-                {tool.tagline && <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 10 }}>{tool.tagline}</div>}
+                <div style={{ fontSize: 24, fontWeight: 650, color: '#1a1d26', marginBottom: 4 }}>{tool.name}</div>
+                {tool.tagline && <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 8, lineHeight: 1.6 }}>{tool.tagline}</div>}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <a href={tool.url} target="_blank" rel="noreferrer" style={{ padding: '7px 18px', borderRadius: 8, background: '#c8842e', color: '#fff', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>访问官网 ›</a>
-                  <button type="button" style={{ padding: '7px 14px', borderRadius: 8, background: '#f3f4f6', color: '#374151', fontSize: 13, border: '1px solid #e5e7eb', cursor: 'pointer' }}>☆ 收藏</button>
-                  <button type="button" style={{ padding: '7px 14px', borderRadius: 8, background: '#f3f4f6', color: '#374151', fontSize: 13, border: '1px solid #e5e7eb', cursor: 'pointer' }}>↗ 分享</button>
+                  <button style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#c8842e', color: '#fff', fontSize: 10.5, fontWeight: 600, border: 'none' }}>访问官网 ›</button>
+                  <button style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#f3f4f6', color: '#374151', fontSize: 10.5, border: '1px solid #e5e7eb' }}>☆ 收藏</button>
+                  <button style={{ padding: '0 11px', minHeight: 28, borderRadius: 6, background: '#f3f4f6', color: '#374151', fontSize: 10.5, border: '1px solid #e5e7eb' }}>↗ 分享</button>
                 </div>
               </div>
-              {/* 快速链接图标网格 */}
-              {quickLinks.length > 0 && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 64px)', gap: 8, flexShrink: 0 }}>
-                  {quickLinks.slice(0, 6).map((l, i) => (
-                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '8px 4px', borderRadius: 8, background: '#f9fafb', border: '1px solid #e5e7eb', cursor: 'pointer' }}>
-                      <span style={{ fontSize: 20 }}>{l.icon}</span>
-                      <span style={{ fontSize: 10, color: '#6b7280', textAlign: 'center', lineHeight: 1.2 }}>{l.label}</span>
+              {features.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', minWidth: 340, maxWidth: 360 }}>
+                  {features.map((f, i) => (
+                    <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 14px', borderRadius: 10, background: '#f3f4f6', minWidth: 72 }}>
+                      <span style={{ fontSize: 20 }}>{f.icon}</span>
+                      <span style={{ fontSize: 10, color: '#6b7280', textAlign: 'center' }}>{f.label}</span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-            {/* 功能特性网格 */}
-            {features.length > 0 && (
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                {features.map((f, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: '#f3f4f6', border: '1px solid #e5e7eb' }}>
-                    <span style={{ fontSize: 16 }}>{f.icon}</span>
-                    <span style={{ fontSize: 12, color: '#374151', fontWeight: 500 }}>{f.label}</span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
-
-          {/* 主体内容 + 右侧栏 */}
-          <div style={{ display: 'flex', gap: 0 }}>
-            {/* 左侧主内容 */}
-            <div style={{ flex: 1, padding: '24px 28px', minWidth: 0 }}>
-              {/* 封面图 */}
-              {tool.cover && <img src={tool.cover} alt="" style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 10, marginBottom: 24, border: '1px solid #e5e7eb' }} />}
-
-              {/* 工具介绍 */}
-              <div style={{ marginBottom: 24 }}>
-                {sectionTitle('🔎', introHeading)}
-                <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.9 }}>
+          <div style={{ display: 'flex', gap: 24, padding: '0 20px', alignItems: 'flex-start' }}>
+            <div style={{ flex: 1, minWidth: 0, paddingLeft: 16, paddingTop: 4 }}>
+              {tool.cover && <img src={tool.cover} alt="" style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 10, margin: '16px 0', border: '1px solid #e5e7eb' }} />}
+              <div style={{ marginBottom: 22 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>🔎 {introHeading}</div>
+                <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
                   {introParagraphs.map((p, i) => <p key={i} style={{ marginBottom: 10, margin: '0 0 10px' }}>{p}</p>)}
                 </div>
               </div>
-
-              {/* 主要功能 */}
               {featureBullets.length > 0 && (
-                <div style={{ marginBottom: 24 }}>
-                  {sectionTitle('⚡', '主要功能')}
-                  <ul style={{ margin: 0, padding: '0 0 0 18px', fontSize: 13, color: '#374151', lineHeight: 2 }}>
+                <div style={{ marginBottom: 22 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>⚡ 主要功能</div>
+                  <ul style={{ margin: 0, padding: '0 0 0 18px', fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
                     {featureBullets.map((b, i) => {
                       const [bold, ...rest] = b.split('：')
-                      return (
-                        <li key={i}>
-                          {rest.length > 0 ? <><strong>{bold}</strong>：{rest.join('：')}</> : b}
-                        </li>
-                      )
+                      return <li key={i}>{rest.length > 0 ? <><strong>{bold}</strong>：{rest.join('：')}</> : b}</li>
                     })}
                   </ul>
                 </div>
               )}
-
-              {/* 产品定价 */}
               {plans.length > 0 && (
-                <div style={{ marginBottom: 24 }}>
-                  {sectionTitle('💰', '产品定价')}
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(plans.length, 3)}, 1fr)`, gap: 12 }}>
+                <div style={{ marginBottom: 22 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>💰 产品定价</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(plans.length, 3)}, 1fr)`, gap: 10 }}>
                     {plans.map((p, i) => (
-                      <div key={i} style={{ border: p.highlight ? '2px solid #c8842e' : '1px solid #e5e7eb', borderRadius: 10, padding: 14, background: p.highlight ? '#fffbeb' : '#fff' }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#6b7280', marginBottom: 4 }}>{p.name}</div>
-                        <div style={{ fontSize: 18, fontWeight: 800, color: p.highlight ? '#c8842e' : '#1a1d26', marginBottom: 8 }}>{p.price}</div>
-                        <div style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.7, whiteSpace: 'pre-line' }}>{p.desc}</div>
+                      <div key={i} style={{ background: '#f3f4f6', borderRadius: 10, padding: 16, border: p.highlight ? '1.5px solid #c8842e' : '0.5px solid #e5e7eb' }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: '#1a1d26', marginBottom: 4 }}>{p.name}</div>
+                        <div style={{ fontSize: 16, fontWeight: 600, color: '#c8842e', marginBottom: 6 }}>{p.price}</div>
+                        <div style={{ fontSize: 10.5, color: '#6b7280', lineHeight: 1.6, whiteSpace: 'pre-line' }}>{p.desc}</div>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-
-              {/* 使用方法 */}
               {(usageSections.length > 0 || tool.codeExample) && (
-                <div style={{ marginBottom: 24 }}>
-                  {sectionTitle('📘', '使用方法')}
-                  {usageSections.map((s, i) => (
-                    <div key={i} style={{ marginBottom: 12 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 4 }}>{s.title}</div>
-                      <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.8 }}>{s.body}</div>
-                    </div>
-                  ))}
+                <div style={{ marginBottom: 22 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>📘 使用方法</div>
+                  <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.8 }}>
+                    {usageSections.map((s, i) => (
+                      <div key={i} style={{ marginBottom: 12 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 4 }}>{s.title}</div>
+                        <div>{s.body}</div>
+                      </div>
+                    ))}
+                  </div>
                   {tool.codeExample && (
-                    <div style={{ background: '#1e1e2e', borderRadius: 8, padding: 16, position: 'relative', marginTop: 12 }}>
-                      <pre style={{ margin: 0, fontSize: 12, color: '#cdd6f4', fontFamily: 'monospace', overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{tool.codeExample}</pre>
-                      <span style={{ position: 'absolute', top: 8, right: 10, fontSize: 11, color: '#6c7086', cursor: 'pointer' }}>复制</span>
+                    <div style={{ background: '#f3f4f6', borderRadius: 8, padding: '10px 12px', border: '0.5px solid #e5e7eb', marginTop: 10 }}>
+                      <pre style={{ margin: 0, fontFamily: 'monospace', fontSize: 11, color: '#0f766e', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{tool.codeExample}</pre>
                     </div>
                   )}
                 </div>
               )}
-
-              {/* 常见问题 */}
               {faqItems.length > 0 && (
-                <div style={{ marginBottom: 24 }}>
-                  {sectionTitle('❓', '常见问题')}
+                <div style={{ marginBottom: 22 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>❓ 常见问题</div>
                   {faqItems.map((f, i) => (
-                    <div key={i} style={{ borderBottom: '1px solid #f0f0f0' }}>
-                      <div onClick={() => setOpenFaq(openFaq === i ? null : i)} style={{ padding: '10px 0', fontSize: 13, fontWeight: 600, color: '#1a1d26', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>{f.q}</span>
-                        <span style={{ color: '#9ca3af', fontSize: 12 }}>{openFaq === i ? '▲' : '▼'}</span>
+                    <div key={i} style={{ borderBottom: '0.5px solid #e5e7eb', padding: '10px 0' }}>
+                      <div onClick={() => setOpenFaq(openFaq === i ? null : i)} style={{ fontSize: 12, fontWeight: 500, color: '#1a1d26', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ color: '#c8842e', fontSize: 11, transform: openFaq === i ? 'rotate(90deg)' : 'none', display: 'inline-block' }}>▸</span>{f.q}
                       </div>
-                      {openFaq === i && <div style={{ padding: '0 0 12px', fontSize: 13, color: '#374151', lineHeight: 1.8 }}>{f.a}</div>}
+                      {openFaq === i && <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.7, paddingLeft: 16, paddingTop: 8 }}>{f.a}</div>}
                     </div>
                   ))}
                 </div>
               )}
-
-              {/* 标签 */}
               {tool.tags?.length > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 20 }}>
                   {tool.tags.map(tag => <span key={tag} style={{ padding: '3px 10px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 12, fontWeight: 600 }}>{tag}</span>)}
                 </div>
               )}
             </div>
-
-            {/* 右侧栏：相关教程 */}
-            <div style={{ width: 260, flexShrink: 0, padding: '24px 20px', borderLeft: '1px solid #f0f0f0' }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 12 }}>📚 相关教程</div>
-              {(tool.tutorials?.length || 0) === 0 ? (
-                <div style={{ fontSize: 12, color: '#9ca3af', background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 8, padding: 12 }}>暂未关联教程</div>
-              ) : (
-                <div style={{ display: 'grid', gap: 10 }}>
-                  {tool.tutorials.map((t, i) => (
-                    <div key={i} style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, padding: 10 }}>
-                      <div style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: '#f3f4f6', color: '#6b7280', display: 'inline-block', marginBottom: 4 }}>{TUTORIAL_TYPE_CFG[t.sourceType]?.label || t.sourceType}</div>
-                      <div style={{ fontSize: 12, color: '#374151', fontWeight: 500 }}>{t.sourceId}</div>
+            <div style={{ width: 340, flexShrink: 0, position: 'sticky', top: 12, paddingTop: 4 }}>
+              <div style={{ marginBottom: 18 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>📚 相关教程</div>
+                {(tool.tutorials?.length || 0) === 0 ? (
+                  <div style={{ background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 8, padding: 12, fontSize: 12, color: '#9ca3af' }}>暂未关联教程</div>
+                ) : (
+                  tool.tutorials.map((t, i) => (
+                    <div key={i} style={{ background: '#f3f4f6', border: '0.5px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+                      <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 3, background: '#e5e7eb', color: '#6b7280', marginRight: 6 }}>{TUTORIAL_TYPE_CFG[t.sourceType]?.label || t.sourceType}</span>
+                      <span style={{ fontSize: 12, color: '#374151' }}>{t.sourceId}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+              {quickLinks.length > 0 && (
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1d26', marginBottom: 10 }}>🔗 快速链接</div>
+                  {quickLinks.map((l, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#f3f4f6', borderRadius: 8, marginBottom: 6, fontSize: 11, color: '#6b7280' }}>
+                      <span style={{ fontSize: 16 }}>{l.icon}</span><span>{l.label}</span>
                     </div>
                   ))}
                 </div>
@@ -3573,6 +3609,7 @@ function ToolPreviewModal({ tool, onClose }: { tool: AdminTool; onClose: () => v
     </div>
   )
 }
+
 
 function ProductTools({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('all')
