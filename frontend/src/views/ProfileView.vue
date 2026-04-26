@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -95,6 +95,34 @@ const selectedAvatarFile = ref<File | null>(null)
 const coverPreview = ref<string | null>(null)
 const showCoverCropper = ref(false)
 const showColorPicker = ref(false)
+
+// 背景设置菜单 fixed 定位
+const coverMenuVisible = ref(false)
+const coverMenuStyle = ref({ top: '0px', right: '0px' })
+const coverSettingBtnRef = ref<HTMLButtonElement | null>(null)
+
+function openCoverMenu() {
+  const btn = coverSettingBtnRef.value
+  if (!btn) return
+  const rect = btn.getBoundingClientRect()
+  // 菜单在按钮上方展开，右对齐按钮右边
+  coverMenuStyle.value = {
+    top: `${rect.top - 8}px`,
+    right: `${window.innerWidth - rect.right}px`,
+  }
+  coverMenuVisible.value = true
+}
+function closeCoverMenu() {
+  coverMenuVisible.value = false
+}
+// 点击外部关闭菜单
+function onDocClickForCoverMenu(e: MouseEvent) {
+  if (!coverMenuVisible.value) return
+  const target = e.target as HTMLElement
+  if (target.closest('.cover-setting-wrap-fixed') || target.closest('.cover-setting-btn')) return
+  coverMenuVisible.value = false
+}
+
 
 // 系统预设配色（渐变色，存储格式：gradient:<css-gradient>）
 const PRESET_COVER_COLORS = [
@@ -2344,6 +2372,10 @@ onMounted(() => {
   if (route.query.tab) activePanel.value = route.query.tab as Panel
   syncEditForm()
   loadProfileCenter()
+  document.addEventListener('click', onDocClickForCoverMenu)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', onDocClickForCoverMenu)
 })
 </script>
 
@@ -2389,33 +2421,14 @@ onMounted(() => {
       <section v-if="activePanel === 'info'" class="ppanel info-panel">
         <template v-if="!editMode">
           <div class="profile-cover" :style="getCoverStyle(coverPreview || auth.user?.coverImage)">
-            <!-- 背景设置悬浮菜单 -->
+            <!-- 背景设置按钮（菜单通过 Teleport 传送到 body，避免 overflow:hidden 裁剪）-->
             <div class="cover-setting-wrap">
-              <button class="cover-setting-btn" title="背景设置">🎨</button>
-              <div class="cover-setting-menu">
-                <!-- 系统配色 -->
-                <div class="cover-menu-section">
-                  <div class="cover-menu-label">系统配色</div>
-                  <div class="cover-color-grid">
-                    <button
-                      v-for="(color, i) in PRESET_COVER_COLORS"
-                      :key="i"
-                      class="cover-color-swatch"
-                      :class="{ active: (coverPreview || auth.user?.coverImage) === `gradient:${color}` }"
-                      :style="{ background: color }"
-                      :title="`配色 ${i + 1}`"
-                      @click="applyPresetColor(color)"
-                    />
-                  </div>
-                </div>
-                <!-- 上传图片 -->
-                <div class="cover-menu-section">
-                  <label class="cover-menu-upload">
-                    🖼️ 上传自定义图片
-                    <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
-                  </label>
-                </div>
-              </div>
+              <button
+                ref="coverSettingBtnRef"
+                class="cover-setting-btn"
+                title="背景设置"
+                @click.stop="coverMenuVisible ? closeCoverMenu() : openCoverMenu()"
+              >🎨</button>
             </div>
           </div>
           <div class="profile-body">
@@ -4208,6 +4221,41 @@ onMounted(() => {
       </div>
     </Transition>
   </Teleport>
+
+  <!-- 背景设置菜单（fixed 定位，避免 overflow:hidden 裁剪）-->
+  <Teleport to="body">
+    <Transition name="cover-menu">
+      <div
+        v-if="coverMenuVisible"
+        class="cover-setting-wrap-fixed"
+        :style="{ top: coverMenuStyle.top, right: coverMenuStyle.right }"
+        @click.stop
+      >
+        <!-- 系统配色 -->
+        <div class="cover-menu-section">
+          <div class="cover-menu-label">系统配色</div>
+          <div class="cover-color-grid">
+            <button
+              v-for="(color, i) in PRESET_COVER_COLORS"
+              :key="i"
+              class="cover-color-swatch"
+              :class="{ active: (coverPreview || auth.user?.coverImage) === `gradient:${color}` }"
+              :style="{ background: color }"
+              :title="`配色 ${i + 1}`"
+              @click="applyPresetColor(color); closeCoverMenu()"
+            />
+          </div>
+        </div>
+        <!-- 上传图片 -->
+        <div class="cover-menu-section">
+          <label class="cover-menu-upload">
+            🖼️ 上传自定义图片
+            <input type="file" accept="image/*" class="hidden-input" @change="(e) => { openCoverCropper(e); closeCoverMenu() }" />
+          </label>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
   </div>
 </template>
 
@@ -4399,22 +4447,18 @@ onMounted(() => {
   background: rgba(0, 0, 0, 0.75);
   transform: scale(1.08);
 }
-.cover-setting-menu {
-  display: none;
-  position: absolute;
-  bottom: 42px;
-  right: 0;
-  background: rgba(18, 18, 18, 0.94);
+/* cover-setting-wrap-fixed 是通过 Teleport 传送到 body 的菜单，使用 fixed 定位避免父容器 overflow:hidden 裁剪 */
+.cover-setting-wrap-fixed {
+  position: fixed;
+  transform: translateY(-100%);
+  background: rgba(18, 18, 18, 0.96);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
   padding: 12px;
-  z-index: 20;
+  z-index: 9000;
   min-width: 210px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
-}
-.cover-setting-wrap:hover .cover-setting-menu {
-  display: block;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
 }
 .cover-menu-section {
   margin-bottom: 10px;
@@ -4565,6 +4609,22 @@ onMounted(() => {
 .cover-cropper-enter-from,
 .cover-cropper-leave-to {
   opacity: 0;
+}
+
+/* 背景设置菜单出现/消失动画 */
+.cover-menu-enter-active,
+.cover-menu-leave-active {
+  transition: opacity 0.15s, transform 0.15s;
+}
+.cover-menu-enter-from,
+.cover-menu-leave-to {
+  opacity: 0;
+  transform: translateY(calc(-100% + 8px));
+}
+.cover-menu-enter-to,
+.cover-menu-leave-from {
+  opacity: 1;
+  transform: translateY(-100%);
 }
 
 .profile-body {
@@ -7095,4 +7155,89 @@ onMounted(() => {
 :root[data-theme='light'] .custom-select__option{color:var(--tx2)}
 :root[data-theme='light'] .custom-select__option:hover{background:rgba(245,238,230,.88);color:var(--tx)}
 :root[data-theme='light'] .custom-select__option.active{background:rgba(201,120,82,.12);color:var(--amber)}
+
+/* 背景设置菜单（Teleport 到 body，必须用非 scoped 样式） */
+.cover-setting-wrap-fixed {
+  position: fixed;
+  transform: translateY(-100%);
+  background: rgba(18, 18, 18, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px;
+  z-index: 9000;
+  min-width: 210px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+}
+.cover-setting-wrap-fixed .cover-menu-section {
+  margin-bottom: 10px;
+}
+.cover-setting-wrap-fixed .cover-menu-section:last-child {
+  margin-bottom: 0;
+}
+.cover-setting-wrap-fixed .cover-menu-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  margin-bottom: 7px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.cover-setting-wrap-fixed .cover-color-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.cover-setting-wrap-fixed .cover-color-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+  padding: 0;
+}
+.cover-setting-wrap-fixed .cover-color-swatch:hover {
+  transform: scale(1.1);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.cover-setting-wrap-fixed .cover-color-swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(255,255,255,0.3);
+}
+.cover-setting-wrap-fixed .cover-menu-upload {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+  width: 100%;
+  box-sizing: border-box;
+}
+.cover-setting-wrap-fixed .cover-menu-upload:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+.cover-setting-wrap-fixed .hidden-input {
+  display: none;
+}
+/* 菜单出现/消失动画（非 scoped） */
+.cover-menu-enter-active,
+.cover-menu-leave-active {
+  transition: opacity 0.15s, transform 0.15s;
+}
+.cover-menu-enter-from,
+.cover-menu-leave-to {
+  opacity: 0;
+  transform: translateY(calc(-100% + 8px));
+}
+.cover-menu-enter-to,
+.cover-menu-leave-from {
+  opacity: 1;
+  transform: translateY(-100%);
+}
 </style>
