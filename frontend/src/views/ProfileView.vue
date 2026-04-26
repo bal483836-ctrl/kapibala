@@ -89,6 +89,48 @@ const selectedAvatarFile = ref<File | null>(null)
 // ── 背景图裁剪 ──
 const coverPreview = ref<string | null>(null)
 const showCoverCropper = ref(false)
+const showColorPicker = ref(false)
+
+// 系统预设配色（渐变色，存储格式：gradient:<css-gradient>）
+const PRESET_COVER_COLORS = [
+  'linear-gradient(135deg, #1a1200, #2a1c00, #1a0e1a)',
+  'linear-gradient(135deg, #0f2027, #203a43, #2c5364)',
+  'linear-gradient(135deg, #1a0533, #2d1b69, #11998e)',
+  'linear-gradient(135deg, #0d0d0d, #1a1a2e, #16213e)',
+  'linear-gradient(135deg, #200122, #6f0000)',
+  'linear-gradient(135deg, #0f0c29, #302b63, #24243e)',
+  'linear-gradient(135deg, #1d2671, #c33764)',
+  'linear-gradient(135deg, #134e5e, #71b280)',
+  'linear-gradient(135deg, #373b44, #4286f4)',
+  'linear-gradient(135deg, #b91c1c, #7c3aed)',
+  'linear-gradient(135deg, #064e3b, #065f46, #047857)',
+  'linear-gradient(135deg, #78350f, #92400e, #b45309)',
+]
+
+function getCoverStyle(coverValue: string | null | undefined): Record<string, string> {
+  if (!coverValue) return {}
+  if (coverValue.startsWith('gradient:')) {
+    return { background: coverValue.slice(9), backgroundSize: 'cover' }
+  }
+  return { backgroundImage: `url(${coverValue})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+}
+
+async function applyPresetColor(gradient: string) {
+  showColorPicker.value = false
+  const value = `gradient:${gradient}`
+  coverPreview.value = value
+  try {
+    await UserApi.update({ coverImage: value })
+    if (auth.user) {
+      auth.user = { ...auth.user, coverImage: value }
+      localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
+    }
+    coverPreview.value = null
+    ui.toast('配色已更新', 'success')
+  } catch (e: any) {
+    ui.toast(e?.message || '配色保存失败，请重试', 'error')
+  }
+}
 const cropperSrcUrl = ref('')
 const cropperCanvas = ref<HTMLCanvasElement | null>(null)
 const cropperImg = ref<HTMLImageElement | null>(null)
@@ -2162,11 +2204,31 @@ onMounted(() => {
     <div class="pmain">
       <section v-if="activePanel === 'info'" class="ppanel info-panel">
         <template v-if="!editMode">
-          <div class="profile-cover" :style="(coverPreview || auth.user?.coverImage) ? { backgroundImage: `url(${coverPreview || auth.user?.coverImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
-            <label class="cover-change-btn" title="设置背景图">
-              🖼️ 设置背景
-              <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
-            </label>
+          <div class="profile-cover" :style="getCoverStyle(coverPreview || auth.user?.coverImage)">
+            <!-- 配色选择器浮层 -->
+            <div v-if="showColorPicker" class="cover-color-picker" @click.stop>
+              <div class="cover-color-picker-title">选择配色</div>
+              <div class="cover-color-grid">
+                <button
+                  v-for="(color, i) in PRESET_COVER_COLORS"
+                  :key="i"
+                  class="cover-color-swatch"
+                  :class="{ active: (coverPreview || auth.user?.coverImage) === `gradient:${color}` }"
+                  :style="{ background: color }"
+                  :title="`配色 ${i + 1}`"
+                  @click="applyPresetColor(color)"
+                />
+              </div>
+            </div>
+            <div class="cover-btns">
+              <button class="cover-change-btn" title="系统配色" @click.stop="showColorPicker = !showColorPicker">
+                🎨 系统配色
+              </button>
+              <label class="cover-change-btn" title="上传图片">
+                🖼️ 上传图片
+                <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
+              </label>
+            </div>
           </div>
           <div class="profile-body">
             <div class="profile-hero">
@@ -3933,10 +3995,16 @@ onMounted(() => {
   margin-bottom: 0;
 }
 
-.cover-change-btn {
+.cover-btns {
   position: absolute;
   bottom: 10px;
   right: 12px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cover-change-btn {
+  position: static;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3950,10 +4018,51 @@ onMounted(() => {
   transition: background 0.2s;
   border: 1px solid rgba(255, 255, 255, 0.15);
   user-select: none;
+  white-space: nowrap;
 }
-
 .cover-change-btn:hover {
   background: rgba(0, 0, 0, 0.75);
+}
+/* 配色选择器浮层 */
+.cover-color-picker {
+  position: absolute;
+  bottom: 48px;
+  right: 12px;
+  background: rgba(20, 20, 20, 0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px;
+  z-index: 10;
+  min-width: 200px;
+}
+.cover-color-picker-title {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-bottom: 8px;
+  letter-spacing: 0.05em;
+}
+.cover-color-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.cover-color-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+  padding: 0;
+}
+.cover-color-swatch:hover {
+  transform: scale(1.1);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.cover-color-swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(255,255,255,0.3);
 }
 
 .cover-change-btn-edit {
