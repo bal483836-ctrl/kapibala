@@ -3721,36 +3721,37 @@ onMounted(() => {
         </div>
       </div>
     </div>
-  </div>
+
 
   <!-- 背景图裁剪弹窗（全局 Teleport）-->
   <!-- 背景图裁剪弹窗 -->
   <Teleport to="body">
-        <Transition name="cover-cropper">
-          <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
-            <div class="cover-cropper-modal">
-              <div class="cover-cropper-hd">
-                <span class="cover-cropper-title">🖼️ 裁剪背景图</span>
-                <span class="cover-cropper-hint">拖动裁剪框移动位置，拖动角落调整大小</span>
-              </div>
-              <div class="cover-cropper-canvas-wrap">
-                <canvas
-                  ref="cropperCanvas"
-                  class="cover-cropper-canvas"
-                  @mousedown="onCropMouseDown"
-                  @mousemove="onCropMouseMove"
-                  @mouseup="onCropMouseUp"
-                  @mouseleave="onCropMouseUp"
-                ></canvas>
-              </div>
-              <div class="cover-cropper-actions">
-                <button class="btn btn-g btn-sm" @click="cancelCrop">取消</button>
-                <button class="btn btn-p btn-sm" @click="confirmCrop">✓ 确认裁剪</button>
-              </div>
-            </div>
+    <Transition name="cover-cropper">
+      <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
+        <div class="cover-cropper-modal">
+          <div class="cover-cropper-hd">
+            <span class="cover-cropper-title">🖼️ 裁剪背景图</span>
+            <span class="cover-cropper-hint">拖动裁剪框移动位置，拖动角落调整大小</span>
           </div>
-        </Transition>
+          <div class="cover-cropper-canvas-wrap">
+            <canvas
+              ref="cropperCanvas"
+              class="cover-cropper-canvas"
+              @mousedown="onCropMouseDown"
+              @mousemove="onCropMouseMove"
+              @mouseup="onCropMouseUp"
+              @mouseleave="onCropMouseUp"
+            ></canvas>
+          </div>
+          <div class="cover-cropper-actions">
+            <button class="btn btn-g btn-sm" @click="cancelCrop">取消</button>
+            <button class="btn btn-p btn-sm" @click="confirmCrop">✓ 确认裁剪</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </Teleport>
+  </div>
 </template>
 
 <style scoped>
