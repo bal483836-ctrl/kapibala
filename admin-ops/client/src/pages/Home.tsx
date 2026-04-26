@@ -80,6 +80,9 @@ import {
   getFeedbacks,
   replyFeedback,
   updateFeedbackStatus,
+  getSiteConfig,
+  setSiteConfig,
+  uploadSiteConfigImage,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -2994,1088 +2997,831 @@ function ProductTools({ session }: { session: AdminSession }) {
    ============================================================ */
 
 /* ============================================================
-   产品配置 · 推荐内容（公告 / 本周推荐工具 / 视频 Banner）
+   辅助预览组件
    ============================================================ */
 
-/* ──────────────────────────────────────────────
-   预览组件：与前端社区样式完全一致
-   ────────────────────────────────────────────── */
-
-/** 首页侧边栏公告卡片预览（与 HomeView.vue 完全一致） */
+/** 首页侧边栏公告卡片预览（与社区完全一致） */
 function SiteAnnouncementPreview({ title, content }: { title: string; content: string }) {
   return (
-    <div style={{
-      width: 220,
-      fontFamily: '"DM Sans", -apple-system, sans-serif',
-      background: '#fff',
-      border: '.5px solid rgba(112,101,89,.10)',
-      borderRadius: 10,
-      padding: 14,
-    }}>
-      {/* sec-lbl */}
-      <div style={{ fontSize: 10, fontWeight: 600, color: '#9f978d', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 8 }}>
-        平台公告
+    <div style={{ background: 'var(--ad,#fff7ed)', border: '1px solid var(--amber,#f59e0b)', borderRadius: 10, padding: '12px 14px', maxWidth: 280 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <span style={{ fontSize: 16 }}>🎉</span>
+        <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--al,#b45309)', lineHeight: 1.3 }}>{title || '公告标题'}</span>
       </div>
-      {/* 公告卡片 */}
-      <div style={{
-        background: 'rgba(201,120,82,.12)',
-        border: '.5px solid #C97852',
-        borderRadius: 8,
-        padding: 10,
-      }}>
-        <div style={{ fontSize: 10.5, color: '#B96947', fontWeight: 500, marginBottom: 3 }}>
-          {title || '（公告标题）'}
-        </div>
-        <div style={{ fontSize: 10.5, color: '#6F675F', lineHeight: 1.6 }}>
-          {content || '（公告内容摘要）'}
-        </div>
-      </div>
+      <div style={{ fontSize: 12, color: 'var(--tx2,#6b7280)', lineHeight: 1.6 }}>{content || '公告内容将显示在这里'}</div>
     </div>
   )
 }
 
-/** 工具页侧边栏编辑推荐预览（与 ToolsView.vue 完全一致） */
+/** 工具页侧边栏本周推荐卡片预览（与社区完全一致） */
 function WeeklyToolSidebarPreview({ tool }: { tool: any }) {
+  if (!tool) {
+    return (
+      <div style={{ background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 10, padding: '20px 16px', textAlign: 'center', color: '#9ca3af', fontSize: 13, maxWidth: 280 }}>
+        请从左侧选择一个工具
+      </div>
+    )
+  }
   return (
-    <div style={{
-      width: 220,
-      background: '#fff',
-      border: '.5px solid rgba(112,101,89,.10)',
-      borderRadius: 10,
-      padding: 14,
-      fontFamily: '"DM Sans", -apple-system, sans-serif',
-    }}>
-      {/* sec-lbl */}
-      <div style={{ fontSize: 10, fontWeight: 600, color: '#9f978d', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 8 }}>
-        ✦ 编辑推荐
+    <div style={{ background: 'var(--ad,#fff7ed)', border: '1px solid var(--amber,#f59e0b)', borderRadius: 10, padding: '12px 14px', maxWidth: 280 }}>
+      <div style={{ fontSize: 11, color: 'var(--al,#b45309)', fontWeight: 600, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 4 }}>
+        <span>✦</span> 本周推荐
       </div>
-      {/* tools-sidebar-feature card */}
-      <div style={{
-        background: 'rgba(212,132,74,.12)',
-        border: '.5px solid rgba(212,132,74,.22)',
-        borderRadius: 8,
-        padding: 10,
-        marginBottom: 8,
-        cursor: 'default',
-      }}>
-        <div style={{ fontSize: 9, color: '#C97852', marginBottom: 4 }}>本周推荐</div>
-        <div style={{ fontSize: 12, fontWeight: 600, color: '#302B26' }}>
-          {tool ? `${tool.icon || ''} ${tool.name || tool.title || ''}`.trim() : '（请选择工具）'}
-        </div>
-        <div style={{ fontSize: 10, color: '#6F675F', marginTop: 2 }}>
-          {tool?.tagline || tool?.description?.slice(0, 30) || '（工具简介）'}
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+        {tool.icon ? (
+          <img src={tool.icon} alt="" style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+        ) : (
+          <div style={{ width: 36, height: 36, borderRadius: 8, background: 'var(--amber,#f59e0b)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: 18 }}>🔧</div>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--tx,#111)', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tool.name}</div>
+          <div style={{ fontSize: 12, color: 'var(--tx2,#6b7280)', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{tool.tagline || tool.description || '暂无描述'}</div>
         </div>
       </div>
-      {/* 热门工具占位 */}
-      <div style={{ fontSize: 10, fontWeight: 600, color: '#9f978d', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 6 }}>热门工具</div>
-      {[1, 2, 3].map(i => (
-        <div key={i} style={{
-          background: '#FBF8F3',
-          border: '.5px solid rgba(112,101,89,.10)',
-          borderRadius: 8,
-          padding: '7px 10px',
-          marginBottom: 5,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-        }}>
-          <span style={{ fontSize: 18, opacity: 0.25 }}>🔧</span>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 500, color: '#c0b8b0' }}>工具 {i}</div>
-            <div style={{ fontSize: 10, color: '#c0b8b0' }}>⭐4.{i} · 💾 {i * 100}</div>
-          </div>
-        </div>
-      ))}
     </div>
   )
 }
 
-/** 视频专区 Banner 轮播预览 */
+/** 视频 Banner 轮播预览 */
 function VideoBannerCarouselPreview({ slides, activeIdx }: { slides: BannerSlide[]; activeIdx: number }) {
-  const slide = slides[activeIdx]
+  if (!slides.length) {
+    return (
+      <div style={{ background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 10, padding: '32px 16px', textAlign: 'center', color: '#9ca3af', fontSize: 13, maxWidth: 480 }}>
+        <div style={{ fontSize: 32, marginBottom: 8 }}>🖼️</div>
+        <div>上传图片后预览将显示在这里</div>
+        <div style={{ fontSize: 11, marginTop: 4 }}>建议尺寸：1200 × 450px（8:3 比例）</div>
+      </div>
+    )
+  }
+  const slide = slides[activeIdx] || slides[0]
   return (
-    <div style={{
-      width: '100%',
-      maxWidth: 560,
-      fontFamily: '"DM Sans", -apple-system, sans-serif',
-      border: '.5px solid rgba(112,101,89,.10)',
-      borderRadius: 14,
-      overflow: 'hidden',
-      background: '#fff',
-      position: 'relative',
-    }}>
-      {/* 图片区域 */}
-      {slide?.imageUrl ? (
-        <div style={{ position: 'relative', width: '100%', paddingBottom: '37.5%', background: '#f3f4f6' }}>
-          <img
-            src={slide.imageUrl}
-            alt="banner"
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
-          />
-          {/* 链接标识 */}
-          {slide.linkUrl && (
-            <div style={{
-              position: 'absolute',
-              bottom: 8,
-              right: 8,
-              background: 'rgba(0,0,0,0.5)',
-              color: '#fff',
-              fontSize: 9,
-              padding: '2px 6px',
-              borderRadius: 4,
-            }}>🔗 点击跳转</div>
-          )}
-        </div>
-      ) : (
-        <div style={{
-          width: '100%',
-          paddingBottom: '37.5%',
-          background: 'linear-gradient(135deg, #f3f0eb, #e8e1d8)',
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
-          <div style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#9f978d',
-            fontSize: 12,
-          }}>
-            {slides.length === 0 ? '暂无 Banner 图片' : '（未上传图片）'}
+    <div style={{ maxWidth: 480, borderRadius: 10, overflow: 'hidden', border: '1px solid #e5e7eb', position: 'relative' }}>
+      <div style={{ position: 'relative', paddingBottom: '37.5%', background: '#111' }}>
+        <img
+          src={slide.imageUrl}
+          alt={slide.title || ''}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+        />
+        {slide.link && (
+          <div style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(0,0,0,0.5)', color: '#fff', fontSize: 11, padding: '2px 8px', borderRadius: 20 }}>🔗 点击跳转</div>
+        )}
+        {slides.length > 1 && (
+          <div style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: 4 }}>
+            {slides.map((_, i) => (
+              <div key={i} style={{ width: i === activeIdx ? 16 : 6, height: 6, borderRadius: 3, background: i === activeIdx ? '#fff' : 'rgba(255,255,255,0.5)', transition: 'all 0.3s' }} />
+            ))}
           </div>
-        </div>
-      )}
-      {/* 轮播指示点 */}
-      {slides.length > 1 && (
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 5, padding: '8px 0 4px' }}>
-          {slides.map((_, i) => (
-            <div key={i} style={{
-              width: i === activeIdx ? 16 : 5,
-              height: 5,
-              borderRadius: 3,
-              background: i === activeIdx ? '#C97852' : '#d1d5db',
-              transition: 'all 0.2s',
-            }} />
-          ))}
-        </div>
-      )}
-      {/* 底部信息 */}
-      {slide && (
-        <div style={{ padding: '8px 14px 12px', borderTop: '.5px solid rgba(112,101,89,.08)' }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: '#302B26' }}>{slide.title || '（未设置标题）'}</div>
-          {slide.linkUrl && (
-            <div style={{ fontSize: 9, color: '#9f978d', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              → {slide.linkUrl}
-            </div>
-          )}
-        </div>
+        )}
+      </div>
+      {slide.title && (
+        <div style={{ padding: '8px 12px', background: '#fff', fontSize: 13, fontWeight: 600, color: '#111', borderTop: '1px solid #f3f4f6' }}>{slide.title}</div>
       )}
     </div>
   )
 }
 
-/* ──────────────────────────────────────────────
-   类型定义
-   ────────────────────────────────────────────── */
+/* ============================================================
+   图片裁剪弹窗
+   ============================================================ */
+
 type BannerSlide = {
   id: string
-  imageUrl: string       // base64 或 URL
+  imageUrl: string        // 已裁剪的 dataURL 或上传后的服务器 URL
+  serverUrl?: string      // 上传后的服务器 URL（用于保存）
   title: string
-  linkUrl: string
+  link: string
   order: number
+  uploading?: boolean
 }
 
-type CropState = {
-  slideId: string
-  rawDataUrl: string     // 原始图片 dataURL
-  cropX: number
-  cropY: number
-  cropW: number
-  cropH: number
-  naturalW: number
-  naturalH: number
-  dragging: boolean
-  dragStartX: number
-  dragStartY: number
-  dragStartCropX: number
-  dragStartCropY: number
-}
-
-/* ──────────────────────────────────────────────
-   图片裁剪弹窗组件
-   ────────────────────────────────────────────── */
 function ImageCropModal({
-  rawDataUrl,
-  slideId,
+  file,
   onConfirm,
   onCancel,
 }: {
-  rawDataUrl: string
-  slideId: string
+  file: File
   onConfirm: (croppedDataUrl: string) => void
   onCancel: () => void
 }) {
-  const [naturalW, setNaturalW] = useState(0)
-  const [naturalH, setNaturalH] = useState(0)
-  const [displayW, setDisplayW] = useState(560)
-  const [displayH, setDisplayH] = useState(315)
-  // 裁剪框（相对于显示尺寸的像素坐标）
-  const [cropX, setCropX] = useState(0)
-  const [cropY, setCropY] = useState(0)
-  const [cropW, setCropW] = useState(560)
-  const [cropH, setCropH] = useState(210) // 16:6 比例
-  const [dragging, setDragging] = useState(false)
-  const [resizing, setResizing] = useState<string | null>(null) // 'tl','tr','bl','br'
-  const [startPos, setStartPos] = useState({ x: 0, y: 0, cx: 0, cy: 0, cw: 0, ch: 0 })
-  const imgRef = useRef<HTMLImageElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
-
-  const TARGET_RATIO = 8 / 3 // 目标裁剪比例（Banner 宽高比）
+  const [imgSrc, setImgSrc] = useState('')
+  const [imgNaturalW, setImgNaturalW] = useState(0)
+  const [imgNaturalH, setImgNaturalH] = useState(0)
+  const [crop, setCrop] = useState({ x: 0, y: 0, w: 0, h: 0 })
+  const [dragging, setDragging] = useState<null | 'move' | 'tl' | 'tr' | 'bl' | 'br'>(null)
+  const dragStart = useRef({ mx: 0, my: 0, cx: 0, cy: 0, cw: 0, ch: 0 })
+  const ASPECT = 8 / 3
 
   useEffect(() => {
-    const img = new Image()
-    img.onload = () => {
-      setNaturalW(img.naturalWidth)
-      setNaturalH(img.naturalHeight)
-      // 计算显示尺寸（最大宽 560px）
-      const maxW = 560
-      const scale = Math.min(1, maxW / img.naturalWidth)
-      const dw = Math.round(img.naturalWidth * scale)
-      const dh = Math.round(img.naturalHeight * scale)
-      setDisplayW(dw)
-      setDisplayH(dh)
-      // 初始裁剪框：居中，按目标比例
-      const initW = dw
-      const initH = Math.round(dw / TARGET_RATIO)
-      const initY = Math.max(0, Math.round((dh - initH) / 2))
-      setCropX(0)
-      setCropY(Math.min(initY, dh - initH))
-      setCropW(initW)
-      setCropH(Math.min(initH, dh))
-    }
-    img.src = rawDataUrl
-  }, [rawDataUrl])
+    const url = URL.createObjectURL(file)
+    setImgSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
 
-  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+  const onImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget
+    imgRef.current = img
+    const nw = img.naturalWidth
+    const nh = img.naturalHeight
+    setImgNaturalW(nw)
+    setImgNaturalH(nh)
+    // 初始裁剪框：以图片中心，8:3 比例，尽量大
+    const dw = img.clientWidth
+    const dh = img.clientHeight
+    let cw = dw
+    let ch = cw / ASPECT
+    if (ch > dh) { ch = dh; cw = ch * ASPECT }
+    const cx = (dw - cw) / 2
+    const cy = (dh - ch) / 2
+    setCrop({ x: cx, y: cy, w: cw, h: ch })
+  }
 
-  const handleMouseDown = (e: React.MouseEvent, type: 'move' | string) => {
+  const handleMouseDown = (e: React.MouseEvent, type: typeof dragging) => {
     e.preventDefault()
-    setStartPos({ x: e.clientX, y: e.clientY, cx: cropX, cy: cropY, cw: cropW, ch: cropH })
-    if (type === 'move') setDragging(true)
-    else setResizing(type)
+    e.stopPropagation()
+    setDragging(type)
+    dragStart.current = { mx: e.clientX, my: e.clientY, cx: crop.x, cy: crop.y, cw: crop.w, ch: crop.h }
   }
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!dragging && !resizing) return
-    const dx = e.clientX - startPos.x
-    const dy = e.clientY - startPos.y
-    if (dragging) {
-      setCropX(clamp(startPos.cx + dx, 0, displayW - cropW))
-      setCropY(clamp(startPos.cy + dy, 0, displayH - cropH))
-    } else if (resizing) {
-      let nx = startPos.cx, ny = startPos.cy, nw = startPos.cw, nh = startPos.ch
-      if (resizing.includes('r')) nw = clamp(startPos.cw + dx, 60, displayW - startPos.cx)
-      if (resizing.includes('l')) { nx = clamp(startPos.cx + dx, 0, startPos.cx + startPos.cw - 60); nw = startPos.cw - (nx - startPos.cx) }
-      if (resizing.includes('b')) nh = clamp(startPos.ch + dy, 30, displayH - startPos.cy)
-      if (resizing.includes('t')) { ny = clamp(startPos.cy + dy, 0, startPos.cy + startPos.ch - 30); nh = startPos.ch - (ny - startPos.cy) }
-      setCropX(nx); setCropY(ny); setCropW(nw); setCropH(nh)
+    if (!dragging || !imgRef.current) return
+    const img = imgRef.current
+    const dw = img.clientWidth
+    const dh = img.clientHeight
+    const dx = e.clientX - dragStart.current.mx
+    const dy = e.clientY - dragStart.current.my
+    const { cx, cy, cw, ch } = dragStart.current
+    let nx = cx, ny = cy, nw = cw, nh = ch
+
+    if (dragging === 'move') {
+      nx = Math.max(0, Math.min(dw - cw, cx + dx))
+      ny = Math.max(0, Math.min(dh - ch, cy + dy))
+    } else if (dragging === 'br') {
+      nw = Math.max(60, Math.min(dw - cx, cw + dx))
+      nh = nw / ASPECT
+      if (ny + nh > dh) { nh = dh - ny; nw = nh * ASPECT }
+    } else if (dragging === 'bl') {
+      nw = Math.max(60, Math.min(cx + cw, cw - dx))
+      nh = nw / ASPECT
+      nx = cx + cw - nw
+      if (ny + nh > dh) { nh = dh - ny; nw = nh * ASPECT; nx = cx + cw - nw }
+    } else if (dragging === 'tr') {
+      nw = Math.max(60, Math.min(dw - cx, cw + dx))
+      nh = nw / ASPECT
+      ny = cy + ch - nh
+      if (ny < 0) { ny = 0; nh = cy + ch; nw = nh * ASPECT }
+    } else if (dragging === 'tl') {
+      nw = Math.max(60, Math.min(cx + cw, cw - dx))
+      nh = nw / ASPECT
+      nx = cx + cw - nw
+      ny = cy + ch - nh
+      if (nx < 0) { nx = 0; nw = cx + cw; nh = nw / ASPECT; ny = cy + ch - nh }
+      if (ny < 0) { ny = 0; nh = cy + ch; nw = nh * ASPECT; nx = cx + cw - nw }
     }
+    setCrop({ x: nx, y: ny, w: nw, h: nh })
   }
 
-  const handleMouseUp = () => { setDragging(false); setResizing(null) }
+  const handleMouseUp = () => setDragging(null)
+
+  const handleAutoFit = () => {
+    if (!imgRef.current) return
+    const img = imgRef.current
+    const dw = img.clientWidth
+    const dh = img.clientHeight
+    let cw = dw
+    let ch = cw / ASPECT
+    if (ch > dh) { ch = dh; cw = ch * ASPECT }
+    const cx = (dw - cw) / 2
+    const cy = (dh - ch) / 2
+    setCrop({ x: cx, y: cy, w: cw, h: ch })
+  }
 
   const handleConfirm = () => {
-    if (!naturalW || !naturalH) return
-    const scaleX = naturalW / displayW
-    const scaleY = naturalH / displayH
-    const sx = Math.round(cropX * scaleX)
-    const sy = Math.round(cropY * scaleY)
-    const sw = Math.round(cropW * scaleX)
-    const sh = Math.round(cropH * scaleY)
+    if (!imgRef.current || !imgNaturalW) return
+    const img = imgRef.current
+    const scaleX = imgNaturalW / img.clientWidth
+    const scaleY = imgNaturalH / img.clientHeight
     const canvas = document.createElement('canvas')
-    // 输出固定宽度 1200px，高度按比例
-    const outW = 1200
-    const outH = Math.round(outW / TARGET_RATIO)
-    canvas.width = outW
-    canvas.height = outH
+    canvas.width = 1200
+    canvas.height = 450
     const ctx = canvas.getContext('2d')!
-    const img = new Image()
-    img.onload = () => {
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
-      onConfirm(canvas.toDataURL('image/jpeg', 0.92))
-    }
-    img.src = rawDataUrl
+    ctx.drawImage(img, crop.x * scaleX, crop.y * scaleY, crop.w * scaleX, crop.h * scaleY, 0, 0, 1200, 450)
+    onConfirm(canvas.toDataURL('image/jpeg', 0.92))
   }
 
-  const handleReset = () => {
-    const initW = displayW
-    const initH = Math.round(displayW / TARGET_RATIO)
-    const initY = Math.max(0, Math.round((displayH - initH) / 2))
-    setCropX(0); setCropY(Math.min(initY, displayH - initH)); setCropW(initW); setCropH(Math.min(initH, displayH))
-  }
-
-  const handleRatioFit = () => {
-    // 按 8:3 比例自动裁剪（居中）
-    const fitW = displayW
-    const fitH = Math.round(fitW / TARGET_RATIO)
-    if (fitH <= displayH) {
-      setCropX(0); setCropY(Math.round((displayH - fitH) / 2)); setCropW(fitW); setCropH(fitH)
-    } else {
-      const fitH2 = displayH
-      const fitW2 = Math.round(fitH2 * TARGET_RATIO)
-      setCropX(Math.round((displayW - fitW2) / 2)); setCropY(0); setCropW(fitW2); setCropH(fitH2)
-    }
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const file = e.dataTransfer.files[0]
-    if (!file || !file.type.startsWith('image/')) return
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const img = new Image()
-      img.onload = () => {
-        setNaturalW(img.naturalWidth); setNaturalH(img.naturalHeight)
-        const maxW = 560
-        const scale = Math.min(1, maxW / img.naturalWidth)
-        const dw = Math.round(img.naturalWidth * scale)
-        const dh = Math.round(img.naturalHeight * scale)
-        setDisplayW(dw); setDisplayH(dh)
-        const initW = dw, initH = Math.round(dw / TARGET_RATIO)
-        setCropX(0); setCropY(Math.max(0, Math.round((dh - initH) / 2))); setCropW(initW); setCropH(Math.min(initH, dh))
-      }
-      img.src = ev.target?.result as string
-    }
-    reader.readAsDataURL(file)
-  }
-
-  const handleDragOver = (e: React.DragEvent) => e.preventDefault()
-
-  const handleCornerMouseDown = (e: React.MouseEvent, corner: string) => {
-    e.stopPropagation()
-    handleMouseDown(e, corner)
-  }
-
-  const cornerStyle = (pos: 'tl' | 'tr' | 'bl' | 'br'): React.CSSProperties => {
-    const base: React.CSSProperties = {
-      position: 'absolute',
-      width: 10,
-      height: 10,
-      background: '#C97852',
-      borderRadius: 2,
-      zIndex: 10,
-    }
-    if (pos === 'tl') return { ...base, top: -5, left: -5, cursor: 'nwse-resize' }
-    if (pos === 'tr') return { ...base, top: -5, right: -5, cursor: 'nesw-resize' }
-    if (pos === 'bl') return { ...base, bottom: -5, left: -5, cursor: 'nesw-resize' }
-    return { ...base, bottom: -5, right: -5, cursor: 'nwse-resize' }
-  }
+  const HANDLE = 10
+  const handles = [
+    { key: 'tl', x: crop.x - HANDLE / 2, y: crop.y - HANDLE / 2 },
+    { key: 'tr', x: crop.x + crop.w - HANDLE / 2, y: crop.y - HANDLE / 2 },
+    { key: 'bl', x: crop.x - HANDLE / 2, y: crop.y + crop.h - HANDLE / 2 },
+    { key: 'br', x: crop.x + crop.w - HANDLE / 2, y: crop.y + crop.h - HANDLE / 2 },
+  ] as const
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 9999,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }}>
-      <div style={{
-        background: '#fff', borderRadius: 16, padding: 24, maxWidth: 640, width: '95vw',
-        boxShadow: '0 24px 80px rgba(0,0,0,0.3)',
-      }}>
-        <div style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 4 }}>裁剪 Banner 图片</div>
-        <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 14 }}>
-          拖动裁剪框调整位置，拖动四角调整大小。建议比例 8:3（宽:高），输出 1200×450px。
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ background: '#fff', borderRadius: 12, padding: 24, width: 680, maxWidth: '95vw', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>裁剪图片</div>
+            <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>拖动裁剪框调整位置，拖动四角调整大小（固定 8:3 比例）</div>
+          </div>
+          <button onClick={handleAutoFit} style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid #d1d5db', background: '#f9fafb', cursor: 'pointer' }}>自动适配</button>
         </div>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-          <button className="btn btn-xs" onClick={handleRatioFit}>自动 8:3 比例</button>
-          <button className="btn btn-xs" onClick={handleReset}>重置</button>
-          <span style={{ fontSize: 10, color: '#9ca3af', alignSelf: 'center', marginLeft: 4 }}>
-            裁剪区域：{cropW}×{cropH}px（显示）
-          </span>
-        </div>
-        {/* 图片裁剪区域 */}
         <div
           ref={containerRef}
-          style={{ position: 'relative', width: displayW, height: displayH, userSelect: 'none', cursor: dragging ? 'grabbing' : 'default', overflow: 'hidden', borderRadius: 8, border: '1px solid #e5e7eb' }}
+          style={{ position: 'relative', userSelect: 'none', cursor: dragging === 'move' ? 'grabbing' : 'default', overflow: 'hidden', borderRadius: 8, background: '#111' }}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          onDrop={handleDrop}
-          onDragOver={handleDragOver}
         >
-          <img ref={imgRef} src={rawDataUrl} style={{ width: displayW, height: displayH, display: 'block', objectFit: 'fill' }} alt="crop" draggable={false} />
-          {/* 遮罩 */}
-          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.45)', pointerEvents: 'none' }} />
-          {/* 裁剪框 */}
-          <div
-            style={{
-              position: 'absolute',
-              left: cropX, top: cropY, width: cropW, height: cropH,
-              border: '2px solid #C97852',
-              boxSizing: 'border-box',
-              cursor: 'grab',
-              background: 'transparent',
-            }}
-            onMouseDown={e => handleMouseDown(e, 'move')}
-          >
-            {/* 清除遮罩 */}
-            <div style={{ position: 'absolute', inset: 0, background: 'transparent', pointerEvents: 'none' }}>
-              {/* 显示原图 */}
-              <img src={rawDataUrl} style={{ position: 'absolute', left: -cropX, top: -cropY, width: displayW, height: displayH, objectFit: 'fill' }} alt="" draggable={false} />
+          {imgSrc && (
+            <img
+              src={imgSrc}
+              onLoad={onImgLoad}
+              draggable={false}
+              style={{ display: 'block', maxWidth: '100%', maxHeight: 360, margin: '0 auto', opacity: 0.5 }}
+            />
+          )}
+          {/* 裁剪区域高亮 */}
+          {crop.w > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                left: crop.x,
+                top: crop.y,
+                width: crop.w,
+                height: crop.h,
+                border: '2px solid #f59e0b',
+                boxSizing: 'border-box',
+                cursor: 'grab',
+                background: 'rgba(255,255,255,0.15)',
+              }}
+              onMouseDown={(e) => handleMouseDown(e, 'move')}
+            >
+              {/* 三等分辅助线 */}
+              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+                <div style={{ position: 'absolute', left: '33.33%', top: 0, bottom: 0, borderLeft: '1px dashed rgba(255,255,255,0.4)' }} />
+                <div style={{ position: 'absolute', left: '66.66%', top: 0, bottom: 0, borderLeft: '1px dashed rgba(255,255,255,0.4)' }} />
+                <div style={{ position: 'absolute', top: '33.33%', left: 0, right: 0, borderTop: '1px dashed rgba(255,255,255,0.4)' }} />
+                <div style={{ position: 'absolute', top: '66.66%', left: 0, right: 0, borderTop: '1px dashed rgba(255,255,255,0.4)' }} />
+              </div>
             </div>
-            {/* 三等分辅助线 */}
-            <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-              <div style={{ position: 'absolute', left: '33.3%', top: 0, bottom: 0, borderLeft: '1px dashed rgba(255,255,255,0.3)' }} />
-              <div style={{ position: 'absolute', left: '66.6%', top: 0, bottom: 0, borderLeft: '1px dashed rgba(255,255,255,0.3)' }} />
-              <div style={{ position: 'absolute', top: '33.3%', left: 0, right: 0, borderTop: '1px dashed rgba(255,255,255,0.3)' }} />
-              <div style={{ position: 'absolute', top: '66.6%', left: 0, right: 0, borderTop: '1px dashed rgba(255,255,255,0.3)' }} />
-            </div>
-            {/* 四角拖拽手柄 */}
-            <div style={cornerStyle('tl')} onMouseDown={e => handleCornerMouseDown(e, 'tl')} />
-            <div style={cornerStyle('tr')} onMouseDown={e => handleCornerMouseDown(e, 'tr')} />
-            <div style={cornerStyle('bl')} onMouseDown={e => handleCornerMouseDown(e, 'bl')} />
-            <div style={cornerStyle('br')} onMouseDown={e => handleCornerMouseDown(e, 'br')} />
-          </div>
+          )}
+          {/* 四角拖拽手柄 */}
+          {handles.map(({ key, x, y }) => (
+            <div
+              key={key}
+              style={{ position: 'absolute', left: x, top: y, width: HANDLE, height: HANDLE, background: '#f59e0b', borderRadius: 2, cursor: `${key}-resize`, zIndex: 10 }}
+              onMouseDown={(e) => handleMouseDown(e, key)}
+            />
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
-          <button className="btn btn-xs" onClick={onCancel}>取消</button>
-          <button className="btn btn-xs btn-p" onClick={handleConfirm}>确认裁剪</button>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+          <button onClick={onCancel} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 14 }}>取消</button>
+          <button onClick={handleConfirm} style={{ padding: '8px 20px', borderRadius: 8, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 14 }}>确认裁剪</button>
         </div>
       </div>
     </div>
   )
 }
 
-/* ──────────────────────────────────────────────
-   主组件：ProductRecommend
-   ────────────────────────────────────────────── */
+/* ============================================================
+   ProductRecommend 主组件（接入真实 API）
+   ============================================================ */
+
 function ProductRecommend({ session }: { session: AdminSession }) {
-  const [activeTab, setActiveTab] = useState<'announcement' | 'weeklyTool' | 'videoBanner'>('announcement')
+  const [tab, setTab] = useState<'announcement' | 'weekly_tool' | 'video_banner'>('announcement')
 
-  /* ── Tab 1: 平台公告 ── */
-  const [annTitle, setAnnTitle] = useState('🎉 笔记 AI 助手全面升级')
-  const [annContent, setAnnContent] = useState('支持收起展开 · 幽灵文本预测 · 场景路由')
+  /* ── 公告 ── */
+  const [annTitle, setAnnTitle] = useState('')
+  const [annContent, setAnnContent] = useState('')
+  const [annLive, setAnnLive] = useState<{ title: string; content: string } | null>(null)
   const [annDraft, setAnnDraft] = useState<{ title: string; content: string } | null>(null)
-  const [annLive, setAnnLive] = useState({ title: '🎉 笔记 AI 助手全面升级', content: '支持收起展开 · 幽灵文本预测 · 场景路由' })
-  const [annScheduleAt, setAnnScheduleAt] = useState('')
+  const [annLoading, setAnnLoading] = useState(false)
+  const [annSaving, setAnnSaving] = useState(false)
+  const [annPublishing, setAnnPublishing] = useState(false)
+  const [annScheduleTime, setAnnScheduleTime] = useState('')
   const [annShowSchedule, setAnnShowSchedule] = useState(false)
-  const [annScheduleTimer, setAnnScheduleTimer] = useState<ReturnType<typeof setTimeout> | null>(null)
 
-  /* ── Tab 2: 本周推荐工具 ── */
+  /* ── 本周推荐工具 ── */
   const toolList = useApi(() => getResources(session, { type: 'tool', pageSize: 50, status: 'published' }), [session])
-  const [weeklyToolDraft, setWeeklyToolDraft] = useState<any>(null)
-  const [weeklyToolLive, setWeeklyToolLive] = useState<any>(null)
   const [toolSearch, setToolSearch] = useState('')
-  const [weeklyScheduleAt, setWeeklyScheduleAt] = useState('')
-  const [weeklyShowSchedule, setWeeklyShowSchedule] = useState(false)
+  const [selectedTool, setSelectedTool] = useState<any>(null)
+  const [toolLive, setToolLive] = useState<any>(null)
+  const [toolDraft, setToolDraft] = useState<any>(null)
+  const [toolSaving, setToolSaving] = useState(false)
+  const [toolPublishing, setToolPublishing] = useState(false)
+  const [toolScheduleTime, setToolScheduleTime] = useState('')
+  const [toolShowSchedule, setToolShowSchedule] = useState(false)
 
-  /* ── Tab 3: 视频 Banner 轮播 ── */
+  /* ── 视频 Banner ── */
   const [bannerSlides, setBannerSlides] = useState<BannerSlide[]>([])
   const [bannerDraft, setBannerDraft] = useState<BannerSlide[] | null>(null)
   const [bannerLive, setBannerLive] = useState<BannerSlide[]>([])
-  const [previewIdx, setPreviewIdx] = useState(0)
-  const [draftPreviewIdx, setDraftPreviewIdx] = useState(0)
-  const [cropModal, setCropModal] = useState<{ rawDataUrl: string; slideId: string } | null>(null)
-  const [bannerScheduleAt, setBannerScheduleAt] = useState('')
+  const [bannerActiveIdx, setBannerActiveIdx] = useState(0)
+  const [bannerSaving, setBannerSaving] = useState(false)
+  const [bannerPublishing, setBannerPublishing] = useState(false)
+  const [bannerScheduleTime, setBannerScheduleTime] = useState('')
   const [bannerShowSchedule, setBannerShowSchedule] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [pendingSlideId, setPendingSlideId] = useState<string | null>(null)
+  const [cropModal, setCropModal] = useState<{ file: File; slideId: string | null } | null>(null)
+  const bannerAutoRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  // 自动轮播预览
+  /* ── 加载远端数据 ── */
+  const loadAll = useCallback(async () => {
+    setAnnLoading(true)
+    try {
+      const [annRes, toolRes, bannerRes] = await Promise.allSettled([
+        getSiteConfig(session, 'announcement'),
+        getSiteConfig(session, 'weekly_tool'),
+        getSiteConfig(session, 'video_banner'),
+      ])
+      if (annRes.status === 'fulfilled' && annRes.value.value) {
+        const v = annRes.value.value as any
+        setAnnLive({ title: v.title || '', content: v.content || '' })
+        setAnnTitle(v.title || '')
+        setAnnContent(v.content || '')
+      }
+      if (toolRes.status === 'fulfilled' && toolRes.value.value) {
+        setToolLive(toolRes.value.value)
+        setSelectedTool(toolRes.value.value)
+      }
+      if (bannerRes.status === 'fulfilled' && bannerRes.value.value) {
+        const slides = (bannerRes.value.value as any[]).map((s: any, i: number) => ({
+          id: s.id || String(i),
+          imageUrl: s.imageUrl || s.serverUrl || '',
+          serverUrl: s.serverUrl || s.imageUrl || '',
+          title: s.title || '',
+          link: s.link || '',
+          order: s.order ?? i,
+        }))
+        setBannerLive(slides)
+        setBannerSlides(slides)
+      }
+    } catch { /* ignore */ }
+    setAnnLoading(false)
+  }, [session])
+
+  useEffect(() => { loadAll() }, [loadAll])
+
+  /* 视频 Banner 自动轮播预览 */
   useEffect(() => {
-    if (bannerSlides.length <= 1) return
-    const t = setInterval(() => setPreviewIdx(i => (i + 1) % bannerSlides.length), 3000)
-    return () => clearInterval(t)
+    if (bannerAutoRef.current) clearInterval(bannerAutoRef.current)
+    if (bannerSlides.length > 1) {
+      bannerAutoRef.current = setInterval(() => {
+        setBannerActiveIdx(i => (i + 1) % bannerSlides.length)
+      }, 3000)
+    }
+    return () => { if (bannerAutoRef.current) clearInterval(bannerAutoRef.current) }
   }, [bannerSlides.length])
-
-  useEffect(() => {
-    if ((bannerDraft || []).length <= 1) return
-    const t = setInterval(() => setDraftPreviewIdx(i => (i + 1) % (bannerDraft || []).length), 3000)
-    return () => clearInterval(t)
-  }, [(bannerDraft || []).length])
 
   /* ── 公告操作 ── */
   const handleAnnSaveDraft = () => {
-    if (!annTitle.trim()) { showToast('请填写公告标题'); return }
+    if (!annTitle.trim()) { showToast('请输入公告标题'); return }
     setAnnDraft({ title: annTitle, content: annContent })
     showToast('已保存为草稿')
   }
-
-  const handleAnnPublish = () => {
-    if (!annDraft) { showToast('请先保存草稿'); return }
-    setAnnLive(annDraft)
-    setAnnDraft(null)
-    showToast('平台公告已更新到社区')
-  }
-
-  const handleAnnSchedule = () => {
-    if (!annScheduleAt) { showToast('请选择定时发布时间'); return }
-    if (!annDraft) { handleAnnSaveDraft(); return }
-    const delay = new Date(annScheduleAt).getTime() - Date.now()
-    if (delay <= 0) { showToast('定时时间必须在当前时间之后'); return }
-    if (annScheduleTimer) clearTimeout(annScheduleTimer)
-    const t = setTimeout(() => {
-      setAnnLive(annDraft!)
+  const handleAnnPublish = async () => {
+    const target = annDraft || { title: annTitle, content: annContent }
+    if (!target.title.trim()) { showToast('请输入公告标题'); return }
+    setAnnPublishing(true)
+    try {
+      await setSiteConfig(session, 'announcement', target)
+      setAnnLive(target)
       setAnnDraft(null)
-      setAnnScheduleAt('')
-      showToast('定时公告已自动发布')
-    }, delay)
-    setAnnScheduleTimer(t)
-    showToast(`已设置定时发布：${annScheduleAt}`)
+      showToast('公告已更新到社区 ✓')
+    } catch (e: any) { showToast(e?.message || '发布失败') }
+    setAnnPublishing(false)
+  }
+  const handleAnnSchedule = async () => {
+    if (!annScheduleTime) { showToast('请选择定时发布时间'); return }
+    const target = annDraft || { title: annTitle, content: annContent }
+    if (!target.title.trim()) { showToast('请输入公告标题'); return }
+    const delay = new Date(annScheduleTime).getTime() - Date.now()
+    if (delay <= 0) { showToast('请选择未来的时间'); return }
+    showToast(`已设置定时发布：${annScheduleTime}`)
     setAnnShowSchedule(false)
-  }
-
-  /* ── 工具操作 ── */
-  const filteredTools = (toolList.data?.items || []).filter((t: any) =>
-    !toolSearch || (t.name || t.title || '').toLowerCase().includes(toolSearch.toLowerCase())
-  )
-
-  const handleWeeklyToolSelect = (tool: any) => {
-    setWeeklyToolDraft(tool)
-    showToast(`已选择「${tool.name || tool.title}」为草稿`)
-  }
-
-  const handleWeeklyToolPublish = () => {
-    if (!weeklyToolDraft) { showToast('请先选择要推荐的工具'); return }
-    setWeeklyToolLive(weeklyToolDraft)
-    setWeeklyToolDraft(null)
-    showToast('本周推荐工具已更新到社区')
-  }
-
-  const handleWeeklySchedule = () => {
-    if (!weeklyScheduleAt) { showToast('请选择定时更新时间'); return }
-    if (!weeklyToolDraft) { showToast('请先选择要推荐的工具'); return }
-    const delay = new Date(weeklyScheduleAt).getTime() - Date.now()
-    if (delay <= 0) { showToast('定时时间必须在当前时间之后'); return }
-    setTimeout(() => {
-      setWeeklyToolLive(weeklyToolDraft)
-      setWeeklyToolDraft(null)
-      setWeeklyScheduleAt('')
-      showToast('本周推荐工具已定时更新到社区')
+    setTimeout(async () => {
+      try {
+        await setSiteConfig(session, 'announcement', target)
+        setAnnLive(target)
+        setAnnDraft(null)
+        showToast('定时公告已自动发布 ✓')
+      } catch { /* ignore */ }
     }, delay)
-    showToast(`已设置定时更新：${weeklyScheduleAt}`)
-    setWeeklyShowSchedule(false)
   }
 
-  /* ── Banner 操作 ── */
+  /* ── 本周推荐工具操作 ── */
+  const handleToolSelect = (tool: any) => {
+    setSelectedTool(tool)
+    setToolDraft(tool)
+  }
+  const handleToolPublish = async () => {
+    if (!toolDraft && !selectedTool) { showToast('请先选择一个工具'); return }
+    const target = toolDraft || selectedTool
+    setToolPublishing(true)
+    try {
+      await setSiteConfig(session, 'weekly_tool', { id: target.id, name: target.name, tagline: target.tagline, description: target.description, icon: target.icon, cover: target.cover, slug: target.slug })
+      setToolLive(target)
+      setToolDraft(null)
+      showToast('本周推荐工具已更新到社区 ✓')
+    } catch (e: any) { showToast(e?.message || '发布失败') }
+    setToolPublishing(false)
+  }
+  const handleToolSchedule = async () => {
+    if (!toolScheduleTime) { showToast('请选择定时发布时间'); return }
+    const target = toolDraft || selectedTool
+    if (!target) { showToast('请先选择一个工具'); return }
+    const delay = new Date(toolScheduleTime).getTime() - Date.now()
+    if (delay <= 0) { showToast('请选择未来的时间'); return }
+    showToast(`已设置定时发布：${toolScheduleTime}`)
+    setToolShowSchedule(false)
+    setTimeout(async () => {
+      try {
+        await setSiteConfig(session, 'weekly_tool', { id: target.id, name: target.name, tagline: target.tagline, description: target.description, icon: target.icon, cover: target.cover, slug: target.slug })
+        setToolLive(target)
+        setToolDraft(null)
+        showToast('定时工具推荐已自动发布 ✓')
+      } catch { /* ignore */ }
+    }, delay)
+  }
+
+  /* ── 视频 Banner 操作 ── */
   const handleAddSlide = () => {
-    if (bannerSlides.length >= 5) { showToast('最多支持 5 张轮播图'); return }
-    if (fileInputRef.current) {
-      const newId = `slide_${Date.now()}`
-      setPendingSlideId(newId)
-      fileInputRef.current.click()
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/jpeg,image/png,image/webp,image/gif'
+    input.onchange = (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0]
+      if (!file) return
+      if (file.size > 10 * 1024 * 1024) { showToast('图片不能超过 10MB'); return }
+      const tempId = `new_${Date.now()}`
+      setCropModal({ file, slideId: tempId })
     }
+    input.click()
   }
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (!file.type.startsWith('image/')) { showToast('请选择图片文件'); return }
-    if (file.size > 10 * 1024 * 1024) { showToast('图片不能超过 10MB'); return }
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const dataUrl = ev.target?.result as string
-      setCropModal({ rawDataUrl: dataUrl, slideId: pendingSlideId || `slide_${Date.now()}` })
-    }
-    reader.readAsDataURL(file)
-    e.target.value = ''
-  }
-
-  const handleCropConfirm = (croppedDataUrl: string) => {
+  const handleCropConfirm = async (croppedDataUrl: string) => {
     if (!cropModal) return
-    const newSlide: BannerSlide = {
-      id: cropModal.slideId,
-      imageUrl: croppedDataUrl,
-      title: '',
-      linkUrl: '',
-      order: bannerSlides.length,
-    }
-    setBannerSlides(prev => [...prev, newSlide])
+    const slideId = cropModal.slideId!
     setCropModal(null)
-    setPendingSlideId(null)
-    showToast('图片已添加，请填写标题和链接')
-  }
-
-  const handleReplaceSlideImage = (slideId: string) => {
-    if (fileInputRef.current) {
-      setPendingSlideId(slideId)
-      fileInputRef.current.click()
+    // 将 dataURL 转为 File 并上传
+    const blob = await (await fetch(croppedDataUrl)).blob()
+    const file = new File([blob], `banner_${Date.now()}.jpg`, { type: 'image/jpeg' })
+    const tempSlide: BannerSlide = { id: slideId, imageUrl: croppedDataUrl, title: '', link: '', order: bannerSlides.length, uploading: true }
+    setBannerSlides(prev => [...prev, tempSlide])
+    try {
+      const { url } = await uploadSiteConfigImage(session, file)
+      setBannerSlides(prev => prev.map(s => s.id === slideId ? { ...s, imageUrl: url, serverUrl: url, uploading: false } : s))
+      setBannerDraft([...bannerSlides.filter(s => s.id !== slideId), { ...tempSlide, imageUrl: url, serverUrl: url, uploading: false }])
+      showToast('图片上传成功')
+    } catch (e: any) {
+      setBannerSlides(prev => prev.filter(s => s.id !== slideId))
+      showToast(e?.message || '上传失败')
     }
   }
 
-  const handleCropReplaceConfirm = (croppedDataUrl: string) => {
+  const handleCropReplaceConfirm = async (croppedDataUrl: string) => {
     if (!cropModal) return
-    setBannerSlides(prev => prev.map(s => s.id === cropModal.slideId ? { ...s, imageUrl: croppedDataUrl } : s))
+    const slideId = cropModal.slideId!
     setCropModal(null)
-    setPendingSlideId(null)
-    showToast('图片已替换')
+    const blob = await (await fetch(croppedDataUrl)).blob()
+    const file = new File([blob], `banner_${Date.now()}.jpg`, { type: 'image/jpeg' })
+    setBannerSlides(prev => prev.map(s => s.id === slideId ? { ...s, uploading: true } : s))
+    try {
+      const { url } = await uploadSiteConfigImage(session, file)
+      setBannerSlides(prev => prev.map(s => s.id === slideId ? { ...s, imageUrl: url, serverUrl: url, uploading: false } : s))
+      setBannerDraft(bannerSlides.map(s => s.id === slideId ? { ...s, imageUrl: url, serverUrl: url, uploading: false } : s))
+      showToast('图片替换成功')
+    } catch (e: any) {
+      setBannerSlides(prev => prev.map(s => s.id === slideId ? { ...s, uploading: false } : s))
+      showToast(e?.message || '上传失败')
+    }
   }
 
   const handleRemoveSlide = (slideId: string) => {
     setBannerSlides(prev => prev.filter(s => s.id !== slideId).map((s, i) => ({ ...s, order: i })))
-    setPreviewIdx(0)
+    setBannerDraft(bannerSlides.filter(s => s.id !== slideId).map((s, i) => ({ ...s, order: i })))
   }
 
   const handleMoveSlide = (slideId: string, dir: 'up' | 'down') => {
     setBannerSlides(prev => {
       const idx = prev.findIndex(s => s.id === slideId)
-      if (idx === -1) return prev
-      const newArr = [...prev]
-      const swapIdx = dir === 'up' ? idx - 1 : idx + 1
-      if (swapIdx < 0 || swapIdx >= newArr.length) return prev
-      ;[newArr[idx], newArr[swapIdx]] = [newArr[swapIdx], newArr[idx]]
-      return newArr.map((s, i) => ({ ...s, order: i }))
+      if (idx < 0) return prev
+      const next = [...prev]
+      const swap = dir === 'up' ? idx - 1 : idx + 1
+      if (swap < 0 || swap >= next.length) return prev
+      ;[next[idx], next[swap]] = [next[swap], next[idx]]
+      return next.map((s, i) => ({ ...s, order: i }))
+    })
+    setBannerDraft(prev => {
+      if (!prev) return prev
+      const idx = prev.findIndex(s => s.id === slideId)
+      if (idx < 0) return prev
+      const next = [...prev]
+      const swap = dir === 'up' ? idx - 1 : idx + 1
+      if (swap < 0 || swap >= next.length) return prev
+      ;[next[idx], next[swap]] = [next[swap], next[idx]]
+      return next.map((s, i) => ({ ...s, order: i }))
     })
   }
 
-  const handleUpdateSlideField = (slideId: string, field: 'title' | 'linkUrl', value: string) => {
+  const handleUpdateSlideField = (slideId: string, field: 'title' | 'link', value: string) => {
     setBannerSlides(prev => prev.map(s => s.id === slideId ? { ...s, [field]: value } : s))
+    setBannerDraft(prev => {
+      if (!prev) return bannerSlides.map(s => s.id === slideId ? { ...s, [field]: value } : s)
+      return prev.map(s => s.id === slideId ? { ...s, [field]: value } : s)
+    })
   }
 
-  const handleBannerSaveDraft = () => {
-    if (bannerSlides.length === 0) { showToast('请先添加至少一张 Banner 图片'); return }
-    setBannerDraft([...bannerSlides])
-    setDraftPreviewIdx(0)
-    showToast('已保存为草稿')
-  }
-
-  const handleBannerPublish = () => {
-    if (!bannerDraft) { showToast('请先保存草稿'); return }
-    setBannerLive([...bannerDraft])
-    setBannerDraft(null)
-    setBannerSlides([])
-    setPreviewIdx(0)
-    showToast('视频 Banner 已更新到社区')
-  }
-
-  const handleBannerSchedule = () => {
-    if (!bannerScheduleAt) { showToast('请选择定时更新时间'); return }
-    if (!bannerDraft) { showToast('请先保存草稿'); return }
-    const delay = new Date(bannerScheduleAt).getTime() - Date.now()
-    if (delay <= 0) { showToast('定时时间必须在当前时间之后'); return }
-    setTimeout(() => {
-      setBannerLive([...bannerDraft!])
+  const handleBannerPublish = async () => {
+    const target = bannerDraft || bannerSlides
+    if (!target.length) { showToast('请先添加至少一张图片'); return }
+    if (target.some(s => s.uploading)) { showToast('请等待图片上传完成'); return }
+    setBannerPublishing(true)
+    try {
+      const payload = target.map(s => ({ id: s.id, imageUrl: s.serverUrl || s.imageUrl, serverUrl: s.serverUrl || s.imageUrl, title: s.title, link: s.link, order: s.order }))
+      await setSiteConfig(session, 'video_banner', payload)
+      setBannerLive(target)
       setBannerDraft(null)
-      setBannerScheduleAt('')
-      showToast('视频 Banner 已定时更新到社区')
-    }, delay)
-    showToast(`已设置定时更新：${bannerScheduleAt}`)
+      showToast('视频 Banner 已更新到社区 ✓')
+    } catch (e: any) { showToast(e?.message || '发布失败') }
+    setBannerPublishing(false)
+  }
+
+  const handleBannerSchedule = async () => {
+    if (!bannerScheduleTime) { showToast('请选择定时发布时间'); return }
+    const target = bannerDraft || bannerSlides
+    if (!target.length) { showToast('请先添加至少一张图片'); return }
+    const delay = new Date(bannerScheduleTime).getTime() - Date.now()
+    if (delay <= 0) { showToast('请选择未来的时间'); return }
+    showToast(`已设置定时发布：${bannerScheduleTime}`)
     setBannerShowSchedule(false)
+    setTimeout(async () => {
+      try {
+        const payload = target.map(s => ({ id: s.id, imageUrl: s.serverUrl || s.imageUrl, serverUrl: s.serverUrl || s.imageUrl, title: s.title, link: s.link, order: s.order }))
+        await setSiteConfig(session, 'video_banner', payload)
+        setBannerLive(target)
+        setBannerDraft(null)
+        showToast('定时 Banner 已自动发布 ✓')
+      } catch { /* ignore */ }
+    }, delay)
   }
 
-  /* ── 样式工具 ── */
-  const tabStyle = (active: boolean): React.CSSProperties => ({
-    padding: '7px 16px',
-    borderRadius: 8,
-    fontSize: 12,
-    fontWeight: active ? 600 : 400,
-    cursor: 'pointer',
-    border: 'none',
-    background: active ? 'linear-gradient(135deg, #c8842e, #a06820)' : '#f0f1f4',
-    color: active ? '#fff' : '#374151',
-    transition: 'all 0.18s',
-  })
+  /* ── 筛选工具列表 ── */
+  const filteredTools = useMemo(() => {
+    const items = (toolList.data?.items || []) as any[]
+    if (!toolSearch.trim()) return items
+    const q = toolSearch.toLowerCase()
+    return items.filter(t => (t.name || '').toLowerCase().includes(q) || (t.tagline || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
+  }, [toolList.data, toolSearch])
 
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    padding: '8px 12px',
-    fontSize: 12,
-    borderRadius: 8,
-    border: '1px solid #e5e7eb',
-    outline: 'none',
-    fontFamily: 'inherit',
-    boxSizing: 'border-box' as const,
-    background: '#fafafa',
-  }
-
-  const labelStyle: React.CSSProperties = {
-    fontSize: 11,
-    fontWeight: 600,
-    color: '#374151',
-    marginBottom: 4,
-    display: 'block',
-  }
-
-  const draftBadge = (text: string) => (
-    <span style={{ padding: '2px 8px', borderRadius: 10, background: '#fef3c7', color: '#b45309', fontSize: 11, fontWeight: 600, marginLeft: 8 }}>
-      草稿 · {text}
-    </span>
-  )
-
-  const liveBadge = () => (
-    <span style={{ padding: '2px 8px', borderRadius: 10, background: '#dcfce7', color: '#15803d', fontSize: 11, fontWeight: 600, marginLeft: 8 }}>
-      已发布
-    </span>
-  )
-
-  const scheduleBadge = (time: string) => (
-    <span style={{ padding: '2px 8px', borderRadius: 10, background: '#ede9fe', color: '#6d28d9', fontSize: 11, fontWeight: 600, marginLeft: 8 }}>
-      定时 · {time}
-    </span>
-  )
-
-  const editorCardStyle: React.CSSProperties = {
-    background: '#fff',
-    border: '1px solid #e5e7eb',
-    borderRadius: 12,
-    padding: 20,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
-  }
+  if (annLoading) return <Loading />
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      {/* 隐藏文件输入 */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        style={{ display: 'none' }}
-        onChange={handleFileChange}
-      />
-
-      {/* 裁剪弹窗 */}
-      {cropModal && (
-        <ImageCropModal
-          rawDataUrl={cropModal.rawDataUrl}
-          slideId={cropModal.slideId}
-          onConfirm={bannerSlides.some(s => s.id === cropModal.slideId) ? handleCropReplaceConfirm : handleCropConfirm}
-          onCancel={() => { setCropModal(null); setPendingSlideId(null) }}
-        />
-      )}
-
+    <div style={{ padding: '0 0 40px' }}>
       {/* Tab 切换 */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-        <button style={tabStyle(activeTab === 'announcement')} onClick={() => setActiveTab('announcement')}>📢 平台公告</button>
-        <button style={tabStyle(activeTab === 'weeklyTool')} onClick={() => setActiveTab('weeklyTool')}>✦ 本周推荐工具</button>
-        <button style={tabStyle(activeTab === 'videoBanner')} onClick={() => setActiveTab('videoBanner')}>🎬 视频 Banner</button>
+      <div style={{ display: 'flex', gap: 0, marginBottom: 24, borderBottom: '2px solid #f3f4f6' }}>
+        {([
+          { key: 'announcement', label: '📢 平台公告' },
+          { key: 'weekly_tool', label: '✦ 本周推荐工具' },
+          { key: 'video_banner', label: '🎬 视频 Banner' },
+        ] as const).map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            style={{
+              padding: '10px 20px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 14, fontWeight: tab === key ? 700 : 400,
+              color: tab === key ? '#f59e0b' : '#6b7280',
+              borderBottom: tab === key ? '2px solid #f59e0b' : '2px solid transparent',
+              marginBottom: -2, transition: 'all 0.15s',
+            }}
+          >{label}</button>
+        ))}
       </div>
 
-      {/* ══════════════ Tab 1: 平台公告 ══════════════ */}
-      {activeTab === 'announcement' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 24, alignItems: 'start' }}>
-          {/* 编辑区 */}
-          <div style={editorCardStyle}>
-            <div>
-              <div className="admin-card-title">
-                编辑首页公告
-                {annDraft && draftBadge(annDraft.title.slice(0, 12) + '…')}
-                {!annDraft && liveBadge()}
-                {annScheduleAt && annDraft && scheduleBadge(annScheduleAt)}
-              </div>
-              <div className="admin-card-sub">编辑首页侧边栏「平台公告」卡片的标题和内容</div>
-            </div>
-            {/* 当前已发布 */}
-            <div style={{ padding: '10px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#15803d', marginBottom: 4 }}>当前已发布</div>
-              <div style={{ fontSize: 12, color: '#374151' }}>{annLive.title}</div>
-              <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>{annLive.content}</div>
-            </div>
-            <div>
-              <label style={labelStyle}>公告标题（支持 emoji，建议 10-30 字）</label>
+      {/* ── Tab: 平台公告 ── */}
+      {tab === 'announcement' && (
+        <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {/* 左侧编辑区 */}
+          <div style={{ flex: '1 1 320px', minWidth: 280 }}>
+            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 16, color: '#111' }}>编辑公告内容</div>
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 13, color: '#374151', marginBottom: 6, fontWeight: 500 }}>公告标题</div>
               <input
-                style={inputStyle}
                 value={annTitle}
-                onChange={e => setAnnTitle(e.target.value)}
-                placeholder="例：🎉 笔记 AI 助手全面升级"
-                maxLength={60}
+                onChange={e => { setAnnTitle(e.target.value); setAnnDraft(null) }}
+                placeholder="例：笔记 AI 助手全面升级"
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, boxSizing: 'border-box' }}
               />
             </div>
-            <div>
-              <label style={labelStyle}>公告内容（展示在标题下方，建议 15-40 字）</label>
-              <input
-                style={inputStyle}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 13, color: '#374151', marginBottom: 6, fontWeight: 500 }}>公告内容（副标题）</div>
+              <textarea
                 value={annContent}
-                onChange={e => setAnnContent(e.target.value)}
+                onChange={e => { setAnnContent(e.target.value); setAnnDraft(null) }}
                 placeholder="例：支持收起展开 · 幽灵文本预测 · 场景路由"
-                maxLength={100}
+                rows={3}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, resize: 'vertical', boxSizing: 'border-box' }}
               />
-              <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 3, textAlign: 'right' }}>{annContent.length}/100</div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button className="btn btn-xs" onClick={handleAnnSaveDraft}>更换（保存草稿）</button>
-              {annDraft && (
-                <button className="btn btn-xs btn-p" onClick={handleAnnPublish}>更新到社区</button>
-              )}
-              <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={() => setAnnShowSchedule(v => !v)}>
-                {annShowSchedule ? '取消定时' : '⏰ 定时更新'}
+            {/* 草稿状态提示 */}
+            {annDraft && (
+              <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#92400e', marginBottom: 12 }}>
+                ✏️ 草稿已保存，点击「更新到社区」发布
+              </div>
+            )}
+            {/* 操作按钮 */}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button onClick={handleAnnSaveDraft} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13 }}>保存草稿</button>
+              <button onClick={handleAnnPublish} disabled={annPublishing} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, opacity: annPublishing ? 0.7 : 1 }}>
+                {annPublishing ? '发布中...' : '更新到社区'}
               </button>
+              <button onClick={() => setAnnShowSchedule(v => !v)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13 }}>⏰ 定时</button>
             </div>
             {annShowSchedule && (
-              <div style={{ padding: '12px 14px', background: '#f5f3ff', borderRadius: 8, border: '1px solid #ede9fe', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <label style={{ ...labelStyle, marginBottom: 0 }}>定时发布时间：</label>
-                <input
-                  type="datetime-local"
-                  style={{ ...inputStyle, width: 'auto', flex: 1 }}
-                  value={annScheduleAt}
-                  onChange={e => setAnnScheduleAt(e.target.value)}
-                  min={new Date().toISOString().slice(0, 16)}
-                />
-                <button className="btn btn-xs btn-p" onClick={handleAnnSchedule}>确认定时</button>
+              <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input type="datetime-local" value={annScheduleTime} onChange={e => setAnnScheduleTime(e.target.value)} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 13 }} />
+                <button onClick={handleAnnSchedule} style={{ padding: '6px 14px', borderRadius: 8, border: 'none', background: '#6b7280', color: '#fff', cursor: 'pointer', fontSize: 13 }}>确认定时</button>
               </div>
             )}
           </div>
-          {/* 预览 */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textAlign: 'center' }}>实时预览</div>
-            <SiteAnnouncementPreview title={annTitle} content={annContent} />
-            {annDraft && (
-              <>
-                <div style={{ fontSize: 11, fontWeight: 600, color: '#b45309', textAlign: 'center', marginTop: 8 }}>草稿（待发布）</div>
-                <SiteAnnouncementPreview title={annDraft.title} content={annDraft.content} />
-                <div style={{ fontSize: 11, fontWeight: 600, color: '#15803d', textAlign: 'center', marginTop: 8 }}>当前已发布</div>
-                <SiteAnnouncementPreview title={annLive.title} content={annLive.content} />
-              </>
-            )}
+
+          {/* 右侧预览区 */}
+          <div style={{ flex: '0 0 auto' }}>
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 12, color: '#6b7280' }}>预览效果</div>
+            <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+              {annDraft && (
+                <div>
+                  <div style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600, marginBottom: 6 }}>草稿（待发布）</div>
+                  <SiteAnnouncementPreview title={annDraft.title} content={annDraft.content} />
+                </div>
+              )}
+              <div>
+                <div style={{ fontSize: 12, color: annLive ? '#10b981' : '#9ca3af', fontWeight: 600, marginBottom: 6 }}>{annLive ? '当前已发布' : '当前无公告'}</div>
+                <SiteAnnouncementPreview title={annTitle} content={annContent} />
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ══════════════ Tab 2: 本周推荐工具 ══════════════ */}
-      {activeTab === 'weeklyTool' && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {/* 状态栏 */}
-          <div style={{ padding: '12px 16px', background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 12 }}>
-              <span style={{ color: '#6b7280' }}>当前社区展示：</span>
-              {weeklyToolLive
-                ? <><strong style={{ color: '#c8842e', marginLeft: 4 }}>{weeklyToolLive.icon || ''} {weeklyToolLive.name || weeklyToolLive.title}</strong>{liveBadge()}</>
-                : <span style={{ color: '#9ca3af', marginLeft: 4 }}>（未设置）</span>
-              }
-            </div>
-            {weeklyToolDraft && (
-              <div style={{ fontSize: 12 }}>
-                <span style={{ color: '#6b7280' }}>草稿（待更新）：</span>
-                <strong style={{ color: '#b45309', marginLeft: 4 }}>{weeklyToolDraft.icon || ''} {weeklyToolDraft.name || weeklyToolDraft.title}</strong>
-                {draftBadge('待发布')}
-              </div>
-            )}
-            {weeklyScheduleAt && weeklyToolDraft && scheduleBadge(weeklyScheduleAt)}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 24, alignItems: 'start' }}>
-            {/* 工具选择 */}
-            <div style={editorCardStyle}>
-              <div>
-                <div className="admin-card-title">从已上架工具中选择</div>
-                <div className="admin-card-sub">点击工具行即选为草稿，确认后点击「更新到社区」发布</div>
-              </div>
-              <input
-                style={inputStyle}
-                placeholder="搜索工具名称…"
-                value={toolSearch}
-                onChange={e => setToolSearch(e.target.value)}
-              />
-              <div style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: 8 }}>
-                {toolList.loading && <div style={{ padding: 20, textAlign: 'center' }}><Loading /></div>}
-                {filteredTools.map((t: any) => (
+      {/* ── Tab: 本周推荐工具 ── */}
+      {tab === 'weekly_tool' && (
+        <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {/* 左侧工具选择 */}
+          <div style={{ flex: '1 1 320px', minWidth: 280 }}>
+            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 12, color: '#111' }}>从已上架工具中选择</div>
+            <input
+              value={toolSearch}
+              onChange={e => setToolSearch(e.target.value)}
+              placeholder="搜索工具名称..."
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, marginBottom: 12, boxSizing: 'border-box' }}
+            />
+            {toolList.loading ? <Loading /> : (
+              <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: 10 }}>
+                {filteredTools.length === 0 ? (
+                  <div style={{ padding: 20, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>暂无已上架工具</div>
+                ) : filteredTools.map((tool: any) => (
                   <div
-                    key={t.id}
-                    onClick={() => handleWeeklyToolSelect(t)}
+                    key={tool.id}
+                    onClick={() => handleToolSelect(tool)}
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      padding: '10px 14px',
-                      borderBottom: '1px solid #f3f4f6',
-                      cursor: 'pointer',
-                      background: weeklyToolDraft?.id === t.id ? 'rgba(200,132,46,0.06)' : weeklyToolLive?.id === t.id ? 'rgba(34,197,94,0.04)' : '#fff',
-                      transition: 'background 0.12s',
+                      display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
+                      cursor: 'pointer', borderBottom: '1px solid #f3f4f6',
+                      background: selectedTool?.id === tool.id ? '#fffbeb' : '#fff',
+                      transition: 'background 0.1s',
                     }}
                   >
-                    <span style={{ fontSize: 24, flexShrink: 0, width: 32, textAlign: 'center' }}>{t.icon || '🔧'}</span>
+                    {tool.icon ? (
+                      <img src={tool.icon} alt="" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ width: 32, height: 32, borderRadius: 6, background: '#f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>🔧</div>
+                    )}
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {t.name || t.title}
-                        {weeklyToolLive?.id === t.id && <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: '#dcfce7', color: '#15803d' }}>当前</span>}
-                        {weeklyToolDraft?.id === t.id && <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: '#fef3c7', color: '#b45309' }}>草稿</span>}
-                      </div>
-                      <div style={{ fontSize: 10, color: '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {t.tagline || t.description?.slice(0, 40) || '-'}
-                      </div>
+                      <div style={{ fontWeight: 600, fontSize: 13, color: '#111', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tool.name}</div>
+                      <div style={{ fontSize: 11, color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tool.tagline || tool.description || ''}</div>
                     </div>
-                    <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: '#f3f4f6', color: '#374151', flexShrink: 0 }}>{t.category || 'tool'}</span>
+                    {selectedTool?.id === tool.id && <span style={{ color: '#f59e0b', fontSize: 16 }}>✓</span>}
                   </div>
                 ))}
-                {!toolList.loading && filteredTools.length === 0 && (
-                  <div style={{ padding: 20, textAlign: 'center', color: '#9ca3af', fontSize: 12 }}>
-                    {toolSearch ? '无匹配工具' : '暂无已上架工具'}
-                  </div>
-                )}
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                {weeklyToolDraft && (
-                  <button className="btn btn-xs btn-p" onClick={handleWeeklyToolPublish}>更新到社区</button>
-                )}
-                <button className="btn btn-xs" style={{ marginLeft: weeklyToolDraft ? 0 : 'auto' }} onClick={() => setWeeklyShowSchedule(v => !v)}>
-                  {weeklyShowSchedule ? '取消定时' : '⏰ 定时更新'}
-                </button>
-                <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={toolList.reload}>刷新列表</button>
+            )}
+            {/* 草稿提示 */}
+            {toolDraft && toolDraft.id !== toolLive?.id && (
+              <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#92400e', marginTop: 12 }}>
+                ✏️ 已选择新工具，点击「更新到社区」发布
               </div>
-              {weeklyShowSchedule && (
-                <div style={{ padding: '12px 14px', background: '#f5f3ff', borderRadius: 8, border: '1px solid #ede9fe', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>定时更新时间：</label>
-                  <input
-                    type="datetime-local"
-                    style={{ ...inputStyle, width: 'auto', flex: 1 }}
-                    value={weeklyScheduleAt}
-                    onChange={e => setWeeklyScheduleAt(e.target.value)}
-                    min={new Date().toISOString().slice(0, 16)}
-                  />
-                  <button className="btn btn-xs btn-p" onClick={handleWeeklySchedule}>确认定时</button>
+            )}
+            {/* 操作按钮 */}
+            <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+              <button onClick={handleToolPublish} disabled={toolPublishing || !selectedTool} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, opacity: (toolPublishing || !selectedTool) ? 0.7 : 1 }}>
+                {toolPublishing ? '发布中...' : '更新到社区'}
+              </button>
+              <button onClick={() => setToolShowSchedule(v => !v)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13 }}>⏰ 定时</button>
+            </div>
+            {toolShowSchedule && (
+              <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input type="datetime-local" value={toolScheduleTime} onChange={e => setToolScheduleTime(e.target.value)} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 13 }} />
+                <button onClick={handleToolSchedule} style={{ padding: '6px 14px', borderRadius: 8, border: 'none', background: '#6b7280', color: '#fff', cursor: 'pointer', fontSize: 13 }}>确认定时</button>
+              </div>
+            )}
+          </div>
+
+          {/* 右侧预览 */}
+          <div style={{ flex: '0 0 auto' }}>
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 12, color: '#6b7280' }}>预览效果</div>
+            <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+              {toolDraft && toolDraft.id !== toolLive?.id && (
+                <div>
+                  <div style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600, marginBottom: 6 }}>草稿（待发布）</div>
+                  <WeeklyToolSidebarPreview tool={toolDraft} />
                 </div>
               )}
-            </div>
-            {/* 预览 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flexShrink: 0 }}>
-              {weeklyToolDraft ? (
-                <>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#b45309', textAlign: 'center' }}>草稿（待发布）</div>
-                  <WeeklyToolSidebarPreview tool={weeklyToolDraft} />
-                  {weeklyToolLive && (
-                    <>
-                      <div style={{ fontSize: 11, fontWeight: 600, color: '#15803d', textAlign: 'center', marginTop: 8 }}>当前已发布</div>
-                      <WeeklyToolSidebarPreview tool={weeklyToolLive} />
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', textAlign: 'center' }}>
-                    {weeklyToolLive ? '当前已发布' : '预览'}
-                  </div>
-                  <WeeklyToolSidebarPreview tool={weeklyToolLive} />
-                </>
-              )}
+              <div>
+                <div style={{ fontSize: 12, color: toolLive ? '#10b981' : '#9ca3af', fontWeight: 600, marginBottom: 6 }}>{toolLive ? '当前已发布' : '当前未设置'}</div>
+                <WeeklyToolSidebarPreview tool={selectedTool} />
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ══════════════ Tab 3: 视频 Banner 轮播 ══════════════ */}
-      {activeTab === 'videoBanner' && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {/* 状态栏 */}
-          <div style={{ padding: '12px 16px', background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 12 }}>
-              <span style={{ color: '#6b7280' }}>当前社区展示：</span>
-              {bannerLive.length > 0
-                ? <><strong style={{ color: '#374151', marginLeft: 4 }}>{bannerLive.length} 张轮播图</strong>{liveBadge()}</>
-                : <span style={{ color: '#9ca3af', marginLeft: 4 }}>（未设置）</span>
-              }
-            </div>
-            {bannerDraft && (
-              <div style={{ fontSize: 12 }}>
-                <span style={{ color: '#6b7280' }}>草稿（待更新）：</span>
-                <strong style={{ color: '#b45309', marginLeft: 4 }}>{bannerDraft.length} 张轮播图</strong>
-                {draftBadge('待发布')}
-              </div>
-            )}
-            {bannerScheduleAt && bannerDraft && scheduleBadge(bannerScheduleAt)}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 580px', gap: 24, alignItems: 'start' }}>
-            {/* 编辑区 */}
-            <div style={editorCardStyle}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div>
-                  <div className="admin-card-title">
-                    轮播图管理
-                    {bannerDraft && draftBadge(`${bannerDraft.length} 张`)}
-                  </div>
-                  <div className="admin-card-sub">上传本地图片，支持裁剪，可设置标题和跳转链接，最多 5 张</div>
-                </div>
+      {/* ── Tab: 视频 Banner ── */}
+      {tab === 'video_banner' && (
+        <div>
+          <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            {/* 左侧管理区 */}
+            <div style={{ flex: '1 1 320px', minWidth: 280 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                <div style={{ fontWeight: 600, fontSize: 15, color: '#111' }}>轮播图管理（最多 5 张）</div>
                 <button
-                  className="btn btn-xs btn-p"
                   onClick={handleAddSlide}
                   disabled={bannerSlides.length >= 5}
-                >
-                  + 添加图片
-                </button>
+                  style={{ padding: '6px 14px', borderRadius: 8, border: 'none', background: bannerSlides.length >= 5 ? '#e5e7eb' : '#f59e0b', color: bannerSlides.length >= 5 ? '#9ca3af' : '#fff', fontWeight: 600, cursor: bannerSlides.length >= 5 ? 'not-allowed' : 'pointer', fontSize: 13 }}
+                >+ 添加图片</button>
               </div>
 
-              {/* 轮播图列表 */}
               {bannerSlides.length === 0 ? (
-                <div
-                  style={{
-                    border: '2px dashed #e5e7eb',
-                    borderRadius: 10,
-                    padding: '32px 20px',
-                    textAlign: 'center',
-                    cursor: 'pointer',
-                    color: '#9ca3af',
-                    fontSize: 12,
-                  }}
-                  onClick={handleAddSlide}
-                >
-                  <div style={{ fontSize: 24, marginBottom: 8 }}>🖼️</div>
-                  <div>点击或拖拽上传 Banner 图片</div>
-                  <div style={{ fontSize: 10, marginTop: 4 }}>支持 JPG、PNG、WebP，建议尺寸 1200×450px（8:3）</div>
+                <div style={{ border: '2px dashed #d1d5db', borderRadius: 10, padding: '32px 20px', textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
+                  <div style={{ fontSize: 32, marginBottom: 8 }}>🖼️</div>
+                  <div>点击「添加图片」上传轮播图</div>
+                  <div style={{ fontSize: 11, marginTop: 4 }}>建议尺寸：1200 × 450px（8:3 比例）</div>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   {bannerSlides.map((slide, idx) => (
-                    <div key={slide.id} style={{
-                      border: '1px solid #e5e7eb',
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      background: '#fafafa',
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'stretch', gap: 0 }}>
+                    <div key={slide.id} style={{ border: '1px solid #e5e7eb', borderRadius: 10, overflow: 'hidden', background: '#fff' }}>
+                      <div style={{ display: 'flex', gap: 10, padding: '10px 12px', alignItems: 'center' }}>
                         {/* 缩略图 */}
-                        <div style={{ width: 120, flexShrink: 0, position: 'relative', cursor: 'pointer' }} onClick={() => handleReplaceSlideImage(slide.id)}>
-                          {slide.imageUrl ? (
-                            <img src={slide.imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                          ) : (
-                            <div style={{ width: '100%', height: '100%', background: '#f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#9ca3af' }}>点击上传</div>
-                          )}
-                          <div style={{
-                            position: 'absolute',
-                            inset: 0,
-                            background: 'rgba(0,0,0,0)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 10,
-                            color: '#fff',
-                            opacity: 0,
-                            transition: 'all 0.15s',
+                        <div
+                          style={{ width: 80, height: 30, borderRadius: 4, overflow: 'hidden', flexShrink: 0, background: '#f3f4f6', cursor: 'pointer', position: 'relative' }}
+                          onClick={() => {
+                            const input = document.createElement('input')
+                            input.type = 'file'
+                            input.accept = 'image/jpeg,image/png,image/webp,image/gif'
+                            input.onchange = (e) => {
+                              const file = (e.target as HTMLInputElement).files?.[0]
+                              if (!file) return
+                              setCropModal({ file, slideId: slide.id })
+                            }
+                            input.click()
                           }}
-                            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.4)'; (e.currentTarget as HTMLElement).style.opacity = '1' }}
-                            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0)'; (e.currentTarget as HTMLElement).style.opacity = '0' }}
-                          >替换图片</div>
+                        >
+                          {slide.uploading ? (
+                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.3)', color: '#fff', fontSize: 10 }}>上传中...</div>
+                          ) : (
+                            <>
+                              <img src={slide.imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 10, opacity: 0, transition: 'opacity 0.2s' }}
+                                onMouseEnter={e => (e.currentTarget.style.opacity = '1', e.currentTarget.style.background = 'rgba(0,0,0,0.4)')}
+                                onMouseLeave={e => (e.currentTarget.style.opacity = '0', e.currentTarget.style.background = 'rgba(0,0,0,0)')}
+                              >更换</div>
+                            </>
+                          )}
                         </div>
-                        {/* 字段编辑 */}
-                        <div style={{ flex: 1, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 11, fontWeight: 600, color: '#c8842e', minWidth: 20 }}>#{idx + 1}</span>
-                            <input
-                              style={{ ...inputStyle, flex: 1 }}
-                              value={slide.title}
-                              onChange={e => handleUpdateSlideField(slide.id, 'title', e.target.value)}
-                              placeholder="图片标题（可选）"
-                              maxLength={40}
-                            />
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 11, color: '#9ca3af', minWidth: 20 }}>🔗</span>
-                            <input
-                              style={{ ...inputStyle, flex: 1 }}
-                              value={slide.linkUrl}
-                              onChange={e => handleUpdateSlideField(slide.id, 'linkUrl', e.target.value)}
-                              placeholder="点击跳转链接（可选，如 /tools/deepseek）"
-                              maxLength={200}
-                            />
-                          </div>
+                        {/* 序号和排序 */}
+                        <div style={{ fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>#{idx + 1}</div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <input
+                            value={slide.title}
+                            onChange={e => handleUpdateSlideField(slide.id, 'title', e.target.value)}
+                            placeholder="图片标题（可选）"
+                            style={{ width: '100%', padding: '4px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12, marginBottom: 4, boxSizing: 'border-box' }}
+                          />
+                          <input
+                            value={slide.link}
+                            onChange={e => handleUpdateSlideField(slide.id, 'link', e.target.value)}
+                            placeholder="跳转链接（可选，如 /tools/deepseek）"
+                            style={{ width: '100%', padding: '4px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 12, boxSizing: 'border-box' }}
+                          />
                         </div>
-                        {/* 操作按钮 */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderLeft: '1px solid #f3f4f6', justifyContent: 'center' }}>
-                          <button className="btn btn-xs" onClick={() => handleMoveSlide(slide.id, 'up')} disabled={idx === 0} style={{ padding: '0 8px' }}>↑</button>
-                          <button className="btn btn-xs" onClick={() => handleMoveSlide(slide.id, 'down')} disabled={idx === bannerSlides.length - 1} style={{ padding: '0 8px' }}>↓</button>
-                          <button className="btn btn-xs" style={{ color: '#dc2626', padding: '0 8px' }} onClick={() => handleRemoveSlide(slide.id)}>×</button>
+                        {/* 操作 */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
+                          <button onClick={() => handleMoveSlide(slide.id, 'up')} disabled={idx === 0} style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid #e5e7eb', background: '#fff', cursor: idx === 0 ? 'not-allowed' : 'pointer', fontSize: 11, opacity: idx === 0 ? 0.4 : 1 }}>↑</button>
+                          <button onClick={() => handleMoveSlide(slide.id, 'down')} disabled={idx === bannerSlides.length - 1} style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid #e5e7eb', background: '#fff', cursor: idx === bannerSlides.length - 1 ? 'not-allowed' : 'pointer', fontSize: 11, opacity: idx === bannerSlides.length - 1 ? 0.4 : 1 }}>↓</button>
+                          <button onClick={() => handleRemoveSlide(slide.id)} style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid #fca5a5', background: '#fff', color: '#ef4444', cursor: 'pointer', fontSize: 11 }}>✕</button>
                         </div>
                       </div>
                     </div>
@@ -4083,108 +3829,55 @@ function ProductRecommend({ session }: { session: AdminSession }) {
                 </div>
               )}
 
-              {bannerSlides.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button className="btn btn-xs" onClick={handleBannerSaveDraft}>更换（保存草稿）</button>
-                  {bannerDraft && (
-                    <button className="btn btn-xs btn-p" onClick={handleBannerPublish}>更新到社区</button>
-                  )}
-                  <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={() => setBannerShowSchedule(v => !v)}>
-                    {bannerShowSchedule ? '取消定时' : '⏰ 定时更新'}
-                  </button>
+              {/* 草稿提示 */}
+              {bannerDraft && (
+                <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#92400e', marginTop: 12 }}>
+                  ✏️ 已修改轮播图，点击「更新到社区」发布
                 </div>
               )}
+
+              {/* 操作按钮 */}
+              <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+                <button onClick={handleBannerPublish} disabled={bannerPublishing || !bannerSlides.length} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, opacity: (bannerPublishing || !bannerSlides.length) ? 0.7 : 1 }}>
+                  {bannerPublishing ? '发布中...' : '更新到社区'}
+                </button>
+                <button onClick={() => setBannerShowSchedule(v => !v)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontSize: 13 }}>⏰ 定时</button>
+              </div>
               {bannerShowSchedule && (
-                <div style={{ padding: '12px 14px', background: '#f5f3ff', borderRadius: 8, border: '1px solid #ede9fe', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>定时更新时间：</label>
-                  <input
-                    type="datetime-local"
-                    style={{ ...inputStyle, width: 'auto', flex: 1 }}
-                    value={bannerScheduleAt}
-                    onChange={e => setBannerScheduleAt(e.target.value)}
-                    min={new Date().toISOString().slice(0, 16)}
-                  />
-                  <button className="btn btn-xs btn-p" onClick={handleBannerSchedule}>确认定时</button>
+                <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input type="datetime-local" value={bannerScheduleTime} onChange={e => setBannerScheduleTime(e.target.value)} style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 13 }} />
+                  <button onClick={handleBannerSchedule} style={{ padding: '6px 14px', borderRadius: 8, border: 'none', background: '#6b7280', color: '#fff', cursor: 'pointer', fontSize: 13 }}>确认定时</button>
                 </div>
               )}
             </div>
 
-            {/* 预览区 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* 编辑中预览 */}
-              {bannerSlides.length > 0 && (
-                <>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#374151' }}>
-                    编辑中预览
-                    <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 6, fontWeight: 400 }}>
-                      {previewIdx + 1}/{bannerSlides.length}
-                    </span>
+            {/* 右侧预览 */}
+            <div style={{ flex: '0 0 auto' }}>
+              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 12, color: '#6b7280' }}>预览效果（自动轮播）</div>
+              <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+                {bannerDraft && (
+                  <div>
+                    <div style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600, marginBottom: 6 }}>草稿（待发布）</div>
+                    <VideoBannerCarouselPreview slides={bannerDraft} activeIdx={bannerActiveIdx % Math.max(bannerDraft.length, 1)} />
                   </div>
-                  <VideoBannerCarouselPreview slides={bannerSlides} activeIdx={Math.min(previewIdx, bannerSlides.length - 1)} />
-                  {bannerSlides.length > 1 && (
-                    <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                      {bannerSlides.map((_, i) => (
-                        <button key={i} onClick={() => setPreviewIdx(i)} style={{
-                          width: i === previewIdx ? 20 : 8,
-                          height: 8,
-                          borderRadius: 4,
-                          border: 'none',
-                          background: i === previewIdx ? '#C97852' : '#d1d5db',
-                          cursor: 'pointer',
-                          padding: 0,
-                          transition: 'all 0.2s',
-                        }} />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-              {/* 草稿预览 */}
-              {bannerDraft && (
-                <>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#b45309', marginTop: bannerSlides.length > 0 ? 12 : 0 }}>
-                    草稿（待发布）
-                    <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 6, fontWeight: 400 }}>
-                      {draftPreviewIdx + 1}/{bannerDraft.length}
-                    </span>
-                  </div>
-                  <VideoBannerCarouselPreview slides={bannerDraft} activeIdx={Math.min(draftPreviewIdx, bannerDraft.length - 1)} />
-                  {bannerDraft.length > 1 && (
-                    <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                      {bannerDraft.map((_, i) => (
-                        <button key={i} onClick={() => setDraftPreviewIdx(i)} style={{
-                          width: i === draftPreviewIdx ? 20 : 8,
-                          height: 8,
-                          borderRadius: 4,
-                          border: 'none',
-                          background: i === draftPreviewIdx ? '#C97852' : '#d1d5db',
-                          cursor: 'pointer',
-                          padding: 0,
-                          transition: 'all 0.2s',
-                        }} />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-              {/* 当前已发布 */}
-              {bannerLive.length > 0 && (
-                <>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#15803d', marginTop: 8 }}>
-                    当前已发布
-                    <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 6, fontWeight: 400 }}>{bannerLive.length} 张</span>
-                  </div>
-                  <VideoBannerCarouselPreview slides={bannerLive} activeIdx={0} />
-                </>
-              )}
-              {bannerSlides.length === 0 && !bannerDraft && bannerLive.length === 0 && (
-                <div style={{ padding: '40px 20px', textAlign: 'center', color: '#9ca3af', fontSize: 12, border: '1px dashed #e5e7eb', borderRadius: 12 }}>
-                  添加图片后将在此预览轮播效果
+                )}
+                <div>
+                  <div style={{ fontSize: 12, color: bannerLive.length ? '#10b981' : '#9ca3af', fontWeight: 600, marginBottom: 6 }}>{bannerLive.length ? '当前已发布' : '当前未设置'}</div>
+                  <VideoBannerCarouselPreview slides={bannerSlides} activeIdx={bannerActiveIdx % Math.max(bannerSlides.length, 1)} />
                 </div>
-              )}
+              </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* 图片裁剪弹窗 */}
+      {cropModal && (
+        <ImageCropModal
+          file={cropModal.file}
+          onConfirm={bannerSlides.some(s => s.id === cropModal.slideId) ? handleCropReplaceConfirm : handleCropConfirm}
+          onCancel={() => setCropModal(null)}
+        />
       )}
     </div>
   )

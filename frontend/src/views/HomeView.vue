@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { PostApi, VideoApi, FeedbackApi } from '@/api/endpoints'
+import { PostApi, VideoApi, FeedbackApi, SiteConfigApi } from '@/api/endpoints'
 import type { Post, Video } from '@/types'
 import { useUiStore } from '@/stores/ui'
 
@@ -86,6 +86,8 @@ const loading = ref(false)
 const feedbackText = ref('')
 const feedbackCategory = ref<'feature' | 'bug' | 'ux' | 'other'>('feature')
 const feedbackSubmitting = ref(false)
+/* ---- 平台公告（动态加载） ---- */
+const siteAnnouncement = ref<{ title: string; content: string } | null>(null)
 const page = ref(1)
 const hasMore = ref(true)
 const total = ref(0)
@@ -196,6 +198,14 @@ async function loadAside() {
     trending.value = await PostApi.trending()
   } catch {
     trending.value = []
+  }
+  try {
+    const res = await SiteConfigApi.get('announcement')
+    if (res?.value?.title) {
+      siteAnnouncement.value = { title: res.value.title, content: res.value.content || '' }
+    }
+  } catch {
+    // 无公告时保持默认
   }
 }
 
@@ -507,8 +517,8 @@ function formatTime(iso: string) {
       <div style="margin-bottom:18px">
         <div class="sec-lbl">平台公告</div>
         <div style="background:var(--ad);border:.5px solid var(--amber);border-radius:8px;padding:10px">
-          <div style="font-size:10.5px;color:var(--al);font-weight:500;margin-bottom:3px">🎉 笔记 AI 助手全面升级</div>
-          <div style="font-size:10.5px;color:var(--tx2);line-height:1.6">支持收起展开 · 幽灵文本预测 · 场景路由</div>
+          <div style="font-size:10.5px;color:var(--al);font-weight:500;margin-bottom:3px">🎉 {{ siteAnnouncement?.title || '笔记 AI 助手全面升级' }}</div>
+          <div style="font-size:10.5px;color:var(--tx2);line-height:1.6">{{ siteAnnouncement?.content || '支持收起展开 · 幽灵文本预测 · 场景路由' }}</div>
         </div>
       </div>
 

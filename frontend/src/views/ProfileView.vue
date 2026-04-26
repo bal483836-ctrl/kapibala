@@ -705,8 +705,8 @@ const filteredSocialRows = computed(() => {
 })
 
 const contentSummaryCards = computed(() => {
-  const counts = { article: 0, video: 0, resource: 0, column: 0 }
-  myPosts.value.forEach((item) => { counts[item.kind] += 1 })
+  const counts: Record<string, number> = { article: 0, video: 0, resource: 0, column: 0 }
+  myPosts.value.forEach((item) => { if (item.kind in counts) counts[item.kind] += 1 })
   return [
     { label: '文章', val: counts.article || profileStats.value.posts, change: counts.article ? `共 ${counts.article} 篇` : '↑ 0 本月' },
     { label: '视频', val: counts.video, change: counts.video ? `共 ${counts.video} 条` : '' },
@@ -2004,7 +2004,7 @@ onMounted(() => {
             </div>
             <div class="profile-card-list">
               <div
-                v-for="item in myPosts.filter((row) => ({ posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }[profileTab]) ? row.kind === ({ posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }[profileTab] as any) : true)"
+                v-for="item in myPosts.filter((row) => { const kindMap: Record<string, string> = { posts: 'article', videos: 'video', resources: 'resource', columns: 'column', ideas: 'idea' }; const k = kindMap[profileTab]; return k ? row.kind === k : true })"
                 :key="item.id"
                 class="profile-card profile-post-row"
                 @click="openProfileRef(item.refUrl)"

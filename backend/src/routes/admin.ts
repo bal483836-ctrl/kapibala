@@ -2431,4 +2431,67 @@ export function registerAdminRoutes(app: FastifyInstance) {
       throw e
     }
   })
+
+  /* ===== 站点配置（SiteConfig）===== */
+
+  /** 上传站点配置图片（Banner 图片等），返回可访问的 URL */
+  app.post('/admin/site-config/upload', { preHandler: app.authenticate }, async (req, reply) => {
+    requireAdmin(app, req.user)
+    const data = await req.file()
+    if (!data) return reply.badRequest('请上传图片文件')
+    const allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']
+    if (!allowed.includes(data.mimetype)) return reply.badRequest('仅支持 JPEG/PNG/GIF/WebP/AVIF 格式')
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    const uploadsRoot = path.resolve(here, '../../', env.UPLOAD_DIR)
+    await fsp.mkdir(path.join(uploadsRoot, 'site-config'), { recursive: true })
+    const ext = path.extname(data.filename) || '.jpg'
+    const key = `site-config/${nanoid(16)}${ext}`
+    const full = path.join(uploadsRoot, key)
+    await pipeline(data.file, createWriteStream(full))
+    const stat = await fsp.stat(full)
+    if (stat.size > 10 * 1024 * 1024) {
+      await fsp.unlink(full).catch(() => {})
+      return reply.badRequest('图片文件不能超过 10MB')
+    }
+    return { url: `/uploads/${key}` }
+  })
+
+  /** 管理员读取站点配置（单个 key） */
+  app.get('/admin/site-config/:key', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { key } = req.params as { key: string }
+    const config = await app.prisma.siteConfig.findUnique({ where: { key } })
+    return { key, value: config?.value ?? null, updatedAt: config?.updatedAt ?? null }
+  })
+
+  /** 管理员写入/更新站点配置（单个 key） */
+  app.put('/admin/site-config/:key', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { key } = req.params as { key: string }
+    const allowedKeys = ['announcement', 'weekly_tool', 'video_banner']
+    if (!allowedKeys.includes(key)) throw app.httpErrors.badRequest(`不支持的配置键：${key}`)
+    const body = z.object({ value: z.any() }).parse(req.body || {})
+    const config = await app.prisma.siteConfig.upsert({
+      where: { key },
+      update: { value: body.value, updatedBy: req.user!.sub },
+      create: { key, value: body.value, updatedBy: req.user!.sub },
+    })
+    return { key, value: config.value, updatedAt: config.updatedAt }
+  })
+}
+
+/* ===== 公开站点配置读取（无需登录）===== */
+export function registerSiteConfigPublicRoutes(app: FastifyInstance) {
+  /** 公开读取站点配置（供社区前端调用） */
+  app.get('/site-config/:key', async (req, reply) => {
+    const { key } = req.params as { key: string }
+    const allowedKeys = ['announcement', 'weekly_tool', 'video_banner']
+    if (!allowedKeys.includes(key)) return reply.badRequest(`不支持的配置键：${key}`)
+    try {
+      const config = await app.prisma.siteConfig.findUnique({ where: { key } })
+      return { key, value: config?.value ?? null, updatedAt: config?.updatedAt ?? null }
+    } catch {
+      return { key, value: null, updatedAt: null }
+    }
+  })
 }

@@ -311,3 +311,8 @@ export const FeedbackApi = {
   mine: (q: { page?: number; pageSize?: number } = {}) =>
     apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; category: string; content: string; status: string; adminNote?: string; createdAt: string }> }>('/feedback/mine', q),
 }
+
+// -------- 站点配置（公告/本周推荐工具/视频Banner） --------
+export const SiteConfigApi = {
+  get: (key: string) => apiGet<{ key: string; value: any; updatedAt: string | null }>(`/site-config/${key}`),
+}

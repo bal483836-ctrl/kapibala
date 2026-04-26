@@ -33,7 +33,7 @@ import { registerInboxRoutes } from './routes/inbox.js'
 import { registerMessageCenterRoutes } from './routes/message-center.js'
 import { registerUploadRoutes } from './routes/upload.js'
 import { registerWsRoutes } from './routes/ws.js'
-import { registerAdminRoutes } from './routes/admin.js'
+import { registerAdminRoutes, registerSiteConfigPublicRoutes } from './routes/admin.js'
 import { registerReportRoutes } from './routes/reports.js'
 import { registerColumnRoutes } from './routes/column.js'
 import { registerTrackRoutes } from './routes/track.js'
@@ -159,6 +159,7 @@ export async function buildApp() {
     registerColumnRoutes(scoped)
     registerTrackRoutes(scoped)
     registerFeedbackRoutes(scoped)
+    registerSiteConfigPublicRoutes(scoped)
   }, { prefix: '/api' })
 
   if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {

@@ -858,3 +858,58 @@ export async function updateFeedbackStatus(
     body: JSON.stringify({ status, adminNote }),
   })
 }
+
+
+/* ===== 站点配置（SiteConfig）===== */
+
+/** 读取站点配置（管理员） */
+export async function getSiteConfig(session: AdminSession, key: string): Promise<{ key: string; value: any; updatedAt: string | null }> {
+  return request(`/admin/site-config/${key}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+/** 写入/更新站点配置（管理员） */
+export async function setSiteConfig(session: AdminSession, key: string, value: any): Promise<{ key: string; value: any; updatedAt: string }> {
+  return request(`/admin/site-config/${key}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify({ value }),
+  })
+}
+
+/** 上传站点配置图片（Banner 图片等），返回可访问的 URL */
+export async function uploadSiteConfigImage(session: AdminSession, file: File): Promise<{ url: string }> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const base = session.apiBase
+  async function doUpload(token: string) {
+    return fetch(`${base}/admin/site-config/upload`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    })
+  }
+  let response = await doUpload(session.accessToken)
+  if (response.status === 401) {
+    try {
+      const newToken = await refreshAdminToken(base)
+      if (typeof _onTokenRefreshed === 'function') _onTokenRefreshed(newToken)
+      response = await doUpload(newToken)
+    } catch {
+      const err = new Error('登录已过期，请重新登录')
+      ;(err as any).code = 'AUTH_EXPIRED'
+      throw err
+    }
+  }
+  const text = await response.text()
+  let payload: any = null
+  try { payload = JSON.parse(text) } catch { /* ignore */ }
+  if (!response.ok) {
+    throw new Error(payload?.message || payload?.error || `上传失败：${response.status}`)
+  }
+  return payload as { url: string }
+}

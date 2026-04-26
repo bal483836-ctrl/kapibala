@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { VideoApi } from '@/api/endpoints'
+import { VideoApi, SiteConfigApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import type { Video } from '@/types'
 
@@ -116,6 +116,32 @@ const rankList = computed(() =>
   [...videos.value].sort((a, b) => b.views - a.views).slice(0, 4)
 )
 
+/* ── 视频 Banner 轮播 ── */
+interface BannerSlide { url: string; link?: string }
+const bannerSlides = ref<BannerSlide[]>([])
+const bannerIndex = ref(0)
+let bannerTimer: ReturnType<typeof setInterval> | null = null
+
+function startBannerTimer() {
+  if (bannerTimer) clearInterval(bannerTimer)
+  if (bannerSlides.value.length > 1) {
+    bannerTimer = setInterval(() => {
+      bannerIndex.value = (bannerIndex.value + 1) % bannerSlides.value.length
+    }, 4000)
+  }
+}
+
+function goBanner(idx: number) {
+  bannerIndex.value = idx
+  if (bannerTimer) clearInterval(bannerTimer)
+  startBannerTimer()
+}
+
+function clickBanner() {
+  const slide = bannerSlides.value[bannerIndex.value]
+  if (slide?.link) window.open(slide.link, '_blank')
+}
+
 /* ── 初始化 ── */
 onMounted(async () => {
   await loadList()
@@ -123,6 +149,15 @@ onMounted(async () => {
   const qid = route.query.id as string
   if (qid) {
     openVideoDetail(qid)
+  }
+  try {
+    const res = await SiteConfigApi.get('video_banner')
+    if (Array.isArray(res?.value) && res.value.length) {
+      bannerSlides.value = res.value
+      startBannerTimer()
+    }
+  } catch {
+    // 无 Banner 时保持默认文案
   }
 })
 
@@ -155,7 +190,15 @@ watch(() => route.query.id, (newId) => {
       <div id="video-list-view" class="video-list-view" :class="{ hidden: showDetail }">
         <!-- Hero 区域 -->
         <div class="video-feed-spotlight">
-          <div class="video-focus-card">
+          <!-- Banner 轮播（有图时）/ 默认文案（无图时） -->
+          <div v-if="bannerSlides.length" class="video-focus-card video-banner-card" :style="{ cursor: bannerSlides[bannerIndex]?.link ? 'pointer' : 'default' }" @click="clickBanner">
+            <img :src="bannerSlides[bannerIndex].url" class="video-banner-img" alt="Banner" />
+            <!-- 轮播指示点 -->
+            <div v-if="bannerSlides.length > 1" class="video-banner-dots">
+              <span v-for="(_, i) in bannerSlides" :key="i" class="video-banner-dot" :class="{ on: i === bannerIndex }" @click.stop="goBanner(i)"></span>
+            </div>
+          </div>
+          <div v-else class="video-focus-card">
             <div class="video-focus-top">
               <div class="video-focus-kicker">AI 技术视频专区 · 高质量原创内容</div>
               <div class="video-focus-title">精选 AI 领域技术视频，从入门教程到前沿解析</div>
@@ -408,6 +451,11 @@ watch(() => route.query.id, (newId) => {
   justify-content: space-between;
   gap: 16px;
 }
+.video-banner-card { padding: 0; overflow: hidden; position: relative; min-height: 160px; }
+.video-banner-img { width: 100%; height: 100%; object-fit: cover; border-radius: 14px; display: block; }
+.video-banner-dots { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.video-banner-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.45); cursor: pointer; transition: background .2s; }
+.video-banner-dot.on { background: #fff; }
 .video-focus-kicker { font-size: 10px; color: var(--amber); font-weight: 500; margin-bottom: 6px; }
 .video-focus-title { font-size: 20px; font-weight: 700; color: var(--tx); line-height: 1.4; margin-bottom: 10px; }
 .video-focus-desc { font-size: 12px; color: var(--tx2); line-height: 1.8; }

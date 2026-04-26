@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ToolApi } from '@/api/endpoints'
+import { ToolApi, SiteConfigApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { Tool as ApiTool, ToolReviewItem as ApiToolReviewItem } from '@/types'
@@ -757,6 +757,9 @@ const ratingMax = computed(() => {
   return Math.max(...currentTool.value.ratingBreakdown.map(item => item.count), 1)
 })
 
+/* ---- 本周推荐工具（动态加载） ---- */
+const weeklyTool = ref<{ id: string; name: string; tagline?: string; description?: string; icon?: string; slug?: string } | null>(null)
+
 async function loadCatalog() {
   try {
     const [cats, list] = await Promise.all([
@@ -767,6 +770,12 @@ async function loadCatalog() {
     if (list?.items?.length) toolItems.value = list.items
   } catch {
     ui.toast('AI 工具目录加载失败，已切换到本地展示', 'warning')
+  }
+  try {
+    const res = await SiteConfigApi.get('weekly_tool')
+    if (res?.value?.name) weeklyTool.value = res.value
+  } catch {
+    // 无设置时保持默认
   }
 }
 
@@ -978,10 +987,14 @@ watch(() => route.query.tool, (tool) => {
       </div>
       <div class="tools-sidebar">
         <div class="sec-lbl">✦ 编辑推荐</div>
-        <div class="tools-sidebar-card tools-sidebar-feature" @click="openToolDetail('deepseek')">
+        <div class="tools-sidebar-card tools-sidebar-feature" @click="openToolDetail(weeklyTool?.slug || weeklyTool?.id || 'deepseek')">
           <div style="font-size:9px; color:var(--al); margin-bottom:4px">本周推荐</div>
-          <div style="font-size:12px; font-weight:600; color:var(--tx)">🧠 DeepSeek</div>
-          <div style="font-size:10px; color:var(--tx2)">低成本高性能的大模型热门入口</div>
+          <div v-if="weeklyTool?.icon" style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
+            <img :src="weeklyTool.icon" style="width:20px;height:20px;border-radius:4px;object-fit:cover" />
+            <span style="font-size:12px; font-weight:600; color:var(--tx)">{{ weeklyTool.name }}</span>
+          </div>
+          <div v-else style="font-size:12px; font-weight:600; color:var(--tx)">{{ weeklyTool?.name ? weeklyTool.name : '🧠 DeepSeek' }}</div>
+          <div style="font-size:10px; color:var(--tx2)">{{ weeklyTool?.tagline || weeklyTool?.description || '低成本高性能的大模型热门入口' }}</div>
         </div>
         <div class="sec-lbl" style="margin-top:12px">热门工具</div>
         <div v-for="t in visibleCards.slice(0, 5)" :key="t.id" class="tools-sidebar-card" @click="openToolDetail(t.id)">
