@@ -2484,19 +2484,35 @@ export function registerAdminRoutes(app: FastifyInstance) {
   /** 新增 AI 工具（管理员直接创建，状态默认 published） */
   app.post('/admin/tools', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
+    const featureItemSchema = z.object({ icon: z.string().max(10).default('🔧'), label: z.string().trim().max(30) })
+    const planItemSchema = z.object({ name: z.string().trim().max(30), price: z.string().trim().max(50), desc: z.string().trim().max(200), highlight: z.boolean().optional() })
+    const usageSectionSchema = z.object({ title: z.string().trim().max(100), body: z.string().trim().max(2000) })
+    const faqItemSchema = z.object({ q: z.string().trim().max(200), a: z.string().trim().max(1000) })
+    const quickLinkSchema = z.object({ icon: z.string().max(10).default('🌐'), label: z.string().trim().max(30), url: z.string().trim().url().optional() })
+
     const body = z.object({
-      name:        z.string().trim().min(1).max(100),
-      slug:        z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
-      tagline:     z.string().trim().max(200).optional(),
-      description: z.string().trim().min(1),
-      category:    z.string().trim().min(1).max(50),
-      pricing:     z.enum(['free', 'freemium', 'paid']).default('free'),
-      url:         z.string().trim().url(),
-      icon:        z.string().trim().optional(),
-      cover:       z.string().trim().optional(),
-      tags:        z.array(z.string().trim().max(30)).max(10).default([]),
-      status:      z.enum(['pending', 'published', 'paused', 'rejected']).default('published'),
-      tutorials:   z.array(z.object({
+      name:            z.string().trim().min(1).max(100),
+      slug:            z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
+      tagline:         z.string().trim().max(200).optional(),
+      description:     z.string().trim().min(1),
+      category:        z.string().trim().min(1).max(50),
+      pricing:         z.enum(['free', 'freemium', 'paid']).default('free'),
+      url:             z.string().trim().url(),
+      icon:            z.string().trim().optional(),
+      cover:           z.string().trim().optional(),
+      tags:            z.array(z.string().trim().max(30)).max(10).default([]),
+      status:          z.enum(['pending', 'published', 'paused', 'rejected']).default('published'),
+      // 详情页内容字段
+      introHeading:    z.string().trim().max(100).optional(),
+      introParagraphs: z.array(z.string().trim().max(2000)).max(10).default([]),
+      features:        z.array(featureItemSchema).max(8).default([]),
+      featureBullets:  z.array(z.string().trim().max(200)).max(10).default([]),
+      plans:           z.array(planItemSchema).max(5).default([]),
+      usageSections:   z.array(usageSectionSchema).max(10).default([]),
+      codeExample:     z.string().trim().max(5000).optional(),
+      faqItems:        z.array(faqItemSchema).max(20).default([]),
+      quickLinks:      z.array(quickLinkSchema).max(6).default([]),
+      tutorials:       z.array(z.object({
         sourceType: z.enum(['post', 'video', 'column']),
         sourceId:   z.string().trim().min(1),
         sortOrder:  z.number().int().default(0),
@@ -2504,22 +2520,14 @@ export function registerAdminRoutes(app: FastifyInstance) {
     }).parse(req.body)
 
     const slug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + nanoid(6)
+    const { tutorials, ...toolFields } = body
     const tool = await app.prisma.tool.create({
       data: {
         authorId:    req.user!.sub,
-        name:        body.name,
+        ...toolFields,
         slug,
-        tagline:     body.tagline,
-        description: body.description,
-        category:    body.category,
-        pricing:     body.pricing,
-        url:         body.url,
-        icon:        body.icon,
-        cover:       body.cover,
-        tags:        body.tags,
-        status:      body.status,
         tutorials: {
-          create: body.tutorials.map((t, i) => ({
+          create: tutorials.map((t, i) => ({
             sourceType: t.sourceType,
             sourceId:   t.sourceId,
             sortOrder:  t.sortOrder ?? i,
@@ -2536,19 +2544,35 @@ export function registerAdminRoutes(app: FastifyInstance) {
   app.put('/admin/tools/:id', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const { id } = req.params as { id: string }
+    const featureItemSchema = z.object({ icon: z.string().max(10).default('🔧'), label: z.string().trim().max(30) })
+    const planItemSchema = z.object({ name: z.string().trim().max(30), price: z.string().trim().max(50), desc: z.string().trim().max(200), highlight: z.boolean().optional() })
+    const usageSectionSchema = z.object({ title: z.string().trim().max(100), body: z.string().trim().max(2000) })
+    const faqItemSchema = z.object({ q: z.string().trim().max(200), a: z.string().trim().max(1000) })
+    const quickLinkSchema = z.object({ icon: z.string().max(10).default('🌐'), label: z.string().trim().max(30), url: z.string().trim().url().optional() })
+
     const body = z.object({
-      name:        z.string().trim().min(1).max(100).optional(),
-      slug:        z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
-      tagline:     z.string().trim().max(200).optional(),
-      description: z.string().trim().min(1).optional(),
-      category:    z.string().trim().min(1).max(50).optional(),
-      pricing:     z.enum(['free', 'freemium', 'paid']).optional(),
-      url:         z.string().trim().url().optional(),
-      icon:        z.string().trim().optional().nullable(),
-      cover:       z.string().trim().optional().nullable(),
-      tags:        z.array(z.string().trim().max(30)).max(10).optional(),
-      status:      z.enum(['pending', 'published', 'paused', 'rejected']).optional(),
-      tutorials:   z.array(z.object({
+      name:            z.string().trim().min(1).max(100).optional(),
+      slug:            z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
+      tagline:         z.string().trim().max(200).optional(),
+      description:     z.string().trim().min(1).optional(),
+      category:        z.string().trim().min(1).max(50).optional(),
+      pricing:         z.enum(['free', 'freemium', 'paid']).optional(),
+      url:             z.string().trim().url().optional(),
+      icon:            z.string().trim().optional().nullable(),
+      cover:           z.string().trim().optional().nullable(),
+      tags:            z.array(z.string().trim().max(30)).max(10).optional(),
+      status:          z.enum(['pending', 'published', 'paused', 'rejected']).optional(),
+      // 详情页内容字段
+      introHeading:    z.string().trim().max(100).optional().nullable(),
+      introParagraphs: z.array(z.string().trim().max(2000)).max(10).optional(),
+      features:        z.array(featureItemSchema).max(8).optional(),
+      featureBullets:  z.array(z.string().trim().max(200)).max(10).optional(),
+      plans:           z.array(planItemSchema).max(5).optional(),
+      usageSections:   z.array(usageSectionSchema).max(10).optional(),
+      codeExample:     z.string().trim().max(5000).optional().nullable(),
+      faqItems:        z.array(faqItemSchema).max(20).optional(),
+      quickLinks:      z.array(quickLinkSchema).max(6).optional(),
+      tutorials:       z.array(z.object({
         sourceType: z.enum(['post', 'video', 'column']),
         sourceId:   z.string().trim().min(1),
         sortOrder:  z.number().int().default(0),
@@ -2674,23 +2698,33 @@ export function registerAdminRoutes(app: FastifyInstance) {
 /** 序列化 AI 工具（管理端用） */
 function serializeAdminTool(tool: any) {
   return {
-    id:          tool.id,
-    name:        tool.name,
-    slug:        tool.slug,
-    tagline:     tool.tagline,
-    description: tool.description,
-    category:    tool.category,
-    pricing:     tool.pricing,
-    url:         tool.url,
-    icon:        tool.icon,
-    cover:       tool.cover,
-    tags:        tool.tags,
-    status:      tool.status,
-    stars:       tool.stars,
-    reviewsCount: tool.reviewsCount,
-    createdAt:   tool.createdAt,
-    updatedAt:   tool.updatedAt,
-    tutorials:   (tool.tutorials || []).map((t: any) => ({
+    id:              tool.id,
+    name:            tool.name,
+    slug:            tool.slug,
+    tagline:         tool.tagline,
+    description:     tool.description,
+    category:        tool.category,
+    pricing:         tool.pricing,
+    url:             tool.url,
+    icon:            tool.icon,
+    cover:           tool.cover,
+    tags:            tool.tags,
+    status:          tool.status,
+    stars:           tool.stars,
+    reviewsCount:    tool.reviewsCount,
+    createdAt:       tool.createdAt,
+    updatedAt:       tool.updatedAt,
+    // 详情页内容字段
+    introHeading:    tool.introHeading,
+    introParagraphs: tool.introParagraphs || [],
+    features:        tool.features || [],
+    featureBullets:  tool.featureBullets || [],
+    plans:           tool.plans || [],
+    usageSections:   tool.usageSections || [],
+    codeExample:     tool.codeExample,
+    faqItems:        tool.faqItems || [],
+    quickLinks:      tool.quickLinks || [],
+    tutorials:       (tool.tutorials || []).map((t: any) => ({
       id:         t.id,
       sourceType: t.sourceType,
       sourceId:   t.sourceId,

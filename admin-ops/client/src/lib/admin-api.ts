@@ -835,6 +835,16 @@ export type AdminTool = {
   reviewsCount: number
   createdAt: string
   updatedAt: string
+  // 详情页内容字段
+  introHeading?: string
+  introParagraphs: string[]
+  features: Array<{ icon: string; label: string }>
+  featureBullets: string[]
+  plans: Array<{ name: string; price: string; desc: string; highlight?: boolean }>
+  usageSections: Array<{ title: string; body: string }>
+  codeExample?: string
+  faqItems: Array<{ q: string; a: string }>
+  quickLinks: Array<{ icon: string; label: string; url?: string }>
   tutorials: Array<{ id: string; sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number }>
 }
 
@@ -852,6 +862,14 @@ export async function createAdminTool(session: AdminSession, data: {
   name: string; slug?: string; tagline?: string; description: string
   category: string; pricing: string; url: string; icon?: string; cover?: string
   tags: string[]; status: string
+  introHeading?: string; introParagraphs?: string[]
+  features?: Array<{ icon: string; label: string }>
+  featureBullets?: string[]
+  plans?: Array<{ name: string; price: string; desc: string; highlight?: boolean }>
+  usageSections?: Array<{ title: string; body: string }>
+  codeExample?: string
+  faqItems?: Array<{ q: string; a: string }>
+  quickLinks?: Array<{ icon: string; label: string; url?: string }>
   tutorials: Array<{ sourceType: string; sourceId: string; sortOrder: number }>
 }): Promise<{ tool: AdminTool }> {
   return request('/admin/tools', {
@@ -867,6 +885,14 @@ export async function updateAdminTool(session: AdminSession, id: string, data: P
   name: string; slug: string; tagline: string; description: string
   category: string; pricing: string; url: string; icon: string | null; cover: string | null
   tags: string[]; status: string
+  introHeading: string | null; introParagraphs: string[]
+  features: Array<{ icon: string; label: string }>
+  featureBullets: string[]
+  plans: Array<{ name: string; price: string; desc: string; highlight?: boolean }>
+  usageSections: Array<{ title: string; body: string }>
+  codeExample: string | null
+  faqItems: Array<{ q: string; a: string }>
+  quickLinks: Array<{ icon: string; label: string; url?: string }>
   tutorials: Array<{ sourceType: string; sourceId: string; sortOrder: number }>
 }>): Promise<{ tool: AdminTool }> {
   return request(`/admin/tools/${id}`, {

@@ -602,6 +602,18 @@ model Tool {
   icon         String?
   tags         String[]
   status       String   @default("pending")  // pending | published | paused | rejected
+
+  // 详情页内容字段（与前台 ToolsView 对应）
+  introHeading    String?
+  introParagraphs String[]  @default([])
+  features        Json?     // Array<{ icon: string; label: string }>
+  featureBullets  String[]  @default([])
+  plans           Json?     // Array<{ name: string; price: string; desc: string; highlight?: boolean }>
+  usageSections   Json?     // Array<{ title: string; body: string }>
+  codeExample     String?
+  faqItems        Json?     // Array<{ q: string; a: string }>
+  quickLinks      Json?     // Array<{ icon: string; label: string; url?: string }>
+
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
