@@ -114,7 +114,12 @@ class KpblTracker {
 
   private resolveApiBase(): string {
     if (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE) {
-      return String((import.meta as any).env.VITE_API_BASE).replace(/\/+$/, '')
+      const base = String((import.meta as any).env.VITE_API_BASE).replace(/\/+$/, '')
+      // 如果 VITE_API_BASE 是纯域名（如 http://localhost:4000），自动补充 /api 前缀
+      if (!base.endsWith('/api') && !base.includes('/api/')) {
+        return `${base}/api`
+      }
+      return base
     }
     return typeof window !== 'undefined' ? `${window.location.origin}/api` : '/api'
   }

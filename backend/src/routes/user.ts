@@ -459,12 +459,17 @@ export function registerUserRoutes(app: FastifyInstance) {
       const resourceTypes = ['model', 'dataset', 'skill', 'mcp', 'video', 'tool']
       for (const rt of resourceTypes) {
         let items: any[] = []
-        if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
-        else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
-        else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
-        else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
-        else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true } })
-        else if (rt === 'tool') items = await app.prisma.tool.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+        try {
+          if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
+          else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
+          else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+          else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+          else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true } })
+          else if (rt === 'tool') items = await app.prisma.tool.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+        } catch (_e) {
+          // 表不存在或迁移未完成时静默跳过，避免整个接口 500
+          continue
+        }
         if (!items.length) continue
         const projections = await app.prisma.searchProjection.findMany({
           where: { sourceType: rt, sourceId: { in: items.map((i: any) => i.id) } },

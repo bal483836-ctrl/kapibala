@@ -22,6 +22,9 @@ const router = useRouter()
 let socket: WebSocket | null = null
 let heartbeat: number | null = null
 let reconnectTimer: number | null = null
+let reconnectCount = 0
+const MAX_RECONNECT = 10
+const BASE_RECONNECT_DELAY = 3000
 
 function clearRealtimeTimers() {
   if (heartbeat) window.clearInterval(heartbeat)
@@ -58,10 +61,17 @@ function buildWsUrl() {
 
 function scheduleReconnect() {
   if (reconnectTimer || !auth.isLoggedIn) return
+  if (reconnectCount >= MAX_RECONNECT) {
+    // 超过最大重试次数，停止重连，避免无限刷日志
+    return
+  }
+  // 指数退避：3s, 6s, 12s, 24s, ... 最大 60s
+  const delay = Math.min(BASE_RECONNECT_DELAY * Math.pow(2, reconnectCount), 60000)
+  reconnectCount++
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = null
     connectRealtime()
-  }, 3000)
+  }, delay)
 }
 
 function connectRealtime() {
@@ -71,6 +81,8 @@ function connectRealtime() {
 
   socket = new WebSocket(url)
   socket.addEventListener('open', () => {
+    // 连接成功，重置重连计数器
+    reconnectCount = 0
     heartbeat = window.setInterval(() => {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'ping' }))

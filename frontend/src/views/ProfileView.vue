@@ -231,7 +231,7 @@ function onCropMouseUp() {
   cropperResizing.value = false
 }
 
-function confirmCrop() {
+async function confirmCrop() {
   const canvas = cropperCanvas.value
   const img = cropperImg.value
   if (!canvas || !img) return
@@ -250,9 +250,27 @@ function confirmCrop() {
   outCanvas.height = outH
   const ctx = outCanvas.getContext('2d')!
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
-  coverPreview.value = outCanvas.toDataURL('image/jpeg', 0.92)
+  const dataUrl = outCanvas.toDataURL('image/jpeg', 0.92)
+  // 先设置本地预览，让用户立即看到变化
+  coverPreview.value = dataUrl
   showCoverCropper.value = false
   URL.revokeObjectURL(cropperSrcUrl.value)
+  // 裁剪完成后立即上传并保存，无需等待用户进入编辑模式再保存
+  try {
+    const file = await dataUrlToFile(dataUrl, 'cover.jpg')
+    const upload = await NoteApi.uploadAttachmentFile(file)
+    const coverUrl = upload.url
+    await UserApi.update({ coverImage: coverUrl })
+    // 同步更新本地用户信息，让封面立即生效
+    if (auth.user) {
+      auth.user = { ...auth.user, coverImage: coverUrl }
+      localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
+    }
+    coverPreview.value = null
+    ui.toast('背景图已更新', 'success')
+  } catch (e: any) {
+    ui.toast(e?.message || '背景图保存失败，请重试', 'error')
+  }
 }
 
 function cancelCrop() {
@@ -2144,7 +2162,7 @@ onMounted(() => {
     <div class="pmain">
       <section v-if="activePanel === 'info'" class="ppanel info-panel">
         <template v-if="!editMode">
-          <div class="profile-cover" :style="auth.user?.coverImage ? { backgroundImage: `url(${auth.user.coverImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
+          <div class="profile-cover" :style="(coverPreview || auth.user?.coverImage) ? { backgroundImage: `url(${coverPreview || auth.user?.coverImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
             <label class="cover-change-btn" title="设置背景图">
               🖼️ 设置背景
               <input type="file" accept="image/*" class="hidden-input" @change="openCoverCropper" />
@@ -3721,37 +3739,37 @@ onMounted(() => {
         </div>
       </div>
     </div>
-  </div>
+
 
   <!-- 背景图裁剪弹窗（全局 Teleport）-->
   <!-- 背景图裁剪弹窗 -->
-      <Teleport to="body">
-        <Transition name="cover-cropper">
-          <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
-            <div class="cover-cropper-modal">
-              <div class="cover-cropper-hd">
-                <span class="cover-cropper-title">🖼️ 裁剪背景图</span>
-                <span class="cover-cropper-hint">拖动裁剪框移动位置，拖动角落调整大小</span>
-              </div>
-              <div class="cover-cropper-canvas-wrap">
-                <canvas
-                  ref="cropperCanvas"
-                  class="cover-cropper-canvas"
-                  @mousedown="onCropMouseDown"
-                  @mousemove="onCropMouseMove"
-                  @mouseup="onCropMouseUp"
-                  @mouseleave="onCropMouseUp"
-                ></canvas>
-              </div>
-              <div class="cover-cropper-actions">
-                <button class="btn btn-g btn-sm" @click="cancelCrop">取消</button>
-                <button class="btn btn-p btn-sm" @click="confirmCrop">✓ 确认裁剪</button>
-              </div>
-            </div>
+  <Teleport to="body">
+    <Transition name="cover-cropper">
+      <div v-if="showCoverCropper" class="cover-cropper-overlay" @click.self="cancelCrop">
+        <div class="cover-cropper-modal">
+          <div class="cover-cropper-hd">
+            <span class="cover-cropper-title">🖼️ 裁剪背景图</span>
+            <span class="cover-cropper-hint">拖动裁剪框移动位置，拖动角落调整大小</span>
           </div>
-        </Transition>
-      </Teleport>
-
+          <div class="cover-cropper-canvas-wrap">
+            <canvas
+              ref="cropperCanvas"
+              class="cover-cropper-canvas"
+              @mousedown="onCropMouseDown"
+              @mousemove="onCropMouseMove"
+              @mouseup="onCropMouseUp"
+              @mouseleave="onCropMouseUp"
+            ></canvas>
+          </div>
+          <div class="cover-cropper-actions">
+            <button class="btn btn-g btn-sm" @click="cancelCrop">取消</button>
+            <button class="btn btn-p btn-sm" @click="confirmCrop">✓ 确认裁剪</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+  </div>
 </template>
 
 <style scoped>
