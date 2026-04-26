@@ -1603,7 +1603,8 @@ export function registerAdminRoutes(app: FastifyInstance) {
       sourceId: z.string().min(1),
       message: z.string().trim().min(1, '回复内容不能为空').max(800),
       reportIds: z.array(z.string()).optional().default([]),
-      markStatus: z.enum(['reviewing', 'dismiss', 'keep']).optional().default('reviewing'),
+      // 默认 dismiss：「认为举报不成立 / 仅回复举报者」后，活跃举报会被置为 REJECTED，内容在前端不再被标记为“被举报”。
+      markStatus: z.enum(['reviewing', 'dismiss', 'keep']).optional().default('dismiss'),
     }).parse(req.body)
 
     const actorId = req.user!.sub
@@ -1649,6 +1650,96 @@ export function registerAdminRoutes(app: FastifyInstance) {
     })
 
     return { ok: true, notified: uniqueReporterIds.length, reports: reports.length }
+  })
+
+  /**
+   * 「恢复上架」统一入口：将被下架的内容重新设为已发布状态。
+   * - Post: deletedAt=null, visibility=PUBLIC, reviewStatus=approved
+   * - Service: status=ACTIVE
+   * - 其他资源: 重写 searchProjection 为 PUBLIC + moderationAction=approve
+   * - Video: 重新 publishedAt = now()
+   * - 通知作者，写入审计日志
+   */
+  app.post('/admin/content/restore', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      sourceType: z.enum(['post', 'video', 'model', 'dataset', 'tool', 'skill', 'mcp', 'service', 'idea']),
+      sourceId: z.string().min(1),
+      note: z.string().trim().max(500).optional(),
+    }).parse(req.body)
+
+    const actorId = req.user!.sub
+    const sourceType = body.sourceType
+    const sourceId = body.sourceId
+
+    let title = '该内容'
+    let authorId: string | null = null
+    let refUrl: string | undefined
+
+    if (sourceType === 'post') {
+      const post = await app.prisma.post.findUnique({ where: { id: sourceId } })
+      if (!post) throw app.httpErrors.notFound('内容不存在')
+      title = post.title
+      authorId = post.authorId
+      refUrl = `/post/${post.id}`
+      await app.prisma.post.update({
+        where: { id: sourceId },
+        data: {
+          deletedAt: null,
+          visibility: 'PUBLIC',
+          reviewStatus: 'approved',
+          reviewNote: body.note || null,
+        },
+      })
+    } else if (sourceType === 'service') {
+      const svc = await app.prisma.service.findUnique({ where: { id: sourceId } })
+      if (!svc) throw app.httpErrors.notFound('服务不存在')
+      title = svc.title
+      authorId = svc.authorId
+      refUrl = `/plaza/services/${svc.id}`
+      await app.prisma.service.update({ where: { id: sourceId }, data: { status: 'ACTIVE' } })
+    } else {
+      const record: any = await loadModeratableResource(app, sourceType, sourceId)
+      if (!record) throw app.httpErrors.notFound('内容不存在')
+      title = record.displayName || record.title || record.name || '该内容'
+      authorId = record.authorId || null
+      refUrl = buildResourcePath(sourceType, record)
+      if (sourceType === 'video') {
+        await updateModeratableVideo(app, sourceId, true)
+      }
+      await upsertResourceProjection(app, {
+        sourceType,
+        sourceId,
+        ownerId: authorId,
+        title,
+        excerpt: record.description || record.tagline || record.excerpt || null,
+        tags: Array.isArray(record.tags) ? record.tags.map((t: unknown) => String(t)) : [],
+        visibility: 'PUBLIC',
+        moderationAction: 'approve',
+        reason: body.note || null,
+      })
+    }
+
+    if (authorId) {
+      await notifyUser(
+        app,
+        authorId,
+        `你的内容《${title}》已重新上架`,
+        `你的${sourceType === 'post' ? '帖子' : sourceType === 'video' ? '视频' : sourceType === 'service' ? '服务' : sourceType === 'idea' ? 'Idea' : '资源'}《${title}》已被管理员恢复上架。${body.note ? `备注：${body.note}。` : ''}`,
+        refUrl,
+        { action: 'restore', sourceType, sourceId, note: body.note || null },
+      )
+    }
+
+    await createAuditLog(app, {
+      actorId,
+      entityType: sourceType,
+      entityId: sourceId,
+      action: 'admin.content.restore',
+      payload: { note: body.note || null },
+    })
+
+    return { ok: true, sourceType, sourceId, notifiedAuthor: authorId ? 1 : 0 }
   })
 
   app.get('/admin/finance/verifications', { preHandler: app.authenticate }, async (req) => {

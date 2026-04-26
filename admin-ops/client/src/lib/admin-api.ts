@@ -341,6 +341,23 @@ export async function replyReporters(
   })
 }
 
+/** 恢复上架：将被下架的内容重新设为已发布状态 */
+export async function restoreContent(
+  session: AdminSession,
+  payload: {
+    sourceType: string
+    sourceId: string
+    note?: string
+  },
+) {
+  return request<{ ok: boolean; notifiedAuthor: number }>(`/admin/content/restore`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 /* ===== 财务管理 ===== */
 export async function getVerifications(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
   const { page = 1, pageSize = 20, status = 'all', query } = params

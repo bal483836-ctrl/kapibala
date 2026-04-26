@@ -33,6 +33,7 @@ import {
   lookupReports,
   takedownContent,
   replyReporters,
+  restoreContent,
   type AdminReportSummary,
   getVerifications,
   getBankAccounts,
@@ -1955,8 +1956,16 @@ function extractMetrics(item: any): { likes: number; views: number; collects: nu
   }
 }
 
+type ContentStatusFilter = 'normal' | 'reported' | 'removed'
+const CONTENT_STATUS_TABS: { key: ContentStatusFilter; label: string; hint: string }[] = [
+  { key: 'normal',   label: '正常',   hint: '已发布且在线的内容' },
+  { key: 'reported', label: '被举报', hint: '存在未处理举报的内容' },
+  { key: 'removed',  label: '已下架', hint: '被管理员下架/暂停的内容，可恢复上架' },
+]
+
 function ContentAudit({ session }: { session: AdminSession }) {
   const [tab, setTab] = useState<ContentTab>('all')
+  const [statusFilter, setStatusFilter] = useState<ContentStatusFilter>('normal')
   const [keyword, setKeyword] = useState('')
   const [keywordInput, setKeywordInput] = useState('')
   const [selectedKey, setSelectedKey] = useState<string>('')
@@ -1971,17 +1980,37 @@ function ContentAudit({ session }: { session: AdminSession }) {
   const wantServices = tab === 'all' || tab === 'service'
   const wantIdeas = tab === 'all' || tab === 'idea'
 
-  // 资源接口需要 type 单各调用，但 'all' 时后端会一次返回多类；
-  // 为避免重复，这里在 'all' 时只使用 resources(type='all')，帖子/服务/idea 仍需专门接口。
-  const postsApi = useApi(() => wantPosts ? getPosts(session, { pageSize: 60, status: 'all', query: keyword || undefined }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab, keyword])
+  // 后端 status 参数映射：
+  // - normal / reported：拉取「已发布且在线」的内容（被举报状态由前端 reportsMap 进一步过滤）
+  // - removed：帖子用 'removed'，资源用 'paused'，服务用 'paused'，Idea 不区分
+  const postsStatusParam = statusFilter === 'removed' ? 'removed' : 'published'
+  const resourcesStatusParam = statusFilter === 'removed' ? 'paused' : 'published'
+  const servicesStatusParam = statusFilter === 'removed' ? 'paused' : 'active'
+
+  const postsApi = useApi(
+    () => wantPosts
+      ? getPosts(session, { pageSize: 60, status: postsStatusParam, query: keyword || undefined })
+      : Promise.resolve({ items: [], total: 0 } as any),
+    [session, tab, keyword, statusFilter],
+  )
   const resourcesApi = useApi(
     () => (tab === 'all' || ['video', 'model', 'dataset', 'skill', 'mcp'].includes(tab))
-      ? getResources(session, { pageSize: 60, type: tab === 'all' ? 'all' : tab, status: 'all' })
+      ? getResources(session, { pageSize: 60, type: tab === 'all' ? 'all' : tab, status: resourcesStatusParam })
       : Promise.resolve({ items: [], total: 0 } as any),
-    [session, tab],
+    [session, tab, statusFilter],
   )
-  const servicesApi = useApi(() => wantServices ? getServices(session, { pageSize: 60, status: 'all' }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab])
-  const ideasApi = useApi(() => wantIdeas ? getIdeas(session, { pageSize: 60, status: 'all' }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab])
+  const servicesApi = useApi(
+    () => wantServices
+      ? getServices(session, { pageSize: 60, status: servicesStatusParam })
+      : Promise.resolve({ items: [], total: 0 } as any),
+    [session, tab, statusFilter],
+  )
+  const ideasApi = useApi(
+    () => wantIdeas
+      ? getIdeas(session, { pageSize: 60, status: 'all' })
+      : Promise.resolve({ items: [], total: 0 } as any),
+    [session, tab, statusFilter],
+  )
 
   const loading = postsApi.loading || resourcesApi.loading || servicesApi.loading || ideasApi.loading
 
@@ -2029,17 +2058,15 @@ function ContentAudit({ session }: { session: AdminSession }) {
     return () => { alive = false }
   }, [session, merged])
 
-  // 商业排序：被举报置顶 → 待审核 → 其他，后续按 updatedAt/createdAt 递减
+  // 商业排序：被举报置顶 → 其他按 updatedAt/createdAt 递减
+  // statusFilter='reported' 时进一步过滤仅保留有活跃举报的项目
   const sortedItems = useMemo(() => {
     const reportKey = (x: any) => `${x.sourceType}:${x.id}`
     const reportCount = (x: any) => reportsMap[reportKey(x)]?.count || 0
-    const isPending = (x: any) => {
-      const rs = (x.reviewStatus || x.status || '').toString().toLowerCase()
-      return rs === 'pending' || rs === ''
-    }
     const lower = keyword.trim().toLowerCase()
     return [...merged]
       .filter((x) => {
+        if (statusFilter === 'reported' && reportCount(x) === 0) return false
         if (!lower) return true
         const title = (x.title || x.name || x.displayName || '').toLowerCase()
         const author = (x.author?.nickname || x.author?.username || '').toLowerCase()
@@ -2049,14 +2076,11 @@ function ContentAudit({ session }: { session: AdminSession }) {
         const ra = reportCount(a)
         const rb = reportCount(b)
         if (ra !== rb) return rb - ra
-        const pa = isPending(a) ? 1 : 0
-        const pb = isPending(b) ? 1 : 0
-        if (pa !== pb) return pb - pa
         const ta = new Date(a.updatedAt || a.createdAt || 0).getTime()
         const tb = new Date(b.updatedAt || b.createdAt || 0).getTime()
         return tb - ta
       })
-  }, [merged, keyword, reportsMap])
+  }, [merged, keyword, reportsMap, statusFilter])
 
   const selected = useMemo(() => {
     if (!sortedItems.length) return null
@@ -2104,12 +2128,29 @@ function ContentAudit({ session }: { session: AdminSession }) {
           sourceId: selected.id,
           message: text,
           reportIds: selectedReport?.reportIds,
-          markStatus: 'reviewing',
+          markStatus: 'dismiss', // 认为举报不成立，回复后举报标记从列表消失
         })
-        showToast(`已回复举报者 × ${res.notified}`)
+        showToast(`已回复举报者 × ${res.notified}，内容恢复为正常`)
       }
       setReportMode(null); setReportText(''); setShowReportPanel(false)
       reloadAll()
+    } catch (e: any) {
+      showToast(e?.message || '操作失败')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  // 恢复上架：仅「已下架」状态过滤下可用
+  const onRestore = async (it: any) => {
+    if (!it) return
+    if (!window.confirm(`确认恢复《${it.title || it.name || it.displayName || ''}》上架？`)) return
+    setActionLoading(true)
+    try {
+      const res = await restoreContent(session, { sourceType: it.sourceType, sourceId: it.id })
+      showToast(`已恢复上架，通知作者 × ${res.notifiedAuthor}`)
+      reloadAll()
+      setSelectedKey('')
     } catch (e: any) {
       showToast(e?.message || '操作失败')
     } finally {
@@ -2179,16 +2220,27 @@ function ContentAudit({ session }: { session: AdminSession }) {
 
         {/* 下方操作区 */}
         <div style={{ borderTop: '1px solid #e5e7eb', paddingTop: 12, marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {supportFeature(selected) && (
-            selected.featured
-              ? <button className="btn btn-sm" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>取消推荐</button>
-              : <button className="btn btn-sm btn-p" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>设为推荐</button>
+          {statusFilter === 'removed' ? (
+            <button
+              className="btn btn-sm"
+              style={{ background: '#10b981', color: '#fff', borderColor: '#10b981' }}
+              onClick={() => onRestore(selected)}
+              disabled={actionLoading}
+            >恢复上架</button>
+          ) : (
+            <>
+              {supportFeature(selected) && (
+                selected.featured
+                  ? <button className="btn btn-sm" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>取消推荐</button>
+                  : <button className="btn btn-sm btn-p" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>设为推荐</button>
+              )}
+              <button
+                className="btn btn-sm"
+                style={{ background: selectedReport?.count ? '#dc2626' : '#fef2f2', color: selectedReport?.count ? '#fff' : '#dc2626', borderColor: selectedReport?.count ? '#dc2626' : 'rgba(239,68,68,0.2)' }}
+                onClick={() => { setShowReportPanel(true); setReportMode('takedown'); setReportText('') }}
+              >处理举报 / 下架</button>
+            </>
           )}
-          <button
-            className="btn btn-sm"
-            style={{ background: selectedReport?.count ? '#dc2626' : '#fef2f2', color: selectedReport?.count ? '#fff' : '#dc2626', borderColor: selectedReport?.count ? '#dc2626' : 'rgba(239,68,68,0.2)' }}
-            onClick={() => { setShowReportPanel(true); setReportMode('takedown'); setReportText('') }}
-          >处理举报 / 下架</button>
         </div>
 
         {/* 下架 / 回复表单 */}
@@ -2260,6 +2312,36 @@ function ContentAudit({ session }: { session: AdminSession }) {
         <button className="btn btn-xs" onClick={reloadAll} style={{ marginLeft: 'auto' }}>刷新</button>
       </div>
 
+      {/* 状态过滤：正常 / 被举报 / 已下架 */}
+      <div style={{ display: 'flex', gap: 4, padding: '3px', background: '#f8fafc', borderRadius: 8, alignSelf: 'flex-start', border: '1px solid #e2e8f0' }}>
+        {CONTENT_STATUS_TABS.map(s => {
+          const active = statusFilter === s.key
+          const palette = s.key === 'reported'
+            ? { fg: '#b91c1c', bg: '#fee2e2' }
+            : s.key === 'removed'
+              ? { fg: '#475569', bg: '#e2e8f0' }
+              : { fg: '#0f766e', bg: '#ccfbf1' }
+          return (
+            <button
+              key={s.key}
+              title={s.hint}
+              onClick={() => { setStatusFilter(s.key); setSelectedKey(''); setShowReportPanel(false) }}
+              style={{
+                padding: '4px 12px',
+                borderRadius: 6,
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: 12,
+                fontWeight: active ? 600 : 400,
+                background: active ? palette.bg : 'transparent',
+                color: active ? palette.fg : '#64748b',
+                transition: 'all 0.15s',
+              }}
+            >{s.label}</button>
+          )
+        })}
+      </div>
+
       {loading ? <Loading /> : (
         <div className="admin-split">
           {/* 左侧列表 */}
@@ -2280,11 +2362,14 @@ function ContentAudit({ session }: { session: AdminSession }) {
                   style={{
                     borderLeft: reported
                       ? '3px solid #dc2626'
-                      : rs === 'pending' ? '3px solid #f59e0b'
+                      : statusFilter === 'removed' ? '3px solid #94a3b8'
                       : (rs === 'approved' || rs === 'published') ? '3px solid #10b981'
-                      : rs === 'suggested' ? '3px solid #3b82f6'
                       : '3px solid #cbd5e1',
-                    background: reported ? '#fff7f7' : undefined,
+                    background: reported
+                      ? '#fff7f7'
+                      : statusFilter === 'removed' ? '#f8fafc'
+                      : undefined,
+                    opacity: statusFilter === 'removed' ? 0.92 : 1,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
@@ -2309,15 +2394,25 @@ function ContentAudit({ session }: { session: AdminSession }) {
                       </span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end', flexShrink: 0 }}>
-                      <ReviewStatusBadge status={rs === 'published' ? 'approved' : rs} />
-                      {supportFeature(item) && (
+                      {statusFilter === 'removed'
+                        ? <span style={{ fontSize: 10, padding: '2px 8px', borderRadius: 999, background: '#e2e8f0', color: '#475569', fontWeight: 600 }}>已下架</span>
+                        : <ReviewStatusBadge status={rs === 'published' ? 'approved' : rs} />
+                      }
+                      {statusFilter === 'removed' ? (
+                        <button
+                          className="btn btn-xs"
+                          style={{ background: '#10b981', color: '#fff', borderColor: '#10b981' }}
+                          onClick={(e) => { e.stopPropagation(); onRestore(item) }}
+                          disabled={actionLoading}
+                        >恢复上架</button>
+                      ) : supportFeature(item) ? (
                         <button
                           className="btn btn-xs"
                           style={{ background: item.featured ? '#fef3c7' : '#fff', color: item.featured ? '#92400e' : '#475569', borderColor: item.featured ? '#fcd34d' : '#e2e8f0' }}
                           onClick={(e) => { e.stopPropagation(); onToggleFeature(item) }}
                           disabled={actionLoading}
                         >{item.featured ? '取消推荐' : '推荐'}</button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </div>
