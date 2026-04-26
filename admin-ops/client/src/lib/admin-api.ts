@@ -913,3 +913,92 @@ export async function uploadSiteConfigImage(session: AdminSession, file: File): 
   }
   return payload as { url: string }
 }
+
+/* ===== AI 工具管理 ===== */
+
+export type AdminTool = {
+  id: string
+  name: string
+  slug: string
+  tagline?: string
+  description: string
+  category: string
+  pricing: 'free' | 'freemium' | 'paid'
+  url: string
+  icon?: string
+  cover?: string
+  tags: string[]
+  status: 'pending' | 'published' | 'paused' | 'rejected'
+  stars: number
+  reviewsCount: number
+  createdAt: string
+  updatedAt: string
+  tutorials: Array<{ id: string; sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number }>
+}
+
+export type TutorialSearchItem = {
+  id: string
+  type: 'post' | 'video' | 'column'
+  title: string
+  cover?: string | null
+  author?: string
+  tags?: string[]
+}
+
+/** 新增 AI 工具 */
+export async function createAdminTool(session: AdminSession, data: {
+  name: string; slug?: string; tagline?: string; description: string
+  category: string; pricing: string; url: string; icon?: string; cover?: string
+  tags: string[]; status: string
+  tutorials: Array<{ sourceType: string; sourceId: string; sortOrder: number }>
+}): Promise<{ tool: AdminTool }> {
+  return request('/admin/tools', {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
+}
+
+/** 更新 AI 工具 */
+export async function updateAdminTool(session: AdminSession, id: string, data: Partial<{
+  name: string; slug: string; tagline: string; description: string
+  category: string; pricing: string; url: string; icon: string | null; cover: string | null
+  tags: string[]; status: string
+  tutorials: Array<{ sourceType: string; sourceId: string; sortOrder: number }>
+}>): Promise<{ tool: AdminTool }> {
+  return request(`/admin/tools/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PUT',
+    body: JSON.stringify(data),
+  })
+}
+
+/** 删除 AI 工具 */
+export async function deleteAdminTool(session: AdminSession, id: string): Promise<{ ok: boolean }> {
+  return request(`/admin/tools/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'DELETE',
+  })
+}
+
+/** 搜索已审核的帖子/视频/专栏（用于关联教程选择器） */
+export async function searchTutorials(
+  session: AdminSession,
+  params: { keyword?: string; type?: 'post' | 'video' | 'column' | 'all'; pageSize?: number }
+): Promise<{ items: TutorialSearchItem[] }> {
+  const { keyword = '', type = 'all', pageSize = 20 } = params
+  let url = `/admin/tools/tutorial-search?type=${type}&pageSize=${pageSize}`
+  if (keyword) url += `&keyword=${encodeURIComponent(keyword)}`
+  return request(url, { apiBase: session.apiBase, accessToken: session.accessToken })
+}
+
+/** 获取工具的关联教程详情 */
+export async function getToolTutorials(session: AdminSession, toolId: string): Promise<{ items: any[] }> {
+  return request(`/admin/tools/${toolId}/tutorials`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}

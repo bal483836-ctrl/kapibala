@@ -601,13 +601,29 @@ model Tool {
   cover        String?
   icon         String?
   tags         String[]
+  status       String   @default("pending")  // pending | published | paused | rejected
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  author User? @relation(fields: [authorId], references: [id])
-  reviews ToolReview[]
+  author    User?          @relation(fields: [authorId], references: [id])
+  reviews   ToolReview[]
+  tutorials ToolTutorial[]
   @@index([category])
   @@index([tags], type: Gin)
+  @@index([status])
+}
+
+model ToolTutorial {
+  id         String   @id @default(cuid())
+  toolId     String
+  sourceType String   // post | video | column
+  sourceId   String
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  tool Tool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  @@unique([toolId, sourceType, sourceId])
+  @@index([toolId])
 }
 
 model ToolReview {

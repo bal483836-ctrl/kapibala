@@ -2478,6 +2478,225 @@ export function registerAdminRoutes(app: FastifyInstance) {
     })
     return { key, value: config.value, updatedAt: config.updatedAt }
   })
+
+  /* ===== AI 工具管理 CRUD ===== */
+
+  /** 新增 AI 工具（管理员直接创建，状态默认 published） */
+  app.post('/admin/tools', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      name:        z.string().trim().min(1).max(100),
+      slug:        z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
+      tagline:     z.string().trim().max(200).optional(),
+      description: z.string().trim().min(1),
+      category:    z.string().trim().min(1).max(50),
+      pricing:     z.enum(['free', 'freemium', 'paid']).default('free'),
+      url:         z.string().trim().url(),
+      icon:        z.string().trim().optional(),
+      cover:       z.string().trim().optional(),
+      tags:        z.array(z.string().trim().max(30)).max(10).default([]),
+      status:      z.enum(['pending', 'published', 'paused', 'rejected']).default('published'),
+      tutorials:   z.array(z.object({
+        sourceType: z.enum(['post', 'video', 'column']),
+        sourceId:   z.string().trim().min(1),
+        sortOrder:  z.number().int().default(0),
+      })).max(20).default([]),
+    }).parse(req.body)
+
+    const slug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + nanoid(6)
+    const tool = await app.prisma.tool.create({
+      data: {
+        authorId:    req.user!.sub,
+        name:        body.name,
+        slug,
+        tagline:     body.tagline,
+        description: body.description,
+        category:    body.category,
+        pricing:     body.pricing,
+        url:         body.url,
+        icon:        body.icon,
+        cover:       body.cover,
+        tags:        body.tags,
+        status:      body.status,
+        tutorials: {
+          create: body.tutorials.map((t, i) => ({
+            sourceType: t.sourceType,
+            sourceId:   t.sourceId,
+            sortOrder:  t.sortOrder ?? i,
+          }))
+        }
+      },
+      include: { tutorials: true }
+    })
+    await createAuditLog(app, { actorId: req.user!.sub, entityType: 'tool', entityId: tool.id, action: 'admin.tool.create', payload: { name: tool.name } })
+    return { tool: serializeAdminTool(tool) }
+  })
+
+  /** 更新 AI 工具 */
+  app.put('/admin/tools/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      name:        z.string().trim().min(1).max(100).optional(),
+      slug:        z.string().trim().min(1).max(100).regex(/^[a-z0-9-]+$/).optional(),
+      tagline:     z.string().trim().max(200).optional(),
+      description: z.string().trim().min(1).optional(),
+      category:    z.string().trim().min(1).max(50).optional(),
+      pricing:     z.enum(['free', 'freemium', 'paid']).optional(),
+      url:         z.string().trim().url().optional(),
+      icon:        z.string().trim().optional().nullable(),
+      cover:       z.string().trim().optional().nullable(),
+      tags:        z.array(z.string().trim().max(30)).max(10).optional(),
+      status:      z.enum(['pending', 'published', 'paused', 'rejected']).optional(),
+      tutorials:   z.array(z.object({
+        sourceType: z.enum(['post', 'video', 'column']),
+        sourceId:   z.string().trim().min(1),
+        sortOrder:  z.number().int().default(0),
+      })).max(20).optional(),
+    }).parse(req.body)
+
+    const existing = await app.prisma.tool.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('工具不存在')
+
+    const { tutorials, ...toolData } = body
+    const tool = await app.prisma.tool.update({
+      where: { id },
+      data: {
+        ...toolData,
+        ...(tutorials !== undefined ? {
+          tutorials: {
+            deleteMany: {},
+            create: tutorials.map((t, i) => ({
+              sourceType: t.sourceType,
+              sourceId:   t.sourceId,
+              sortOrder:  t.sortOrder ?? i,
+            }))
+          }
+        } : {})
+      },
+      include: { tutorials: true }
+    })
+    await createAuditLog(app, { actorId: req.user!.sub, entityType: 'tool', entityId: id, action: 'admin.tool.update', payload: { name: tool.name } })
+    return { tool: serializeAdminTool(tool) }
+  })
+
+  /** 删除 AI 工具 */
+  app.delete('/admin/tools/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const existing = await app.prisma.tool.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('工具不存在')
+    await app.prisma.tool.delete({ where: { id } })
+    await createAuditLog(app, { actorId: req.user!.sub, entityType: 'tool', entityId: id, action: 'admin.tool.delete', payload: { name: existing.name } })
+    return { ok: true }
+  })
+
+  /** 搜索已审核的帖子/视频/专栏（用于关联教程选择器） */
+  app.get('/admin/tools/tutorial-search', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = z.object({
+      keyword:  z.string().trim().default(''),
+      type:     z.enum(['post', 'video', 'column', 'all']).default('all'),
+      pageSize: z.coerce.number().int().min(1).max(50).default(20),
+    }).parse(req.query || {})
+
+    const kw = q.keyword
+    const results: Array<{ id: string; type: string; title: string; cover?: string | null; author?: string; tags?: string[] }> = []
+
+    if (q.type === 'all' || q.type === 'post') {
+      const posts = await app.prisma.post.findMany({
+        where: {
+          deletedAt: null,
+          reviewStatus: 'approved',
+          visibility: 'PUBLIC',
+          ...(kw ? { OR: [{ title: { contains: kw, mode: 'insensitive' } }, { excerpt: { contains: kw, mode: 'insensitive' } }] } : {})
+        },
+        select: { id: true, title: true, cover: true, tags: true, author: { select: { nickname: true } } },
+        orderBy: { publishedAt: 'desc' },
+        take: q.pageSize,
+      })
+      results.push(...posts.map(p => ({ id: p.id, type: 'post', title: p.title, cover: p.cover, author: p.author?.nickname || '', tags: p.tags })))
+    }
+
+    if (q.type === 'all' || q.type === 'video') {
+      const videos = await app.prisma.video.findMany({
+        where: {
+          publishedAt: { not: null },
+          ...(kw ? { OR: [{ title: { contains: kw, mode: 'insensitive' } }, { description: { contains: kw, mode: 'insensitive' } }] } : {})
+        },
+        select: { id: true, title: true, cover: true, tags: true, author: { select: { nickname: true } } },
+        orderBy: { publishedAt: 'desc' },
+        take: q.pageSize,
+      })
+      results.push(...videos.map(v => ({ id: v.id, type: 'video', title: v.title, cover: v.cover, author: v.author?.nickname || '', tags: v.tags })))
+    }
+
+    if (q.type === 'all' || q.type === 'column') {
+      const columns = await app.prisma.column.findMany({
+        where: {
+          status: 'active',
+          ...(kw ? { OR: [{ title: { contains: kw, mode: 'insensitive' } }, { description: { contains: kw, mode: 'insensitive' } }] } : {})
+        },
+        select: { id: true, title: true, cover: true, author: { select: { nickname: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: q.pageSize,
+      })
+      results.push(...columns.map(c => ({ id: c.id, type: 'column', title: c.title, cover: c.cover, author: c.author?.nickname || '', tags: [] })))
+    }
+
+    return { items: results.slice(0, q.pageSize * (q.type === 'all' ? 3 : 1)) }
+  })
+
+  /** 获取工具的关联教程（含详情） */
+  app.get('/admin/tools/:id/tutorials', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const tutorials = await app.prisma.toolTutorial.findMany({
+      where: { toolId: id },
+      orderBy: { sortOrder: 'asc' },
+    })
+    // 批量获取详情
+    const enriched = await Promise.all(tutorials.map(async (t) => {
+      let detail: any = null
+      if (t.sourceType === 'post') {
+        detail = await app.prisma.post.findUnique({ where: { id: t.sourceId }, select: { id: true, title: true, cover: true, tags: true, author: { select: { nickname: true } } } })
+      } else if (t.sourceType === 'video') {
+        detail = await app.prisma.video.findUnique({ where: { id: t.sourceId }, select: { id: true, title: true, cover: true, tags: true, author: { select: { nickname: true } } } })
+      } else if (t.sourceType === 'column') {
+        detail = await app.prisma.column.findUnique({ where: { id: t.sourceId }, select: { id: true, title: true, cover: true, author: { select: { nickname: true } } } })
+      }
+      return { ...t, detail }
+    }))
+    return { items: enriched }
+  })
+}
+
+/** 序列化 AI 工具（管理端用） */
+function serializeAdminTool(tool: any) {
+  return {
+    id:          tool.id,
+    name:        tool.name,
+    slug:        tool.slug,
+    tagline:     tool.tagline,
+    description: tool.description,
+    category:    tool.category,
+    pricing:     tool.pricing,
+    url:         tool.url,
+    icon:        tool.icon,
+    cover:       tool.cover,
+    tags:        tool.tags,
+    status:      tool.status,
+    stars:       tool.stars,
+    reviewsCount: tool.reviewsCount,
+    createdAt:   tool.createdAt,
+    updatedAt:   tool.updatedAt,
+    tutorials:   (tool.tutorials || []).map((t: any) => ({
+      id:         t.id,
+      sourceType: t.sourceType,
+      sourceId:   t.sourceId,
+      sortOrder:  t.sortOrder,
+    }))
+  }
 }
 
 /* ===== 公开站点配置读取（无需登录）===== */

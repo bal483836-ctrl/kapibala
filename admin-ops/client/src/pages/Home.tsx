@@ -83,6 +83,13 @@ import {
   getSiteConfig,
   setSiteConfig,
   uploadSiteConfigImage,
+  type AdminTool,
+  type TutorialSearchItem,
+  createAdminTool,
+  updateAdminTool,
+  deleteAdminTool,
+  searchTutorials,
+  getToolTutorials,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -2847,14 +2854,423 @@ function ProductModels({ session }: { session: AdminSession }) {
 }
 
 /* ============================================================
-   产品配置 · AI 工具管理（资源API type=tool）
+   产品配置 · AI 工具管理（完整 CRUD + 教程关联 + 预览）
    ============================================================ */
+
+/** 工具状态标签 */
+const TOOL_STATUS_CFG: Record<string, { label: string; color: string; bg: string }> = {
+  pending:   { label: '待审核', color: '#92400e', bg: '#fef3c7' },
+  published: { label: '已上架', color: '#065f46', bg: '#d1fae5' },
+  paused:    { label: '已暂停', color: '#6b7280', bg: '#f3f4f6' },
+  rejected:  { label: '已拒绝', color: '#991b1b', bg: '#fee2e2' },
+}
+function ToolStatusTag({ status }: { status: string }) {
+  const cfg = TOOL_STATUS_CFG[status] || { label: status, color: '#6b7280', bg: '#f3f4f6' }
+  return <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, background: cfg.bg, color: cfg.color, fontWeight: 600 }}>{cfg.label}</span>
+}
+
+/** 教程类型标签 */
+const TUTORIAL_TYPE_CFG: Record<string, { label: string; icon: string; color: string }> = {
+  post:   { label: '帖子', icon: '📄', color: '#1e40af' },
+  video:  { label: '视频', icon: '🎬', color: '#7c3aed' },
+  column: { label: '专栏', icon: '📚', color: '#065f46' },
+}
+
+/** 教程选择器组件 */
+function TutorialPicker({
+  session, selected, onChange
+}: {
+  session: AdminSession
+  selected: Array<{ sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number; _title?: string }>
+  onChange: (items: Array<{ sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number; _title?: string }>) => void
+}) {
+  const [searchKw, setSearchKw] = useState('')
+  const [searchType, setSearchType] = useState<'all' | 'post' | 'video' | 'column'>('all')
+  const [searchResults, setSearchResults] = useState<TutorialSearchItem[]>([])
+  const [searching, setSearching] = useState(false)
+  const [autoRec, setAutoRec] = useState(false)
+
+  const doSearch = async (kw: string, type: 'all' | 'post' | 'video' | 'column') => {
+    setSearching(true)
+    try {
+      const res = await searchTutorials(session, { keyword: kw, type, pageSize: 15 })
+      setSearchResults(res.items)
+    } catch { /* ignore */ }
+    finally { setSearching(false) }
+  }
+
+  useEffect(() => {
+    const t = setTimeout(() => doSearch(searchKw, searchType), 400)
+    return () => clearTimeout(t)
+  }, [searchKw, searchType])
+
+  // 自动推荐：搜索空关键词
+  const handleAutoRec = () => {
+    setAutoRec(true)
+    setSearchKw('')
+    doSearch('', searchType)
+  }
+
+  const isSelected = (item: TutorialSearchItem) =>
+    selected.some(s => s.sourceType === item.type && s.sourceId === item.id)
+
+  const toggle = (item: TutorialSearchItem) => {
+    if (isSelected(item)) {
+      onChange(selected.filter(s => !(s.sourceType === item.type && s.sourceId === item.id)))
+    } else {
+      onChange([...selected, { sourceType: item.type as any, sourceId: item.id, sortOrder: selected.length, _title: item.title }])
+    }
+  }
+
+  const remove = (idx: number) => {
+    const next = selected.filter((_, i) => i !== idx).map((s, i) => ({ ...s, sortOrder: i }))
+    onChange(next)
+  }
+
+  return (
+    <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
+      {/* 已选列表 */}
+      {selected.length > 0 && (
+        <div style={{ padding: '10px 12px', background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#374151', marginBottom: 6 }}>已选教程（{selected.length}）</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {selected.map((s, i) => {
+              const cfg = TUTORIAL_TYPE_CFG[s.sourceType] || { label: s.sourceType, icon: '📎', color: '#374151' }
+              return (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', background: '#fff', borderRadius: 6, border: '1px solid #e5e7eb' }}>
+                  <span style={{ fontSize: 12 }}>{cfg.icon}</span>
+                  <span style={{ fontSize: 11, padding: '1px 5px', borderRadius: 4, background: '#eff6ff', color: cfg.color, fontWeight: 600 }}>{cfg.label}</span>
+                  <span style={{ flex: 1, fontSize: 12, color: '#374151', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s._title || s.sourceId}</span>
+                  <button type="button" onClick={() => remove(i)} style={{ fontSize: 12, color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer', padding: '0 2px', flexShrink: 0 }}>✕</button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {/* 搜索栏 */}
+      <div style={{ padding: '10px 12px', borderBottom: '1px solid #e5e7eb', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input
+          className="fi"
+          style={{ flex: 1, minWidth: 120, fontSize: 12 }}
+          placeholder="搜索帖子/视频/专栏标题..."
+          value={searchKw}
+          onChange={e => { setSearchKw(e.target.value); setAutoRec(false) }}
+        />
+        <select value={searchType} onChange={e => setSearchType(e.target.value as any)} style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #d1d5db' }}>
+          <option value="all">全部类型</option>
+          <option value="post">帖子</option>
+          <option value="video">视频</option>
+          <option value="column">专栏</option>
+        </select>
+        <button type="button" className="btn btn-xs" onClick={handleAutoRec} title="自动推荐相关内容">✨ 自动推荐</button>
+      </div>
+      {/* 搜索结果 */}
+      <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+        {searching && <div style={{ padding: '12px', textAlign: 'center', fontSize: 12, color: '#9ca3af' }}>搜索中...</div>}
+        {!searching && searchResults.length === 0 && (
+          <div style={{ padding: '12px', textAlign: 'center', fontSize: 12, color: '#9ca3af' }}>
+            {autoRec ? '暂无推荐内容，请手动搜索' : '输入关键词搜索，或点击「自动推荐」'}
+          </div>
+        )}
+        {!searching && searchResults.map(item => {
+          const cfg = TUTORIAL_TYPE_CFG[item.type] || { label: item.type, icon: '📎', color: '#374151' }
+          const sel = isSelected(item)
+          return (
+            <div
+              key={`${item.type}-${item.id}`}
+              onClick={() => toggle(item)}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer', background: sel ? '#f0fdf4' : '#fff', borderBottom: '1px solid #f3f4f6', transition: 'background .15s' }}
+            >
+              {item.cover ? (
+                <img src={item.cover} alt="" style={{ width: 40, height: 28, objectFit: 'cover', borderRadius: 4, flexShrink: 0 }} />
+              ) : (
+                <div style={{ width: 40, height: 28, background: '#f3f4f6', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>{cfg.icon}</div>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#1a1d26', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
+                <div style={{ display: 'flex', gap: 4, marginTop: 2, alignItems: 'center' }}>
+                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: '#eff6ff', color: cfg.color, fontWeight: 600 }}>{cfg.label}</span>
+                  {item.author && <span style={{ fontSize: 10, color: '#9ca3af' }}>@{item.author}</span>}
+                  {item.tags?.slice(0, 2).map(tag => <span key={tag} style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: '#f3f4f6', color: '#6b7280' }}>{tag}</span>)}
+                </div>
+              </div>
+              <div style={{ width: 20, height: 20, borderRadius: '50%', border: `2px solid ${sel ? '#10b981' : '#d1d5db'}`, background: sel ? '#10b981' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all .15s' }}>
+                {sel && <span style={{ color: '#fff', fontSize: 12, lineHeight: 1 }}>✓</span>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** AI 工具编辑表单弹窗 */
+function ToolFormModal({
+  session, tool, onClose, onSaved
+}: {
+  session: AdminSession
+  tool: AdminTool | null  // null = 新建
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const isNew = !tool
+  const [name, setName] = useState(tool?.name || '')
+  const [slug, setSlug] = useState(tool?.slug || '')
+  const [tagline, setTagline] = useState(tool?.tagline || '')
+  const [description, setDescription] = useState(tool?.description || '')
+  const [category, setCategory] = useState(tool?.category || '')
+  const [pricing, setPricing] = useState<'free' | 'freemium' | 'paid'>(tool?.pricing || 'free')
+  const [url, setUrl] = useState(tool?.url || '')
+  const [icon, setIcon] = useState(tool?.icon || '')
+  const [cover, setCover] = useState(tool?.cover || '')
+  const [tagInput, setTagInput] = useState('')
+  const [tags, setTags] = useState<string[]>(tool?.tags || [])
+  const [status, setStatus] = useState<string>(tool?.status || 'published')
+  const [tutorials, setTutorials] = useState<Array<{ sourceType: 'post' | 'video' | 'column'; sourceId: string; sortOrder: number; _title?: string }>>(
+    tool?.tutorials?.map(t => ({ ...t, _title: undefined })) || []
+  )
+  const [saving, setSaving] = useState(false)
+  const [activeTab, setActiveTab] = useState<'basic' | 'tutorials'>('basic')
+
+  // 加载已有教程的标题
+  useEffect(() => {
+    if (tool?.id && tool.tutorials?.length) {
+      getToolTutorials(session, tool.id).then(res => {
+        const enriched = res.items.map((item: any) => ({
+          sourceType: item.sourceType,
+          sourceId: item.sourceId,
+          sortOrder: item.sortOrder,
+          _title: item.detail?.title || item.sourceId,
+        }))
+        setTutorials(enriched)
+      }).catch(() => {})
+    }
+  }, [tool?.id])
+
+  const addTag = () => {
+    const t = tagInput.trim()
+    if (t && !tags.includes(t) && tags.length < 10) {
+      setTags([...tags, t])
+      setTagInput('')
+    }
+  }
+
+  const handleSave = async () => {
+    if (!name.trim()) { showToast('请填写工具名称'); return }
+    if (!description.trim()) { showToast('请填写工具描述'); return }
+    if (!category.trim()) { showToast('请填写工具分类'); return }
+    if (!url.trim()) { showToast('请填写工具链接'); return }
+    setSaving(true)
+    try {
+      const payload = {
+        name: name.trim(),
+        slug: slug.trim() || undefined,
+        tagline: tagline.trim() || undefined,
+        description: description.trim(),
+        category: category.trim(),
+        pricing,
+        url: url.trim(),
+        icon: icon.trim() || undefined,
+        cover: cover.trim() || undefined,
+        tags,
+        status,
+        tutorials: tutorials.map((t, i) => ({ sourceType: t.sourceType, sourceId: t.sourceId, sortOrder: i })),
+      }
+      if (isNew) {
+        await createAdminTool(session, payload)
+        showToast('工具已创建')
+      } else {
+        await updateAdminTool(session, tool!.id, payload)
+        showToast('工具已更新')
+      }
+      onSaved()
+      onClose()
+    } catch (e: any) {
+      showToast(e.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
+      <div style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 680, maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 8px 40px rgba(0,0,0,0.18)' }} onClick={e => e.stopPropagation()}>
+        {/* 标题栏 */}
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#1a1d26' }}>{isNew ? '➕ 新增 AI 工具' : `✏️ 编辑：${tool?.name}`}</div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#9ca3af', lineHeight: 1 }}>✕</button>
+        </div>
+        {/* Tab 切换 */}
+        <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid #e5e7eb', padding: '0 20px' }}>
+          {[{ key: 'basic', label: '基本信息' }, { key: 'tutorials', label: `相关教程 ${tutorials.length > 0 ? `(${tutorials.length})` : ''}` }].map(t => (
+            <button key={t.key} type="button" onClick={() => setActiveTab(t.key as any)} style={{ padding: '10px 16px', fontSize: 13, fontWeight: activeTab === t.key ? 700 : 400, color: activeTab === t.key ? '#c8842e' : '#6b7280', background: 'none', border: 'none', borderBottom: activeTab === t.key ? '2px solid #c8842e' : '2px solid transparent', cursor: 'pointer', marginBottom: -1 }}>{t.label}</button>
+          ))}
+        </div>
+        {/* 内容区 */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
+          {activeTab === 'basic' && (
+            <div style={{ display: 'grid', gap: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>工具名称 *</label>
+                  <input className="fi" value={name} onChange={e => setName(e.target.value)} placeholder="如：DeepSeek" />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>Slug（URL标识，可选）</label>
+                  <input className="fi" value={slug} onChange={e => setSlug(e.target.value)} placeholder="如：deepseek（小写字母/数字/连字符）" />
+                </div>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>一句话简介</label>
+                <input className="fi" value={tagline} onChange={e => setTagline(e.target.value)} placeholder="如：官方 API 兼容 OpenAI，128K 上下文" />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>详细描述 *</label>
+                <textarea value={description} onChange={e => setDescription(e.target.value)} rows={4} placeholder="工具的功能、特点、使用场景等" style={{ width: '100%', padding: '8px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #d1d5db', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>分类 *</label>
+                  <input className="fi" value={category} onChange={e => setCategory(e.target.value)} placeholder="如：文本生成" />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>定价模式</label>
+                  <select value={pricing} onChange={e => setPricing(e.target.value as any)} style={{ width: '100%', padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #d1d5db' }}>
+                    <option value="free">免费</option>
+                    <option value="freemium">Freemium</option>
+                    <option value="paid">付费</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>状态</label>
+                  <select value={status} onChange={e => setStatus(e.target.value)} style={{ width: '100%', padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #d1d5db' }}>
+                    <option value="published">已上架</option>
+                    <option value="pending">待审核</option>
+                    <option value="paused">已暂停</option>
+                    <option value="rejected">已拒绝</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>官网链接 *</label>
+                <input className="fi" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>图标 URL</label>
+                  <input className="fi" value={icon} onChange={e => setIcon(e.target.value)} placeholder="https://...（方形图标）" />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>封面图 URL</label>
+                  <input className="fi" value={cover} onChange={e => setCover(e.target.value)} placeholder="https://...（宽幅封面图）" />
+                </div>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 4 }}>标签（最多10个）</label>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                  {tags.map(tag => (
+                    <span key={tag} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 12, fontWeight: 600 }}>
+                      {tag}
+                      <button type="button" onClick={() => setTags(tags.filter(t => t !== tag))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#b45309', fontSize: 12, padding: 0, lineHeight: 1 }}>✕</button>
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input className="fi" style={{ flex: 1 }} value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())} placeholder="输入标签后按 Enter 或点击添加" />
+                  <button type="button" className="btn btn-xs" onClick={addTag} disabled={!tagInput.trim() || tags.length >= 10}>添加</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {activeTab === 'tutorials' && (
+            <div>
+              <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 10 }}>选择已审核通过的帖子、视频或专栏作为该工具的相关教程，将显示在工具详情页右侧。</div>
+              <TutorialPicker session={session} selected={tutorials} onChange={setTutorials} />
+            </div>
+          )}
+        </div>
+        {/* 底部按钮 */}
+        <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-sm" onClick={onClose}>取消</button>
+          <button type="button" className="btn btn-p btn-sm" onClick={handleSave} disabled={saving}>{saving ? '保存中...' : (isNew ? '创建工具' : '保存修改')}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** AI 工具前台预览弹窗（模拟社区展示效果） */
+function ToolPreviewModal({ tool, onClose }: { tool: AdminTool; onClose: () => void }) {
+  const pricingLabel: Record<string, string> = { free: '免费', freemium: 'Freemium', paid: '付费' }
+  const pricingColor: Record<string, string> = { free: '#065f46', freemium: '#1e40af', paid: '#7c3aed' }
+  const pricingBg: Record<string, string> = { free: '#d1fae5', freemium: '#dbeafe', paid: '#ede9fe' }
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
+      <div style={{ background: '#faf9f7', borderRadius: 14, width: '100%', maxWidth: 760, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 12px 48px rgba(0,0,0,0.22)', padding: 28 }} onClick={e => e.stopPropagation()}>
+        {/* 关闭按钮 */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+          <span style={{ fontSize: 12, color: '#9ca3af' }}>← 前台预览效果（模拟）</span>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#9ca3af' }}>✕</button>
+        </div>
+        {/* 工具头部 */}
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', marginBottom: 20 }}>
+          {tool.icon ? (
+            <img src={tool.icon} alt="" style={{ width: 64, height: 64, borderRadius: 14, objectFit: 'cover', border: '1px solid #e5e7eb', flexShrink: 0 }} />
+          ) : (
+            <div style={{ width: 64, height: 64, borderRadius: 14, background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, flexShrink: 0 }}>🤖</div>
+          )}
+          <div style={{ flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: '#f3f4f6', color: '#374151', fontWeight: 600 }}>{tool.category}</span>
+              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: pricingBg[tool.pricing] || '#f3f4f6', color: pricingColor[tool.pricing] || '#374151', fontWeight: 600 }}>{pricingLabel[tool.pricing] || tool.pricing}</span>
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: '#1a1d26', marginBottom: 4 }}>{tool.name}</div>
+            {tool.tagline && <div style={{ fontSize: 13, color: '#6b7280' }}>{tool.tagline}</div>}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <a href={tool.url} target="_blank" rel="noreferrer" style={{ padding: '6px 16px', borderRadius: 8, background: '#c8842e', color: '#fff', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>访问官网</a>
+              <button type="button" style={{ padding: '6px 14px', borderRadius: 8, background: '#f3f4f6', color: '#374151', fontSize: 13, border: '1px solid #e5e7eb', cursor: 'pointer' }}>☆ 收藏</button>
+              <button type="button" style={{ padding: '6px 14px', borderRadius: 8, background: '#f3f4f6', color: '#374151', fontSize: 13, border: '1px solid #e5e7eb', cursor: 'pointer' }}>↗ 分享</button>
+            </div>
+          </div>
+        </div>
+        {/* 封面图 */}
+        {tool.cover && <img src={tool.cover} alt="" style={{ width: '100%', height: 180, objectFit: 'cover', borderRadius: 10, marginBottom: 20, border: '1px solid #e5e7eb' }} />}
+        {/* 描述 */}
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d26', marginBottom: 8 }}>🔍 {tool.name} 是什么</div>
+          <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>{tool.description}</div>
+        </div>
+        {/* 标签 */}
+        {tool.tags?.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 20 }}>
+            {tool.tags.map(tag => <span key={tag} style={{ padding: '3px 10px', borderRadius: 999, background: '#fef3c7', color: '#b45309', fontSize: 12, fontWeight: 600 }}>{tag}</span>)}
+          </div>
+        )}
+        {/* 相关教程占位 */}
+        <div style={{ background: '#f9fafb', border: '1px dashed #d1d5db', borderRadius: 10, padding: '14px 16px' }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 6 }}>📚 相关教程（{tool.tutorials?.length || 0} 项已关联）</div>
+          {(tool.tutorials?.length || 0) === 0 ? (
+            <div style={{ fontSize: 12, color: '#9ca3af' }}>暂未关联教程，可在编辑页面的「相关教程」标签中添加</div>
+          ) : (
+            <div style={{ fontSize: 12, color: '#6b7280' }}>{tool.tutorials.map(t => `${TUTORIAL_TYPE_CFG[t.sourceType]?.label || t.sourceType}：${t.sourceId}`).join(' · ')}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ProductTools({ session }: { session: AdminSession }) {
-  const [statusFilter, setStatusFilter] = useState('pending')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [searchKw, setSearchKw] = useState('')
+  const [editingTool, setEditingTool] = useState<AdminTool | null | 'new'>('new' as any)
+  const [showForm, setShowForm] = useState(false)
+  const [previewTool, setPreviewTool] = useState<AdminTool | null>(null)
+  const [deletingId, setDeletingId] = useState<string>('')
   const [expandedId, setExpandedId] = useState<string>('')
-  const [rejectId, setRejectId] = useState<string>('')
-  const [rejectReason, setRejectReason] = useState('')
-  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 30, status: statusFilter }), [session, statusFilter])
+  const { data, loading, error, reload } = useApi(() => getResources(session, { type: 'tool', pageSize: 50, status: statusFilter }), [session, statusFilter])
 
   if (loading) return <Loading />
   if (error) return (
@@ -2864,130 +3280,180 @@ function ProductTools({ session }: { session: AdminSession }) {
     </div>
   )
 
-  const handleReject = (t: any) => {
-    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
-    reviewResource(session, 'tool', t.id, 'reject', rejectReason.trim())
-      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
+  const items: AdminTool[] = (data?.items || []) as AdminTool[]
+  const filteredItems = searchKw.trim()
+    ? items.filter(t => t.name?.toLowerCase().includes(searchKw.toLowerCase()) || t.category?.toLowerCase().includes(searchKw.toLowerCase()) || t.tags?.some(tag => tag.toLowerCase().includes(searchKw.toLowerCase())))
+    : items
+
+  const handleDelete = (id: string) => {
+    deleteAdminTool(session, id)
+      .then(() => { showToast('工具已删除'); setDeletingId(''); reload() })
       .catch(e => showToast(e.message))
   }
 
-  const pendingCount = statusFilter === 'pending' ? (data?.total ?? 0) : undefined
+  const handleStatusChange = (t: AdminTool, newStatus: 'published' | 'paused') => {
+    updateAdminTool(session, t.id, { status: newStatus })
+      .then(() => { showToast(newStatus === 'published' ? '已上架' : '已暂停'); reload() })
+      .catch(e => showToast(e.message))
+  }
+
+  const pendingCount = items.filter(t => t.status === 'pending').length
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-            <div>
-              <div className="admin-card-title">AI 工具管理</div>
-              <div className="admin-card-sub">
-                共 <strong>{data?.total ?? 0}</strong> 个 AI 工具
-                {pendingCount !== undefined && pendingCount > 0 && (
-                  <span style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 10, background: '#fef3c7', color: '#b45309', fontSize: 11, fontWeight: 600 }}>
-                    {pendingCount} 待审核
-                  </span>
-                )}
+    <>
+      {showForm && (
+        <ToolFormModal
+          session={session}
+          tool={editingTool === 'new' ? null : (editingTool as AdminTool)}
+          onClose={() => { setShowForm(false); setEditingTool(null) }}
+          onSaved={reload}
+        />
+      )}
+      {previewTool && (
+        <ToolPreviewModal tool={previewTool} onClose={() => setPreviewTool(null)} />
+      )}
+      <div style={{ display: 'grid', gap: 16 }}>
+        <div className="admin-card admin-table-card">
+          <div style={{ padding: '14px 14px 0' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <div className="admin-card-title">AI 工具管理</div>
+                <div className="admin-card-sub">
+                  共 <strong>{data?.total ?? 0}</strong> 个 AI 工具
+                  {pendingCount > 0 && (
+                    <span style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 10, background: '#fef3c7', color: '#b45309', fontSize: 11, fontWeight: 600 }}>
+                      {pendingCount} 待审核
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button className="btn btn-xs" onClick={reload}>刷新</button>
+                <button className="btn btn-xs btn-p" onClick={() => { setEditingTool('new' as any); setShowForm(true) }}>＋ 新增工具</button>
               </div>
             </div>
-            <button className="btn btn-xs" onClick={reload} style={{ marginTop: 2, flexShrink: 0 }}>刷新</button>
+            {/* 搜索栏 + 状态筛选 */}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="fi"
+                style={{ width: 200, fontSize: 12 }}
+                placeholder="搜索工具名称/分类/标签..."
+                value={searchKw}
+                onChange={e => setSearchKw(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {[{ key: 'all', label: '全部' }, { key: 'published', label: '已上架' }, { key: 'pending', label: '待审核' }, { key: 'paused', label: '已暂停' }, { key: 'rejected', label: '已拒绝' }].map(t => (
+                  <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => { setStatusFilter(t.key); setExpandedId('') }}>{t.label}</button>
+                ))}
+              </div>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-            {[{ key: 'pending', label: '待审核' }, { key: 'published', label: '已上架' }, { key: 'paused', label: '已暂停' }, { key: 'rejected', label: '已拒绝' }, { key: 'all', label: '全部' }].map(t => (
-              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => { setStatusFilter(t.key); setExpandedId(''); setRejectId('') }}>{t.label}</button>
-            ))}
-          </div>
-        </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>工具名称</th>
-                <th>提交者</th>
-                <th>分类</th>
-                <th>状态</th>
-                <th>创建时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.items || []).map((t: any) => (
-                <React.Fragment key={t.id}>
-                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === t.id ? '' : t.id)}>
-                    <td>
-                      <strong style={{ color: '#B8860B' }}>{t.name || t.title || '未命名'}</strong>
-                      <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 4 }}>{expandedId === t.id ? '▲' : '▼'}</span>
-                    </td>
-                    <td>{t.submitter?.nickname || t.author?.nickname || '-'}</td>
-                    <td><span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: '#f3f4f6', color: '#374151' }}>{t.category || 'tool'}</span></td>
-                    <td><Tag text={t.status} /></td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(t.createdAt)}</td>
-                    <td>
-                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
-                        {(t.status === 'pending' || t.status === 'paused' || t.status === 'rejected') && (
-                          <button className="btn btn-xs btn-p" onClick={() => {
-                            reviewResource(session, 'tool', t.id, 'approve', '审核通过上架').then(() => { showToast('已上架，已通知作者'); reload() }).catch(e => showToast(e.message))
-                          }}>上架</button>
-                        )}
-                        {t.status === 'published' && (
-                          <button className="btn btn-xs" onClick={() => {
-                            reviewResource(session, 'tool', t.id, 'pause', '暂停').then(() => { showToast('已暂停'); reload() }).catch(e => showToast(e.message))
-                          }}>暂停</button>
-                        )}
-                        {(t.status === 'pending' || t.status === 'published' || t.status === 'paused') && (
-                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(rejectId === t.id ? '' : t.id); setRejectReason('') }}>拒绝</button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {expandedId === t.id && (
-                    <tr><td colSpan={6} style={{ padding: 0 }}>
-                      <div style={{ padding: '14px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: (t.cover || t.icon) ? '1fr auto' : '1fr', gap: 16, alignItems: 'start' }}>
-                          <div>
-                            {(t.description || t.tagline) && (
-                              <div style={{ marginBottom: 10 }}>
-                                <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div>
-                                <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{t.description || t.tagline}</div>
-                              </div>
-                            )}
-                            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
-                              {t.url && <span>链接：<a href={t.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{t.url}</a></span>}
-                              {t.tags && <span>标签：{Array.isArray(t.tags) ? t.tags.join(', ') : t.tags}</span>}
-                              {t.downloads !== undefined && <span>下载量：{t.downloads}</span>}
-                              {t.likes !== undefined && <span>点赞：{t.likes}</span>}
-                            </div>
-                          </div>
-                          {(t.cover || t.icon) && (
-                            <img src={t.cover || t.icon} alt="" style={{ width: 120, height: 80, objectFit: 'cover', borderRadius: 6, border: '1px solid #e5e7eb', flexShrink: 0 }} />
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>工具</th>
+                  <th>分类</th>
+                  <th>定价</th>
+                  <th>状态</th>
+                  <th>标签</th>
+                  <th>教程</th>
+                  <th>更新时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((t) => (
+                  <React.Fragment key={t.id}>
+                    <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === t.id ? '' : t.id)}>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {t.icon ? (
+                            <img src={t.icon} alt="" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
+                          ) : (
+                            <div style={{ width: 32, height: 32, borderRadius: 6, background: 'linear-gradient(135deg,#c8842e,#e8a84e)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>🤖</div>
                           )}
+                          <div>
+                            <div style={{ fontWeight: 700, color: '#1a1d26', fontSize: 13 }}>{t.name || '未命名'}</div>
+                            {t.tagline && <div style={{ fontSize: 11, color: '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 180 }}>{t.tagline}</div>}
+                          </div>
+                          <span style={{ fontSize: 10, color: '#9ca3af', marginLeft: 2 }}>{expandedId === t.id ? '▲' : '▼'}</span>
                         </div>
-                      </div>
-                    </td></tr>
-                  )}
-                  {rejectId === t.id && (
-                    <tr><td colSpan={6} style={{ padding: 0 }}>
-                      <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
-                        <textarea value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="请输入打回理由，作者将收到站内信通知" rows={3} style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }} onClick={e => e.stopPropagation()} />
-                        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(t) }}>确认拒绝</button>
-                          <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
+                      </td>
+                      <td><span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: '#f3f4f6', color: '#374151' }}>{t.category || '-'}</span></td>
+                      <td><span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: t.pricing === 'free' ? '#d1fae5' : t.pricing === 'paid' ? '#ede9fe' : '#dbeafe', color: t.pricing === 'free' ? '#065f46' : t.pricing === 'paid' ? '#7c3aed' : '#1e40af' }}>{t.pricing === 'free' ? '免费' : t.pricing === 'paid' ? '付费' : 'Freemium'}</span></td>
+                      <td><ToolStatusTag status={t.status} /></td>
+                      <td style={{ maxWidth: 140 }}>
+                        <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
+                          {(t.tags || []).slice(0, 3).map(tag => <span key={tag} style={{ fontSize: 10, padding: '1px 5px', borderRadius: 999, background: '#fef3c7', color: '#b45309' }}>{tag}</span>)}
+                          {(t.tags?.length || 0) > 3 && <span style={{ fontSize: 10, color: '#9ca3af' }}>+{(t.tags?.length || 0) - 3}</span>}
                         </div>
-                      </div>
-                    </td></tr>
-                  )}
-                </React.Fragment>
-              ))}
-              {(!data?.items || data.items.length === 0) && (
-                <tr><td colSpan={6}>
-                  <Empty text={statusFilter === 'pending' ? '暂无待审核工具，队列已清空 ✓' : '暂无符合条件的 AI 工具'} />
-                </td></tr>
-              )}
-            </tbody>
-          </table>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {(t.tutorials?.length || 0) > 0 ? (
+                          <span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 10, background: '#d1fae5', color: '#065f46', fontWeight: 600 }}>{t.tutorials.length}</span>
+                        ) : <span style={{ fontSize: 11, color: '#d1d5db' }}>-</span>}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap', fontSize: 11, color: '#9ca3af' }}>{formatTime(t.updatedAt || t.createdAt)}</td>
+                      <td>
+                        <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
+                          <button className="btn btn-xs" title="预览" onClick={() => setPreviewTool(t)}>👁</button>
+                          <button className="btn btn-xs" title="编辑" onClick={() => { setEditingTool(t); setShowForm(true) }}>✏️</button>
+                          {t.status !== 'published' && (
+                            <button className="btn btn-xs btn-p" onClick={() => handleStatusChange(t, 'published')}>上架</button>
+                          )}
+                          {t.status === 'published' && (
+                            <button className="btn btn-xs" onClick={() => handleStatusChange(t, 'paused')}>下架</button>
+                          )}
+                          <button className="btn btn-xs" style={{ color: '#dc2626' }} title="删除" onClick={() => setDeletingId(deletingId === t.id ? '' : t.id)}>🗑</button>
+                        </div>
+                      </td>
+                    </tr>
+                    {/* 展开详情行 */}
+                    {expandedId === t.id && (
+                      <tr><td colSpan={8} style={{ padding: 0 }}>
+                        <div style={{ padding: '14px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: t.cover ? '1fr 160px' : '1fr', gap: 16, alignItems: 'start' }}>
+                            <div>
+                              {t.description && (
+                                <div style={{ marginBottom: 10 }}>
+                                  <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</div>
+                                  <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{t.description}</div>
+                                </div>
+                              )}
+                              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
+                                {t.url && <span>链接：<a href={t.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{t.url}</a></span>}
+                                {t.tutorials?.length > 0 && <span>相关教程：{t.tutorials.map(tr => `${TUTORIAL_TYPE_CFG[tr.sourceType]?.label || tr.sourceType}`).join(' / ')}</span>}
+                              </div>
+                            </div>
+                            {t.cover && <img src={t.cover} alt="" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 6, border: '1px solid #e5e7eb' }} />}
+                          </div>
+                        </div>
+                      </td></tr>
+                    )}
+                    {/* 删除确认行 */}
+                    {deletingId === t.id && (
+                      <tr><td colSpan={8} style={{ padding: 0 }}>
+                        <div style={{ padding: '10px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca', display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span style={{ fontSize: 12, color: '#dc2626', fontWeight: 600 }}>确认删除「{t.name}」？此操作不可撤销。</span>
+                          <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={() => handleDelete(t.id)}>确认删除</button>
+                          <button className="btn btn-xs" onClick={() => setDeletingId('')}>取消</button>
+                        </div>
+                      </td></tr>
+                    )}
+                  </React.Fragment>
+                ))}
+                {filteredItems.length === 0 && (
+                  <tr><td colSpan={8}>
+                    <Empty text={searchKw ? `未找到包含「${searchKw}」的工具` : '暂无符合条件的 AI 工具'} />
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
-    </div>
+    </>
   )
 }
 
