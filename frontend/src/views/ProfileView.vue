@@ -1789,7 +1789,11 @@ async function loadProfileOverview() {
   if (!auth.isLoggedIn) return
   try {
     const overview = await UserApi.overview()
-    auth.user = { ...(auth.user || {}), ...overview.profile } as any
+    // 只合并服务端返回的非 undefined 字段，避免服务端未返回 coverImage 时覆盖掉本地已有的值
+    const profilePatch = Object.fromEntries(
+      Object.entries(overview.profile).filter(([, v]) => v !== undefined)
+    )
+    auth.user = { ...(auth.user || {}), ...profilePatch } as any
     localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
     profileStats.value = {
       ...profileStats.value,

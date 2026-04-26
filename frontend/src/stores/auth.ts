@@ -26,8 +26,10 @@ export const useAuthStore = defineStore('auth', {
     async restoreSession() {
       if (!this.accessToken) return
       try {
-        this.user = await AuthApi.me()
-        // 成功后缓存用户数据
+        const fresh = await AuthApi.me()
+        // 只合并服务端返回的非 undefined 字段，避免覆盖本地已有的 coverImage 等字段
+        const patch = Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined))
+        this.user = { ...(this.user || {}), ...patch } as UserProfile
         localStorage.setItem('kapibala.user', JSON.stringify(this.user))
       } catch {
         // 如果已有缓存用户数据，保留（离线/后端未启动时仍可使用）
@@ -58,9 +60,11 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem('kapibala.accessToken', token)
     },
     async fetchMe() {
-      const user = await AuthApi.me()
-      this.user = user
-      localStorage.setItem('kapibala.user', JSON.stringify(user))
+      const fresh = await AuthApi.me()
+      // 只合并非 undefined 字段，避免覆盖本地已有的 coverImage 等字段
+      const patch = Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined))
+      this.user = { ...(this.user || {}), ...patch } as UserProfile
+      localStorage.setItem('kapibala.user', JSON.stringify(this.user))
     },
     async logout() {
       try { await AuthApi.logout() } catch { /* noop */ }
