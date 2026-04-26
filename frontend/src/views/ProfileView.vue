@@ -52,6 +52,7 @@ interface ContentRow {
   estimatedReviewTime?: string
   publishedWithSuggestion?: boolean
   resourceSubType?: string
+  cover?: string | null
 }
 
 interface SocialProfileRow {
@@ -1865,6 +1866,7 @@ async function loadProfileCollections() {
         estimatedReviewTime: item.estimatedReviewTime || (item.reviewStatus === 'pending' ? '预计 1-3 个工作日' : undefined),
         publishedWithSuggestion: item.publishedWithSuggestion || false,
         resourceSubType: item.resourceSubType || item.sourceType || undefined,
+        cover: item.cover || null,
       }))
       profileStats.value = {
         ...profileStats.value,
@@ -2485,7 +2487,8 @@ onUnmounted(() => {
                   { id: 'posts', label: '帖子' },
                   { id: 'videos', label: '视频' },
                   { id: 'resources', label: '资源' },
-                  { id: 'columns', label: '专栏' }
+                  { id: 'columns', label: '专栏' },
+                  { id: 'ideas', label: '想法' }
                 ]"
                 :key="tab.id"
                 class="profile-tab"
@@ -2495,9 +2498,32 @@ onUnmounted(() => {
                 {{ tab.label }}
               </button>
             </div>
-            <div class="profile-card-list">
+            <!-- 想法 Tab 专属卡片列表 -->
+            <div v-if="profileTab === 'ideas'" class="profile-idea-grid">
               <div
-                v-for="item in myPosts.filter((row) => { const kindMap: Record<string, string> = { posts: 'article', videos: 'video', resources: 'resource', columns: 'column', ideas: 'idea' }; const k = kindMap[profileTab]; return k ? row.kind === k : true })"
+                v-for="item in myPosts.filter(row => row.kind === 'idea')"
+                :key="item.id"
+                class="profile-idea-card"
+                @click="openProfileRef(item.refUrl)"
+              >
+                <div v-if="item.cover" class="profile-idea-cover">
+                  <img :src="item.cover" alt="cover" />
+                </div>
+                <div class="profile-idea-body">
+                  <div class="profile-idea-title">{{ item.title }}</div>
+                  <div class="profile-idea-meta">
+                    <span class="profile-idea-stat">👁 {{ item.views }}</span>
+                    <span class="profile-idea-stat">👍 {{ item.likes }}</span>
+                    <span class="profile-idea-time">{{ item.time }}</span>
+                  </div>
+                </div>
+              </div>
+              <div v-if="!myPosts.filter(row => row.kind === 'idea').length" class="profile-empty">还没有发布想法，去分享你的第一个创意吧。</div>
+            </div>
+            <!-- 其他 Tab 通用卡片列表 -->
+            <div v-else class="profile-card-list">
+              <div
+                v-for="item in myPosts.filter((row) => { const kindMap: Record<string, string> = { posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }; const k = kindMap[profileTab]; return k ? row.kind === k : true })"
                 :key="item.id"
                 class="profile-card profile-post-row"
                 @click="openProfileRef(item.refUrl)"
@@ -2509,7 +2535,7 @@ onUnmounted(() => {
                   <span class="profile-card-time">{{ item.time }}</span>
                 </div>
               </div>
-              <div v-if="!myPosts.length" class="profile-empty">还没有公开内容，先去发布第一篇吧。</div>
+              <div v-if="!myPosts.filter((row) => { const kindMap: Record<string, string> = { posts: 'article', videos: 'video', resources: 'resource', columns: 'column' }; const k = kindMap[profileTab]; return k ? row.kind === k : true }).length" class="profile-empty">还没有公开内容，先去发布第一篇吧。</div>
             </div>
           </div>
         </template>
@@ -4955,7 +4981,71 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--tx3);
 }
-
+/* ── 想法 Tab 卡片网格 ── */
+.profile-idea-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+  padding: 12px 0;
+}
+.profile-idea-card {
+  border-radius: 10px;
+  border: 0.5px solid var(--bd);
+  background: var(--bg2);
+  overflow: hidden;
+  cursor: pointer;
+  transition: box-shadow 0.18s, transform 0.18s;
+  display: flex;
+  flex-direction: column;
+}
+.profile-idea-card:hover {
+  box-shadow: 0 4px 16px rgba(0,0,0,0.10);
+  transform: translateY(-2px);
+}
+.profile-idea-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--bg3);
+}
+.profile-idea-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.profile-idea-body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.profile-idea-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tx1);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.profile-idea-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+}
+.profile-idea-stat {
+  font-size: 11px;
+  color: var(--tx3);
+}
+.profile-idea-time {
+  font-size: 11px;
+  color: var(--tx3);
+  margin-left: auto;
+}
 .profile-edit-avatar-row {
   display: flex;
   align-items: center;
