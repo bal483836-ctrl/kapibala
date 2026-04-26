@@ -2357,102 +2357,294 @@ function StarRating({ value }: { value: number }) {
 }
 
 /** 与前台完全一致的模型卡片预览 */
-function MarketModelPreview({ model }: { model: AdminMarketModel }) {
-  const providerColor: Record<string, string> = {
-    OpenAI: '#10a37f', Anthropic: '#d97706', Google: '#4285f4', DeepSeek: '#6366f1', Qwen: '#0ea5e9',
+function MarketModelPreview({
+  model,
+  session,
+  onUpdated,
+}: {
+  model: AdminMarketModel
+  session: AdminSession
+  onUpdated?: (updated: AdminMarketModel) => void
+}) {
+  /* ── 内联编辑状态 ── */
+  const [editingField, setEditingField] = useState<string | null>(null)
+  const [draft, setDraft] = useState<string>('')
+  const [saving, setSaving] = useState(false)
+
+  function startEdit(field: string, currentValue: string) {
+    setEditingField(field)
+    setDraft(currentValue)
   }
-  const color = providerColor[model.provider] || '#6b7280'
+
+  async function commitEdit(field: string) {
+    if (!session) return
+    setSaving(true)
+    try {
+      let payload: Partial<AdminMarketModel>
+      if (field.startsWith('communityReview.')) {
+        // 子字段更新：合并到 communityReview 对象
+        const subKey = field.replace('communityReview.', '') as 'author' | 'content' | 'ageLabel'
+        const existing = (model.communityReview as Record<string, string> | null) || {}
+        payload = { communityReview: { ...existing, [subKey]: draft } as any }
+      } else if (field === 'rating' || field === 'ratingCount' || field === 'sortOrder') {
+        payload = { [field]: Number(draft) } as any
+      } else {
+        payload = { [field]: draft } as any
+      }
+      const updated = await updateMarketModel(session, model.id, payload)
+      onUpdated?.(updated)
+      showToast('已保存')
+    } catch (e: any) {
+      showToast(e.message || '保存失败')
+    } finally {
+      setSaving(false)
+      setEditingField(null)
+    }
+  }
+
+  function cancelEdit() { setEditingField(null) }
+
+  /* 内联可编辑值渲染 */
+  function EditableValue({
+    field, value, placeholder = '点击编辑', multiline = false,
+    style,
+  }: {
+    field: string
+    value: string
+    placeholder?: string
+    multiline?: boolean
+    style?: React.CSSProperties
+  }) {
+    const isEditing = editingField === field
+    if (isEditing) {
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, ...style }}>
+          {multiline ? (
+            <textarea
+              autoFocus
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              rows={2}
+              style={{ fontSize: 'inherit', background: 'rgba(255,255,255,.08)', border: '1px solid rgba(241,167,95,.4)', borderRadius: 4, color: '#f5eee6', padding: '2px 6px', resize: 'vertical', width: 220 }}
+            />
+          ) : (
+            <input
+              autoFocus
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') commitEdit(field); if (e.key === 'Escape') cancelEdit() }}
+              style={{ fontSize: 'inherit', background: 'rgba(255,255,255,.08)', border: '1px solid rgba(241,167,95,.4)', borderRadius: 4, color: '#f5eee6', padding: '2px 6px', width: 120 }}
+            />
+          )}
+          <button onClick={() => commitEdit(field)} disabled={saving} style={{ border: 'none', background: 'rgba(241,167,95,.2)', color: '#f0ab62', borderRadius: 3, padding: '1px 5px', fontSize: 10, cursor: 'pointer' }}>✓</button>
+          <button onClick={cancelEdit} style={{ border: 'none', background: 'rgba(255,255,255,.06)', color: '#8f857d', borderRadius: 3, padding: '1px 5px', fontSize: 10, cursor: 'pointer' }}>✕</button>
+        </span>
+      )
+    }
+    return (
+      <span
+        title="点击编辑"
+        onClick={() => startEdit(field, value)}
+        style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, ...style }}
+      >
+        <span>{value || <span style={{ color: '#6b7280', fontStyle: 'italic' }}>{placeholder}</span>}</span>
+        <span style={{ opacity: 0.35, fontSize: '0.85em' }}>✎</span>
+      </span>
+    )
+  }
+
+  /* 供应商图标 class */
+  function iconClass(provider?: string) {
+    const p = (provider || '').toLowerCase()
+    if (p.includes('openai')) return 'is-openai'
+    if (p.includes('anthropic')) return 'is-anthropic'
+    if (p.includes('deepseek')) return 'is-deepseek'
+    if (p.includes('google')) return 'is-google'
+    if (p.includes('qwen') || p.includes('通义')) return 'is-qwen'
+    return ''
+  }
+
+  function iconEmoji(provider?: string) {
+    const p = (provider || '').toLowerCase()
+    if (p.includes('openai')) return '⬛'
+    if (p.includes('anthropic')) return '🟠'
+    if (p.includes('deepseek')) return '🔵'
+    if (p.includes('google')) return '🔷'
+    if (p.includes('qwen') || p.includes('通义')) return '🟧'
+    return '🤖'
+  }
+
+  function fmtRatingStars(r: number) {
+    const full = Math.floor(r)
+    const half = r - full >= 0.5 ? 1 : 0
+    return '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(5 - full - half)
+  }
+
+  const review = model.communityReview as { author: string; content: string; ageLabel: string } | null
+
   return (
-    <div style={{ background: '#1a1a2e', borderRadius: 12, padding: '16px 20px', color: '#e5e7eb', fontFamily: 'system-ui, sans-serif', fontSize: 13, maxWidth: 860 }}>
-      {/* 头部 */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ width: 36, height: 36, borderRadius: 8, background: '#2d2d4e', border: '1px solid #3d3d5e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>
-            {model.provider?.[0] || 'M'}
+    <div style={{
+      background: 'rgba(10,10,10,.96)',
+      border: '1px solid rgba(255,168,89,.1)',
+      borderRadius: 10,
+      overflow: 'hidden',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      color: '#e2d8cf',
+      fontSize: 12,
+    }}>
+      {/* ── 模型行（折叠头部，常驻展开） ── */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0,1fr) 118px 84px',
+        alignItems: 'center',
+        gap: 10,
+        padding: '12px 14px',
+        borderBottom: '1px solid rgba(255,255,255,.05)',
+        background: 'rgba(255,255,255,.015)',
+      }}>
+        {/* 左：图标 + 名称 + 标签 + 描述 */}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
+          <div className={`api-market-model-icon ${iconClass(model.provider)}`}>
+            {iconEmoji(model.provider)}
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: '#f9fafb' }}>{model.name}</span>
-              <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 4, background: color + '22', color, border: `1px solid ${color}44` }}>{model.provider}</span>
-              {model.capabilityTags?.map(tag => (
-                <span key={tag} style={{ fontSize: 11, padding: '1px 7px', borderRadius: 4, background: '#374151', color: '#d1d5db' }}>{tag}</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#f5eee6' }}>
+                <EditableValue field="name" value={model.name} />
+              </span>
+              <span style={{ marginLeft: 4, fontSize: 10, color: '#8f857d', fontWeight: 600 }}>
+                <EditableValue field="vendor" value={model.vendor || model.provider} placeholder="供应商" />
+              </span>
+              {(model.capabilityTags || []).map(tag => (
+                <span key={tag} style={{ height: 16, padding: '0 6px', borderRadius: 999, background: 'rgba(255,255,255,.05)', fontSize: 9, lineHeight: '16px', color: '#d1c5ba' }}>{tag}</span>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 3 }}>{model.description}</div>
+            <div style={{ marginTop: 3, fontSize: 10, color: '#8f857d' }}>
+              <EditableValue field="description" value={model.description} placeholder="添加描述" multiline />
+            </div>
           </div>
         </div>
-        <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: 16 }}>
-          <div style={{ fontSize: 12, color: '#9ca3af' }}>输入 <span style={{ color: '#f9fafb', fontWeight: 600 }}>{model.inputPriceText}</span></div>
-          <div style={{ fontSize: 12, color: '#9ca3af' }}>输出 <span style={{ color: '#f9fafb', fontWeight: 600 }}>{model.outputPriceText}</span></div>
-          <div style={{ marginTop: 4 }}><StarRating value={model.rating} /></div>
-          <div style={{ fontSize: 11, color: '#6b7280' }}>{(model.ratingCount / 1000).toFixed(0)}K</div>
+
+        {/* 中：价格 */}
+        <div style={{ textAlign: 'right', fontSize: 10, lineHeight: 1.45, color: '#e2d8cf' }}>
+          <div><span style={{ color: '#8f857d', display: 'inline-block', minWidth: 24 }}>输入</span>
+            <strong style={{ color: '#f0ab62', fontWeight: 600 }}>
+              <EditableValue field="inputPriceText" value={model.inputPriceText} placeholder="$0.00/1M" />
+            </strong>
+          </div>
+          <div style={{ marginTop: 2 }}><span style={{ color: '#8f857d', display: 'inline-block', minWidth: 24 }}>输出</span>
+            <strong style={{ color: '#f0ab62', fontWeight: 600 }}>
+              <EditableValue field="outputPriceText" value={model.outputPriceText} placeholder="$0.00/1M" />
+            </strong>
+          </div>
+        </div>
+
+        {/* 右：评分 */}
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontSize: 10, color: '#f2ad64' }}>{fmtRatingStars(model.rating ?? 0)}</div>
+          <div style={{ marginTop: 4, fontSize: 10, color: '#d4c7bb' }}>
+            <EditableValue field="rating" value={String(model.rating ?? 0)} placeholder="4.5" />
+            {' · '}
+            <EditableValue field="ratingCount" value={String(model.ratingCount ?? 0)} placeholder="0" />
+          </div>
+          <div style={{ marginTop: 2, fontSize: 9, color: '#8f857d' }}>
+            <EditableValue field="contextWindow" value={model.contextWindow} placeholder="128K" />
+          </div>
         </div>
       </div>
-      {/* 性能指标 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8, marginBottom: 12 }}>
-        {[
-          { label: 'MMLU', value: model.successRateText || '-' },
-          { label: 'HumanEval', value: model.latencyText || '-' },
-          { label: '上下文', value: model.contextWindow || '-' },
-          { label: '平均延迟', value: model.latencyText || '-' },
-          { label: '可用率', value: model.successRateText || '-' },
-          { label: '最大输出', value: model.maxOutputText || '-' },
-        ].map(item => (
-          <div key={item.label} style={{ background: '#2d2d4e', borderRadius: 8, padding: '10px 8px', textAlign: 'center' }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#f9fafb' }}>{item.value}</div>
-            <div style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }}>{item.label}</div>
-          </div>
-        ))}
-      </div>
-      {/* 参数 + 限流 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
-          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>模型参数</div>
-          {[
-            ['参数量', '未公开'],
-            ['训练截止', model.trainingCutoff || '-'],
-            ['支持语言', '100+ 种'],
-            ['多模态', model.modalities?.join('/') || '-'],
-          ].map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
-              <span style={{ color: '#6b7280' }}>{k}</span>
-              <span style={{ color: '#d1d5db' }}>{v}</span>
+
+      {/* ── 展开详情 ── */}
+      <div style={{ padding: '0 14px 14px', borderTop: '1px solid rgba(255,255,255,.05)' }}>
+        {/* 6 格性能指标 */}
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(6, minmax(0,1fr))',
+          gap: 8,
+          paddingTop: 12,
+        }}>
+          {([
+            { label: 'MMLU',    field: 'successRateText', value: model.successRateText },
+            { label: 'HumanEval', field: 'successRateText', value: model.successRateText },
+            { label: '上下文',  field: 'contextWindow',   value: model.contextWindow },
+            { label: '平均延迟', field: 'latencyText',    value: model.latencyText },
+            { label: '可用率',  field: 'successRateText', value: model.successRateText },
+            { label: '最大输出', field: 'maxOutputText',  value: model.maxOutputText },
+          ] as { label: string; field: string; value: string }[]).map(item => (
+            <div key={item.label} style={{ padding: '9px 6px', borderRadius: 8, background: 'rgba(255,255,255,.03)', textAlign: 'center' }}>
+              <strong style={{ display: 'block', fontSize: 12, color: '#f2b16d' }}>
+                <EditableValue field={item.field} value={item.value} placeholder="-" />
+              </strong>
+              <span style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#857b74' }}>{item.label}</span>
             </div>
           ))}
         </div>
-        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
-          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>调用限制</div>
-          {[
-            ['RPM 上限', model.rpmLimitText || '-'],
-            ['TPM 上限', model.tpmLimitText || '-'],
-            ['并发请求', model.concurrencyText || '-'],
-            ['函数调用', model.featureSupportText || '-'],
-          ].map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
-              <span style={{ color: '#6b7280' }}>{k}</span>
-              <span style={{ color: '#d1d5db' }}>{v}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-      {/* 社区评价 */}
-      {model.communityReview && (
-        <div style={{ background: '#2d2d4e', borderRadius: 8, padding: 12 }}>
-          <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>社区评价</div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#374151', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>
-              {model.communityReview.author?.[0]?.toUpperCase()}
-            </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                <span style={{ fontSize: 12, color: '#d1d5db', fontWeight: 600 }}>{model.communityReview.author}</span>
-                <span style={{ fontSize: 11, color: '#6b7280' }}>{model.communityReview.ageLabel}</span>
+
+        {/* 模型参数 + 调用限制 */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
+          <div>
+            <div style={{ marginBottom: 8, fontSize: 11, fontWeight: 700, color: '#d0c5ba' }}>模型参数</div>
+            {([
+              { label: '参数量',   field: 'paramCount',     value: '未公开' },
+              { label: '训练截止', field: 'trainingCutoff', value: model.trainingCutoff || '' },
+              { label: '支持语言', field: 'langSupport',    value: '100+ 种' },
+              { label: '多模态',   field: 'modalities',     value: (model.modalities || []).join(' / ') },
+            ] as { label: string; field: string; value: string }[]).map(row => (
+              <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,.04)', fontSize: 10, color: '#8f857d' }}>
+                <span>{row.label}</span>
+                <strong style={{ color: '#ede5dd' }}>
+                  <EditableValue field={row.field} value={row.value} placeholder="-" />
+                </strong>
               </div>
-              <div style={{ fontSize: 12, color: '#9ca3af', lineHeight: 1.6 }}>{model.communityReview.content}</div>
-            </div>
+            ))}
+          </div>
+          <div>
+            <div style={{ marginBottom: 8, fontSize: 11, fontWeight: 700, color: '#d0c5ba' }}>调用限制</div>
+            {([
+              { label: 'RPM 上限', field: 'rpmLimitText',     value: model.rpmLimitText || '' },
+              { label: 'TPM 上限', field: 'tpmLimitText',     value: model.tpmLimitText || '' },
+              { label: '并发请求', field: 'concurrencyText',  value: model.concurrencyText || '' },
+              { label: '函数调用', field: 'featureSupportText', value: model.featureSupportText || '' },
+            ] as { label: string; field: string; value: string }[]).map(row => (
+              <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,.04)', fontSize: 10, color: '#8f857d' }}>
+                <span>{row.label}</span>
+                <strong style={{ color: '#ede5dd' }}>
+                  <EditableValue field={row.field} value={row.value} placeholder="-" />
+                </strong>
+              </div>
+            ))}
           </div>
         </div>
-      )}
+
+        {/* 社区评价 */}
+        <div style={{ marginTop: 12 }}>
+          <div style={{ marginBottom: 8, fontSize: 11, fontWeight: 700, color: '#d0c5ba' }}>社区评价</div>
+          {review ? (
+            <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,.03)', fontSize: 10, color: '#cbbfb2' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 10, color: '#f2ad64' }}>{fmtRatingStars(model.rating ?? 0)}</span>
+                <span style={{ fontSize: 10, color: '#8f857d' }}>
+                  <EditableValue field="communityReview.author" value={review.author} placeholder="作者" />
+                  {' · '}
+                  <EditableValue field="communityReview.ageLabel" value={review.ageLabel} placeholder="时间" />
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: 11, lineHeight: 1.55, color: '#cbbfb2' }}>
+                <EditableValue field="communityReview.content" value={review.content} placeholder="评价内容" multiline />
+              </p>
+            </div>
+          ) : (
+            <div style={{ padding: '10px 11px', borderRadius: 8, background: 'rgba(255,255,255,.03)', fontSize: 10, color: '#8f857d' }}>
+              暂无社区评价，欢迎成为第一个留下反馈的开发者。
+            </div>
+          )}
+        </div>
+
+        {/* 管理员提示 */}
+        <div style={{ marginTop: 10, padding: '6px 10px', borderRadius: 6, background: 'rgba(241,167,95,.06)', border: '1px solid rgba(241,167,95,.12)', fontSize: 10, color: '#b8975a', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span>✎</span>
+          <span>点击任意字段值可直接内联编辑并保存到数据库，修改后前台实时生效。</span>
+        </div>
+      </div>
     </div>
   )
 }
@@ -2739,7 +2931,14 @@ function ProductModels({ session }: { session: AdminSession }) {
             <div className="admin-card-title" style={{ margin: 0 }}>前台预览 · {previewModel.name}</div>
             <button className="btn btn-xs" onClick={() => setPreviewModel(null)}>关闭预览</button>
           </div>
-          <MarketModelPreview model={previewModel} />
+          <MarketModelPreview
+            model={previewModel}
+            session={session}
+            onUpdated={(updated) => {
+              setPreviewModel(updated)
+              reload()
+            }}
+          />
         </div>
       )}
 
