@@ -258,6 +258,7 @@ export const ColumnApi = {
   remove: (id: string) => apiDelete<{ ok: boolean }>(`/columns/${id}`),
   subscribe: (id: string) => apiPost<{ subscribed: boolean }>(`/columns/${id}/subscribe`),
   mine: () => apiGet<{ items: Array<{ id: string; title: string; postsCount: number; subscribersCount: number }> }>('/columns/mine'),
+  contents: (id: string) => apiGet<{ items: Array<{ id: string; title: string; cover?: string; createdAt?: string; kind: 'post' | 'video' }> }>(`/columns/${id}/contents`),
 }
 
 // -------- Notifications / Inbox --------

@@ -154,7 +154,36 @@ export function registerColumnRoutes(app: FastifyInstance) {
     return { subscribed: true }
   })
 
-  // ── 我的专栏列表（用于选择器） ──────────────────────────────────────────
+  // ── 专栏内容列表（帖子 + 视频） ────────────────────────────────────────
+  app.get('/columns/:id/contents', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const col = await app.prisma.column.findUnique({ where: { id } })
+    if (!col) throw app.httpErrors.notFound()
+
+    const [posts, videos] = await Promise.all([
+      app.prisma.post.findMany({
+        where: { category: `column:${id}`, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: { id: true, title: true, cover: true, createdAt: true, type: true }
+      }).catch(() => [] as any[]),
+      app.prisma.video.findMany({
+        where: { columnId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: { id: true, title: true, cover: true, createdAt: true }
+      }).catch(() => [] as any[])
+    ])
+
+    return {
+      items: [
+        ...posts.map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt, kind: 'post' })),
+        ...videos.map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt, kind: 'video' }))
+      ]
+    }
+  })
+
+  // ── 我的专栏列表（用于选择器） ──────────────────────────────────────────────
   app.get('/columns/mine', { preHandler: app.authenticate }, async (req) => {
     const items = await app.prisma.column.findMany({
       where: { authorId: req.user!.sub, status: 'active' },

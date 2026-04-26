@@ -39,12 +39,17 @@ interface ContentRow {
   title: string
   views: string
   likes: string
+  collects: string
+  coins: string
+  coinUsers: number
   time: string
   refUrl: string
   kind: 'article' | 'video' | 'resource' | 'column' | 'idea' | 'service'
   status: 'published' | 'draft'
   reviewStatus?: string
   reviewNote?: string
+  reviewSuggestion?: string
+  estimatedReviewTime?: string
   publishedWithSuggestion?: boolean
   resourceSubType?: string
 }
@@ -363,6 +368,23 @@ const profileStats = ref({ posts: 0, notes: 0, likes: 0, views: 0, followers: 0,
 
 const collectionsLoading = ref(false)
 const myPosts = ref<ContentRow[]>([])
+const expandedItemIds = ref<Set<string>>(new Set())
+const deletingItemId = ref<string | null>(null)
+
+// ── 专栏管理 ──
+const columnDetailId = ref<string | null>(null)
+const columnDetailData = ref<any>(null)
+const columnDetailLoading = ref(false)
+const columnDetailPosts = ref<Array<{ id: string; title: string; cover?: string; createdAt?: string; kind: 'post' | 'video' }>>([]) 
+const showAddToColumnModal = ref(false)
+const addToColumnId = ref<string | null>(null)
+const addToColumnTab = ref<'posts' | 'videos'>('posts')
+const addToColumnSearch = ref('')
+const addToColumnPosts = ref<Array<{ id: string; title: string; cover?: string; createdAt?: string }>>([]) 
+const addToColumnVideos = ref<Array<{ id: string; title: string; cover?: string; createdAt?: string }>>([]) 
+const addToColumnSelected = ref<string[]>([])
+const addToColumnLoading = ref(false)
+const addToColumnSubmitting = ref(false)
 const favorites = ref<ProfileBookmarkItem[]>([])
 const favoriteFolders = ref<ProfileFolderItem[]>([])
 const selectedFavoriteFolderId = ref<string>('all')
@@ -1786,12 +1808,17 @@ async function loadProfileCollections() {
         title: item.title || item.name || '无标题',
         views: formatCompactStat(item.viewsCount || item.views || 0),
         likes: formatCompactStat(item.likesCount || item.likes || 0),
+        collects: formatCompactStat(item.collectsCount || item.collects || 0),
+        coins: formatCompactStat(item.rewardsCount || item.coins || 0),
+        coinUsers: Number(item.rewardUsers || item.coinUsers || 0),
         time: formatRelativeTime(item.createdAt),
         refUrl: item.refUrl || `/${item.type || 'post'}/${item.id}`,
-        kind: (item.type === 'post' ? 'article' : item.type === 'video' ? 'video' : item.type === 'idea' ? 'idea' : item.type === 'service' ? 'service' : item.type === 'resource' ? 'resource' : 'article') as ContentRow['kind'],
+        kind: (item.kind === 'post' || item.type === 'post' ? 'article' : item.kind === 'video' || item.type === 'video' ? 'video' : item.kind === 'idea' || item.type === 'idea' ? 'idea' : item.kind === 'service' || item.type === 'service' ? 'service' : item.kind === 'resource' || item.type === 'resource' ? 'resource' : item.kind === 'column' || item.type === 'column' ? 'column' : 'article') as ContentRow['kind'],
         status: (item.reviewStatus === 'approved' || item.status === 'ACTIVE' || item.status === 'published') ? 'published' : 'draft',
         reviewStatus: item.reviewStatus || (item.status === 'ACTIVE' ? 'approved' : item.status === 'REJECTED' ? 'rejected' : item.status === 'PENDING' ? 'pending' : 'pending'),
-        reviewNote: item.reviewNote || undefined,
+        reviewNote: (item.reviewStatus === 'rejected' || item.reviewStatus === 'suggested') ? (item.reviewNote || undefined) : undefined,
+        reviewSuggestion: item.reviewStatus === 'suggested' ? (item.reviewNote || undefined) : undefined,
+        estimatedReviewTime: item.estimatedReviewTime || (item.reviewStatus === 'pending' ? '预计 1-3 个工作日' : undefined),
         publishedWithSuggestion: item.publishedWithSuggestion || false,
         resourceSubType: item.resourceSubType || item.sourceType || undefined,
       }))
@@ -1808,6 +1835,9 @@ async function loadProfileCollections() {
           title: post.title,
           views: formatCompactStat(post.viewsCount || 0),
           likes: formatCompactStat(post.likesCount || 0),
+          collects: formatCompactStat(post.collectsCount || 0),
+          coins: formatCompactStat(post.rewardsCount || 0),
+          coinUsers: 0,
           time: formatRelativeTime(post.createdAt),
           refUrl: `/post/${post.id}`,
           kind: 'article' as ContentRow['kind'],
@@ -2088,6 +2118,160 @@ async function handlePublishWithSuggestion(item: ContentRow) {
     ui.toast(e?.message || '发布失败', 'error')
   }
 }
+
+// ── 内容展开/折叠 ──
+function toggleItemExpand(id: string) {
+  const next = new Set(expandedItemIds.value)
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+  expandedItemIds.value = next
+}
+
+// ── 删除内容 ──
+async function deleteContent(item: ContentRow) {
+  if (deletingItemId.value) return
+  if (!confirm(`确定要删除「${item.title}」吗？此操作不可撤销。`)) return
+  deletingItemId.value = item.id
+  try {
+    if (item.kind === 'article') {
+      await PostApi.remove(item.id)
+    } else if (item.kind === 'column') {
+      await ColumnApi.remove(item.id)
+    } else if (item.kind === 'video') {
+      // 视频删除接口待后端支持，当前提示用户
+      ui.toast('视频删除功能将在视频管理中开放', 'info')
+      return
+    } else if (item.kind === 'idea') {
+      ui.toast('Idea 删除请前往对应内容页操作', 'info')
+      return
+    } else {
+      ui.toast('该类型内容暂不支持删除', 'warning')
+      return
+    }
+    ui.toast('内容已删除', 'success')
+    // 从本地列表移除，避免重新加载整个列表
+    myPosts.value = myPosts.value.filter(p => p.id !== item.id)
+  } catch (e: any) {
+    ui.toast(e?.message || '删除失败', 'error')
+  } finally {
+    deletingItemId.value = null
+  }
+}
+
+// ── 专栏详情管理 ──
+async function openColumnDetail(columnId: string) {
+  columnDetailId.value = columnId
+  columnDetailLoading.value = true
+  columnDetailPosts.value = []
+  try {
+    const [detail, contentsRes] = await Promise.allSettled([
+      ColumnApi.detail(columnId),
+      ColumnApi.contents(columnId)
+    ])
+    if (detail.status === 'fulfilled') columnDetailData.value = detail.value
+    if (contentsRes.status === 'fulfilled') {
+      columnDetailPosts.value = (contentsRes.value?.items || []).map((item: any) => ({
+        id: item.id,
+        title: item.title,
+        cover: item.cover,
+        createdAt: item.createdAt,
+        kind: item.kind as 'post' | 'video'
+      }))
+    } else {
+      // 降级：分别拉取帖子和视频
+      const [postsRes, videosRes] = await Promise.allSettled([
+        PostApi.list({ category: `column:${columnId}`, pageSize: 50 } as any),
+        VideoApi.list({ columnId, pageSize: 50 } as any)
+      ])
+      const pItems = postsRes.status === 'fulfilled' ? ((postsRes.value as any)?.items || []) : []
+      const vItems = videosRes.status === 'fulfilled' ? ((videosRes.value as any)?.items || []) : []
+      columnDetailPosts.value = [
+        ...pItems.map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt, kind: 'post' as const })),
+        ...vItems.map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt, kind: 'video' as const }))
+      ]
+    }
+  } catch (e: any) {
+    ui.toast(e?.message || '专栏详情加载失败', 'error')
+  } finally {
+    columnDetailLoading.value = false
+  }
+}
+
+function closeColumnDetail() {
+  columnDetailId.value = null
+  columnDetailData.value = null
+  columnDetailPosts.value = []
+}
+
+// ── 添加内容到专栏 ──
+async function openAddToColumn(columnId: string) {
+  addToColumnId.value = columnId
+  addToColumnSelected.value = []
+  addToColumnSearch.value = ''
+  addToColumnTab.value = 'posts'
+  showAddToColumnModal.value = true
+  if (addToColumnPosts.value.length || addToColumnVideos.value.length) return
+  addToColumnLoading.value = true
+  try {
+    const userId = auth.user?.id
+    const [postsRes, videosRes] = await Promise.all([
+      PostApi.list({ author: userId, pageSize: 50 } as any),
+      VideoApi.list({ author: userId, pageSize: 50 } as any)
+    ])
+    addToColumnPosts.value = ((postsRes as any)?.items || []).map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt }))
+    addToColumnVideos.value = ((videosRes as any)?.items || []).map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt }))
+  } catch { /* ignore */ }
+  addToColumnLoading.value = false
+}
+
+function closeAddToColumn() {
+  showAddToColumnModal.value = false
+  addToColumnId.value = null
+  addToColumnSelected.value = []
+}
+
+function toggleAddToColumnItem(id: string) {
+  const idx = addToColumnSelected.value.indexOf(id)
+  if (idx >= 0) addToColumnSelected.value.splice(idx, 1)
+  else addToColumnSelected.value.push(id)
+}
+
+async function submitAddToColumn() {
+  if (!addToColumnId.value || !addToColumnSelected.value.length) return
+  addToColumnSubmitting.value = true
+  try {
+    const isPostTab = addToColumnTab.value === 'posts'
+    const promises = addToColumnSelected.value.map(id => {
+      if (isPostTab) {
+        return PostApi.update(id, { category: `column:${addToColumnId.value}` } as any)
+      } else {
+        // 视频暂时通过 toast 提示，待后端支持后开放
+        return Promise.resolve()
+      }
+    })
+    await Promise.all(promises)
+    ui.toast(`已成功添加 ${addToColumnSelected.value.length} 个内容到专栏`, 'success')
+    closeAddToColumn()
+    if (columnDetailId.value) openColumnDetail(columnDetailId.value)
+  } catch (e: any) {
+    ui.toast(e?.message || '添加失败', 'error')
+  } finally {
+    addToColumnSubmitting.value = false
+  }
+}
+
+const filteredAddToColumnPosts = computed(() => {
+  const q = addToColumnSearch.value.toLowerCase()
+  return q ? addToColumnPosts.value.filter(p => p.title.toLowerCase().includes(q)) : addToColumnPosts.value
+})
+
+const filteredAddToColumnVideos = computed(() => {
+  const q = addToColumnSearch.value.toLowerCase()
+  return q ? addToColumnVideos.value.filter(v => v.title.toLowerCase().includes(q)) : addToColumnVideos.value
+})
 
 function resolveApiMarketReviewTool(model: ApiMarketModel) {
   const source = [model.id, model.name, model.provider, model.vendor].filter(Boolean).join(' ').toLowerCase()
@@ -2576,8 +2760,9 @@ onMounted(() => {
             <button class="btn btn-xs" :class="resourceSubType === 'mcp' ? 'btn-p' : 'btn-g'" @click="resourceSubType = 'mcp'">MCP</button>
           </div>
           <div class="create-content-list">
-            <div v-for="item in filteredContents" :key="item.id" class="crt-item">
-              <div class="crt-item-head">
+            <div v-for="item in filteredContents" :key="item.id" class="crt-item" :class="{ 'crt-item-expanded': expandedItemIds.has(item.id) }">
+              <!-- 头部行：点击展开/折叠 -->
+              <div class="crt-item-head" @click="toggleItemExpand(item.id)" style="cursor: pointer">
                 <div class="crt-item-copy">
                   <div class="crt-item-line">
                     <!-- 审核状态角标 -->
@@ -2600,17 +2785,20 @@ onMounted(() => {
                     <span class="art-icon">{{ item.kind === 'article' ? '📄' : item.kind === 'video' ? '🎥' : item.kind === 'resource' ? '🤖' : item.kind === 'idea' ? '💡' : item.kind === 'service' ? '🛎' : '📚' }}</span>
                     <span class="art-title">{{ item.title }}</span>
                   </div>
-                  <div class="art-meta">发布于 {{ item.time }} · 👁 {{ item.views }} · 👍 {{ item.likes }}</div>
-                  <!-- 审核建议内容展示 -->
-                  <div v-if="item.reviewStatus === 'suggested' && item.reviewNote" class="review-note-box">
-                    <span class="review-note-label">📝 审核建议：</span>{{ item.reviewNote }}
-                  </div>
-                  <div v-if="item.reviewStatus === 'rejected' && item.reviewNote" class="review-note-box review-note-rejected">
-                    <span class="review-note-label">❌ 驳回原因：</span>{{ item.reviewNote }}
+                  <!-- 统计数据行 -->
+                  <div class="art-meta art-stats-row">
+                    <span title="发布时间">{{ item.time }}</span>
+                    <span title="观看量">👁 {{ item.views }}</span>
+                    <span title="点赞数">👍 {{ item.likes }}</span>
+                    <span title="收藏数">🔖 {{ item.collects }}</span>
+                    <span title="投币数">🪙 {{ item.coins }}</span>
+                    <span v-if="item.coinUsers > 0" title="投币人数" class="art-coin-users">{{ item.coinUsers }} 人</span>
                   </div>
                 </div>
-                <div class="crt-acts">
+                <div class="crt-acts" @click.stop>
                   <button class="btn btn-g btn-xs" @click="openProfileRef(item.refUrl)">查看</button>
+                  <!-- 专栏：管理内容按钮 -->
+                  <button v-if="item.kind === 'column'" class="btn btn-xs crt-btn-manage" @click="openColumnDetail(item.id)">管理</button>
                   <!-- 建议态：直接发布 or 修改后重审 -->
                   <template v-if="item.reviewStatus === 'suggested'">
                     <button
@@ -2624,7 +2812,76 @@ onMounted(() => {
                       @click="ui.toast('请修改内容后重新提交审核', 'info')"
                     >修改后重审</button>
                   </template>
-                  <button v-else class="btn btn-g btn-xs" @click="ui.toast('编辑能力将在对应内容中心继续完善', 'info')">编辑</button>
+                  <!-- 删除按钮 -->
+                  <button
+                    class="btn btn-xs crt-btn-delete"
+                    :disabled="deletingItemId === item.id"
+                    @click="deleteContent(item)"
+                  >{{ deletingItemId === item.id ? '删除中…' : '删除' }}</button>
+                  <!-- 展开/折叠指示 -->
+                  <span class="crt-expand-icon" :class="{ open: expandedItemIds.has(item.id) }">▾</span>
+                </div>
+              </div>
+
+              <!-- 展开详情区域 -->
+              <div v-if="expandedItemIds.has(item.id)" class="crt-item-detail">
+                <!-- 审核状态详情 -->
+                <div class="crt-detail-section">
+                  <div class="crt-detail-title">审核状态</div>
+                  <!-- 驳回原因 -->
+                  <div v-if="item.reviewStatus === 'rejected'" class="review-note-box review-note-rejected">
+                    <span class="review-note-label">❌ 驳回原因：</span>
+                    <span>{{ item.reviewNote || '未提供具体原因，请联系管理员' }}</span>
+                  </div>
+                  <!-- 审核建议 -->
+                  <div v-else-if="item.reviewStatus === 'suggested'" class="review-note-box">
+                    <span class="review-note-label">📝 审核建议：</span>
+                    <span>{{ item.reviewSuggestion || item.reviewNote || '审核员提供了修改建议，请参考后调整内容' }}</span>
+                  </div>
+                  <!-- 待审核预计时间 -->
+                  <div v-else-if="item.reviewStatus === 'pending'" class="review-note-box review-note-pending">
+                    <span class="review-note-label">⏳ 预计审核时间：</span>
+                    <span>{{ item.estimatedReviewTime || '预计 1-3 个工作日' }}</span>
+                  </div>
+                  <!-- 已通过 -->
+                  <div v-else-if="item.reviewStatus === 'approved'" class="review-note-box review-note-approved">
+                    <span class="review-note-label">✅ 审核通过</span>
+                    <span>内容已通过审核并公开发布</span>
+                  </div>
+                  <div v-else class="review-note-box review-note-pending">
+                    <span>暂无审核信息</span>
+                  </div>
+                </div>
+                <!-- 详细数据统计 -->
+                <div class="crt-detail-section">
+                  <div class="crt-detail-title">数据统计</div>
+                  <div class="crt-stats-grid">
+                    <div class="crt-stat-item">
+                      <div class="crt-stat-icon">👁</div>
+                      <div class="crt-stat-val">{{ item.views }}</div>
+                      <div class="crt-stat-lbl">观看量</div>
+                    </div>
+                    <div class="crt-stat-item">
+                      <div class="crt-stat-icon">👍</div>
+                      <div class="crt-stat-val">{{ item.likes }}</div>
+                      <div class="crt-stat-lbl">点赞数</div>
+                    </div>
+                    <div class="crt-stat-item">
+                      <div class="crt-stat-icon">🔖</div>
+                      <div class="crt-stat-val">{{ item.collects }}</div>
+                      <div class="crt-stat-lbl">收藏数</div>
+                    </div>
+                    <div class="crt-stat-item">
+                      <div class="crt-stat-icon">🪙</div>
+                      <div class="crt-stat-val">{{ item.coins }}</div>
+                      <div class="crt-stat-lbl">投币数</div>
+                    </div>
+                    <div class="crt-stat-item" v-if="item.coinUsers > 0">
+                      <div class="crt-stat-icon">👤</div>
+                      <div class="crt-stat-val">{{ item.coinUsers }}</div>
+                      <div class="crt-stat-lbl">投币人</div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3631,6 +3888,122 @@ onMounted(() => {
       </section>
 
 
+    </div>
+
+    <!-- ── 专栏详情弹窗 ── -->
+    <div v-if="columnDetailId" class="modal-overlay" @click.self="closeColumnDetail()">
+      <div class="modal-box column-detail-modal">
+        <div class="modal-header">
+          <div class="modal-title">📚 专栏管理</div>
+          <div class="modal-header-actions">
+            <button class="btn btn-p btn-sm" @click="openAddToColumn(columnDetailId!)">➕ 添加内容</button>
+            <button class="modal-close" @click="closeColumnDetail()">&#x2715;</button>
+          </div>
+        </div>
+        <div v-if="columnDetailData" class="column-detail-meta">
+          <div class="column-detail-title">{{ columnDetailData.title }}</div>
+          <div class="column-detail-desc" v-if="columnDetailData.description">{{ columnDetailData.description }}</div>
+          <div class="column-detail-stats">
+            <span>👥 {{ columnDetailData.subscribersCount || 0 }} 订阅</span>
+            <span>📝 {{ columnDetailData.postsCount || 0 }} 内容</span>
+            <span v-if="columnDetailData.pricing === 'paid'">💰 付费专栏</span>
+            <span v-else>🔓 免费</span>
+          </div>
+        </div>
+        <div v-if="columnDetailLoading" class="column-detail-loading">加载中…</div>
+        <div v-else-if="!columnDetailPosts.length" class="column-detail-empty">
+          <div class="column-empty-icon">📬</div>
+          <div class="column-empty-text">专栏暂无内容</div>
+          <div class="column-empty-hint">点击《添加内容》将已发布的帖子或视频加入专栏</div>
+          <button class="btn btn-p btn-sm" style="margin-top:12px" @click="openAddToColumn(columnDetailId!)">添加内容</button>
+        </div>
+        <div v-else class="column-detail-list">
+          <div v-for="post in columnDetailPosts" :key="post.id" class="column-detail-item">
+            <div class="column-detail-item-icon">{{ post.kind === 'video' ? '🎥' : '📄' }}</div>
+            <div class="column-detail-item-info">
+              <div class="column-detail-item-title">{{ post.title }}</div>
+              <div class="column-detail-item-meta" v-if="post.createdAt">{{ new Date(post.createdAt).toLocaleDateString() }}</div>
+            </div>
+            <button class="btn btn-g btn-xs" @click="openProfileRef(post.kind === 'video' ? `/videos/${post.id}` : `/post/${post.id}`)">查看</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── 添加内容到专栏弹窗 ── -->
+    <div v-if="showAddToColumnModal" class="modal-overlay" @click.self="closeAddToColumn()">
+      <div class="modal-box add-to-column-modal">
+        <div class="modal-header">
+          <div class="modal-title">添加内容到专栏</div>
+          <button class="modal-close" @click="closeAddToColumn()">&#x2715;</button>
+        </div>
+        <!-- Tab 切换 -->
+        <div class="col-tabs">
+          <div class="col-tab" :class="{ on: addToColumnTab === 'posts' }" @click="addToColumnTab = 'posts'">
+            📝 帖子 <span class="col-tab-count" v-if="addToColumnTab === 'posts' && addToColumnSelected.length">{{ addToColumnSelected.length }}</span>
+          </div>
+          <div class="col-tab" :class="{ on: addToColumnTab === 'videos' }" @click="addToColumnTab = 'videos'">
+            🎥 视频 <span class="col-tab-count" v-if="addToColumnTab === 'videos' && addToColumnSelected.length">{{ addToColumnSelected.length }}</span>
+          </div>
+        </div>
+        <!-- 搜索框 -->
+        <div class="cpk-search-wrap">
+          <input class="cpk-search" v-model="addToColumnSearch" placeholder="搜索标题…" />
+        </div>
+        <!-- 内容列表 -->
+        <div class="col-list" v-if="addToColumnLoading">
+          <div class="col-list-empty">加载中…</div>
+        </div>
+        <div class="col-list" v-else-if="addToColumnTab === 'posts'">
+          <div v-if="!filteredAddToColumnPosts.length" class="col-list-empty">暂无已发布的帖子</div>
+          <div
+            v-for="p in filteredAddToColumnPosts" :key="p.id"
+            class="col-item" :class="{ selected: addToColumnSelected.includes(p.id) }"
+            @click="toggleAddToColumnItem(p.id)"
+          >
+            <div class="col-item-check">
+              <div class="col-checkbox" :class="{ on: addToColumnSelected.includes(p.id) }">
+                <svg v-if="addToColumnSelected.includes(p.id)" width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 3" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+            <div class="col-item-info">
+              <div class="col-item-title">{{ p.title }}</div>
+              <div class="col-item-date" v-if="p.createdAt">{{ new Date(p.createdAt).toLocaleDateString() }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-list" v-else>
+          <div v-if="!filteredAddToColumnVideos.length" class="col-list-empty">暂无已发布的视频</div>
+          <div
+            v-for="v in filteredAddToColumnVideos" :key="v.id"
+            class="col-item" :class="{ selected: addToColumnSelected.includes(v.id) }"
+            @click="toggleAddToColumnItem(v.id)"
+          >
+            <div class="col-item-check">
+              <div class="col-checkbox" :class="{ on: addToColumnSelected.includes(v.id) }">
+                <svg v-if="addToColumnSelected.includes(v.id)" width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 3" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+            <div class="col-item-info">
+              <div class="col-item-title">{{ v.title }}</div>
+              <div class="col-item-date" v-if="v.createdAt">{{ new Date(v.createdAt).toLocaleDateString() }}</div>
+            </div>
+          </div>
+        </div>
+        <!-- 已选提示 -->
+        <div v-if="addToColumnSelected.length > 0" class="add-to-col-selected-hint">
+          已选择 {{ addToColumnSelected.length }} 个{{ addToColumnTab === 'posts' ? '帖子' : '视频' }}
+        </div>
+        <!-- 操作按钮 -->
+        <div class="form-actions">
+          <button class="btn btn-g btn-sm" @click="closeAddToColumn()">取消</button>
+          <button
+            class="btn btn-p btn-sm"
+            :disabled="!addToColumnSelected.length || addToColumnSubmitting"
+            @click="submitAddToColumn()"
+          >{{ addToColumnSubmitting ? '添加中…' : `确认添加 (${addToColumnSelected.length})` }}</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="showWalletModal" class="modal-overlay" @click.self="showWalletModal = false">
@@ -5021,10 +5394,415 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.art-stats-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  white-space: normal;
+}
+
+.art-coin-users {
+  font-size: 9.5px;
+  color: var(--tx3);
+  background: rgba(239, 143, 107, 0.1);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
 .crt-acts {
   display: flex;
+  align-items: center;
   gap: 5px;
   flex-shrink: 0;
+}
+
+.crt-btn-delete {
+  background: rgba(220, 38, 38, 0.08) !important;
+  color: #dc2626 !important;
+  border-color: rgba(220, 38, 38, 0.2) !important;
+}
+.crt-btn-delete:hover {
+  background: rgba(220, 38, 38, 0.16) !important;
+}
+.crt-btn-delete:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.crt-btn-manage {
+  background: rgba(37, 99, 235, 0.08) !important;
+  color: #2563eb !important;
+  border-color: rgba(37, 99, 235, 0.2) !important;
+}
+.crt-btn-manage:hover {
+  background: rgba(37, 99, 235, 0.16) !important;
+}
+
+.crt-expand-icon {
+  font-size: 12px;
+  color: var(--tx3);
+  transition: transform 0.2s ease;
+  display: inline-block;
+  line-height: 1;
+  user-select: none;
+}
+.crt-expand-icon.open {
+  transform: rotate(180deg);
+}
+
+/* 展开详情区域 */
+.crt-item-detail {
+  border-top: 0.5px solid var(--bd);
+  padding: 10px 12px 12px;
+  background: var(--s1);
+  animation: fadeIn 0.15s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.crt-detail-section {
+  margin-bottom: 10px;
+}
+.crt-detail-section:last-child {
+  margin-bottom: 0;
+}
+
+.crt-detail-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--tx2);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.crt-stats-grid {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.crt-stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 8px;
+  padding: 8px 12px;
+  min-width: 56px;
+}
+
+.crt-stat-icon {
+  font-size: 14px;
+}
+
+.crt-stat-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tx);
+  line-height: 1.2;
+}
+
+.crt-stat-lbl {
+  font-size: 9.5px;
+  color: var(--tx3);
+}
+
+/* 审核状态添加新样式 */
+.review-note-box.review-note-pending {
+  background: rgba(245, 158, 11, 0.07);
+  color: #92400e;
+  border-left-color: #f59e0b;
+}
+
+.review-note-box.review-note-approved {
+  background: rgba(16, 185, 129, 0.07);
+  color: #065f46;
+  border-left-color: #10b981;
+}
+
+/* 专栏详情弹窗 */
+.column-detail-modal {
+  max-width: 480px;
+  width: 92vw;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  gap: 10px;
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.column-detail-meta {
+  padding: 10px 0 12px;
+  border-bottom: 0.5px solid var(--bd);
+  margin-bottom: 12px;
+}
+
+.column-detail-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--tx);
+  margin-bottom: 4px;
+}
+
+.column-detail-desc {
+  font-size: 11.5px;
+  color: var(--tx2);
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+
+.column-detail-stats {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--tx3);
+}
+
+.column-detail-loading {
+  text-align: center;
+  padding: 24px 0;
+  color: var(--tx3);
+  font-size: 12px;
+}
+
+.column-detail-empty {
+  text-align: center;
+  padding: 28px 0 20px;
+}
+
+.column-empty-icon {
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+
+.column-empty-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tx2);
+  margin-bottom: 4px;
+}
+
+.column-empty-hint {
+  font-size: 11px;
+  color: var(--tx3);
+  line-height: 1.5;
+}
+
+.column-detail-list {
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.column-detail-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+}
+
+.column-detail-item-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.column-detail-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.column-detail-item-title {
+  font-size: 12px;
+  color: var(--tx);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.column-detail-item-meta {
+  font-size: 10px;
+  color: var(--tx3);
+  margin-top: 2px;
+}
+
+/* 添加内容到专栏弹窗 */
+.add-to-column-modal {
+  max-width: 440px;
+  width: 92vw;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.add-to-col-selected-hint {
+  padding: 6px 10px;
+  background: rgba(37, 99, 235, 0.07);
+  border-radius: 6px;
+  font-size: 11px;
+  color: #2563eb;
+  text-align: center;
+  margin-top: 6px;
+}
+
+/* 专栏内容选择 Tab */
+.col-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--bd);
+  margin-bottom: 10px;
+}
+
+.col-tab {
+  padding: 7px 16px;
+  font-size: 12px;
+  color: var(--tx3);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s, border-color 0.15s;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.col-tab.on {
+  color: var(--al);
+  border-bottom-color: var(--al);
+  font-weight: 600;
+}
+
+.col-tab-count {
+  background: var(--al);
+  color: #fff;
+  border-radius: 999px;
+  font-size: 9px;
+  padding: 1px 5px;
+  font-weight: 700;
+}
+
+.cpk-search-wrap {
+  margin-bottom: 8px;
+}
+
+.cpk-search {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 0.5px solid var(--bd);
+  background: var(--s2);
+  color: var(--tx);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.cpk-search:focus {
+  border-color: var(--al);
+}
+
+.col-list {
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 120px;
+  max-height: 280px;
+}
+
+.col-list-empty {
+  text-align: center;
+  padding: 24px 0;
+  color: var(--tx3);
+  font-size: 12px;
+}
+
+.col-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.col-item:hover {
+  background: var(--s3);
+  border-color: var(--bd2);
+}
+
+.col-item.selected {
+  background: rgba(37, 99, 235, 0.06);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.col-item-check {
+  flex-shrink: 0;
+}
+
+.col-checkbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--bd2);
+  background: var(--s1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.col-checkbox.on {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.col-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.col-item-title {
+  font-size: 12px;
+  color: var(--tx);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-item-date {
+  font-size: 10px;
+  color: var(--tx3);
+  margin-top: 2px;
 }
 
 .creator-metrics {

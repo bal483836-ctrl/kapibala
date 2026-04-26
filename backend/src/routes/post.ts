@@ -58,6 +58,7 @@ export function registerPostRoutes(app: FastifyInstance) {
         tab: z.enum(['recommend', 'following', 'latest', 'featured', 'video', 'hot']).default('latest'),
         tag: z.string().optional(),
         author: z.string().optional(),
+        category: z.string().optional(),
         sort: z.enum(['latest', 'hot', 'featured']).optional()
       })
       .parse(req.query)
@@ -68,6 +69,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     const cacheKey = useCache ? getPublicPostsCacheKey(q) : null
     if (q.tag) where.tags = { has: q.tag }
     if (q.author) where.authorId = q.author
+    if (q.category) where.category = q.category
     if (q.tab === 'featured') where.featured = true
     if (q.tab === 'video') where.type = 'VIDEO'
 

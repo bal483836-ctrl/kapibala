@@ -401,7 +401,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       const posts = await app.prisma.post.findMany({
         where: { authorId: userId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, title: true, visibility: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true }
+        select: { id: true, title: true, visibility: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true, viewsCount: true, likesCount: true, collectsCount: true, rewardsCount: true }
       })
       posts.forEach((p: any) => results.push({
         id: p.id, kind: 'post', title: p.title,
@@ -409,6 +409,10 @@ export function registerUserRoutes(app: FastifyInstance) {
         reviewNote: p.reviewNote || null,
         publishedWithSuggestion: p.publishedWithSuggestion || false,
         cover: p.cover || null,
+        viewsCount: p.viewsCount || 0,
+        likesCount: p.likesCount || 0,
+        collectsCount: p.collectsCount || 0,
+        rewardsCount: p.rewardsCount || 0,
         createdAt: p.createdAt, publishedAt: p.publishedAt,
         refUrl: `/post/${p.id}`
       }))
@@ -418,7 +422,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       const ideas = await app.prisma.idea.findMany({
         where: { authorId: userId },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, name: true, slug: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true }
+        select: { id: true, name: true, slug: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, publishedAt: true, cover: true, viewsCount: true, likesCount: true, rewardsCount: true }
       })
       ideas.forEach((i: any) => results.push({
         id: i.id, kind: 'idea', title: i.name,
@@ -426,6 +430,10 @@ export function registerUserRoutes(app: FastifyInstance) {
         reviewNote: i.reviewNote || null,
         publishedWithSuggestion: i.publishedWithSuggestion || false,
         cover: i.cover || null,
+        viewsCount: i.viewsCount || 0,
+        likesCount: i.likesCount || 0,
+        collectsCount: 0,
+        rewardsCount: i.rewardsCount || 0,
         createdAt: i.createdAt, publishedAt: i.publishedAt,
         refUrl: `/ideas/${i.slug}`
       }))
@@ -460,12 +468,12 @@ export function registerUserRoutes(app: FastifyInstance) {
       for (const rt of resourceTypes) {
         let items: any[] = []
         try {
-          if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
-          else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true } })
-          else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
-          else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
-          else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true } })
-          else if (rt === 'tool') items = await app.prisma.tool.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true } })
+          if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true, likesCount: true, rewardsCount: true } })
+          else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true, rewardsCount: true } })
+          else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, likesCount: true, rewardsCount: true } })
+          else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, rewardsCount: true } })
+          else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true, viewsCount: true, likesCount: true, rewardsCount: true } })
+          else if (rt === 'tool') items = await app.prisma.tool.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, rewardsCount: true } })
         } catch (_e) {
           // 表不存在或迁移未完成时静默跳过，避免整个接口 500
           continue
@@ -491,6 +499,10 @@ export function registerUserRoutes(app: FastifyInstance) {
             reviewNote: (proj?.payload as any)?.reason || null,
             publishedWithSuggestion: false,
             cover: null,
+            viewsCount: item.viewsCount || 0,
+            likesCount: item.likesCount || 0,
+            collectsCount: 0,
+            rewardsCount: item.rewardsCount || 0,
             createdAt: item.createdAt, publishedAt: null,
             refUrl: `/${rt === 'mcp' ? 'mcp' : rt + 's'}/${item.id}`
           })
