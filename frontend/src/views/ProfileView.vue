@@ -2104,7 +2104,6 @@ onMounted(() => {
 </script>
 
 <template>
-  <div id="page-profile-root">
   <div id="page-profile" class="page on profile-page">
     <aside class="pnav">
       <div class="pnav-user">
@@ -3752,7 +3751,6 @@ onMounted(() => {
           </div>
         </Transition>
   </Teleport>
-  </div>
 </template>
 
 <style scoped>
