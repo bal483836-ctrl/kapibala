@@ -2955,28 +2955,6 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
   })
 
   /** 切换上架/下架状态 */
-  app.post('/admin/market-models/:id/toggle-status', { preHandler: app.authenticate }, async (req) => {
-    requireAdmin(app, req.user)
-    const { id } = req.params as { id: string }
-    const body = z.object({ status: z.enum(['connected', 'available', 'preview', 'offline']) }).parse(req.body)
-    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
-    if (!existing) throw app.httpErrors.notFound('模型不存在')
-    const item = await app.prisma.aiMarketModel.update({ where: { id }, data: { status: body.status } })
-    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: item.id, action: `admin.market.model.${body.status}`, visibility: 'admin', payload: { modelKey: item.modelKey } as any } })
-    return serializeMarketModel(item)
-  })
-
-  /** 删除模型 */
-  app.delete('/admin/market-models/:id', { preHandler: app.authenticate }, async (req) => {
-    requireAdmin(app, req.user)
-    const { id } = req.params as { id: string }
-    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
-    if (!existing) throw app.httpErrors.notFound('模型不存在')
-    await app.prisma.aiMarketModel.delete({ where: { id } })
-    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: id, action: 'admin.market.model.delete', visibility: 'admin', payload: { modelKey: existing.modelKey } as any } })
-    return { ok: true }
-  })
-
   /** 批量调整排序 */
   app.post('/admin/market-models/reorder', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
@@ -3016,4 +2994,27 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
 
     return { ok: true, seeded, message: `已初始化 ${seeded} 个默认模型` }
   })
+
+  app.post('/admin/market-models/:id/toggle-status', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const body = z.object({ status: z.enum(['connected', 'available', 'preview', 'offline']) }).parse(req.body)
+    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('模型不存在')
+    const item = await app.prisma.aiMarketModel.update({ where: { id }, data: { status: body.status } })
+    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: item.id, action: `admin.market.model.${body.status}`, visibility: 'admin', payload: { modelKey: item.modelKey } as any } })
+    return serializeMarketModel(item)
+  })
+
+  /** 删除模型 */
+  app.delete('/admin/market-models/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { id } = req.params as { id: string }
+    const existing = await app.prisma.aiMarketModel.findUnique({ where: { id } })
+    if (!existing) throw app.httpErrors.notFound('模型不存在')
+    await app.prisma.aiMarketModel.delete({ where: { id } })
+    await app.prisma.auditLog.create({ data: { actorId: req.user!.sub, entityType: 'aiMarketModel', entityId: id, action: 'admin.market.model.delete', visibility: 'admin', payload: { modelKey: existing.modelKey } as any } })
+    return { ok: true }
+  })
+
 }
