@@ -162,14 +162,15 @@ async function applyPresetColor(gradient: string) {
   const value = `gradient:${gradient}`
   coverPreview.value = value
   try {
-    await UserApi.update({ coverImage: value })
-    if (auth.user) {
-      auth.user = { ...auth.user, coverImage: value }
-      localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
-    }
+    const updated = await UserApi.update({ coverImage: value })
+    // 用服务端返回值更新本地用户数据，确保与 DB 完全同步
+    const patch = Object.fromEntries(Object.entries(updated).filter(([, v]) => v !== undefined))
+    auth.user = { ...(auth.user || {}), ...patch, coverImage: value } as any
+    localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
     coverPreview.value = null
     ui.toast('配色已更新', 'success')
   } catch (e: any) {
+    coverPreview.value = null
     ui.toast(e?.message || '配色保存失败，请重试', 'error')
   }
 }
@@ -344,15 +345,15 @@ async function confirmCrop() {
     const file = await dataUrlToFile(dataUrl, 'cover.jpg')
     const upload = await NoteApi.uploadAttachmentFile(file)
     const coverUrl = upload.url
-    await UserApi.update({ coverImage: coverUrl })
-    // 同步更新本地用户信息，让封面立即生效
-    if (auth.user) {
-      auth.user = { ...auth.user, coverImage: coverUrl }
-      localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
-    }
+    const updated = await UserApi.update({ coverImage: coverUrl })
+    // 用服务端返回值更新本地用户数据，确保与 DB 完全同步
+    const patch = Object.fromEntries(Object.entries(updated).filter(([, v]) => v !== undefined))
+    auth.user = { ...(auth.user || {}), ...patch, coverImage: coverUrl } as any
+    localStorage.setItem('kapibala.user', JSON.stringify(auth.user))
     coverPreview.value = null
     ui.toast('背景图已更新', 'success')
   } catch (e: any) {
+    coverPreview.value = null
     ui.toast(e?.message || '背景图保存失败，请重试', 'error')
   }
 }
@@ -1570,9 +1571,11 @@ async function saveProfile() {
     }
 
     // 4. 合并用户数据，确保上传的头像/背景 URL 不被覆盖
+    // 过滤掉 profile 中的 undefined 字段，避免覆盖本地已有的 coverImage 等字段
+    const profilePatch = Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined))
     auth.user = {
       ...(auth.user || {}),
-      ...profile,
+      ...profilePatch,
       username: auth.user?.username || editForm.value.username,
       headline: editForm.value.headline,
       github: editForm.value.github,
