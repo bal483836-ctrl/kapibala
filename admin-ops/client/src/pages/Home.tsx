@@ -72,6 +72,9 @@ import {
   reviewIdea,
   getServices,
   reviewService,
+  getFeedbacks,
+  replyFeedback,
+  updateFeedbackStatus,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -1479,44 +1482,283 @@ function OpsTracking({ session }: { session: AdminSession }) {
 }
 
 /* ============================================================
-   运营管理 · 用户反馈（使用举报API + 用户列表）
+   运营管理 · 用户反馈（社区共建 — 左右双栏布局）
    ============================================================ */
+
+// 反馈分类标签
+const FEEDBACK_CATEGORY_LABEL: Record<string, string> = {
+  feature: '💡 功能建议',
+  bug:     '🐛 Bug 反馈',
+  ux:      '✨ 体验优化',
+  other:   '📝 其他',
+}
+
+// 反馈状态标签
+const FEEDBACK_STATUS_CFG: Record<string, { label: string; color: string; bg: string }> = {
+  pending:   { label: '待处理', color: '#92400e', bg: '#fef3c7' },
+  in_review: { label: '处理中', color: '#1e40af', bg: '#dbeafe' },
+  replied:   { label: '已回复', color: '#065f46', bg: '#d1fae5' },
+  closed:    { label: '已关闭', color: '#6b7280', bg: '#f3f4f6' },
+}
+
+function FeedbackStatusBadge({ status }: { status: string }) {
+  const cfg = FEEDBACK_STATUS_CFG[status] || { label: status, color: '#6b7280', bg: '#f3f4f6' }
+  return (
+    <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 999, color: cfg.color, background: cfg.bg, whiteSpace: 'nowrap' }}>
+      {cfg.label}
+    </span>
+  )
+}
+
 function OpsFeedback({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getReports(session, { pageSize: 20 }), [session])
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [replyType, setReplyType] = useState<'notification' | 'dm'>('notification')
+  const [replyMsg, setReplyMsg] = useState('')
+  const [adminNote, setAdminNote] = useState('')
+  const [nextStatus, setNextStatus] = useState<string>('replied')
+  const [replying, setReplying] = useState(false)
+
+  const { data, loading, error, reload } = useApi(
+    () => getFeedbacks(session, { pageSize: 50, status: statusFilter, category: categoryFilter }),
+    [session, statusFilter, categoryFilter]
+  )
+
+  const items: any[] = data?.items || []
+  // 待处理置顶
+  const sorted = [...items].sort((a, b) => {
+    const order = ['pending', 'in_review', 'replied', 'closed']
+    return (order.indexOf(a.status) - order.indexOf(b.status)) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  })
+  const selected = sorted.find(i => i.id === selectedId) || sorted[0] || null
+
+  // 切换选中时重置回复框
+  function selectItem(id: string) {
+    setSelectedId(id)
+    setReplyMsg('')
+    setAdminNote('')
+    setNextStatus('replied')
+  }
+
+  async function handleReply() {
+    if (!selected || !replyMsg.trim()) return
+    setReplying(true)
+    try {
+      await replyFeedback(session, selected.id, {
+        replyType,
+        message: replyMsg.trim(),
+        status: nextStatus as any,
+        adminNote: adminNote.trim() || undefined,
+      })
+      showToast(`已通过${replyType === 'notification' ? '通知' : '私信'}回复用户`)
+      setReplyMsg('')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '回复失败')
+    } finally {
+      setReplying(false)
+    }
+  }
+
+  async function handleStatusChange(id: string, status: string) {
+    try {
+      await updateFeedbackStatus(session, id, status as any)
+      showToast('状态已更新')
+      reload()
+    } catch (e: any) {
+      showToast(e.message || '更新失败')
+    }
+  }
 
   if (loading) return <Loading />
   if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="admin-card">
-        <div className="admin-card-head"><div><div className="admin-card-title">用户反馈 / 举报列表</div><div className="admin-card-sub">用户提交的反馈与举报（共 {data?.total ?? 0} 条）</div></div>
-          <button className="btn btn-xs" onClick={reload}>刷新</button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* 顶部过滤栏 */}
+      <div className="admin-card" style={{ padding: '10px 16px' }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--tx)' }}>用户反馈</span>
+          <span style={{ fontSize: 11, color: 'var(--tx3)', marginRight: 8 }}>共 {data?.total ?? 0} 条</span>
+          {/* 状态过滤 */}
+          {(['all', 'pending', 'in_review', 'replied', 'closed'] as const).map(s => (
+            <button key={s}
+              className={`btn btn-xs${statusFilter === s ? ' btn-p' : ''}`}
+              style={{ borderRadius: 999 }}
+              onClick={() => setStatusFilter(s)}>
+              {s === 'all' ? '全部' : (FEEDBACK_STATUS_CFG[s]?.label || s)}
+            </button>
+          ))}
+          <span style={{ color: 'var(--bd)', margin: '0 4px' }}>|</span>
+          {/* 分类过滤 */}
+          {(['all', 'feature', 'bug', 'ux', 'other'] as const).map(c => (
+            <button key={c}
+              className={`btn btn-xs${categoryFilter === c ? ' btn-p' : ''}`}
+              style={{ borderRadius: 999 }}
+              onClick={() => setCategoryFilter(c)}>
+              {c === 'all' ? '全部分类' : (FEEDBACK_CATEGORY_LABEL[c] || c)}
+            </button>
+          ))}
+          <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={reload}>刷新</button>
         </div>
-        <div className="admin-list">
-          {(data?.items || []).map((fb: any) => (
-            <div className="admin-list-item" key={fb.id} style={{ flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%' }}>
-                <div className="admin-list-copy">
-                  <strong>{fb.reporter?.nickname || fb.reporter?.username || '匿名'} · {fb.targetType || '反馈'}</strong>
-                  <p>{fb.reason || fb.description || '无详情'}</p>
+      </div>
+
+      {/* 左右双栏 */}
+      <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 12, minHeight: 520 }}>
+        {/* 左侧：反馈列表 */}
+        <div className="admin-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ padding: '10px 14px', borderBottom: '.5px solid var(--bd)', fontSize: 11, fontWeight: 600, color: 'var(--tx2)' }}>
+            待处理优先 · 点击查看详情
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '6px 0' }}>
+            {sorted.length === 0 && <div style={{ padding: '24px 16px', textAlign: 'center', fontSize: 12, color: 'var(--tx3)' }}>暂无反馈</div>}
+            {sorted.map(fb => (
+              <div key={fb.id}
+                onClick={() => selectItem(fb.id)}
+                style={{
+                  padding: '10px 14px',
+                  cursor: 'pointer',
+                  borderLeft: `3px solid ${(selected?.id === fb.id) ? 'var(--amber)' : 'transparent'}`,
+                  background: selected?.id === fb.id ? 'rgba(var(--amber-rgb,245,158,11),0.07)' : 'transparent',
+                  borderBottom: '.5px solid var(--bd)',
+                  transition: 'background .15s',
+                }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ fontSize: 10, color: 'var(--tx3)' }}>{FEEDBACK_CATEGORY_LABEL[fb.category] || fb.category}</span>
+                  <FeedbackStatusBadge status={fb.status} />
                 </div>
-                <Tag text={fb.status} />
+                <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--tx)', lineHeight: 1.4, marginBottom: 4,
+                  overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' as any }}>
+                  {fb.content}
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--tx3)' }}>
+                  {fb.author ? `@${fb.author.username}` : '匿名'} · {formatTime(fb.createdAt)}
+                </div>
               </div>
-              {fb.status === 'pending' && (
-                <div className="admin-inline-actions">
-                  <button className="btn btn-xs btn-p" onClick={() => {
-                    resolveReport(session, fb.id, 'accept', '已处理').then(() => { showToast('已处理反馈'); reload() }).catch(e => showToast(e.message))
-                  }}>标记已处理</button>
-                  <button className="btn btn-xs" onClick={() => {
-                    resolveReport(session, fb.id, 'dismiss', '已忽略').then(() => { showToast('已忽略'); reload() }).catch(e => showToast(e.message))
-                  }}>忽略</button>
+            ))}
+          </div>
+        </div>
+
+        {/* 右侧：详情 + 回复 */}
+        {selected ? (
+          <div className="admin-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            {/* 详情头部 */}
+            <div style={{ padding: '12px 18px', borderBottom: '.5px solid var(--bd)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <span style={{ fontSize: 11, color: 'var(--tx3)', marginRight: 8 }}>{FEEDBACK_CATEGORY_LABEL[selected.category] || selected.category}</span>
+                <FeedbackStatusBadge status={selected.status} />
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {(['pending', 'in_review', 'replied', 'closed'] as const).map(s => (
+                  <button key={s}
+                    className={`btn btn-xs${selected.status === s ? ' btn-p' : ''}`}
+                    onClick={() => handleStatusChange(selected.id, s)}>
+                    {FEEDBACK_STATUS_CFG[s]?.label || s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 内容详情（可滚动） */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* 用户信息 */}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                {selected.author?.avatar
+                  ? <img src={selected.author.avatar} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover' }} />
+                  : <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--amber)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                      {(selected.author?.nickname || selected.author?.username || '匿?')[0].toUpperCase()}
+                    </div>
+                }
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--tx)' }}>
+                    {selected.author?.nickname || selected.author?.username || '匿名用户'}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--tx3)' }}>
+                    {selected.author ? `@${selected.author.username}` : '未登录提交'} · {formatTime(selected.createdAt)}
+                  </div>
+                </div>
+              </div>
+
+              {/* 反馈正文 */}
+              <div style={{ background: 'var(--bg2)', borderRadius: 8, padding: '12px 14px', fontSize: 13, color: 'var(--tx)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                {selected.content}
+              </div>
+
+              {/* 管理员备注（如有） */}
+              {selected.adminNote && (
+                <div style={{ background: 'rgba(37,99,235,0.06)', borderLeft: '3px solid #3b82f6', borderRadius: '0 6px 6px 0', padding: '8px 12px', fontSize: 12, color: '#1e40af' }}>
+                  <span style={{ fontWeight: 600 }}>内部备注：</span>{selected.adminNote}
                 </div>
               )}
+
+              {/* 分割线 */}
+              <div style={{ borderTop: '.5px solid var(--bd)', paddingTop: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--tx2)', marginBottom: 10 }}>回复用户</div>
+
+                {/* 回复方式切换 */}
+                <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                  {(['notification', 'dm'] as const).map(t => (
+                    <button key={t}
+                      className={`btn btn-xs${replyType === t ? ' btn-p' : ''}`}
+                      style={{ borderRadius: 999 }}
+                      onClick={() => setReplyType(t)}>
+                      {t === 'notification' ? '🔔 站内通知' : '💬 私信'}
+                    </button>
+                  ))}
+                  {!selected.author && (
+                    <span style={{ fontSize: 10, color: '#dc2626', marginLeft: 6, alignSelf: 'center' }}>匿名用户无法接收回复</span>
+                  )}
+                </div>
+
+                {/* 回复内容 */}
+                <textarea
+                  value={replyMsg}
+                  onChange={e => setReplyMsg(e.target.value)}
+                  placeholder={`输入回复内容，将以${replyType === 'notification' ? '站内通知' : '私信'}方式发送给用户...`}
+                  disabled={replying || !selected.author}
+                  style={{ width: '100%', minHeight: 80, padding: '8px 10px', fontSize: 12, borderRadius: 6,
+                    border: '.5px solid var(--bd)', background: 'var(--bg)', color: 'var(--tx)',
+                    resize: 'vertical', boxSizing: 'border-box', outline: 'none' }}
+                />
+
+                {/* 内部备注 */}
+                <input
+                  value={adminNote}
+                  onChange={e => setAdminNote(e.target.value)}
+                  placeholder="内部备注（仅管理员可见，可选）"
+                  disabled={replying}
+                  style={{ width: '100%', marginTop: 6, padding: '6px 10px', fontSize: 11, borderRadius: 6,
+                    border: '.5px solid var(--bd)', background: 'var(--bg)', color: 'var(--tx)',
+                    boxSizing: 'border-box', outline: 'none' }}
+                />
+
+                {/* 回复后状态 */}
+                <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, color: 'var(--tx3)' }}>回复后状态：</span>
+                  {(['replied', 'closed', 'in_review'] as const).map(s => (
+                    <button key={s}
+                      className={`btn btn-xs${nextStatus === s ? ' btn-p' : ''}`}
+                      onClick={() => setNextStatus(s)}>
+                      {FEEDBACK_STATUS_CFG[s]?.label || s}
+                    </button>
+                  ))}
+                  <button
+                    className="btn btn-xs btn-p"
+                    style={{ marginLeft: 'auto', opacity: (!replyMsg.trim() || !selected.author || replying) ? 0.5 : 1 }}
+                    disabled={!replyMsg.trim() || !selected.author || replying}
+                    onClick={handleReply}>
+                    {replying ? '发送中...' : '发送回复'}
+                  </button>
+                </div>
+              </div>
             </div>
-          ))}
-          {(!data?.items || data.items.length === 0) && <Empty />}
-        </div>
+          </div>
+        ) : (
+          <div className="admin-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)', fontSize: 13 }}>
+            ← 点击左侧反馈查看详情
+          </div>
+        )}
       </div>
     </div>
   )

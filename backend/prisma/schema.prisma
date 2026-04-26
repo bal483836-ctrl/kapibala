@@ -183,6 +183,7 @@ model User {
   ideaLikes      IdeaLike[]
   ideaBookmarks  IdeaBookmark[]
   trackEvents    TrackEvent[]   @relation("TrackEventUser")
+  feedbacks      UserFeedback[] @relation("FeedbackAuthor")
 
   @@index([phone])
   @@index([email])
@@ -1012,6 +1013,21 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([entityType, entityId, createdAt])
   @@index([action, createdAt])
+}
+
+model UserFeedback {
+  id          String   @id @default(cuid())
+  authorId    String?
+  category    String   @default("feature") // feature | bug | ux | other
+  content     String
+  status      String   @default("pending") // pending | in_review | replied | closed
+  adminNote   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  author      User?    @relation("FeedbackAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([authorId, createdAt])
+  @@index([status, createdAt])
 }
 
 model AbuseReport {

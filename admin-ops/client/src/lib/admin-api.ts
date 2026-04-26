@@ -729,3 +729,47 @@ export async function reviewService(session: AdminSession, serviceId: string, ac
     body: JSON.stringify({ action, reason }),
   })
 }
+
+/* ===== 运营管理 — 用户反馈（社区共建） ===== */
+export async function getFeedbacks(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; category?: string } = {}) {
+  const { page = 1, pageSize = 30, status = 'all', category = 'all' } = params
+  const url = `/admin/feedback?page=${page}&pageSize=${pageSize}&status=${status}&category=${category}`
+  return request<AdminListResult<any>>(url, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function getFeedbackDetail(session: AdminSession, feedbackId: string) {
+  return request<{ item: any }>(`/admin/feedback/${feedbackId}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function replyFeedback(
+  session: AdminSession,
+  feedbackId: string,
+  body: { replyType: 'notification' | 'dm'; message: string; status?: string; adminNote?: string }
+) {
+  return request<{ ok: boolean; status: string }>(`/admin/feedback/${feedbackId}/reply`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function updateFeedbackStatus(
+  session: AdminSession,
+  feedbackId: string,
+  status: 'pending' | 'in_review' | 'replied' | 'closed',
+  adminNote?: string
+) {
+  return request<{ item: any }>(`/admin/feedback/${feedbackId}/status`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'PATCH',
+    body: JSON.stringify({ status, adminNote }),
+  })
+}

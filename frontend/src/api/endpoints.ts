@@ -303,3 +303,11 @@ export const AiApi = {
     apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),
   streamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/ai/chat/stream`
 }
+
+// -------- User Feedback（社区共建） --------
+export const FeedbackApi = {
+  submit: (body: { category: 'feature' | 'bug' | 'ux' | 'other'; content: string }) =>
+    apiPost<{ ok: boolean; id: string }>('/feedback', body),
+  mine: (q: { page?: number; pageSize?: number } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; category: string; content: string; status: string; adminNote?: string; createdAt: string }> }>('/feedback/mine', q),
+}

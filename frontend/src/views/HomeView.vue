@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { PostApi, VideoApi } from '@/api/endpoints'
+import { PostApi, VideoApi, FeedbackApi } from '@/api/endpoints'
 import type { Post, Video } from '@/types'
 import { useUiStore } from '@/stores/ui'
 
@@ -84,6 +84,8 @@ const videoItems = ref<Video[]>([])
 const videoLoading = ref(false)
 const loading = ref(false)
 const feedbackText = ref('')
+const feedbackCategory = ref<'feature' | 'bug' | 'ux' | 'other'>('feature')
+const feedbackSubmitting = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const total = ref(0)
@@ -260,10 +262,19 @@ function authorBg(name: string) {
   return `hsl(${(name || '').charCodeAt(0) * 37 % 360}, 55%, 45%)`
 }
 
-function submitFeedback() {
+async function submitFeedback() {
   if (!feedbackText.value.trim()) return
-  feedbackText.value = ''
-  ui.toast('🎉 反馈已提交，感谢你的参与！')
+  if (feedbackSubmitting.value) return
+  feedbackSubmitting.value = true
+  try {
+    await FeedbackApi.submit({ category: feedbackCategory.value, content: feedbackText.value.trim() })
+    feedbackText.value = ''
+    ui.toast('🎉 反馈已提交，感谢你的参与！', 'success')
+  } catch (e: any) {
+    ui.toast(e?.message || '提交失败，请稍后重试', 'error')
+  } finally {
+    feedbackSubmitting.value = false
+  }
 }
 
 const hotTopics = computed(() =>
@@ -507,15 +518,17 @@ function formatTime(iso: string) {
         <div style="font-size:11px;color:var(--tx2);line-height:1.6;margin-bottom:8px">
           你的建议将推动社区进步！被采纳的建议将投入开发
         </div>
-        <textarea class="fi" v-model="feedbackText" placeholder="描述你的建议或发现的问题..." style="height:48px;font-size:11px"></textarea>
-        <div style="display:flex;gap:5px;margin-top:6px">
-          <select class="fi" style="width:auto;font-size:10px;padding:3px 6px">
-            <option>功能建议</option>
-            <option>Bug 反馈</option>
-            <option>体验优化</option>
-            <option>内容举报</option>
+        <textarea class="fi" v-model="feedbackText" placeholder="描述你的建议或发现的问题..." style="height:64px;font-size:11px;resize:none" :disabled="feedbackSubmitting"></textarea>
+        <div style="display:flex;gap:5px;margin-top:6px;align-items:center">
+          <select class="fi" v-model="feedbackCategory" style="width:auto;font-size:10px;padding:3px 6px" :disabled="feedbackSubmitting">
+            <option value="feature">功能建议</option>
+            <option value="bug">Bug 反馈</option>
+            <option value="ux">体验优化</option>
+            <option value="other">其他</option>
           </select>
-          <button class="btn btn-p btn-xs" @click="submitFeedback" style="margin-left:auto">提交反馈</button>
+          <button class="btn btn-p btn-xs" @click="submitFeedback" style="margin-left:auto" :disabled="feedbackSubmitting || !feedbackText.trim()">
+            {{ feedbackSubmitting ? '提交中...' : '提交反馈' }}
+          </button>
         </div>
       </div>
     </div>
