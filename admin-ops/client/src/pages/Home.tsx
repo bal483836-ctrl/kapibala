@@ -30,6 +30,10 @@ import {
   reviewResource,
   getReports,
   resolveReport,
+  lookupReports,
+  takedownContent,
+  replyReporters,
+  type AdminReportSummary,
   getVerifications,
   getBankAccounts,
   getWithdrawals,
@@ -430,9 +434,6 @@ export default function Home() {
             {current === 'ops.tracking' && <OpsTracking session={session} />}
             {current === 'ops.feedback' && <OpsFeedback session={session} />}
             {current === 'content.audit' && <ContentAudit session={session} />}
-            {current === 'content.report' && <ContentReport session={session} />}
-            {current === 'content.distribution' && <ContentDistribution session={session} />}
-            {current === 'content.editorial' && <ContentEditorial session={session} />}
             {current === 'trade.funds' && <TradeFunds session={session} />}
             {current === 'trade.orders' && <TradeOrders session={session} />}
             {current === 'trade.disputes' && <TradeDisputes session={session} />}
@@ -1910,8 +1911,19 @@ function ReviewActionPanel({
   )
 }
 
-type AuditTab = 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea'
-const AUDIT_TABS: { key: AuditTab; label: string }[] = [
+
+
+/* ============================================================
+   内容管理（统一页 — 合并了帖子/资源/服务/Idea/举报/下架）
+   - Tab：全部 / 帖子 / 视频 / 模型 / 数据集 / Skills / MCP / 服务 / Idea
+   - 列表卡片：标题 · 作者 · 时间 · 推荐开关 · 收藏/点赞/阅读/打赏计数
+   - 被举报内容自动置顶；点击右侧预览；按钮区提供：预览/推荐/取消推荐/处理举报
+   - “处理举报”面板可选择：下架（需要原因，同时通知作者 + 举报者）、仅回复举报者（站内信）
+   ============================================================ */
+
+type ContentTab = 'all' | 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea'
+const CONTENT_TABS: { key: ContentTab; label: string }[] = [
+  { key: 'all',     label: '全部' },
   { key: 'post',    label: '帖子' },
   { key: 'video',   label: '视频' },
   { key: 'model',   label: '模型' },
@@ -1921,118 +1933,307 @@ const AUDIT_TABS: { key: AuditTab; label: string }[] = [
   { key: 'service', label: '服务' },
   { key: 'idea',    label: 'Idea' },
 ]
+const CONTENT_TYPE_LABEL: Record<string, string> = {
+  post: '帖子', video: '视频', model: '模型', dataset: '数据集', skill: 'Skill', mcp: 'MCP', service: '服务', idea: 'Idea', tool: '工具',
+}
+
+/** 统一推理一条记录的 sourceType（后端返回 可能是 sourceType / type / category） */
+function inferSourceType(item: any, fallback: ContentTab): string {
+  return (item?.sourceType || item?.type || (fallback !== 'all' ? fallback : 'post')) as string
+}
+
+/** 从一条内容提取指标（兼容旧版、新版 metrics） */
+function extractMetrics(item: any): { likes: number; views: number; collects: number; comments: number; rewards: number; rewardPoints: number } {
+  const m = item?.metrics || {}
+  return {
+    likes: m.likes ?? item.likesCount ?? item.likeCount ?? 0,
+    views: m.views ?? item.viewsCount ?? item.viewCount ?? 0,
+    collects: m.collects ?? item.collectsCount ?? item.bookmarksCount ?? 0,
+    comments: m.comments ?? item.commentsCount ?? item.reviewsCount ?? 0,
+    rewards: m.rewards ?? item.rewardsCount ?? 0,
+    rewardPoints: m.rewardPoints ?? item.rewardPoints ?? 0,
+  }
+}
 
 function ContentAudit({ session }: { session: AdminSession }) {
-  const [tab, setTab] = useState<AuditTab>('post')
-  const [selectedId, setSelectedId] = useState<string>('')
+  const [tab, setTab] = useState<ContentTab>('all')
+  const [keyword, setKeyword] = useState('')
+  const [keywordInput, setKeywordInput] = useState('')
+  const [selectedKey, setSelectedKey] = useState<string>('')
   const [actionLoading, setActionLoading] = useState(false)
+  const [showReportPanel, setShowReportPanel] = useState(false)
+  const [reportMode, setReportMode] = useState<'takedown' | 'reply' | null>(null)
+  const [reportText, setReportText] = useState('')
+  const [reportsMap, setReportsMap] = useState<Record<string, AdminReportSummary>>({})
 
-  // 各类型数据加载
-  const postsApi   = useApi(() => getPosts(session, { pageSize: 50, status: 'all' }), [session])
-  const resourcesApi = useApi(() => getResources(session, { pageSize: 50, type: tab === 'post' ? 'all' : tab, status: 'all' }), [session, tab])
-  const ideasApi   = useApi(() => getIdeas(session, { pageSize: 50, status: 'all' }), [session])
-  const servicesApi = useApi(() => getServices(session, { pageSize: 50, status: 'all' }), [session])
+  // 拉取多个源的内容
+  const wantPosts = tab === 'all' || tab === 'post'
+  const wantServices = tab === 'all' || tab === 'service'
+  const wantIdeas = tab === 'all' || tab === 'idea'
 
-  // 根据当前 tab 选择数据源
-  const getTabData = () => {
-    if (tab === 'post') return { items: postsApi.data?.items || [], loading: postsApi.loading, reload: postsApi.reload }
-    if (tab === 'idea') return { items: ideasApi.data?.items || [], loading: ideasApi.loading, reload: ideasApi.reload }
-    if (tab === 'service') return { items: servicesApi.data?.items || [], loading: servicesApi.loading, reload: servicesApi.reload }
-    return { items: resourcesApi.data?.items || [], loading: resourcesApi.loading, reload: resourcesApi.reload }
-  }
-  const { items: allItems, loading, reload } = getTabData()
+  // 资源接口需要 type 单各调用，但 'all' 时后端会一次返回多类；
+  // 为避免重复，这里在 'all' 时只使用 resources(type='all')，帖子/服务/idea 仍需专门接口。
+  const postsApi = useApi(() => wantPosts ? getPosts(session, { pageSize: 60, status: 'all', query: keyword || undefined }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab, keyword])
+  const resourcesApi = useApi(
+    () => (tab === 'all' || ['video', 'model', 'dataset', 'skill', 'mcp'].includes(tab))
+      ? getResources(session, { pageSize: 60, type: tab === 'all' ? 'all' : tab, status: 'all' })
+      : Promise.resolve({ items: [], total: 0 } as any),
+    [session, tab],
+  )
+  const servicesApi = useApi(() => wantServices ? getServices(session, { pageSize: 60, status: 'all' }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab])
+  const ideasApi = useApi(() => wantIdeas ? getIdeas(session, { pageSize: 60, status: 'all' }) : Promise.resolve({ items: [], total: 0 } as any), [session, tab])
 
-  // 待审核置顶，已审核在后
-  const isPending = (item: any) => {
-    const rs = item.reviewStatus || item.status || ''
-    return rs === 'pending' || rs === '' || rs === 'PENDING'
-  }
-  const items = [
-    ...allItems.filter(isPending),
-    ...allItems.filter((i: any) => !isPending(i)),
-  ]
+  const loading = postsApi.loading || resourcesApi.loading || servicesApi.loading || ideasApi.loading
 
-  const selected = items.find((x: any) => x.id === selectedId) || items[0]
+  const reloadAll = useCallback(() => {
+    postsApi.reload()
+    resourcesApi.reload()
+    servicesApi.reload()
+    ideasApi.reload()
+  }, [postsApi, resourcesApi, servicesApi, ideasApi])
 
-  // 切换 tab 时清空选中
-  const handleTabChange = (t: AuditTab) => {
-    setTab(t)
-    setSelectedId('')
-  }
+  // 汇总为统一数据源
+  const merged = useMemo(() => {
+    const list: any[] = []
+    const pushAll = (items: any[] | undefined, defaultType: string) => {
+      if (!Array.isArray(items)) return
+      for (const x of items) {
+        const sourceType = inferSourceType(x, defaultType as ContentTab)
+        if (tab !== 'all') {
+          // 手动过滤：防止接口返回了他类
+          if (sourceType !== tab) continue
+        }
+        list.push({ ...x, sourceType })
+      }
+    }
+    if (wantPosts) pushAll(postsApi.data?.items, 'post')
+    if (resourcesApi.data?.items) {
+      // resourcesApi 只在需要时包含资源类型
+      pushAll(resourcesApi.data.items, tab === 'all' ? 'model' : tab)
+    }
+    if (wantServices) pushAll(servicesApi.data?.items, 'service')
+    if (wantIdeas) pushAll(ideasApi.data?.items, 'idea')
+    return list
+  }, [tab, wantPosts, wantServices, wantIdeas, postsApi.data, resourcesApi.data, servicesApi.data, ideasApi.data])
 
-  // 执行审核动作
-  const doAction = async (action: 'approve' | 'suggest' | 'reject', note?: string) => {
-    if (!selected) return
+  // 加载举报汇总（被举报置顶）
+  useEffect(() => {
+    let alive = true
+    if (!merged.length) { setReportsMap({}); return }
+    const targets = merged
+      .filter((x) => x.sourceType !== 'tool') // 举报 enum 中不含 tool
+      .map((x) => ({ targetType: x.sourceType, targetId: x.id }))
+    lookupReports(session, targets)
+      .then((r) => { if (alive) setReportsMap(r.reports || {}) })
+      .catch(() => { if (alive) setReportsMap({}) })
+    return () => { alive = false }
+  }, [session, merged])
+
+  // 商业排序：被举报置顶 → 待审核 → 其他，后续按 updatedAt/createdAt 递减
+  const sortedItems = useMemo(() => {
+    const reportKey = (x: any) => `${x.sourceType}:${x.id}`
+    const reportCount = (x: any) => reportsMap[reportKey(x)]?.count || 0
+    const isPending = (x: any) => {
+      const rs = (x.reviewStatus || x.status || '').toString().toLowerCase()
+      return rs === 'pending' || rs === ''
+    }
+    const lower = keyword.trim().toLowerCase()
+    return [...merged]
+      .filter((x) => {
+        if (!lower) return true
+        const title = (x.title || x.name || x.displayName || '').toLowerCase()
+        const author = (x.author?.nickname || x.author?.username || '').toLowerCase()
+        return title.includes(lower) || author.includes(lower)
+      })
+      .sort((a, b) => {
+        const ra = reportCount(a)
+        const rb = reportCount(b)
+        if (ra !== rb) return rb - ra
+        const pa = isPending(a) ? 1 : 0
+        const pb = isPending(b) ? 1 : 0
+        if (pa !== pb) return pb - pa
+        const ta = new Date(a.updatedAt || a.createdAt || 0).getTime()
+        const tb = new Date(b.updatedAt || b.createdAt || 0).getTime()
+        return tb - ta
+      })
+  }, [merged, keyword, reportsMap])
+
+  const selected = useMemo(() => {
+    if (!sortedItems.length) return null
+    const found = sortedItems.find((x) => `${x.sourceType}:${x.id}` === selectedKey)
+    return found || sortedItems[0]
+  }, [sortedItems, selectedKey])
+
+  const selectedReport = selected ? reportsMap[`${selected.sourceType}:${selected.id}`] : null
+
+  // 推荐/取消推荐仅帖子下架中可用；其他资源也可用 reviewResource feature，但后端现未实现。这里限制为帖子。
+  const supportFeature = (it: any) => it?.sourceType === 'post'
+
+  const onToggleFeature = async (it: any) => {
+    if (!it) return
     setActionLoading(true)
     try {
-      if (tab === 'post') {
-        await reviewPost(session, selected.id, action === 'reject' ? 'reject' : action, note)
-      } else if (tab === 'idea') {
-        await reviewIdea(session, selected.id, action as any, note)
-      } else if (tab === 'service') {
-        await reviewService(session, selected.id, action as any, note)
-      } else {
-        await reviewResource(session, tab, selected.id, action === 'reject' ? 'reject' : action as any, note)
-      }
-      const msg = action === 'approve' ? '审核通过，已通知作者'
-        : action === 'suggest' ? '建议已发送，已通知作者'
-        : '已驳回，内容退回草稿，已通知作者'
-      showToast(msg)
-      reload()
+      const next = it.featured ? 'unfeature' : 'feature'
+      await reviewPost(session, it.id, next, next === 'feature' ? '编辑推荐' : '取消推荐')
+      showToast(next === 'feature' ? '已推荐' : '已取消推荐')
+      reloadAll()
     } catch (e: any) {
-      showToast(e.message || '操作失败')
+      showToast(e?.message || '操作失败')
     } finally {
       setActionLoading(false)
     }
   }
 
-  // 右侧预览：帖子用 LivePreview，其他用 ResourcePreviewPanel
+  const onSubmitReport = async () => {
+    if (!selected) return
+    const text = reportText.trim()
+    if (!text) { showToast(reportMode === 'takedown' ? '请填写下架原因' : '请填写回复内容'); return }
+    setActionLoading(true)
+    try {
+      if (reportMode === 'takedown') {
+        const res = await takedownContent(session, {
+          sourceType: selected.sourceType,
+          sourceId: selected.id,
+          reason: text,
+          reportIds: selectedReport?.reportIds,
+        })
+        showToast(`已下架。通知作者${res.notifiedAuthor ? '×1' : '×0'}，举报者×${res.notifiedReporters}`)
+      } else if (reportMode === 'reply') {
+        const res = await replyReporters(session, {
+          sourceType: selected.sourceType,
+          sourceId: selected.id,
+          message: text,
+          reportIds: selectedReport?.reportIds,
+          markStatus: 'reviewing',
+        })
+        showToast(`已回复举报者 × ${res.notified}`)
+      }
+      setReportMode(null); setReportText(''); setShowReportPanel(false)
+      reloadAll()
+    } catch (e: any) {
+      showToast(e?.message || '操作失败')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  // 预览区
   const renderPreview = () => {
     if (!selected) return <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>请从左侧选择内容</div>
+    const m = extractMetrics(selected)
+    const rs = (selected.reviewStatus || selected.status || 'pending').toString().toLowerCase()
     return (
       <div style={{ display: 'grid', gap: 12 }}>
-        {/* 顶栏元信息 */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 15, color: '#111827', marginBottom: 2 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 10, padding: '2px 7px', borderRadius: 999, background: '#f1f5f9', color: '#475569' }}>{CONTENT_TYPE_LABEL[selected.sourceType] || selected.sourceType}</span>
+              {selectedReport && selectedReport.count > 0 && (
+                <span style={{ fontSize: 10, padding: '2px 7px', borderRadius: 999, background: '#fee2e2', color: '#b91c1c', fontWeight: 600 }}>被举报 × {selectedReport.count}</span>
+              )}
+              <ReviewStatusBadge status={rs === 'published' ? 'approved' : rs} />
+            </div>
+            <div style={{ fontWeight: 700, fontSize: 16, color: '#111827', marginTop: 6 }}>
               {selected.title || selected.name || selected.displayName || '无标题'}
             </div>
-            <div style={{ fontSize: 11, color: '#6b7280' }}>
+            <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
               {selected.author?.nickname || selected.author?.username || '-'}
-              {selected.createdAt ? ` · ${new Date(selected.createdAt).toLocaleDateString('zh-CN')}` : ''}
-              {selected.type ? ` · ${selected.type}` : ''}
-              {selected.category ? ` · ${selected.category}` : ''}
+              {selected.createdAt && ` · 创建于 ${formatTime(selected.createdAt)}`}
+              {selected.updatedAt && ` · 更新于 ${formatTime(selected.updatedAt)}`}
             </div>
           </div>
-          <ReviewStatusBadge status={selected.reviewStatus || (selected.status === 'ACTIVE' ? 'approved' : selected.status === 'REJECTED' ? 'rejected' : 'pending')} />
         </div>
 
-        {/* 内容预览 */}
-        {tab === 'post'
+        {/* 指标卡 */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 6, padding: 10, background: '#f8fafc', borderRadius: 8 }}>
+          <MetricCell label="阅读" value={m.views} />
+          <MetricCell label="点赞" value={m.likes} />
+          <MetricCell label="收藏" value={m.collects} />
+          <MetricCell label="打赏" value={m.rewards} />
+          <MetricCell label="评论" value={m.comments} />
+        </div>
+
+        {/* 主预览 */}
+        {selected.sourceType === 'post'
           ? <LivePreview item={selected} itemId={selected.id} fetchDetail={(id) => getPostDetail(session, id)} />
           : <ResourcePreviewPanel item={selected} />
         }
 
-        {/* 审核操作面板 */}
-        <ReviewActionPanel
-          loading={actionLoading}
-          onApprove={() => doAction('approve')}
-          onSuggest={(note) => doAction('suggest', note)}
-          onReject={(reason) => doAction('reject', reason)}
-        />
+        {/* 举报详情 */}
+        {selectedReport && selectedReport.count > 0 && (
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid #fecaca', background: '#fff7f7' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#b91c1c', marginBottom: 6 }}>
+              举报详情（共 {selectedReport.count} 条 · 最新状态：{selectedReport.latestStatus}）
+            </div>
+            <div style={{ fontSize: 12, color: '#7f1d1d', lineHeight: 1.6 }}>
+              最新举报原因：{selectedReport.latestReason || '未填写'}
+            </div>
+            {selectedReport.reporters?.length > 0 && (
+              <div style={{ fontSize: 11, color: '#9f1239', marginTop: 6 }}>
+                举报者：{selectedReport.reporters.map((r) => r.nickname || r.username || r.id).slice(0, 5).join(', ')}
+                {selectedReport.reporters.length > 5 ? ` 等 ${selectedReport.reporters.length} 人` : ''}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 下方操作区 */}
+        <div style={{ borderTop: '1px solid #e5e7eb', paddingTop: 12, marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {supportFeature(selected) && (
+            selected.featured
+              ? <button className="btn btn-sm" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>取消推荐</button>
+              : <button className="btn btn-sm btn-p" onClick={() => onToggleFeature(selected)} disabled={actionLoading}>设为推荐</button>
+          )}
+          <button
+            className="btn btn-sm"
+            style={{ background: selectedReport?.count ? '#dc2626' : '#fef2f2', color: selectedReport?.count ? '#fff' : '#dc2626', borderColor: selectedReport?.count ? '#dc2626' : 'rgba(239,68,68,0.2)' }}
+            onClick={() => { setShowReportPanel(true); setReportMode('takedown'); setReportText('') }}
+          >处理举报 / 下架</button>
+        </div>
+
+        {/* 下架 / 回复表单 */}
+        {showReportPanel && (
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid #fca5a5', background: '#fef2f2' }}>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+              <button className={`btn btn-xs ${reportMode === 'takedown' ? 'btn-p' : ''}`} onClick={() => setReportMode('takedown')}>下架（通知作者{selectedReport?.count ? ' + 举报者' : ''}）</button>
+              <button className={`btn btn-xs ${reportMode === 'reply' ? 'btn-p' : ''}`} onClick={() => setReportMode('reply')} disabled={!selectedReport?.count}>仅回复举报者</button>
+              <button className="btn btn-xs" style={{ marginLeft: 'auto' }} onClick={() => { setShowReportPanel(false); setReportMode(null); setReportText('') }}>取消</button>
+            </div>
+            <div style={{ fontSize: 11, color: '#7f1d1d', marginBottom: 6 }}>
+              {reportMode === 'takedown'
+                ? `下架后内容将从社区下线；会通知作者${selectedReport?.count ? '并同步通知所有举报者' : ''}。下架原因必填。`
+                : '仅以站内信形式回复举报者，不下架内容。'}
+            </div>
+            <textarea
+              value={reportText}
+              onChange={(e) => setReportText(e.target.value)}
+              rows={3}
+              placeholder={reportMode === 'takedown' ? '请输入下架原因，如：违反社区公约、侵权、不实信息…' : '请输入需发送给举报者的回复内容'}
+              style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                className="btn btn-xs"
+                style={{ background: reportMode === 'takedown' ? '#dc2626' : '#2563eb', color: '#fff' }}
+                onClick={onSubmitReport}
+                disabled={actionLoading || !reportMode}
+              >{reportMode === 'takedown' ? '确认下架' : '发送回复'}</button>
+            </div>
+          </div>
+        )}
       </div>
     )
   }
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      {/* 胶囊 Tab 栏 */}
+      {/* 顶部 Tab 栏 */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <div style={{ display: 'flex', gap: 4, padding: '4px', background: '#f1f5f9', borderRadius: 999, flexWrap: 'wrap' }}>
-          {AUDIT_TABS.map(t => (
+          {CONTENT_TABS.map(t => (
             <button
               key={t.key}
-              onClick={() => handleTabChange(t.key)}
+              onClick={() => { setTab(t.key); setSelectedKey('') }}
               style={{
                 padding: '5px 14px',
                 borderRadius: 999,
@@ -2048,40 +2249,83 @@ function ContentAudit({ session }: { session: AdminSession }) {
             >{t.label}</button>
           ))}
         </div>
-        <button className="btn btn-xs" onClick={reload} style={{ marginLeft: 'auto' }}>刷新</button>
+        <input
+          value={keywordInput}
+          onChange={(e) => setKeywordInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') setKeyword(keywordInput.trim()) }}
+          placeholder="搜索标题 / 作者"
+          style={{ marginLeft: 8, padding: '6px 10px', fontSize: 12, border: '1px solid #e2e8f0', borderRadius: 6, minWidth: 200 }}
+        />
+        <button className="btn btn-xs" onClick={() => setKeyword(keywordInput.trim())}>搜索</button>
+        <button className="btn btn-xs" onClick={reloadAll} style={{ marginLeft: 'auto' }}>刷新</button>
       </div>
 
-      {/* 双栏布局 */}
       {loading ? <Loading /> : (
         <div className="admin-split">
-          {/* 左侧：待审核列表 */}
+          {/* 左侧列表 */}
           <div className="admin-select-list" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
-            {items.length === 0 && <Empty text="暂无内容" />}
-            {items.map((item: any) => {
-              const rs = item.reviewStatus || (item.status === 'ACTIVE' ? 'approved' : item.status === 'REJECTED' ? 'rejected' : 'pending')
-              const isActive = (selectedId || items[0]?.id) === item.id
+            {sortedItems.length === 0 && <Empty text="暂无内容" />}
+            {sortedItems.map((item) => {
+              const key = `${item.sourceType}:${item.id}`
+              const m = extractMetrics(item)
+              const rep = reportsMap[key]
+              const rs = (item.reviewStatus || item.status || 'pending').toString().toLowerCase()
+              const isActive = (selectedKey || `${sortedItems[0].sourceType}:${sortedItems[0].id}`) === key
+              const reported = rep && rep.count > 0
               return (
                 <div
-                  key={item.id}
+                  key={key}
                   className={`admin-select-item ${isActive ? 'active' : ''}`}
-                  onClick={() => setSelectedId(item.id)}
-                  style={{ borderLeft: rs === 'pending' ? '3px solid #f59e0b' : rs === 'approved' ? '3px solid #10b981' : rs === 'suggested' ? '3px solid #3b82f6' : '3px solid #ef4444' }}
+                  onClick={() => setSelectedKey(key)}
+                  style={{
+                    borderLeft: reported
+                      ? '3px solid #dc2626'
+                      : rs === 'pending' ? '3px solid #f59e0b'
+                      : (rs === 'approved' || rs === 'published') ? '3px solid #10b981'
+                      : rs === 'suggested' ? '3px solid #3b82f6'
+                      : '3px solid #cbd5e1',
+                    background: reported ? '#fff7f7' : undefined,
+                  }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                    <strong style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {item.title || item.name || item.displayName || '无标题'}
-                    </strong>
-                    <ReviewStatusBadge status={rs} />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>{CONTENT_TYPE_LABEL[item.sourceType] || item.sourceType}</span>
+                        {reported && <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 999, background: '#fee2e2', color: '#b91c1c', fontWeight: 600 }}>被举报 × {rep.count}</span>}
+                        {item.featured && <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 999, background: '#fef3c7', color: '#92400e', fontWeight: 600 }}>推荐</span>}
+                      </div>
+                      <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.title || item.name || item.displayName || '无标题'}
+                      </strong>
+                      <span style={{ fontSize: 11, color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.author?.nickname || item.author?.username || '-'}
+                        {item.createdAt ? ` · ${formatTime(item.createdAt)}` : ''}
+                      </span>
+                      <span style={{ fontSize: 10.5, color: '#94a3b8', display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+                        <span>阅 {m.views}</span>
+                        <span>赞 {m.likes}</span>
+                        <span>藏 {m.collects}</span>
+                        <span>赏 {m.rewards}</span>
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end', flexShrink: 0 }}>
+                      <ReviewStatusBadge status={rs === 'published' ? 'approved' : rs} />
+                      {supportFeature(item) && (
+                        <button
+                          className="btn btn-xs"
+                          style={{ background: item.featured ? '#fef3c7' : '#fff', color: item.featured ? '#92400e' : '#475569', borderColor: item.featured ? '#fcd34d' : '#e2e8f0' }}
+                          onClick={(e) => { e.stopPropagation(); onToggleFeature(item) }}
+                          disabled={actionLoading}
+                        >{item.featured ? '取消推荐' : '推荐'}</button>
+                      )}
+                    </div>
                   </div>
-                  <p style={{ fontSize: 11, color: '#7f8ba3', marginTop: 2 }}>
-                    {item.author?.nickname || item.author?.username || item.author?.name || '-'}
-                  </p>
                 </div>
               )
             })}
           </div>
 
-          {/* 右侧：内容预览 + 审核操作 */}
+          {/* 右侧预览区 */}
           <div className="admin-preview" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
             {renderPreview()}
           </div>
@@ -2091,274 +2335,14 @@ function ContentAudit({ session }: { session: AdminSession }) {
   )
 }
 
-/* ============================================================
-   内容管理 · 举报处理（真实API）
-   ============================================================ */
-function ContentReport({ session }: { session: AdminSession }) {
-  const [selectedId, setSelectedId] = useState('')
-  const { data, loading, error, reload } = useApi(() => getReports(session, { pageSize: 20 }), [session])
-
-  const items = data?.items || []
-  const selected = items.find((r: any) => r.id === selectedId) || items[0]
-
-  if (loading) return <Loading />
-  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
-
+function MetricCell({ label, value }: { label: string; value: number | string }) {
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="admin-split">
-        <div className="admin-select-list">
-          {items.map((r: any) => (
-            <div key={r.id} className={`admin-select-item ${(selectedId || items[0]?.id) === r.id ? 'active' : ''}`} onClick={() => setSelectedId(r.id)}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong style={{ fontSize: 12 }}>{r.targetType}: {r.reason?.slice(0, 20) || '举报'}</strong>
-                <Tag text={r.status} />
-              </div>
-              <p style={{ fontSize: 11, color: '#7f8ba3' }}>举报人：{r.reporter?.nickname || r.reporter?.username || '匿名'}</p>
-            </div>
-          ))}
-          {items.length === 0 && <Empty text="暂无举报" />}
-        </div>
-        {selected && (
-          <div className="admin-preview">
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-              <div>
-                <div className="admin-card-title">举报详情</div>
-                <div className="admin-card-sub">举报类型：{selected.targetType} · 举报人：{selected.reporter?.nickname || selected.reporter?.username || '匿名'}</div>
-              </div>
-              <Tag text={selected.status} />
-            </div>
-            <div className="admin-meta-grid">
-              <div className="admin-meta-cell"><span>举报原因</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.reason || '-'}</strong></div>
-              <div className="admin-meta-cell"><span>举报时间</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{formatTime(selected.createdAt)}</strong></div>
-              <div className="admin-meta-cell"><span>目标ID</span><strong style={{ fontSize: 11, fontWeight: 400 }}>{selected.targetId?.slice(0, 12) || '-'}</strong></div>
-            </div>
-            <div className="admin-preview-copy">{selected.description || selected.reason || '无详细描述'}</div>
-            <div className="admin-inline-actions" style={{ marginTop: 14 }}>
-              <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                resolveReport(session, selected.id, 'accept', '举报成立，已处理').then(() => { showToast('已处理举报'); reload() }).catch(e => showToast(e.message))
-              }}>确认举报并处理</button>
-              <button className="btn btn-xs" onClick={() => {
-                resolveReport(session, selected.id, 'reviewing', '加入观察').then(() => { showToast('已加入观察'); reload() }).catch(e => showToast(e.message))
-              }}>加入观察</button>
-              <button className="btn btn-xs" onClick={() => {
-                resolveReport(session, selected.id, 'dismiss', '举报不成立').then(() => { showToast('已驳回举报'); reload() }).catch(e => showToast(e.message))
-              }}>驳回</button>
-            </div>
-          </div>
-        )}
-      </div>
+    <div style={{ textAlign: 'center' }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{value ?? 0}</div>
+      <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>{label}</div>
     </div>
   )
 }
-
-/* ============================================================
-   内容管理 · 内容管理（流量分发 — 帖子权重管理）
-   ============================================================ */
-function ContentDistribution({ session }: { session: AdminSession }) {
-  const { data, loading, error, reload } = useApi(() => getPosts(session, { pageSize: 30, status: 'all' }), [session])
-
-  if (loading) return <Loading />
-  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
-
-  return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">内容流量分发</div>
-          <div className="admin-card-sub">帖子管理 — 推荐、隐藏与下架（共 {data?.total ?? 0} 条）</div>
-        </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead><tr><th>标题</th><th>作者</th><th>状态</th><th>浏览</th><th>点赞</th><th>创建时间</th><th>操作</th></tr></thead>
-            <tbody>
-              {(data?.items || []).map((d: any) => (
-                <tr key={d.id}>
-                  <td><strong>{d.title || '无标题'}</strong></td>
-                  <td>{d.author?.nickname || d.author?.username || '-'}</td>
-                  <td><Tag text={d.status} /></td>
-                  <td>{d.viewCount ?? 0}</td>
-                  <td>{d.likeCount ?? 0}</td>
-                  <td>{formatTime(d.createdAt)}</td>
-                  <td>
-                    <div className="admin-inline-actions">
-                      <button className="btn btn-xs btn-p" onClick={() => {
-                        reviewPost(session, d.id, 'feature', '编辑推荐').then(() => { showToast(`已推荐"${d.title}"`); reload() }).catch(e => showToast(e.message))
-                      }}>推荐</button>
-                      <button className="btn btn-xs" onClick={() => {
-                        reviewPost(session, d.id, 'hide', '隐藏').then(() => { showToast(`已隐藏"${d.title}"`); reload() }).catch(e => showToast(e.message))
-                      }}>隐藏</button>
-                      <button className="btn btn-xs" style={{ background: '#fef2f2', color: '#dc2626', borderColor: 'rgba(239,68,68,0.2)' }} onClick={() => {
-                        reviewPost(session, d.id, 'takedown', '下架').then(() => { showToast(`已下架"${d.title}"`); reload() }).catch(e => showToast(e.message))
-                      }}>下架</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af' }}>暂无内容</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/* ============================================================
-   内容管理 · 编辑推荐（资源管理）
-   ============================================================ */
-function ContentEditorial({ session }: { session: AdminSession }) {
-  const [statusFilter, setStatusFilter] = useState('pending')
-  const [typeFilter, setTypeFilter] = useState('all')
-  const [expandedId, setExpandedId] = useState<string>('')
-  const [rejectId, setRejectId] = useState<string>('')
-  const [rejectReason, setRejectReason] = useState('')
-  const { data, loading, error, reload } = useApi(() => getResources(session, { pageSize: 50, type: typeFilter, status: statusFilter }), [session, statusFilter, typeFilter])
-
-  if (loading) return <Loading />
-  if (error) return <div className="admin-card" style={{ padding: 20, color: '#dc2626' }}>加载失败：{error} <button className="btn btn-xs" onClick={reload}>重试</button></div>
-
-  const statusTabs = [
-    { key: 'pending', label: '待审核' },
-    { key: 'all', label: '全部' },
-    { key: 'published', label: '已通过' },
-    { key: 'rejected', label: '已拒绝' },
-    { key: 'paused', label: '已暂停' },
-  ]
-  const typeTabs = [
-    { key: 'all', label: '全部类型' },
-    { key: 'model', label: '模型' },
-    { key: 'dataset', label: '数据集' },
-    { key: 'tool', label: '工具' },
-    { key: 'skill', label: 'Skill' },
-    { key: 'mcp', label: 'MCP' },
-    { key: 'video', label: '视频' },
-    { key: 'service', label: '服务' },
-  ]
-
-  const handleReject = (r: any) => {
-    if (!rejectReason.trim()) { showToast('请填写打回理由'); return }
-    reviewResource(session, r.type || 'tool', r.id, 'reject', rejectReason.trim())
-      .then(() => { showToast('已拒绝，已通知作者'); setRejectId(''); setRejectReason(''); reload() })
-      .catch(e => showToast(e.message))
-  }
-
-  return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="admin-card admin-table-card">
-        <div style={{ padding: '14px 14px 0' }}>
-          <div className="admin-card-title">资源审核管理</div>
-          <div className="admin-card-sub">社区用户提交的资源需审核通过后才会在社区展示（共 {data?.total ?? 0} 条）。点击资源名称可展开预览。</div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-            {statusTabs.map(t => (
-              <button key={t.key} className={`btn btn-sm ${statusFilter === t.key ? 'btn-p' : ''}`} onClick={() => setStatusFilter(t.key)}>{t.label}</button>
-            ))}
-            <span style={{ width: 1, background: '#e5e7eb', margin: '0 4px' }} />
-            {typeTabs.map(t => (
-              <button key={t.key} className={`btn btn-sm ${typeFilter === t.key ? 'btn-p' : ''}`} onClick={() => setTypeFilter(t.key)}>{t.label}</button>
-            ))}
-          </div>
-        </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead><tr><th>名称</th><th>类型</th><th>提交者</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
-            <tbody>
-              {(data?.items || []).map((r: any) => (
-                <React.Fragment key={r.id}>
-                  <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedId(expandedId === r.id ? '' : r.id)}>
-                    <td><strong style={{ color: '#B8860B' }}>{r.name || r.title || '未命名'}</strong> <span style={{ fontSize: 10, color: '#9ca3af' }}>{expandedId === r.id ? '▲' : '▼'}</span></td>
-                    <td><Tag text={r.type || r.category || '-'} /></td>
-                    <td>{r.submitter?.nickname || r.submitter?.username || r.author?.nickname || '-'}</td>
-                    <td><Tag text={r.status} /></td>
-                    <td>{formatTime(r.createdAt)}</td>
-                    <td>
-                      <div className="admin-inline-actions" onClick={e => e.stopPropagation()}>
-                        {(r.status === 'pending' || r.status === 'paused' || r.status === 'rejected') && (
-                          <button className="btn btn-xs btn-p" onClick={() => {
-                            reviewResource(session, r.type || 'tool', r.id, 'approve', '审核通过').then(() => { showToast('审核通过，已通知作者'); reload() }).catch(e => showToast(e.message))
-                          }}>通过</button>
-                        )}
-                        {(r.status === 'pending' || r.status === 'published') && (
-                          <button className="btn btn-xs" style={{ color: '#dc2626' }} onClick={() => { setRejectId(r.id); setRejectReason('') }}>拒绝</button>
-                        )}
-                        {r.status === 'published' && (
-                          <button className="btn btn-xs" onClick={() => {
-                            reviewResource(session, r.type || 'tool', r.id, 'pause', '暂停展示').then(() => { showToast('已暂停展示'); reload() }).catch(e => showToast(e.message))
-                          }}>暂停</button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {/* 展开预览行 */}
-                  {expandedId === r.id && (
-                    <tr>
-                      <td colSpan={6} style={{ padding: 0 }}>
-                        <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
-                          {/* 描述/简介 */}
-                          {(r.description || r.tagline || r.excerpt) && (
-                            <div style={{ marginBottom: 10 }}>
-                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>描述</div>
-                              <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{r.description || r.tagline || r.excerpt}</div>
-                            </div>
-                          )}
-                          {/* 封面/图标 */}
-                          {(r.cover || r.icon || r.thumbnail) && (
-                            <div style={{ marginBottom: 10 }}>
-                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>封面/图标</div>
-                              <img src={r.cover || r.icon || r.thumbnail} alt="封面" style={{ maxWidth: 300, maxHeight: 180, borderRadius: 6, border: '1px solid #e5e7eb', objectFit: 'cover' }} />
-                            </div>
-                          )}
-                          {/* 视频预览 */}
-                          {(r.type === 'video' && (r.playUrl || r.url || r.videoUrl)) && (
-                            <div style={{ marginBottom: 10 }}>
-                              <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4, fontWeight: 600 }}>视频预览</div>
-                              <video src={r.playUrl || r.url || r.videoUrl} controls style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 6, background: '#000' }} />
-                            </div>
-                          )}
-                          {/* 其他元信息 */}
-                          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 11, color: '#6b7280' }}>
-                            {r.url && <span>链接：<a href={r.url} target="_blank" rel="noreferrer" style={{ color: '#B8860B' }}>{r.url}</a></span>}
-                            {r.tags && <span>标签：{Array.isArray(r.tags) ? r.tags.join(', ') : r.tags}</span>}
-                            {r.downloads !== undefined && <span>下载量：{r.downloads}</span>}
-                            {r.likes !== undefined && <span>点赞：{r.likes}</span>}
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  {/* 打回理由输入行 */}
-                  {rejectId === r.id && (
-                    <tr>
-                      <td colSpan={6} style={{ padding: 0 }}>
-                        <div style={{ padding: '12px 16px', background: '#fef2f2', borderTop: '1px solid #fecaca' }}>
-                          <div style={{ fontSize: 12, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>打回理由（必填，将通知作者）</div>
-                          <textarea
-                            value={rejectReason}
-                            onChange={e => setRejectReason(e.target.value)}
-                            placeholder="请输入打回理由，例如：资源描述不完整、内容不符合规范等"
-                            rows={2}
-                            style={{ width: '100%', padding: 8, fontSize: 12, borderRadius: 6, border: '1px solid #fca5a5', resize: 'vertical', fontFamily: 'inherit' }}
-                            onClick={e => e.stopPropagation()}
-                          />
-                          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                            <button className="btn btn-xs" style={{ background: '#dc2626', color: '#fff' }} onClick={e => { e.stopPropagation(); handleReject(r) }}>确认拒绝</button>
-                            <button className="btn btn-xs" onClick={e => { e.stopPropagation(); setRejectId('') }}>取消</button>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-              {(!data?.items || data.items.length === 0) && <tr><td colSpan={6} style={{ textAlign: 'center', color: '#9ca3af' }}>{statusFilter === 'pending' ? '暂无待审核资源' : '暂无资源'}</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 
 /* ============================================================
    交易管理 · 资金交易（真实API）

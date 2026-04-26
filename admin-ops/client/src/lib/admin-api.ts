@@ -273,6 +273,74 @@ export async function resolveReport(session: AdminSession, reportId: string, act
   })
 }
 
+/* ===== 内容管理 — 统一举报/下架 ===== */
+
+export type AdminReportSummary = {
+  key: string
+  targetType: string
+  targetId: string
+  count: number
+  latestReportId: string
+  latestReason: string
+  latestStatus: string
+  latestCreatedAt: string
+  reporters: Array<{ id: string; nickname: string | null; username: string | null }>
+  reportIds: string[]
+}
+
+/** 批量查询一组内容上是否存在“活跃举报” */
+export async function lookupReports(
+  session: AdminSession,
+  targets: Array<{ targetType: string; targetId: string }>,
+  options: { includeResolved?: boolean } = {},
+) {
+  if (!targets.length) return { reports: {} as Record<string, AdminReportSummary> }
+  return request<{ reports: Record<string, AdminReportSummary> }>(`/admin/reports/lookup`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ targets, includeResolved: !!options.includeResolved }),
+  })
+}
+
+/** 统一下架接口：按 sourceType 下架并通知作者/举报者 */
+export async function takedownContent(
+  session: AdminSession,
+  payload: {
+    sourceType: string
+    sourceId: string
+    reason: string
+    reportIds?: string[]
+    replyToReporters?: string
+  },
+) {
+  return request<{ ok: boolean; resolvedReports: number; notifiedReporters: number; notifiedAuthor: number }>(`/admin/content/takedown`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅向举报者发送站内信回复，不下架内容 */
+export async function replyReporters(
+  session: AdminSession,
+  payload: {
+    sourceType: string
+    sourceId: string
+    message: string
+    reportIds?: string[]
+    markStatus?: 'reviewing' | 'dismiss' | 'keep'
+  },
+) {
+  return request<{ ok: boolean; notified: number; reports: number }>(`/admin/content/reply-reporters`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 /* ===== 财务管理 ===== */
 export async function getVerifications(session: AdminSession, params: { page?: number; pageSize?: number; status?: string; query?: string } = {}) {
   const { page = 1, pageSize = 20, status = 'all', query } = params

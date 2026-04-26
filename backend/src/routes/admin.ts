@@ -134,15 +134,27 @@ function serializePost(post: any) {
     excerpt: post.excerpt,
     type: String(post.type || '').toLowerCase(),
     category: post.category,
+    cover: post.cover ?? null,
+    tags: post.tags || [],
     visibility: String(post.visibility || '').toLowerCase(),
     featured: Boolean(post.featured),
     pinned: Boolean(post.pinned),
     status: post.deletedAt ? 'removed' : String(post.visibility || '').toUpperCase() === 'PRIVATE' ? 'hidden' : 'published',
+    reviewStatus: post.reviewStatus || null,
     score: post.score,
     createdAt: post.createdAt,
     updatedAt: post.updatedAt,
     publishedAt: post.publishedAt,
     deletedAt: post.deletedAt,
+    metrics: {
+      likes: post.likesCount ?? 0,
+      views: post.viewsCount ?? 0,
+      collects: post.collectsCount ?? 0,
+      comments: post.commentsCount ?? 0,
+      rewards: post.rewardsCount ?? 0,
+      rewardPoints: post.rewardPoints ?? 0,
+      rewardAmount: post.rewardAmount != null ? Number(post.rewardAmount) : 0,
+    },
     author: post.author
       ? {
           id: post.author.id,
@@ -379,6 +391,8 @@ function serializeResource(item: any, sourceType: string, moderation?: { status:
     category: item.category || item.license || item.modality || item.format || item.status || null,
     tags: item.tags || [],
     status: baseStatus,
+    cover: item.cover || item.thumbnail || item.icon || null,
+    featured: Boolean(item.featured),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     metrics: {
@@ -386,6 +400,9 @@ function serializeResource(item: any, sourceType: string, moderation?: { status:
       likes: item.likesCount || 0,
       views: item.viewsCount || 0,
       orders: item.ordersCount || 0,
+      collects: item.collectsCount || item.bookmarksCount || 0,
+      forks: item.forksCount || 0,
+      comments: item.commentsCount || item.reviewsCount || 0,
       rewards: item.rewardPoints || 0,
       price: Number(item.price || 0),
     },
@@ -1360,6 +1377,278 @@ export function registerAdminRoutes(app: FastifyInstance) {
     ])
 
     return { item: serializeAbuseReport(updated) }
+  })
+
+  /**
+   * 批量查询若干内容是否存在“活跃举报”（PENDING / IN_REVIEW），用于内容管理列表的“被举报置顶”能力。
+   * 入参：targets = [{ targetType: 'post' | 'video' | 'model' | ..., targetId: string }, ...]
+   * 出参：reports = { '[type]:[id]': { count, latestReportId, latestReason, status, reporters: [...] } }
+   */
+  app.post('/admin/reports/lookup', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      targets: z.array(z.object({
+        targetType: z.enum(['post', 'video', 'model', 'dataset', 'tool', 'skill', 'mcp', 'service', 'idea']),
+        targetId: z.string().min(1),
+      })).min(1).max(200),
+      includeResolved: z.boolean().optional().default(false),
+    }).parse(req.body || {})
+
+    const statusFilter: any = body.includeResolved ? undefined : { in: ['PENDING', 'IN_REVIEW'] }
+
+    const records = await app.prisma.abuseReport.findMany({
+      where: {
+        OR: body.targets.map((t) => ({ targetType: t.targetType.toUpperCase() as any, targetId: t.targetId })),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      },
+      include: { reporter: true },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    const summary: Record<string, {
+      key: string
+      targetType: string
+      targetId: string
+      count: number
+      latestReportId: string
+      latestReason: string
+      latestStatus: string
+      latestCreatedAt: Date
+      reporters: Array<{ id: string; nickname: string | null; username: string | null }>
+      reportIds: string[]
+    }> = {}
+
+    for (const r of records) {
+      const tt = String(r.targetType).toLowerCase()
+      const key = `${tt}:${r.targetId}`
+      if (!summary[key]) {
+        summary[key] = {
+          key,
+          targetType: tt,
+          targetId: r.targetId,
+          count: 0,
+          latestReportId: r.id,
+          latestReason: r.reason || '',
+          latestStatus: String(r.status).toLowerCase(),
+          latestCreatedAt: r.createdAt,
+          reporters: [],
+          reportIds: [],
+        }
+      }
+      const slot = summary[key]
+      slot.count += 1
+      slot.reportIds.push(r.id)
+      if (r.reporter) {
+        slot.reporters.push({ id: r.reporter.id, nickname: r.reporter.nickname, username: r.reporter.username })
+      }
+    }
+
+    return { reports: summary }
+  })
+
+  /**
+   * 统一“下架并通知”入口：用于内容管理列表中的“处理举报 → 下架”动作。
+   * - 根据 sourceType 调用对应模型的下架/暂停操作（POST: deletedAt, SERVICE: PAUSED, 其他资源: searchProjection PRIVATE，VIDEO 取消发布）
+   * - 写审计日志
+   * - 通知作者；若提供了 reportIds 则将相关举报标记为 ACTION_TAKEN 并通知所有举报者
+   */
+  app.post('/admin/content/takedown', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      sourceType: z.enum(['post', 'video', 'model', 'dataset', 'tool', 'skill', 'mcp', 'service', 'idea']),
+      sourceId: z.string().min(1),
+      reason: z.string().trim().min(1, '请填写下架原因').max(500),
+      reportIds: z.array(z.string()).optional().default([]),
+      replyToReporters: z.string().trim().max(500).optional(),
+    }).parse(req.body)
+
+    const actorId = req.user!.sub
+    const sourceType = body.sourceType
+    const sourceId = body.sourceId
+
+    // 1) 找到内容并执行下架
+    let title = '该内容'
+    let authorId: string | null = null
+    let refUrl: string | undefined
+
+    if (sourceType === 'post') {
+      const post = await app.prisma.post.findUnique({ where: { id: sourceId }, include: { author: true } })
+      if (!post) throw app.httpErrors.notFound('内容不存在')
+      title = post.title
+      authorId = post.authorId
+      refUrl = `/post/${post.id}`
+      await app.prisma.post.update({
+        where: { id: sourceId },
+        data: {
+          deletedAt: new Date(),
+          visibility: 'PRIVATE',
+          reviewStatus: 'rejected',
+          reviewNote: body.reason,
+        },
+      })
+    } else if (sourceType === 'service') {
+      const svc = await app.prisma.service.findUnique({ where: { id: sourceId }, include: { author: true } })
+      if (!svc) throw app.httpErrors.notFound('服务不存在')
+      title = svc.title
+      authorId = svc.authorId
+      refUrl = `/plaza/services/${svc.id}`
+      await app.prisma.service.update({ where: { id: sourceId }, data: { status: 'PAUSED' } })
+    } else {
+      const record: any = await loadModeratableResource(app, sourceType, sourceId)
+      if (!record) throw app.httpErrors.notFound('内容不存在')
+      title = record.displayName || record.title || record.name || '该内容'
+      authorId = record.authorId || null
+      refUrl = buildResourcePath(sourceType, record)
+      if (sourceType === 'video') {
+        await updateModeratableVideo(app, sourceId, false)
+      }
+      await upsertResourceProjection(app, {
+        sourceType,
+        sourceId,
+        ownerId: authorId,
+        title,
+        excerpt: record.description || record.tagline || record.excerpt || null,
+        tags: Array.isArray(record.tags) ? record.tags.map((t: unknown) => String(t)) : [],
+        visibility: 'PRIVATE',
+        moderationAction: 'reject',
+        reason: body.reason,
+      })
+    }
+
+    // 2) 标记相关举报为已处理
+    let resolvedReports: Array<{ id: string; reporterId: string }> = []
+    if (body.reportIds.length) {
+      const reports = await app.prisma.abuseReport.findMany({
+        where: { id: { in: body.reportIds }, targetType: sourceType.toUpperCase() as any, targetId: sourceId },
+      })
+      resolvedReports = reports.map((r) => ({ id: r.id, reporterId: r.reporterId }))
+      if (reports.length) {
+        await app.prisma.abuseReport.updateMany({
+          where: { id: { in: reports.map((r) => r.id) } },
+          data: { status: 'ACTION_TAKEN', reviewerId: actorId, resolutionNote: body.reason, handledAt: new Date() },
+        })
+      }
+    } else {
+      // 即使未显式传入 reportIds，也把当前活跃举报一并处理掉，避免遗留
+      const reports = await app.prisma.abuseReport.findMany({
+        where: {
+          targetType: sourceType.toUpperCase() as any,
+          targetId: sourceId,
+          status: { in: ['PENDING', 'IN_REVIEW'] },
+        },
+      })
+      resolvedReports = reports.map((r) => ({ id: r.id, reporterId: r.reporterId }))
+      if (reports.length) {
+        await app.prisma.abuseReport.updateMany({
+          where: { id: { in: reports.map((r) => r.id) } },
+          data: { status: 'ACTION_TAKEN', reviewerId: actorId, resolutionNote: body.reason, handledAt: new Date() },
+        })
+      }
+    }
+
+    // 3) 通知作者
+    const notifyTasks: Array<Promise<unknown>> = []
+    if (authorId) {
+      notifyTasks.push(notifyUser(
+        app,
+        authorId,
+        `你的内容《${title}》已被下架`,
+        `经平台管理员审核，你的${sourceType === 'post' ? '帖子' : sourceType === 'video' ? '视频' : sourceType === 'service' ? '服务' : sourceType === 'idea' ? 'Idea' : '资源'}《${title}》已被下架。下架原因：${body.reason}。如有疑问，请联系平台客服。`,
+        refUrl,
+        { action: 'takedown', sourceType, sourceId, reason: body.reason },
+      ))
+    }
+
+    // 4) 通知所有举报者（去重）
+    const uniqueReporterIds = Array.from(new Set(resolvedReports.map((r) => r.reporterId).filter((id) => id && id !== authorId)))
+    for (const reporterId of uniqueReporterIds) {
+      notifyTasks.push(notifyUser(
+        app,
+        reporterId,
+        `你举报的内容《${title}》已被处理`,
+        `感谢你的举报。经平台审核，你举报的内容已被下架处理。${body.replyToReporters ? `管理员回复：${body.replyToReporters}` : `处理结论：${body.reason}`}`,
+        refUrl,
+        { action: 'takedown', sourceType, sourceId, reason: body.reason, reply: body.replyToReporters || null },
+      ))
+    }
+
+    notifyTasks.push(createAuditLog(app, {
+      actorId,
+      entityType: sourceType,
+      entityId: sourceId,
+      action: 'admin.content.takedown',
+      payload: { reason: body.reason, reportIds: resolvedReports.map((r) => r.id), notifiedReporters: uniqueReporterIds.length },
+    }))
+
+    await Promise.all(notifyTasks)
+
+    return {
+      ok: true,
+      sourceType,
+      sourceId,
+      resolvedReports: resolvedReports.length,
+      notifiedReporters: uniqueReporterIds.length,
+      notifiedAuthor: authorId ? 1 : 0,
+    }
+  })
+
+  /**
+   * 仅向举报者发送一条“站内通知回复”，不下架内容（用于举报核查后的告知）。
+   * 不传 reportIds 时会自动取该内容下的所有活跃举报。
+   */
+  app.post('/admin/content/reply-reporters', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const body = z.object({
+      sourceType: z.enum(['post', 'video', 'model', 'dataset', 'tool', 'skill', 'mcp', 'service', 'idea']),
+      sourceId: z.string().min(1),
+      message: z.string().trim().min(1, '回复内容不能为空').max(800),
+      reportIds: z.array(z.string()).optional().default([]),
+      markStatus: z.enum(['reviewing', 'dismiss', 'keep']).optional().default('reviewing'),
+    }).parse(req.body)
+
+    const actorId = req.user!.sub
+
+    let reports = body.reportIds.length
+      ? await app.prisma.abuseReport.findMany({ where: { id: { in: body.reportIds } } })
+      : await app.prisma.abuseReport.findMany({
+          where: {
+            targetType: body.sourceType.toUpperCase() as any,
+            targetId: body.sourceId,
+            status: { in: ['PENDING', 'IN_REVIEW'] },
+          },
+        })
+
+    if (!reports.length) return { ok: true, notified: 0 }
+
+    if (body.markStatus !== 'keep') {
+      const nextStatus = body.markStatus === 'dismiss' ? 'REJECTED' : 'IN_REVIEW'
+      await app.prisma.abuseReport.updateMany({
+        where: { id: { in: reports.map((r) => r.id) } },
+        data: { status: nextStatus as any, reviewerId: actorId, resolutionNote: body.message, handledAt: nextStatus === 'IN_REVIEW' ? null : new Date() },
+      })
+    }
+
+    const uniqueReporterIds = Array.from(new Set(reports.map((r) => r.reporterId).filter(Boolean)))
+    await Promise.all(uniqueReporterIds.map((reporterId) =>
+      notifyUser(
+        app,
+        reporterId,
+        '关于你提交的举报',
+        body.message,
+        undefined,
+        { sourceType: body.sourceType, sourceId: body.sourceId, action: 'reply', markStatus: body.markStatus },
+      ),
+    ))
+
+    await createAuditLog(app, {
+      actorId,
+      entityType: body.sourceType,
+      entityId: body.sourceId,
+      action: 'admin.report.reply',
+      payload: { message: body.message, reportIds: reports.map((r) => r.id), markStatus: body.markStatus },
+    })
+
+    return { ok: true, notified: uniqueReporterIds.length, reports: reports.length }
   })
 
   app.get('/admin/finance/verifications', { preHandler: app.authenticate }, async (req) => {
