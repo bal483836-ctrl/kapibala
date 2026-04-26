@@ -30,7 +30,7 @@ export const ADMIN_NAV: NavGroup[] = [
   { group: '运营管理', icon: '📣', items: [{ key: 'ops.notice', label: '公告管理', desc: '发布、定时与历史公告' }, { key: 'ops.tracking', label: '社区埋点', desc: '事件采集、行为追踪与规则配置' }, { key: 'ops.feedback', label: '用户反馈', desc: '反馈列表与站内信回复' }] },
   { group: '内容管理', icon: '🧩', items: [{ key: 'content.audit', label: '内容审核', desc: '列表、内容预览与官方私信' }, { key: 'content.report', label: '举报处理', desc: '举报列表、预览与处理' }, { key: 'content.distribution', label: '内容管理', desc: '帖子/视频算法权重限时加推与下架' }, { key: 'content.editorial', label: '编辑推荐', desc: 'AI 工具推荐与 Banner 轮播' }] },
   { group: '交易管理', icon: '💳', items: [{ key: 'trade.funds', label: '资金交易', desc: '充值、打赏、提现、购买' }, { key: 'trade.orders', label: '订单管理', desc: '订单列表与详情' }, { key: 'trade.disputes', label: '订单纠纷', desc: '退款、延长收货与处理记录' }, { key: 'trade.income', label: '平台收入', desc: '抽成、订阅与 AI 额度收入' }] },
-  { group: '产品配置', icon: '🛠', items: [{ key: 'product.models', label: '模型市场', desc: '便捷添加与编辑模型' }, { key: 'product.tools', label: 'AI 工具管理', desc: '工具列表与排版配置' }, { key: 'product.video', label: '视频管理', desc: '视频列表、封面与 Banner' }, { key: 'product.recommend', label: '推荐内容', desc: '推荐帖子与推荐视频' }] },
+  { group: '产品配置', icon: '🛠', items: [{ key: 'product.models', label: '模型市场', desc: '模型资源审核、上架与状态管理' }, { key: 'product.tools', label: 'AI 工具管理', desc: 'AI 工具审核、分类与上下架配置' }, { key: 'product.recommend', label: '推荐内容', desc: '帖子精选推荐与资源置顶配置' }] },
   { group: '系统', icon: '🧱', items: [{ key: 'system.logs', label: '操作日志', desc: '只读审计与行为留痕' }, { key: 'system.anomaly', label: '异常反馈', desc: '风险监控、告警处置、冻结账号' }, { key: 'system.roles', label: '权限管理', desc: '账号与低权限模块配置' }, { key: 'system.security', label: '安全登录', desc: 'U 盾、设备信任与策略配置' }] },
 ]
 
