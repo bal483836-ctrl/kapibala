@@ -34,8 +34,10 @@ docker compose exec api npm run prisma:seed
 
 | 用户名 | 密码 | 角色 |
 | --- | --- | --- |
-| `kapibala` | `kapibala123` | ADMIN |
-| `linshu` / `antonio` / `wenqing` / `soma` | `kapibala123` | CREATOR |
+| `admin12138` | `admin12138` | ADMIN，前端登录弹窗“一键填入”的官方测试账号 |
+| `admin` | `admin` | ADMIN，超级管理员 |
+| `kapibala` | `kapibala123` | ADMIN，官方演示账号 |
+| `linshu` / `antonio` / `wenqing` / `soma` | `kapibala123` | CREATOR，创作者演示账号 |
 
 如果登录或帖子接口返回 `503 Service Unavailable`，通常不是密码错误，而是数据库连接或结构未就绪。请先确认 `backend/.env` 中 `DATABASE_URL` 指向已启动的服务：默认直连 `localhost:5432`；只有在启动了 `docker compose up -d pgbouncer` 后才应使用 `localhost:6432`。随后在 `backend` 执行 `pnpm db:sync` 并重启 `pnpm dev`。
 
