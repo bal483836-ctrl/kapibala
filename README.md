@@ -37,23 +37,28 @@ docker compose exec api npm run prisma:seed
 | `kapibala` | `kapibala123` | ADMIN |
 | `linshu` / `antonio` / `wenqing` / `soma` | `kapibala123` | CREATOR |
 
+如果登录或帖子接口返回 `503 Service Unavailable`，通常不是密码错误，而是数据库连接或结构未就绪。请先确认 `backend/.env` 中 `DATABASE_URL` 指向已启动的服务：默认直连 `localhost:5432`；只有在启动了 `docker compose up -d pgbouncer` 后才应使用 `localhost:6432`。随后在 `backend` 执行 `pnpm db:sync` 并重启 `pnpm dev`。
+
 ## 🧱 本地开发
 
 ```bash
 # 1 启动基础设施
+# 本地 .env.example 默认让 API 直连 PostgreSQL :5432，因此只需启动 postgres 与 redis。
+# 如果你的 DATABASE_URL 改成了 localhost:6432，请同时启动 pgbouncer。
 docker compose up -d postgres redis
 
 # 2 后端
 cd backend
-npm install
-npx prisma migrate dev
-npm run prisma:seed
-npm run dev                              # 热重载在 :4000
+pnpm install
+cp .env.example .env                     # 首次本地开发需要；已有 .env 时请检查 DATABASE_URL 端口
+pnpm db:sync                             # prisma migrate deploy && prisma generate
+pnpm prisma:seed                         # 写入演示账户；已有数据时按需执行
+pnpm dev                                 # 热重载在 :4000
 
 # 3 前端
 cd ../frontend
-npm install
-npm run dev                              # 热重载在 :5173
+pnpm install
+pnpm dev                                 # 热重载在 :5173
 ```
 
 ## 🧠 架构要点
