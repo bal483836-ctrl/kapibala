@@ -5,6 +5,7 @@ import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { NoteApi, PostApi, VideoApi, ServiceApi, ColumnApi } from '@/api/endpoints'
 import UniversalPublishModal from './UniversalPublishModal.vue'
+import type { Note } from '@/types'
 
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -54,6 +55,46 @@ const svcImages = ref<Array<{ url: string; id: string; name: string }>>([])
 const svcImgInputRef = ref<HTMLInputElement | null>(null)
 const svcDragOver = ref(false)
 const svcImgUploading = ref(false)
+
+/* ═══════════════════════ 笔记导入 ═══════════════════════ */
+const showNotePicker = ref(false)
+const noteList = ref<Note[]>([])
+const notesLoading = ref(false)
+const noteSearch = ref('')
+const noteFilterMode = ref<'all' | 'markdown' | 'latex'>('all')
+
+function getNoteType(note: Note): 'markdown' | 'latex' {
+  return (note.tags || []).includes('__type:latex') ? 'latex' : 'markdown'
+}
+
+const filteredNotes = computed(() => {
+  let list = noteList.value
+  if (noteFilterMode.value !== 'all') list = list.filter(n => getNoteType(n) === noteFilterMode.value)
+  if (noteSearch.value.trim()) {
+    const q = noteSearch.value.toLowerCase()
+    list = list.filter(n => n.title.toLowerCase().includes(q) || (n.contentMarkdown || '').toLowerCase().includes(q))
+  }
+  return list
+})
+
+async function openNotePicker() {
+  showNotePicker.value = true
+  if (noteList.value.length) return
+  notesLoading.value = true
+  try { const list = await NoteApi.list(); noteList.value = Array.isArray(list) ? list : [] }
+  catch { ui.toast('笔记加载失败', 'warning') }
+  finally { notesLoading.value = false }
+}
+
+function pickNote(note: Note) {
+  content.value = note.contentMarkdown || ''
+  if (!title.value && note.title) title.value = note.title
+  if (!tags.value && note.tags?.length) {
+    tags.value = note.tags.filter(t => !t.startsWith('__type:')).join(', ')
+  }
+  showNotePicker.value = false
+  ui.toast(`已从笔记「${note.title || '无标题'}」导入内容`, 'success')
+}
 
 // 通用发布弹窗（模型/数据集/Skill/MCP）
 type UniversalKind = 'model' | 'dataset' | 'skill' | 'mcp'
@@ -486,8 +527,41 @@ function svcTypeLabel(val: string) {
       <span class="fl">标签</span>
       <input class="fi" v-model="tags" placeholder="LLM, RAG, 微调... (逗号分隔)" />
 
-      <span class="fl">正文（Markdown）*</span>
+      <div class="note-import-row">
+        <span class="fl" style="margin-bottom:0">正文（Markdown）*</span>
+        <button class="note-import-btn" type="button" @click="openNotePicker">
+          📒 从笔记导入
+        </button>
+      </div>
       <textarea class="fi ta-lg" v-model="content" placeholder="支持 Markdown 语法，发布后可在帖子详情继续阅读"></textarea>
+
+      <!-- 笔记选择器 -->
+      <div v-if="showNotePicker" class="note-picker">
+        <div class="note-picker-header">
+          <span>选择笔记导入内容</span>
+          <button class="note-picker-close" type="button" @click="showNotePicker = false">✕</button>
+        </div>
+        <div class="note-picker-filter">
+          <button class="note-filter-btn" :class="{ on: noteFilterMode === 'all' }" @click="noteFilterMode = 'all'">全部</button>
+          <button class="note-filter-btn" :class="{ on: noteFilterMode === 'markdown' }" @click="noteFilterMode = 'markdown'">📄 Markdown</button>
+          <button class="note-filter-btn" :class="{ on: noteFilterMode === 'latex' }" @click="noteFilterMode = 'latex'">📐 LaTeX</button>
+          <input v-model="noteSearch" class="note-search-input" placeholder="搜索笔记..." />
+        </div>
+        <div class="note-picker-list">
+          <div v-if="notesLoading" class="note-picker-tip">加载笔记中...</div>
+          <div v-else-if="!filteredNotes.length" class="note-picker-tip">{{ noteList.length ? '没有匹配的笔记' : '暂无笔记' }}</div>
+          <div v-for="note in filteredNotes" :key="note.id" class="note-picker-item" @click="pickNote(note)">
+            <div class="note-picker-item-top">
+              <span class="note-type-badge" :class="getNoteType(note)">
+                {{ getNoteType(note) === 'latex' ? '📐 LaTeX' : '📄 MD' }}
+              </span>
+              <span class="note-picker-item-title">{{ note.title || '无标题' }}</span>
+              <span class="note-picker-item-meta">{{ note.contentMarkdown?.length || 0 }} 字符 · {{ new Date(note.updatedAt).toLocaleDateString('zh-CN') }}</span>
+            </div>
+            <div class="note-picker-item-preview">{{ (note.contentMarkdown || '').slice(0, 80) }}...</div>
+          </div>
+        </div>
+      </div>
 
       <span class="fl">封面</span>
       <div class="cover-row">
@@ -1047,4 +1121,131 @@ function svcTypeLabel(val: string) {
 .svc-img-tip { font-size: 10px; color: var(--tx3); margin-bottom: 10px; }
 .svc-price-row { display: flex; gap: 10px; }
 .svc-price-col { flex: 1; }
+
+/* ═══════════════════════ 笔记导入 ═══════════════════════ */
+.note-import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  margin-bottom: 6px;
+}
+.note-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd2);
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--tx2);
+  cursor: pointer;
+  font-family: var(--fn);
+  transition: all .15s;
+  white-space: nowrap;
+}
+.note-import-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
+
+.note-picker {
+  border: 0.5px solid var(--bd);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--s1);
+  margin-bottom: 12px;
+}
+.note-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--s2);
+  border-bottom: 0.5px solid var(--bd);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+}
+.note-picker-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--tx3);
+  padding: 2px 6px;
+  border-radius: 5px;
+  transition: all .12s;
+  font-family: var(--fn);
+}
+.note-picker-close:hover { background: var(--s2); color: var(--tx); }
+
+.note-picker-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--bd);
+  flex-wrap: wrap;
+}
+.note-filter-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 0.5px solid var(--bd2);
+  background: none;
+  font-size: 11px;
+  color: var(--tx3);
+  cursor: pointer;
+  font-family: var(--fn);
+  transition: all .12s;
+  white-space: nowrap;
+}
+.note-filter-btn.on { background: var(--ad, rgba(245,158,11,.15)); color: var(--amber, #f59e0b); border-color: rgba(245,158,11,.25); }
+.note-filter-btn:hover:not(.on) { color: var(--tx2); background: var(--s2); }
+
+.note-search-input {
+  flex: 1;
+  min-width: 120px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  font-size: 11.5px;
+  color: var(--tx);
+  outline: none;
+  font-family: var(--fn);
+  transition: border-color .15s;
+}
+.note-search-input:focus { border-color: rgba(245,158,11,.5); }
+.note-search-input::placeholder { color: var(--tx3); }
+
+.note-picker-list { max-height: 240px; overflow-y: auto; }
+.note-picker-tip { text-align: center; padding: 24px; color: var(--tx3); font-size: 12px; }
+
+.note-picker-item {
+  padding: 10px 14px;
+  border-bottom: 0.5px solid var(--bd);
+  cursor: pointer;
+  transition: background .12s;
+}
+.note-picker-item:last-child { border-bottom: none; }
+.note-picker-item:hover { background: var(--s2); }
+
+.note-picker-item-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.note-type-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.note-type-badge.markdown { background: rgba(99,179,237,.12); color: #63b3ed; border: 0.5px solid rgba(99,179,237,.2); }
+.note-type-badge.latex { background: rgba(154,117,230,.12); color: #9a75e6; border: 0.5px solid rgba(154,117,230,.25); }
+.note-picker-item-title { font-size: 13px; font-weight: 600; color: var(--tx); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-picker-item-meta { font-size: 10.5px; color: var(--tx3); white-space: nowrap; flex-shrink: 0; }
+.note-picker-item-preview { font-size: 11.5px; color: var(--tx3); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

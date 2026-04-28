@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi, NoteApi } from '@/api/endpoints'
+import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi, NoteApi, ColumnApi, VideoApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
