@@ -38,6 +38,7 @@ import { registerReportRoutes } from './routes/reports.js'
 import { registerColumnRoutes } from './routes/column.js'
 import { registerTrackRoutes } from './routes/track.js'
 import { registerFeedbackRoutes } from './routes/feedback.js'
+import { registerBookmarkRoutes } from './routes/bookmark.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
@@ -160,6 +161,7 @@ export async function buildApp() {
     registerColumnRoutes(scoped)
     registerTrackRoutes(scoped)
     registerFeedbackRoutes(scoped)
+    registerBookmarkRoutes(scoped)
     registerSiteConfigPublicRoutes(scoped)
   }, { prefix: '/api' })
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { DatasetApi, McpApi, ModelApi, ReportApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
+import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
@@ -540,6 +541,17 @@ function openExternal(url?: string) {
   ui.toast('已在新标签页打开资源入口', 'success')
 }
 
+const showBookmarkModal = ref(false)
+const bookmarked = ref(false)
+function toggleBookmark() {
+  if (!detail.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  showBookmarkModal.value = true
+}
+function onBookmarkDone(result: { bookmarked: boolean }) {
+  bookmarked.value = result.bookmarked
+}
+
 function toggleLike() {
   liked.value = !liked.value
   ui.toast(liked.value ? '已点赞该资源' : '已取消点赞', liked.value ? 'success' : 'info')
@@ -821,6 +833,17 @@ onMounted(() => {
             <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
             <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
             <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
+            <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
+            <BookmarkModal
+              v-if="detail"
+              :visible="showBookmarkModal"
+              @update:visible="showBookmarkModal = $event"
+              :target-type="kind"
+              :target-id="detail.id"
+              :target-title="detail.name || detail.title"
+              :target-cover="detail.cover || detail.icon || undefined"
+              @done="onBookmarkDone"
+            />
             <button class="btn btn-sm btn-g" @click="reportCurrentDetail()">🚩 举报</button>
             <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ Follow' }}</button>
           </div>

@@ -2,6 +2,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { UserApi, VideoApi } from '@/api/endpoints'
+import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
@@ -139,9 +140,14 @@ async function toggleFollowAuthor() {
   }
 }
 
+const showBookmarkModal = ref(false)
 function doFavorite() {
-  favorited.value = !favorited.value
-  ui.toast(favorited.value ? '已收藏' : '取消收藏', 'success')
+  if (!video.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  showBookmarkModal.value = true
+}
+function onBookmarkDone(result: { bookmarked: boolean }) {
+  favorited.value = result.bookmarked
 }
 
 async function openAuthorDm() {
@@ -251,6 +257,16 @@ onMounted(() => {
                 <button class="vd-action" :class="{ primary: favorited }" @click="doFavorite()">
                   {{ favorited ? '⭐' : '☆' }} 收藏
                 </button>
+                <BookmarkModal
+                  v-if="video"
+                  :visible="showBookmarkModal"
+                  @update:visible="showBookmarkModal = $event"
+                  target-type="video"
+                  :target-id="video.id || (video as any)._id"
+                  :target-title="video.title"
+                  :target-cover="video.cover"
+                  @done="onBookmarkDone"
+                />
                 <button class="vd-action" @click="shareCurrentVideo()">
                   ↗ 分享
                 </button>

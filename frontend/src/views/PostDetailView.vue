@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PostApi, ReportApi, UserApi } from '@/api/endpoints'
+import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import type { Post, Comment } from '@/types'
@@ -307,16 +308,14 @@ async function toggleLike() {
 }
 
 // 收藏
-async function toggleBookmark() {
+const showBookmarkModal = ref(false)
+function toggleBookmark() {
   if (!post.value) return
   if (!auth.isLoggedIn) { ui.openLogin(); return }
-  post.value.isBookmarked = !post.value.isBookmarked
-  ui.toast(post.value.isBookmarked ? '⭐ 已收藏' : '取消收藏', 'success')
-  try {
-    await PostApi.bookmark(post.value.id)
-  } catch {
-    post.value.isBookmarked = !post.value.isBookmarked
-  }
+  showBookmarkModal.value = true
+}
+function onBookmarkDone(result: { bookmarked: boolean }) {
+  if (post.value) post.value.isBookmarked = result.bookmarked
 }
 
 function openRewardPost() {
@@ -760,6 +759,16 @@ function authorColor(name: string): string {
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
         <div class="pdact-lbl">收藏</div>
       </div>
+      <BookmarkModal
+        v-if="post"
+        :visible="showBookmarkModal"
+        @update:visible="showBookmarkModal = $event"
+        target-type="post"
+        :target-id="post.id"
+        :target-title="post.title"
+        :target-cover="(post as any).cover"
+        @done="onBookmarkDone"
+      />
       <div class="pdact" @click="share">
         <div class="pdact-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
         <div class="pdact-lbl">分享</div>

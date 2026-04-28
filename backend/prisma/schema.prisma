@@ -143,6 +143,7 @@ model User {
   notePublishLinks NotePublishLink[]
   likes        Like[]
   bookmarks    Bookmark[]
+  bookmarkFolders BookmarkFolder[]
   follows      Follow[] @relation("FollowFromUser")
   followers    Follow[] @relation("FollowToUser")
   uploads      Upload[]
@@ -422,18 +423,40 @@ model Like {
   @@index([postId])
 }
 
+model BookmarkFolder {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  description String?  @default("")
+  icon        String?  @default("📁")
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookmarks Bookmark[]
+
+  @@index([userId])
+}
+
 model Bookmark {
-  id      String @id @default(cuid())
-  userId  String
-  postId  String
-  createdAt DateTime @default(now())
-  folderId String?
+  id         String   @id @default(cuid())
+  userId     String
+  targetType String   // post | video | idea | tool | resource
+  targetId   String
+  targetTitle String? // 冒冗存储，方便查询展示
+  targetCover String? // 冒冗存储封面图
+  createdAt  DateTime @default(now())
+  folderId   String?
+  postId     String?  // 兼容旧数据，后续可删除
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post   Post?           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  folder BookmarkFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
 
-  @@unique([userId, postId])
+  @@unique([userId, targetType, targetId])
   @@index([folderId])
+  @@index([userId, createdAt])
 }
 
 // ===== Notes =====

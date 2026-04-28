@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { IdeaApi, type IdeaCommentItem } from '@/api/endpoints'
+import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import UploadIdeaModal from '@/components/modals/UploadIdeaModal.vue'
@@ -596,26 +597,16 @@ async function toggleLike() {
   }
 }
 
-async function toggleBookmark() {
-  if (!currentIdeaId.value || bookmarkingInProgress.value) return
+const showBookmarkModal = ref(false)
+function toggleBookmark() {
+  if (!currentIdeaId.value) return
   if (!ensureAuth()) return
-  bookmarkingInProgress.value = true
-  // 乐观更新
-  bookmarked.value = !bookmarked.value
-  try {
-    const result = await IdeaApi.bookmark(currentIdeaId.value)
-    bookmarked.value = result.bookmarked
-    const cached = ideaDetailCache.value[currentIdeaId.value]
-    if (cached) cached.isBookmarked = result.bookmarked
-    ui.toast(result.bookmarked ? '已收藏' : '取消收藏', result.bookmarked ? 'success' : 'info')
-  } catch (error: any) {
-    // 回滚乐观更新
-    bookmarked.value = !bookmarked.value
-    console.error('[Idea] toggleBookmark failed:', error?.response?.data || error?.message || error)
-    ui.toast(error?.response?.data?.message || error?.message || '收藏失败，请检查网络或重试', 'warning')
-  } finally {
-    bookmarkingInProgress.value = false
-  }
+  showBookmarkModal.value = true
+}
+function onBookmarkDone(result: { bookmarked: boolean }) {
+  bookmarked.value = result.bookmarked
+  const cached = ideaDetailCache.value[currentIdeaId.value!]
+  if (cached) cached.isBookmarked = result.bookmarked
 }
 
 function openEmbedUrl() {
@@ -936,7 +927,17 @@ watch(() => route.params.id, (id) => {
             <div class="idea-hero-actions">
               <button class="btn btn-p btn-sm" @click="openEmbedUrl()">▶ App</button>
               <button class="btn btn-g btn-sm" :class="{ active: liked }" :disabled="likingInProgress" @click="toggleLike()">{{ liked ? '❤ 已点赞' : '♡ 点赞' }} {{ formatNumber(currentIdea.likes) }}</button>
-              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" :disabled="bookmarkingInProgress" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
+              <BookmarkModal
+                v-if="currentIdea"
+                :visible="showBookmarkModal"
+                @update:visible="showBookmarkModal = $event"
+                target-type="idea"
+                :target-id="currentIdea.id"
+                :target-title="currentIdea.name"
+                :target-cover="currentIdea.cover || undefined"
+                @done="onBookmarkDone"
+              />
               <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModal()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${currentIdea.rewardPoints || 0}` : `投币 ${currentIdea.rewardPoints || 0}` }}</button>
               <button class="btn btn-g btn-sm" @click="openRepoUrl()" v-if="currentIdea.repoUrl">📂 代码</button>
             </div>

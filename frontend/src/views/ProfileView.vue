@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi, NoteApi, ColumnApi, VideoApi } from '@/api/endpoints'
+import { AuthApi, PostApi, UserApi, WalletApi, IdeaApi, NoteApi, ColumnApi, VideoApi, BookmarkApi } from '@/api/endpoints'
 import type {
   AiUsageOverview,
   ApiCenterOverview,
@@ -427,6 +427,10 @@ const addToColumnSubmitting = ref(false)
 const favorites = ref<ProfileBookmarkItem[]>([])
 const favoriteFolders = ref<ProfileFolderItem[]>([])
 const selectedFavoriteFolderId = ref<string>('all')
+const showNewFolderForm = ref(false)
+const newFolderName = ref('')
+const newFolderDesc = ref('')
+const creatingFolder = ref(false)
 const historyItems = ref<ProfileHistoryItem[]>([])
 
 const followPendingId = ref<string | null>(null)
@@ -1789,6 +1793,44 @@ function deriveFavoriteFolders(items: ProfileBookmarkItem[]) {
   return [...map.values()]
 }
 
+async function createNewFolder() {
+  if (!newFolderName.value.trim()) return
+  creatingFolder.value = true
+  try {
+    const folder = await BookmarkApi.createFolder({
+      name: newFolderName.value.trim(),
+      description: newFolderDesc.value.trim(),
+    })
+    favoriteFolders.value.push({
+      id: folder.id,
+      name: folder.name,
+      icon: folder.icon || '📁',
+      itemCount: 0,
+      updatedAt: folder.createdAt,
+    })
+    showNewFolderForm.value = false
+    newFolderName.value = ''
+    newFolderDesc.value = ''
+    ui.toast('收藏夹创建成功', 'success')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '创建失败', 'warning')
+  } finally {
+    creatingFolder.value = false
+  }
+}
+
+async function deleteFolder(folderId: string) {
+  if (!confirm('删除收藏夹后，其中的内容将移到「未分类」，确认删除？')) return
+  try {
+    await BookmarkApi.deleteFolder(folderId)
+    favoriteFolders.value = favoriteFolders.value.filter(f => f.id !== folderId)
+    if (selectedFavoriteFolderId.value === folderId) selectedFavoriteFolderId.value = 'all'
+    ui.toast('收藏夹已删除', 'info')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '删除失败', 'warning')
+  }
+}
+
 async function loadProfileOverview() {
   if (!auth.isLoggedIn) return
   try {
@@ -2662,7 +2704,16 @@ onUnmounted(() => {
       <section v-else-if="activePanel === 'favorites'" class="ppanel panel-scroll">
         <div class="panel-header">
           <div class="ppanel-title">🔖 收藏夹</div>
-          <button class="btn btn-g btn-sm" @click="ui.toast('收藏夹管理将在后端联动中继续完善', 'info')">+ 新建</button>
+          <button class="btn btn-g btn-sm" @click="showNewFolderForm = !showNewFolderForm">{{ showNewFolderForm ? '取消' : '+ 新建' }}</button>
+        </div>
+        <!-- 新建收藏夹表单 -->
+        <div v-if="showNewFolderForm" class="new-folder-form">
+          <input v-model="newFolderName" class="new-folder-input" placeholder="收藏夹名称" maxlength="50" @keyup.enter="createNewFolder" />
+          <textarea v-model="newFolderDesc" class="new-folder-textarea" placeholder="收藏夹描述（可选）" maxlength="200" rows="2" />
+          <div class="new-folder-actions">
+            <button class="btn btn-g btn-sm" @click="showNewFolderForm = false">取消</button>
+            <button class="btn btn-p btn-sm" :disabled="!newFolderName.trim() || creatingFolder" @click="createNewFolder">{{ creatingFolder ? '创建中...' : '创建' }}</button>
+          </div>
         </div>
         <div class="folder-grid folder-grid-compact">
           <button
@@ -2675,8 +2726,9 @@ onUnmounted(() => {
             <div class="folder-icon">{{ folder.icon || '🔖' }}</div>
             <div class="folder-name">{{ folder.name }}</div>
             <div class="folder-sub">{{ folder.itemCount || 0 }} 条内容</div>
+            <button v-if="folder.id !== 'all' && folder.id !== 'default'" class="folder-del" @click.stop="deleteFolder(folder.id)" title="删除收藏夹">&times;</button>
           </button>
-          <button class="folder-card folder-card-add" @click="ui.toast('收藏夹管理将在后端联动中继续完善', 'info')">
+          <button class="folder-card folder-card-add" @click="showNewFolderForm = true">
             <div class="folder-icon">＋</div>
             <div class="folder-name">新建收藏夹</div>
             <div class="folder-sub">整理你的主题内容</div>
@@ -5276,6 +5328,30 @@ onUnmounted(() => {
   border-style: dashed;
   color: var(--tx3);
 }
+
+.folder-card { position: relative; }
+.folder-del {
+  position: absolute; top: 6px; right: 6px;
+  background: none; border: none; color: var(--tx3); font-size: 16px;
+  cursor: pointer; opacity: 0; transition: opacity .15s;
+  line-height: 1; padding: 2px 4px;
+}
+.folder-card:hover .folder-del { opacity: 1; }
+.folder-del:hover { color: #e74c3c; }
+
+.new-folder-form {
+  padding: 12px; margin-bottom: 12px;
+  background: var(--s2); border-radius: 10px;
+  border: .5px solid var(--bd2);
+}
+.new-folder-input, .new-folder-textarea {
+  width: 100%; border: 1px solid var(--bd); border-radius: 6px;
+  padding: 8px 10px; font-size: 13px; background: var(--bg);
+  color: var(--tx); outline: none; box-sizing: border-box;
+}
+.new-folder-input:focus, .new-folder-textarea:focus { border-color: var(--amber); }
+.new-folder-textarea { margin-top: 8px; resize: none; font-family: inherit; }
+.new-folder-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 .folder-icon {
   font-size: 24px;

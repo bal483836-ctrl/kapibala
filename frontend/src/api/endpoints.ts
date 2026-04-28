@@ -313,6 +313,50 @@ export const FeedbackApi = {
     apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; category: string; content: string; status: string; adminNote?: string; createdAt: string }> }>('/feedback/mine', q),
 }
 
+// -------- 收藏夹 + 统一收藏 --------
+export interface BookmarkFolderItem {
+  id: string
+  name: string
+  description: string
+  icon: string
+  isDefault: boolean
+  itemCount: number
+  createdAt: string
+  updatedAt: string
+}
+export interface BookmarkItem {
+  id: string
+  targetType: string
+  targetId: string
+  targetTitle: string | null
+  targetCover: string | null
+  folderId: string | null
+  folderName: string | null
+  folderIcon: string | null
+  createdAt: string
+}
+export const BookmarkApi = {
+  // 收藏夹 CRUD
+  folders: () => apiGet<BookmarkFolderItem[]>('/bookmark-folders'),
+  createFolder: (body: { name: string; description?: string; icon?: string }) =>
+    apiPost<BookmarkFolderItem>('/bookmark-folders', body),
+  updateFolder: (id: string, body: { name?: string; description?: string; icon?: string }) =>
+    apiPut<BookmarkFolderItem>(`/bookmark-folders/${id}`, body),
+  deleteFolder: (id: string) => apiDelete<{ ok: boolean }>(`/bookmark-folders/${id}`),
+
+  // 统一收藏
+  add: (body: { targetType: string; targetId: string; folderId?: string | null; targetTitle?: string; targetCover?: string }) =>
+    apiPost<{ bookmarked: boolean; folderId: string | null; bookmarkId?: string; updated?: boolean }>('/bookmarks', body),
+  remove: (targetType: string, targetId: string) =>
+    apiDelete<{ bookmarked: boolean }>(`/bookmarks?targetType=${targetType}&targetId=${targetId}`),
+  check: (targetType: string, targetId: string) =>
+    apiGet<{ bookmarked: boolean; folderId: string | null }>(`/bookmarks/check?targetType=${targetType}&targetId=${targetId}`),
+  list: (q: { targetType?: string; folderId?: string; page?: number; pageSize?: number } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; items: BookmarkItem[] }>('/bookmarks', q),
+  move: (bookmarkId: string, folderId: string | null) =>
+    apiPut<{ ok: boolean; folderId: string | null }>(`/bookmarks/${bookmarkId}/move`, { folderId }),
+}
+
 // -------- 站点配置（公告/本周推荐工具/视频Banner） --------
 export const SiteConfigApi = {
   get: (key: string) => apiGet<{ key: string; value: any; updatedAt: string | null }>(`/site-config/${key}`),

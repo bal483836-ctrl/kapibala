@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ToolApi, SiteConfigApi } from '@/api/endpoints'
+import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { Tool as ApiTool, ToolReviewItem as ApiToolReviewItem } from '@/types'
@@ -828,15 +829,13 @@ function ensureAuth() {
   return false
 }
 
-async function toggleFavorite() {
+const showBookmarkModal = ref(false)
+function toggleFavorite() {
   if (!currentToolId.value || !ensureAuth()) return
-  try {
-    const result = await ToolApi.star(currentToolId.value)
-    favorited.value = result.starred
-    ui.toast(result.starred ? '⭐ 已收藏' : '取消收藏', result.starred ? 'success' : 'info')
-  } catch (error: any) {
-    ui.toast(error?.message || '收藏状态更新失败', 'warning')
-  }
+  showBookmarkModal.value = true
+}
+function onBookmarkDone(result: { bookmarked: boolean }) {
+  favorited.value = result.bookmarked
 }
 
 async function submitReview() {
@@ -1031,6 +1030,16 @@ watch(() => route.query.tool, (tool) => {
                     <div class="tl-hero-actions">
                       <button class="btn btn-p btn-sm" @click="openOfficial()">访问官网 ›</button>
                       <button class="btn btn-g btn-sm" :class="{ active: favorited }" @click="toggleFavorite()">{{ favorited ? '★ 已收藏' : '☆ 收藏' }}</button>
+                      <BookmarkModal
+                        v-if="currentTool"
+                        :visible="showBookmarkModal"
+                        @update:visible="showBookmarkModal = $event"
+                        target-type="tool"
+                        :target-id="currentTool.id"
+                        :target-title="currentTool.name"
+                        :target-cover="currentTool.icon || undefined"
+                        @done="onBookmarkDone"
+                      />
                       <button class="btn btn-g btn-sm" @click="shareTool()">↗ 分享</button>
                     </div>
                   </div>

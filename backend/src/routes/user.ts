@@ -18,21 +18,32 @@ const historyListQuerySchema = z.object({
   tab: z.enum(['all', 'browse', 'learn', 'download']).default('all')
 })
 
-function getFolderName(folderId?: string | null) {
-  return folderId ? `收藏夹 ${folderId.slice(-4).toUpperCase()}` : '默认收藏夹'
-}
-
 function mapBookmarkItem(item: any) {
+  // 兼容新旧 schema：优先使用 targetType/targetId，降级到 postId
+  const targetType = item.targetType || 'post'
+  const targetId = item.targetId || item.postId
+  const title = item.targetTitle || item.post?.title || '未知内容'
+  const author = item.post?.author?.nickname || item.post?.author?.username || ''
+  const refUrlMap: Record<string, string> = {
+    post: `/post/${targetId}`,
+    video: `/video/${targetId}`,
+    idea: `/ideas/${targetId}`,
+    tool: `/tools/${targetId}`,
+    resource: `/resource/${targetId}`,
+  }
   return {
     id: item.id,
-    postId: item.postId,
-    title: item.post.title,
-    author: item.post.author.nickname || item.post.author.username,
+    postId: item.postId || null,
+    targetType,
+    targetId,
+    title,
+    author,
+    cover: item.targetCover || item.post?.cover || null,
     createdAt: item.createdAt,
-    refUrl: `/post/${item.postId}`,
+    refUrl: refUrlMap[targetType] || `/post/${targetId}`,
     folderId: item.folderId || null,
-    folderName: getFolderName(item.folderId),
-    type: 'post'
+    folderName: item.folder?.name || '默认收藏夹',
+    type: targetType
   }
 }
 
@@ -48,25 +59,22 @@ function mapSubscriptionItem(item: any) {
   }
 }
 
-function buildBookmarkFolders(items: ReturnType<typeof mapBookmarkItem>[]) {
-  const grouped = new Map<string, { id: string; name: string; icon: string; itemCount: number; updatedAt: Date | string }>()
-  for (const item of items) {
-    if (!item.folderId) continue
-    const existing = grouped.get(item.folderId)
-    if (existing) {
-      existing.itemCount += 1
-      if (new Date(item.createdAt).getTime() > new Date(existing.updatedAt).getTime()) existing.updatedAt = item.createdAt
-      continue
-    }
-    grouped.set(item.folderId, {
-      id: item.folderId,
-      name: item.folderName,
-      icon: '🔖',
-      itemCount: 1,
-      updatedAt: item.createdAt
-    })
-  }
-  return [...grouped.values()]
+async function buildBookmarkFolders(app: FastifyInstance, userId: string, bookmarkItems: ReturnType<typeof mapBookmarkItem>[]) {
+  // 从数据库获取真实的收藏夹列表
+  const dbFolders = await app.prisma.bookmarkFolder.findMany({
+    where: { userId },
+    orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+    include: { _count: { select: { bookmarks: true } } },
+  })
+  return dbFolders.map((f: any) => ({
+    id: f.id,
+    name: f.name,
+    description: f.description || '',
+    icon: f.icon || '📁',
+    isDefault: f.isDefault,
+    itemCount: f._count.bookmarks,
+    updatedAt: f.updatedAt,
+  }))
 }
 
 async function getBookmarks(app: FastifyInstance, userId: string, take: number) {
@@ -75,9 +83,8 @@ async function getBookmarks(app: FastifyInstance, userId: string, take: number) 
     orderBy: { createdAt: 'desc' },
     take,
     include: {
-      post: {
-        include: { author: true }
-      }
+      post: { include: { author: true } },
+      folder: { select: { id: true, name: true, icon: true } },
     }
   })
   return items.map(mapBookmarkItem)
@@ -379,7 +386,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     return {
       profile: publicUser(profile),
       stats,
-      folders: buildBookmarkFolders(bookmarks),
+      folders: await buildBookmarkFolders(app, userId, bookmarks),
       bookmarks,
       history,
       subscriptions
