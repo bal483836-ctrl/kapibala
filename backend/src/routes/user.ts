@@ -60,34 +60,61 @@ function mapSubscriptionItem(item: any) {
 }
 
 async function buildBookmarkFolders(app: FastifyInstance, userId: string, bookmarkItems: ReturnType<typeof mapBookmarkItem>[]) {
-  // 从数据库获取真实的收藏夹列表
-  const dbFolders = await app.prisma.bookmarkFolder.findMany({
-    where: { userId },
-    orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-    include: { _count: { select: { bookmarks: true } } },
-  })
-  return dbFolders.map((f: any) => ({
-    id: f.id,
-    name: f.name,
-    description: f.description || '',
-    icon: f.icon || '📁',
-    isDefault: f.isDefault,
-    itemCount: f._count.bookmarks,
-    updatedAt: f.updatedAt,
-  }))
+  try {
+    // 从数据库获取真实的收藏夹列表
+    const dbFolders = await app.prisma.bookmarkFolder.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      include: { _count: { select: { bookmarks: true } } },
+    })
+    return dbFolders.map((f: any) => ({
+      id: f.id,
+      name: f.name,
+      description: f.description || '',
+      icon: f.icon || '📁',
+      isDefault: f.isDefault,
+      itemCount: f._count.bookmarks,
+      updatedAt: f.updatedAt,
+    }))
+  } catch (error) {
+    app.log.warn({ err: error, userId }, 'profile bookmark folders query failed; building fallback folders')
+    const folders = new Map<string, { id: string; name: string; itemCount: number; updatedAt: Date | string }>()
+    for (const item of bookmarkItems) {
+      const id = item.folderId || 'default'
+      const name = item.folderName || '默认收藏夹'
+      const current = folders.get(id)
+      if (current) {
+        current.itemCount += 1
+        if (new Date(item.createdAt).getTime() > new Date(current.updatedAt).getTime()) current.updatedAt = item.createdAt
+      } else {
+        folders.set(id, { id, name, itemCount: 1, updatedAt: item.createdAt })
+      }
+    }
+    return Array.from(folders.values()).map((folder) => ({
+      ...folder,
+      description: '',
+      icon: '📁',
+      isDefault: folder.id === 'default'
+    }))
+  }
 }
 
 async function getBookmarks(app: FastifyInstance, userId: string, take: number) {
-  const items = await app.prisma.bookmark.findMany({
-    where: { userId },
-    orderBy: { createdAt: 'desc' },
-    take,
-    include: {
-      post: { include: { author: true } },
-      folder: { select: { id: true, name: true, icon: true } },
-    }
-  })
-  return items.map(mapBookmarkItem)
+  try {
+    const items = await app.prisma.bookmark.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take,
+      include: {
+        post: { include: { author: true } },
+        folder: { select: { id: true, name: true, icon: true } },
+      }
+    })
+    return items.map(mapBookmarkItem)
+  } catch (error) {
+    app.log.warn({ err: error, userId }, 'profile bookmarks query failed; returning empty list')
+    return []
+  }
 }
 
 async function getSubscriptions(app: FastifyInstance, userId: string, take: number) {
@@ -111,28 +138,34 @@ async function getProfileStats(app: FastifyInstance, userId: string) {
   const cached = await cacheGet<Record<string, number>>(key)
   if (cached) return cached
 
+  const safeNumber = async (label: string, getter: () => Promise<number>) => {
+    try {
+      return await getter()
+    } catch (error) {
+      app.log.warn({ err: error, userId, label }, 'profile stats query failed; using zero')
+      return 0
+    }
+  }
+
   const [posts, notes, likes, views, followers, following, favorites, subscribers] = await Promise.all([
     // 公告由管理员独立管理，不计入社区用户的帖子数据
-    app.prisma.post.count({ where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
-    app.prisma.note.count({ where: { ownerId: userId } }),
-    app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
-    app.prisma.post.aggregate({ _sum: { viewsCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
-    app.prisma.follow.count({ where: { toUserId: userId } }),
-    app.prisma.follow.count({ where: { fromUserId: userId } }),
-    app.prisma.bookmark.count({ where: { userId } }),
-    app.prisma.columnSubscription.count({ where: { userId } })
+    safeNumber('posts', () => app.prisma.post.count({ where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } })),
+    safeNumber('notes', () => app.prisma.note.count({ where: { ownerId: userId } })),
+    safeNumber('likes', async () => {
+      const result = await app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } })
+      return result._sum.likesCount || 0
+    }),
+    safeNumber('views', async () => {
+      const result = await app.prisma.post.aggregate({ _sum: { viewsCount: true }, where: { authorId: userId, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } })
+      return result._sum.viewsCount || 0
+    }),
+    safeNumber('followers', () => app.prisma.follow.count({ where: { toUserId: userId } })),
+    safeNumber('following', () => app.prisma.follow.count({ where: { fromUserId: userId } })),
+    safeNumber('favorites', () => app.prisma.bookmark.count({ where: { userId } })),
+    safeNumber('subscribers', () => app.prisma.columnSubscription.count({ where: { userId } }))
   ])
 
-  const result = {
-    posts,
-    notes,
-    likes: likes._sum.likesCount || 0,
-    views: views._sum.viewsCount || 0,
-    followers,
-    following,
-    favorites,
-    subscribers
-  }
+  const result = { posts, notes, likes, views, followers, following, favorites, subscribers }
   await cacheSet(key, result, 60)
   return result
 }
@@ -270,7 +303,7 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
   const includeLearn = tab === 'all' || tab === 'learn'
   const includeDownload = tab === 'all' || tab === 'download'
 
-  const [learnProgress, purchases, orderTransactions, trackEvents] = await Promise.all([
+  const [learnProgressResult, purchasesResult, orderTransactionsResult, trackEventsResult] = await Promise.allSettled([
     includeLearn ? app.prisma.learnProgress.findMany({
       where: { userId, done: true },
       orderBy: { updatedAt: 'desc' },
@@ -312,6 +345,16 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
       select: { id: true, eventName: true, properties: true, context: true, occurredAt: true }
     }) : Promise.resolve([])
   ])
+
+  if (learnProgressResult.status === 'rejected') app.log.warn({ err: learnProgressResult.reason, userId }, 'profile learn history query failed')
+  if (purchasesResult.status === 'rejected') app.log.warn({ err: purchasesResult.reason, userId }, 'profile purchase history query failed')
+  if (orderTransactionsResult.status === 'rejected') app.log.warn({ err: orderTransactionsResult.reason, userId }, 'profile transaction history query failed')
+  if (trackEventsResult.status === 'rejected') app.log.warn({ err: trackEventsResult.reason, userId }, 'profile track history query failed')
+
+  const learnProgress = learnProgressResult.status === 'fulfilled' ? learnProgressResult.value : []
+  const purchases = purchasesResult.status === 'fulfilled' ? purchasesResult.value : []
+  const orderTransactions = orderTransactionsResult.status === 'fulfilled' ? orderTransactionsResult.value : []
+  const trackEvents = trackEventsResult.status === 'fulfilled' ? trackEventsResult.value : []
 
   const rows = [
     ...trackEvents.map(mapTrackEventToHistory),

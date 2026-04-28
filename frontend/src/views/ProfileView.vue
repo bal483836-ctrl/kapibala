@@ -2423,6 +2423,20 @@ watch(() => auth.user, () => {
   syncEditForm()
 }, { deep: true })
 
+watch(() => auth.isLoggedIn, (loggedIn, wasLoggedIn) => {
+  if (loggedIn && !wasLoggedIn) {
+    loadProfileCenter().catch(() => undefined)
+  }
+  if (!loggedIn && wasLoggedIn) {
+    favorites.value = []
+    historyItems.value = []
+    subscriptions.value = []
+    myPosts.value = []
+    following.value = []
+    followers.value = []
+  }
+})
+
 watch(activePanel, (panel) => {
   router.replace({ query: { ...route.query, tab: panel } }).catch(() => undefined)
 })

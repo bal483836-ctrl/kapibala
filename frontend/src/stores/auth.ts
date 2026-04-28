@@ -23,18 +23,32 @@ export const useAuthStore = defineStore('auth', {
     isLoggedIn: (s) => !!s.accessToken && !!s.user
   },
   actions: {
+    async refreshAccessToken() {
+      const resp = await AuthApi.refresh()
+      this.accessToken = resp.accessToken
+      localStorage.setItem('kapibala.accessToken', resp.accessToken)
+      return resp.accessToken
+    },
     async restoreSession() {
-      if (!this.accessToken) return
       try {
+        if (!this.accessToken) {
+          await this.refreshAccessToken()
+        }
         const fresh = await AuthApi.me()
         // 只合并服务端返回的非 undefined 字段，避免覆盖本地已有的 coverImage 等字段
         const patch = Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined))
         this.user = { ...(this.user || {}), ...patch } as UserProfile
         localStorage.setItem('kapibala.user', JSON.stringify(this.user))
       } catch {
-        // 如果已有缓存用户数据，保留（离线/后端未启动时仍可使用）
-        if (!this.user) {
+        try {
+          await this.refreshAccessToken()
+          const fresh = await AuthApi.me()
+          const patch = Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined))
+          this.user = { ...(this.user || {}), ...patch } as UserProfile
+          localStorage.setItem('kapibala.user', JSON.stringify(this.user))
+        } catch {
           this.accessToken = null
+          this.user = null
           localStorage.removeItem('kapibala.accessToken')
           localStorage.removeItem('kapibala.user')
         }
