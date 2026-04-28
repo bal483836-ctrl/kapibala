@@ -37,6 +37,8 @@ export const UserApi = {
   subscriptions: (take = 50) => apiGet<ProfileSubscriptionItem[]>('/users/me/subscriptions', { take }),
   bookmarks: (take = 20) => apiGet<ProfileBookmarkItem[]>('/users/me/bookmarks', { take }),
   history: (take = 20, tab?: string) => apiGet<ProfileHistoryItem[]>('/users/me/history', { take, tab }),
+  clearHistory: (tab: 'all' | 'browse' | 'learn' | 'download' = 'all') =>
+    apiDelete<{ ok: boolean; cleared: boolean }>(`/users/me/history?tab=${encodeURIComponent(tab)}`),
   stats: () => apiGet<ProfileCenterStats>('/users/me/stats'),
   update: (body: Partial<UserProfile>) => apiPut<UserProfile>('/users/me', body),
   uploadAvatar: (file: File) => {

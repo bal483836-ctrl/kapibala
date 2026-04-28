@@ -69,7 +69,7 @@ export function registerFeedbackRoutes(app: FastifyInstance) {
     // 尝试验证 token，失败则视为匿名
     let authorId: string | null = null
     try {
-      await app.jwtVerify.call(req)
+      await req.jwtVerify()
       authorId = (req as any).user?.sub ?? null
     } catch (_) { /* 匿名提交 */ }
 

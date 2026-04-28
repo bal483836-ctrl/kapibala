@@ -137,9 +137,141 @@ async function getProfileStats(app: FastifyInstance, userId: string) {
   return result
 }
 
-async function getHistory(app: FastifyInstance, userId: string, take: number, tab: 'all' | 'browse' | 'learn' | 'download') {
-  const [learnProgress, purchases, orderTransactions] = await Promise.all([
-    app.prisma.learnProgress.findMany({
+type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function stringProp(source: Record<string, unknown>, key: string): string | undefined {
+  const value = source[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function historyPageTitle(path?: string, routeName?: string, fallback?: string) {
+  const routeLabelMap: Record<string, string> = {
+    home: '首页',
+    search: '搜索',
+    space: '我的空间',
+    notes: '笔记',
+    plaza: '广场',
+    'plaza-detail': '广场详情',
+    tools: 'AI 工具',
+    video: '视频专区',
+    videoDetail: '视频播放',
+    learn: '学习',
+    idea: 'Idea',
+    'idea-detail': 'Idea 详情',
+    post: '帖子详情',
+    'order-list': '我的订单',
+    'order-detail': '订单详情',
+    author: '作者主页',
+    profile: '个人中心',
+    settings: '设置'
+  }
+  if (routeName && routeLabelMap[routeName]) return routeLabelMap[routeName]
+  if (fallback) return fallback
+  if (!path || path === '/') return '首页'
+  if (path.startsWith('/post/')) return '帖子详情'
+  if (path.startsWith('/idea/')) return 'Idea 详情'
+  if (path.startsWith('/video/')) return '视频播放'
+  if (path.startsWith('/author/')) return '作者主页'
+  return path
+}
+
+function resourceLabel(resourceType?: string) {
+  const val = String(resourceType || '').toLowerCase()
+  const map: Record<string, string> = {
+    model: '模型',
+    dataset: '数据集',
+    tool: '工具',
+    skill: '技能',
+    mcp: 'MCP 服务',
+    video: '视频',
+    service: '服务'
+  }
+  return map[val] || '资源'
+}
+
+function resourceRef(resourceType?: string, resourceId?: string) {
+  if (!resourceId) return '/profile?tab=wallet'
+  const val = String(resourceType || '').toLowerCase()
+  if (val === 'model') return `/models/${resourceId}`
+  if (val === 'dataset') return `/datasets/${resourceId}`
+  if (val === 'tool') return `/tools/${resourceId}`
+  if (val === 'skill') return `/skills/${resourceId}`
+  if (val === 'mcp') return `/mcp/${resourceId}`
+  if (val === 'video') return `/video/${resourceId}`
+  if (val === 'service') return `/services/${resourceId}`
+  return '/profile?tab=wallet'
+}
+
+function mapTrackEventToHistory(item: { id: string; eventName: string; properties: unknown; context: unknown; occurredAt: Date }) {
+  const props = asRecord(item.properties)
+  const context = asRecord(item.context)
+  const path = stringProp(props, 'path') || stringProp(context, 'page') || stringProp(props, 'url')
+  const routeName = stringProp(props, 'page')
+  const title = stringProp(props, 'title') || historyPageTitle(path, routeName)
+  const resourceType = stringProp(props, 'resourceType') || stringProp(props, 'type')
+  const resourceId = stringProp(props, 'resourceId') || stringProp(props, 'id')
+
+  if (item.eventName === 'resource.downloaded') {
+    const label = resourceLabel(resourceType)
+    return {
+      id: `track:${item.id}`,
+      type: '下载',
+      title: stringProp(props, 'title') || `${label}资源下载`,
+      subtitle: resourceId || label,
+      createdAt: item.occurredAt,
+      refUrl: resourceRef(resourceType, resourceId),
+      metaLabel: '资源下载记录'
+    }
+  }
+
+  if (item.eventName === 'search.queried') {
+    const query = stringProp(props, 'query')
+    return {
+      id: `track:${item.id}`,
+      type: '浏览',
+      title: query ? `搜索「${query}」` : '搜索内容',
+      subtitle: stringProp(props, 'scope') || '站内搜索',
+      createdAt: item.occurredAt,
+      refUrl: query ? `/search?q=${encodeURIComponent(query)}` : '/search',
+      metaLabel: '搜索记录'
+    }
+  }
+
+  if (item.eventName === 'resource.viewed') {
+    const label = resourceLabel(resourceType)
+    return {
+      id: `track:${item.id}`,
+      type: '浏览',
+      title: stringProp(props, 'title') || `浏览${label}资源`,
+      subtitle: resourceId || label,
+      createdAt: item.occurredAt,
+      refUrl: resourceRef(resourceType, resourceId),
+      metaLabel: '资源浏览'
+    }
+  }
+
+  return {
+    id: `track:${item.id}`,
+    type: '浏览',
+    title: `浏览${title}`,
+    subtitle: path || '页面访问',
+    createdAt: item.occurredAt,
+    refUrl: path || '/',
+    metaLabel: item.eventName === 'social.profile.viewed' ? '主页访问' : '页面浏览'
+  }
+}
+
+async function getHistory(app: FastifyInstance, userId: string, take: number, tab: HistoryTab) {
+  const includeBrowse = tab === 'all' || tab === 'browse'
+  const includeLearn = tab === 'all' || tab === 'learn'
+  const includeDownload = tab === 'all' || tab === 'download'
+
+  const [learnProgress, purchases, orderTransactions, trackEvents] = await Promise.all([
+    includeLearn ? app.prisma.learnProgress.findMany({
       where: { userId, done: true },
       orderBy: { updatedAt: 'desc' },
       take,
@@ -148,13 +280,13 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
           include: { track: true }
         }
       }
-    }),
-    app.prisma.resourcePurchase.findMany({
+    }) : Promise.resolve([]),
+    includeDownload ? app.prisma.resourcePurchase.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       take
-    }),
-    app.prisma.transaction.findMany({
+    }) : Promise.resolve([]),
+    includeDownload ? app.prisma.transaction.findMany({
       where: {
         userId,
         status: 'SUCCESS',
@@ -162,10 +294,27 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
       },
       orderBy: { createdAt: 'desc' },
       take
-    })
+    }) : Promise.resolve([]),
+    (includeBrowse || includeDownload) ? app.prisma.trackEvent.findMany({
+      where: {
+        userId,
+        internal: false,
+        eventName: {
+          in: includeBrowse && includeDownload
+            ? ['page.viewed', 'community.post.viewed', 'resource.viewed', 'resource.downloaded', 'social.profile.viewed', 'search.queried', 'search.result.clicked']
+            : includeDownload
+              ? ['resource.downloaded']
+              : ['page.viewed', 'community.post.viewed', 'resource.viewed', 'social.profile.viewed', 'search.queried', 'search.result.clicked']
+        }
+      },
+      orderBy: { occurredAt: 'desc' },
+      take: take * 4,
+      select: { id: true, eventName: true, properties: true, context: true, occurredAt: true }
+    }) : Promise.resolve([])
   ])
 
   const rows = [
+    ...trackEvents.map(mapTrackEventToHistory),
     ...learnProgress.map((item) => ({
       id: `learn:${item.id}`,
       type: '学习',
@@ -181,7 +330,7 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
       title: `${item.resourceType.toUpperCase()} 资源已解锁`,
       subtitle: item.resourceId,
       createdAt: item.createdAt,
-      refUrl: '/profile?tab=wallet',
+      refUrl: resourceRef(item.resourceType, item.resourceId),
       metaLabel: '资源购买记录'
     })),
     ...orderTransactions.map((item) => ({
@@ -196,9 +345,15 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, ta
   ]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 
-  if (tab === 'all') return rows.slice(0, take)
-  const labelMap = { browse: '浏览', learn: '学习', download: '下载' } as const
-  return rows.filter((item) => item.type === labelMap[tab]).slice(0, take)
+  const seen = new Set<string>()
+  return rows.filter((item) => {
+    const normalizedType = item.type === '学习' ? 'learn' : item.type === '下载' ? 'download' : 'browse'
+    if (tab !== 'all' && normalizedType !== tab) return false
+    const key = `${normalizedType}:${item.refUrl}:${item.title}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, take)
 }
 
 export function registerUserRoutes(app: FastifyInstance) {
@@ -367,6 +522,26 @@ export function registerUserRoutes(app: FastifyInstance) {
     return getHistory(app, req.user!.sub, take, tab)
   })
 
+  app.delete('/users/me/history', { preHandler: app.authenticate }, async (req) => {
+    const { tab } = historyListQuerySchema.pick({ tab: true }).parse(req.query || {})
+    const eventNames = tab === 'download'
+      ? ['resource.downloaded']
+      : tab === 'learn'
+        ? []
+        : ['page.viewed', 'community.post.viewed', 'resource.viewed', 'social.profile.viewed', 'search.queried', 'search.result.clicked', 'resource.downloaded']
+
+    if (eventNames.length > 0) {
+      await app.prisma.trackEvent.deleteMany({
+        where: {
+          userId: req.user!.sub,
+          eventName: { in: eventNames }
+        }
+      })
+    }
+
+    return { ok: true, cleared: eventNames.length > 0 }
+  })
+
   app.get('/users/me/stats', { preHandler: app.authenticate }, async (req) => {
     return getProfileStats(app, req.user!.sub)
   })
@@ -476,7 +651,7 @@ export function registerUserRoutes(app: FastifyInstance) {
         let items: any[] = []
         try {
           if (rt === 'model') items = await app.prisma.model.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true, likesCount: true, rewardsCount: true } })
-          else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, displayName: true, createdAt: true, rewardsCount: true } })
+          else if (rt === 'dataset') items = await app.prisma.dataset.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, rewardsCount: true } })
           else if (rt === 'skill') items = await app.prisma.skill.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, likesCount: true, rewardsCount: true } })
           else if (rt === 'mcp') items = await app.prisma.mcpServer.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, createdAt: true, rewardsCount: true } })
           else if (rt === 'video') items = await app.prisma.video.findMany({ where: { authorId: userId }, orderBy: { createdAt: 'desc' }, select: { id: true, title: true, createdAt: true, viewsCount: true, likesCount: true, rewardsCount: true } })

@@ -292,7 +292,7 @@ async function runWorkerLoop(): Promise<void> {
 
       // 批量写入数据库
       try {
-        await prisma.trackEvent.createMany({ data: records, skipDuplicates: false })
+        await prisma.trackEvent.createMany({ data: records as any, skipDuplicates: false })
         if (ackIds.length > 0) {
           await redis.xack(STREAM_KEY, STREAM_GROUP, ...ackIds)
         }

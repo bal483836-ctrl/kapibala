@@ -167,12 +167,7 @@ export function registerColumnRoutes(app: FastifyInstance) {
         take: 100,
         select: { id: true, title: true, cover: true, createdAt: true, type: true }
       }).catch(() => [] as any[]),
-      app.prisma.video.findMany({
-        where: { columnId: id },
-        orderBy: { createdAt: 'desc' },
-        take: 100,
-        select: { id: true, title: true, cover: true, createdAt: true }
-      }).catch(() => [] as any[])
+      Promise.resolve([] as any[])
     ])
 
     return {

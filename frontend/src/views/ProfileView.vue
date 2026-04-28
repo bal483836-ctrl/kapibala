@@ -986,6 +986,27 @@ const visibleHistory = computed(() => {
   return historyItems.value.filter((item) => normalizeHistoryType(item) === historyTab.value)
 })
 
+async function clearProfileHistory() {
+  if (!auth.isLoggedIn) return
+  if (historyTab.value === 'learn') {
+    ui.toast('学习历史来自已完成学习节点，暂不支持在历史记录中直接清空', 'info')
+    return
+  }
+  const label = historyTab.value === 'all' ? '全部可清理历史' : historyTab.value === 'browse' ? '浏览历史' : '下载事件历史'
+  const ok = window.confirm(`确定清空${label}吗？此操作会删除对应的行为记录。`)
+  if (!ok) return
+  collectionsLoading.value = true
+  try {
+    await UserApi.clearHistory(historyTab.value)
+    historyItems.value = await UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value)
+    ui.toast('历史记录已清空', 'success')
+  } catch (error: any) {
+    ui.toast(error?.response?.data?.message || error?.message || '历史记录清空失败', 'error')
+  } finally {
+    collectionsLoading.value = false
+  }
+}
+
 function mapSocialProfile(user: any): SocialProfileRow {
   const nickname = user.nickname || user.username || '未命名用户'
   const username = user.username || user.nickname || 'kapibala'
@@ -2759,7 +2780,7 @@ onUnmounted(() => {
       <section v-else-if="activePanel === 'history'" class="ppanel panel-scroll">
         <div class="panel-header">
           <div class="ppanel-title">🕐 历史记录</div>
-          <button class="btn btn-g btn-sm" @click="ui.toast('历史清理能力将在后端记录模型接入后补齐', 'info')">清空</button>
+          <button class="btn btn-g btn-sm" :disabled="collectionsLoading || !visibleHistory.length" @click="clearProfileHistory">清空</button>
         </div>
         <div class="seg-tabs">
           <button class="btn btn-sm" :class="historyTab === 'all' ? 'btn-p' : 'btn-g'" @click="historyTab = 'all'">全部</button>

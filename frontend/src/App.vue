@@ -12,12 +12,10 @@ import { useAuthStore } from '@/stores/auth'
 import { useInboxStore } from '@/stores/inbox'
 import { useUiStore } from '@/stores/ui'
 import { tracker, trackEvent } from '@/lib/track'
-import { useRouter } from 'vue-router'
 
 const auth = useAuthStore()
 const inbox = useInboxStore()
 const ui = useUiStore()
-const router = useRouter()
 
 let socket: WebSocket | null = null
 let heartbeat: number | null = null
@@ -122,13 +120,6 @@ onMounted(async () => {
     tracker.identify(auth.user?.id ?? null)
   }
   ui.bindGlobalHotkeys()
-  // 路由变化时上报页面浏览事件
-  router.afterEach((to) => {
-    trackEvent('community.post.viewed', {
-      page: to.name as string,
-      path: to.path,
-    })
-  })
 })
 
 watch(() => auth.accessToken, async (token, previous) => {

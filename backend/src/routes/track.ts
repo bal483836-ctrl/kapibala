@@ -128,7 +128,7 @@ export function registerTrackRoutes(app: FastifyInstance) {
     let authenticatedUserId: string | null = null
     try {
       await req.jwtVerify()
-      authenticatedUserId = (req.user as { id?: string })?.id || null
+      authenticatedUserId = (req.user as { sub?: string })?.sub || null
     } catch { /* 匿名用户 */ }
 
     const enriched = body.events.map(ev => ({

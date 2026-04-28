@@ -55,7 +55,7 @@ router.afterEach((to) => {
   // 页面浏览埋点（延迟一帧确保 DOM 已渲染）
   requestAnimationFrame(() => {
     import('@/lib/track').then(({ trackEvent }) => {
-      trackEvent('community.post.viewed', {
+      trackEvent('page.viewed', {
         page: String(to.name || to.path),
         path: to.path,
         title: (to.meta.title as string) || '',
