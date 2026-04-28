@@ -737,7 +737,7 @@ function svcTypeLabel(val: string) {
         </div>
       </div>
       <template v-if="columnPricing !== 'free'">
-        <span class="fl">月订阅价格（¥）</span>
+        <span class="fl">订阅价格（¥）</span>
         <input class="fi" type="number" v-model="columnPrice" placeholder="29.9" style="margin-bottom:10px" />
       </template>
 
