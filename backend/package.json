@@ -5,8 +5,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "prisma generate && tsx watch src/dev.ts",
-    "dev:worker": "prisma generate && tsx watch src/worker.ts",
+    "db:sync": "prisma migrate deploy && prisma generate",
+    "dev": "pnpm db:sync && tsx watch src/dev.ts",
+    "dev:worker": "pnpm db:sync && tsx watch src/worker.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node --enable-source-maps dist/index.js",
     "start:worker": "node --enable-source-maps dist/worker.js",

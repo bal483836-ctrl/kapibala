@@ -45,6 +45,30 @@ import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } f
 import { startTrackWorker, stopTrackWorker, aggregateDailyMetrics, cleanupExpiredEvents } from './services/community-events.js'
 import { closeNoteSideEffectQueue, createNoteSideEffectWorker } from './queue/note-side-effects.js'
 
+function getPrismaRuntimeCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : undefined
+}
+
+function isPrismaSchemaNotReadyError(err: unknown) {
+  const code = getPrismaRuntimeCode(err)
+  return code === 'P2021' || code === 'P2022'
+}
+
+function isPrismaDatabaseUnavailableError(err: unknown) {
+  const code = getPrismaRuntimeCode(err)
+  return code === 'P1000' || code === 'P1001' || code === 'P1002' || code === 'P1003'
+}
+
+function getErrorStatusCode(err: unknown) {
+  if (typeof err !== 'object' || err === null || !('statusCode' in err)) return 500
+  const statusCode = Number((err as { statusCode?: unknown }).statusCode)
+  return Number.isInteger(statusCode) && statusCode >= 400 ? statusCode : 500
+}
+
+function getErrorMessage(err: unknown) {
+  return typeof err === 'object' && err !== null && 'message' in err ? String((err as { message?: unknown }).message) : 'Error'
+}
+
 export async function buildApp() {
   let noteSideEffectWorker: ReturnType<typeof createNoteSideEffectWorker> | null = null
 
@@ -87,6 +111,30 @@ export async function buildApp() {
     redis,
     skipOnError: true,
     keyGenerator: (req) => req.headers['x-forwarded-for'] as string || req.ip
+  })
+
+  app.setErrorHandler((err, req, reply) => {
+    if (isPrismaSchemaNotReadyError(err)) {
+      req.log.error({ err }, 'database schema is not ready')
+      return reply.code(503).send({
+        code: 'DATABASE_SCHEMA_NOT_READY',
+        message: '数据库结构尚未同步，请在 backend 执行 pnpm db:sync 后重启服务',
+        action: 'cd backend && pnpm db:sync && pnpm dev'
+      })
+    }
+
+    if (isPrismaDatabaseUnavailableError(err)) {
+      req.log.error({ err }, 'database is unavailable')
+      return reply.code(503).send({
+        code: 'DATABASE_UNAVAILABLE',
+        message: '数据库暂时不可用，请确认 PostgreSQL 已启动且 DATABASE_URL 配置正确'
+      })
+    }
+
+    const statusCode = getErrorStatusCode(err)
+    const message = statusCode >= 500 ? 'Internal Server Error' : getErrorMessage(err)
+    if (statusCode >= 500) req.log.error({ err }, 'request failed')
+    return reply.code(statusCode).send({ message })
   })
 
   if (env.ENABLE_SWAGGER) {
