@@ -3022,4 +3022,176 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // ===== 内容审核模块 =====
+
+  /** 获取统一待审核队列（帖子、视频、专栏、服务） */
+  app.get('/admin/review/queue', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const q = req.query as { type?: string; status?: string; page?: string; limit?: string; keyword?: string }
+    const page = parseInt(q.page || '1')
+    const limit = Math.min(parseInt(q.limit || '20'), 100)
+    const skip = (page - 1) * limit
+    const status = q.status || 'pending'
+    const keyword = q.keyword?.trim()
+
+    const results: any[] = []
+
+    // 帖子（排除公告）
+    if (!q.type || q.type === 'post') {
+      const where: any = { reviewStatus: status, deletedAt: null, type: { not: 'ANNOUNCEMENT' } }
+      if (keyword) where.OR = [{ title: { contains: keyword, mode: 'insensitive' } }, { excerpt: { contains: keyword, mode: 'insensitive' } }]
+      const posts = await app.prisma.post.findMany({
+        where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+        select: {
+          id: true, title: true, excerpt: true, cover: true, type: true,
+          reviewStatus: true, reviewNote: true, publishedWithSuggestion: true,
+          createdAt: true, updatedAt: true, tags: true,
+          author: { select: { id: true, username: true, nickname: true, avatar: true } },
+        },
+      })
+      posts.forEach(p => results.push({ ...p, contentType: 'post', previewUrl: `/post/${p.id}` }))
+    }
+
+    // 视频
+    if (!q.type || q.type === 'video') {
+      const where: any = { reviewStatus: status }
+      if (keyword) where.title = { contains: keyword, mode: 'insensitive' }
+      const videos = await app.prisma.video.findMany({
+        where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+        select: {
+          id: true, title: true, description: true, cover: true,
+          reviewStatus: true, reviewNote: true, publishedWithSuggestion: true,
+          createdAt: true, updatedAt: true, tags: true, duration: true,
+          author: { select: { id: true, username: true, nickname: true, avatar: true } },
+        },
+      })
+      videos.forEach(v => results.push({ ...v, contentType: 'video', previewUrl: `/video/${v.id}` }))
+    }
+
+    // 专栏
+    if (!q.type || q.type === 'column') {
+      const where: any = { reviewStatus: status }
+      if (keyword) where.title = { contains: keyword, mode: 'insensitive' }
+      const columns = await app.prisma.column.findMany({
+        where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+        select: {
+          id: true, title: true, description: true, cover: true,
+          reviewStatus: true, reviewNote: true, publishedWithSuggestion: true,
+          createdAt: true, updatedAt: true, pricing: true,
+          author: { select: { id: true, username: true, nickname: true, avatar: true } },
+        },
+      })
+      columns.forEach(c => results.push({ ...c, contentType: 'column', previewUrl: `/column/${c.id}` }))
+    }
+
+    // 服务
+    if (!q.type || q.type === 'service') {
+      const where: any = { reviewStatus: status }
+      if (keyword) where.title = { contains: keyword, mode: 'insensitive' }
+      const services = await app.prisma.service.findMany({
+        where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+        select: {
+          id: true, title: true, description: true, cover: true,
+          reviewStatus: true, reviewNote: true, publishedWithSuggestion: true,
+          createdAt: true, updatedAt: true, tags: true, category: true, price: true,
+          author: { select: { id: true, username: true, nickname: true, avatar: true } },
+        },
+      })
+      services.forEach(s => results.push({ ...s, contentType: 'service', previewUrl: `/service/${s.id}` }))
+    }
+
+    // 按时间倒序排列
+    results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+    // 统计各类型待审核数量
+    const [pendingPosts, pendingVideos, pendingColumns, pendingServices] = await Promise.all([
+      app.prisma.post.count({ where: { reviewStatus: 'pending', deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
+      app.prisma.video.count({ where: { reviewStatus: 'pending' } }),
+      app.prisma.column.count({ where: { reviewStatus: 'pending' } }),
+      app.prisma.service.count({ where: { reviewStatus: 'pending' } }),
+    ])
+
+    return {
+      items: results.slice(0, limit),
+      total: results.length,
+      stats: {
+        post: pendingPosts,
+        video: pendingVideos,
+        column: pendingColumns,
+        service: pendingServices,
+        total: pendingPosts + pendingVideos + pendingColumns + pendingServices,
+      },
+    }
+  })
+
+  /** 审核操作（approve / suggest / reject） */
+  app.post('/admin/review/:contentType/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { contentType, id } = req.params as { contentType: string; id: string }
+    const body = z.object({
+      action: z.enum(['approve', 'suggest', 'reject']),
+      note: z.string().optional(),
+    }).parse(req.body)
+
+    const actorId = req.user!.sub
+    let authorId = ''
+    let title = ''
+
+    if (contentType === 'post') {
+      const post = await app.prisma.post.findUnique({ where: { id } })
+      if (!post) throw app.httpErrors.notFound('内容不存在')
+      authorId = post.authorId; title = post.title
+      const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
+      await app.prisma.post.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null, publishedAt: body.action === 'approve' ? new Date() : undefined } })
+    } else if (contentType === 'video') {
+      const video = await app.prisma.video.findUnique({ where: { id } })
+      if (!video) throw app.httpErrors.notFound('内容不存在')
+      authorId = video.authorId; title = video.title
+      const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
+      await app.prisma.video.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null, publishedAt: body.action === 'approve' ? new Date() : undefined } })
+    } else if (contentType === 'column') {
+      const column = await app.prisma.column.findUnique({ where: { id } })
+      if (!column) throw app.httpErrors.notFound('内容不存在')
+      authorId = column.authorId; title = column.title
+      const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
+      await app.prisma.column.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null } })
+    } else if (contentType === 'service') {
+      const service = await app.prisma.service.findUnique({ where: { id } })
+      if (!service) throw app.httpErrors.notFound('内容不存在')
+      authorId = service.authorId; title = service.title
+      const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
+      await app.prisma.service.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null, status: body.action === 'approve' ? 'ACTIVE' : body.action === 'reject' ? 'REJECTED' : undefined } as any })
+    } else {
+      throw app.httpErrors.badRequest('不支持的内容类型')
+    }
+
+    // 发送通知给作者
+    const notifTitle = body.action === 'approve' ? '内容审核通过 ✅' : body.action === 'suggest' ? '内容审核建议 💡' : '内容审核未通过 ❌'
+    const notifBody = body.action === 'approve'
+      ? `您的内容「${title}」已通过审核，现已公开发布。`
+      : body.action === 'suggest'
+      ? `您的内容「${title}」有审核建议：${body.note || ''}。您可以选择直接发布或修改后重新提交。`
+      : `您的内容「${title}」未通过审核。原因：${body.note || '未说明'}。`
+    await notifyUser(app, authorId, notifTitle, notifBody, `/${contentType}/${id}`, { contentType, contentId: id, action: body.action, note: body.note } as any)
+
+    await app.prisma.auditLog.create({ data: { actorId, entityType: contentType, entityId: id, action: `admin.review.${body.action}`, visibility: 'admin', payload: { title, note: body.note } as any } })
+    return { ok: true, action: body.action }
+  })
+
+  /** 用户忽略建议直接发布 */
+  app.post('/admin/review/:contentType/:id/publish-with-suggestion', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { contentType, id } = req.params as { contentType: string; id: string }
+    if (contentType === 'post') {
+      await app.prisma.post.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved', publishedAt: new Date() } })
+    } else if (contentType === 'video') {
+      await app.prisma.video.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved', publishedAt: new Date() } })
+    } else if (contentType === 'column') {
+      await app.prisma.column.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved' } })
+    } else if (contentType === 'service') {
+      await app.prisma.service.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved', status: 'ACTIVE' } as any })
+    }
+    return { ok: true }
+  })
+
 }

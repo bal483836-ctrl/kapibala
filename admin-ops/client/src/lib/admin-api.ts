@@ -1025,3 +1025,71 @@ export async function seedMarketModels(session: AdminSession) {
     method: 'POST',
   })
 }
+
+// ===== 内容审核 API =====
+export interface ReviewQueueItem {
+  id: string
+  contentType: 'post' | 'video' | 'column' | 'service'
+  title: string
+  excerpt?: string
+  description?: string
+  cover?: string
+  type?: string
+  reviewStatus: string
+  reviewNote?: string
+  publishedWithSuggestion?: boolean
+  createdAt: string
+  updatedAt: string
+  tags?: string[]
+  duration?: number
+  pricing?: string
+  category?: string
+  price?: number
+  previewUrl: string
+  author: { id: string; username: string; nickname?: string; avatar?: string }
+}
+
+export interface ReviewQueueResponse {
+  items: ReviewQueueItem[]
+  total: number
+  stats: { post: number; video: number; column: number; service: number; total: number }
+}
+
+export async function getReviewQueue(
+  session: AdminSession,
+  params: { type?: string; status?: string; page?: number; limit?: number; keyword?: string }
+) {
+  const qs = new URLSearchParams()
+  if (params.type) qs.set('type', params.type)
+  if (params.status) qs.set('status', params.status)
+  if (params.page) qs.set('page', String(params.page))
+  if (params.limit) qs.set('limit', String(params.limit))
+  if (params.keyword) qs.set('keyword', params.keyword)
+  return request<ReviewQueueResponse>(`/admin/review/queue?${qs}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
+
+export async function submitReview(
+  session: AdminSession,
+  contentType: string,
+  id: string,
+  action: 'approve' | 'suggest' | 'reject',
+  note?: string
+) {
+  return request<{ ok: boolean; action: string }>(`/admin/review/${contentType}/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+    body: JSON.stringify({ action, note }),
+  })
+}
+
+export async function publishWithSuggestion(session: AdminSession, contentType: string, id: string) {
+  return request<{ ok: boolean }>(`/admin/review/${contentType}/${id}/publish-with-suggestion`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+    method: 'POST',
+  })
+}

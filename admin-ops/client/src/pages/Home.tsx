@@ -97,6 +97,11 @@ import {
   toggleMarketModelStatus,
   deleteMarketModel,
   seedMarketModels,
+  type ReviewQueueItem,
+  type ReviewQueueResponse,
+  getReviewQueue,
+  submitReview,
+  publishWithSuggestion,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -450,6 +455,7 @@ export default function Home() {
             {current === 'analytics.alerts' && <AnalyticsAlerts session={session} />}
             {current === 'ops.notice' && <OpsNotice session={session} />}
             {current === 'ops.feedback' && <OpsFeedback session={session} />}
+            {current === 'content.review' && <ContentReview session={session} />}
             {current === 'content.audit' && <ContentAudit session={session} />}
             {current === 'trade.funds' && <TradeFunds session={session} />}
             {current === 'trade.orders' && <TradeOrders session={session} />}
@@ -1594,6 +1600,433 @@ const CONTENT_STATUS_TABS: { key: ContentStatusFilter; label: string; hint: stri
   { key: 'reported', label: '被举报', hint: '存在未处理举报的内容' },
   { key: 'removed',  label: '已下架', hint: '被管理员下架/暂停的内容，可恢复上架' },
 ]
+
+// ===== 内容审核组件 =====
+const REVIEW_TYPE_TABS = [
+  { key: 'all', label: '全部' },
+  { key: 'post', label: '帖子/文章' },
+  { key: 'video', label: '视频' },
+  { key: 'column', label: '专栏' },
+  { key: 'service', label: '服务' },
+] as const
+
+const REVIEW_STATUS_TABS_NEW = [
+  { key: 'pending', label: '待审核', color: '#f59e0b' },
+  { key: 'suggested', label: '建议中', color: '#3b82f6' },
+  { key: 'approved', label: '已通过', color: '#10b981' },
+  { key: 'rejected', label: '已拒绝', color: '#ef4444' },
+] as const
+
+const REVIEW_CONTENT_TYPE_COLOR: Record<string, string> = {
+  post: '#8b5cf6',
+  video: '#ef4444',
+  column: '#3b82f6',
+  service: '#f59e0b',
+}
+
+function ReviewStatusBadgeNew({ status }: { status: string }) {
+  const cfg = REVIEW_STATUS_TABS_NEW.find(t => t.key === status)
+  const color = cfg?.color || '#6b7280'
+  const label = cfg?.label || status
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 4,
+      padding: '2px 8px', borderRadius: 12, fontSize: 12, fontWeight: 500,
+      background: color + '18', color, border: `1px solid ${color}40`,
+    }}>
+      {status === 'pending' && '⏳'}
+      {status === 'suggested' && '💡'}
+      {status === 'approved' && '✅'}
+      {status === 'rejected' && '❌'}
+      {' '}{label}
+    </span>
+  )
+}
+
+function ContentTypeBadge({ type }: { type: string }) {
+  const color = REVIEW_CONTENT_TYPE_COLOR[type] || '#6b7280'
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center',
+      padding: '1px 7px', borderRadius: 10, fontSize: 11, fontWeight: 600,
+      background: color + '18', color, border: `1px solid ${color}30`,
+    }}>
+      {CONTENT_TYPE_LABEL[type] || type}
+    </span>
+  )
+}
+
+function ContentReview({ session }: { session: AdminSession }) {
+  const [typeTab, setTypeTab] = useState<string>('all')
+  const [statusTab, setStatusTab] = useState<string>('pending')
+  const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState<ReviewQueueResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  // 预览相关
+  const [previewItem, setPreviewItem] = useState<ReviewQueueItem | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
+
+  // 审核操作相关
+  const [reviewTarget, setReviewTarget] = useState<ReviewQueueItem | null>(null)
+  const [reviewAction, setReviewAction] = useState<'approve' | 'suggest' | 'reject' | null>(null)
+  const [reviewNote, setReviewNote] = useState('')
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [toast, setToast] = useState('')
+
+  const showToast = (msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(''), 3000)
+  }
+
+  const load = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await getReviewQueue(session, {
+        type: typeTab === 'all' ? undefined : typeTab,
+        status: statusTab,
+        page,
+        limit: 20,
+        keyword: keyword.trim() || undefined,
+      })
+      setData(res)
+    } catch (e: any) {
+      setError(e.message || '加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load() }, [typeTab, statusTab, page])
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault()
+    setPage(1)
+    load()
+  }
+
+  const openReview = (item: ReviewQueueItem, action: 'approve' | 'suggest' | 'reject') => {
+    setReviewTarget(item)
+    setReviewAction(action)
+    setReviewNote('')
+  }
+
+  const confirmReview = async () => {
+    if (!reviewTarget || !reviewAction) return
+    if ((reviewAction === 'suggest' || reviewAction === 'reject') && !reviewNote.trim()) {
+      showToast('请填写审核意见/原因')
+      return
+    }
+    setReviewLoading(true)
+    try {
+      await submitReview(session, reviewTarget.contentType, reviewTarget.id, reviewAction, reviewNote.trim() || undefined)
+      const actionLabel = reviewAction === 'approve' ? '审核通过' : reviewAction === 'suggest' ? '已发送建议' : '已拒绝'
+      showToast(`✅ ${actionLabel}：${reviewTarget.title}`)
+      setReviewTarget(null)
+      setReviewAction(null)
+      load()
+    } catch (e: any) {
+      showToast('❌ ' + (e.message || '操作失败'))
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
+  const frontendBase = session.apiBase.replace('/api', '').replace(':4000', ':5173')
+
+  return (
+    <div style={{ padding: '0 0 40px' }}>
+      {/* 页头 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>📝 内容审核</h2>
+        {data?.stats && (
+          <span style={{ fontSize: 13, color: '#6b7280', background: '#f3f4f6', padding: '3px 10px', borderRadius: 20 }}>
+            待审核 {data.stats.total} 件
+            {data.stats.post > 0 && ` · 帖子 ${data.stats.post}`}
+            {data.stats.video > 0 && ` · 视频 ${data.stats.video}`}
+            {data.stats.column > 0 && ` · 专栏 ${data.stats.column}`}
+            {data.stats.service > 0 && ` · 服务 ${data.stats.service}`}
+          </span>
+        )}
+      </div>
+
+      {/* 内容类型 Tab */}
+      <div style={{ display: 'flex', gap: 4, marginBottom: 12, borderBottom: '1px solid #e5e7eb', paddingBottom: 0 }}>
+        {REVIEW_TYPE_TABS.map(t => (
+          <button key={t.key} onClick={() => { setTypeTab(t.key); setPage(1) }}
+            style={{
+              padding: '8px 16px', border: 'none', background: 'none', cursor: 'pointer',
+              fontSize: 14, fontWeight: typeTab === t.key ? 700 : 400,
+              color: typeTab === t.key ? '#c2410c' : '#6b7280',
+              borderBottom: typeTab === t.key ? '2px solid #c2410c' : '2px solid transparent',
+              marginBottom: -1,
+            }}>
+            {t.label}
+            {t.key !== 'all' && data?.stats && (
+              <span style={{ marginLeft: 4, fontSize: 11, background: '#fee2e2', color: '#ef4444', borderRadius: 10, padding: '1px 6px' }}>
+                {data.stats[t.key as keyof typeof data.stats]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* 审核状态 Tab + 搜索 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4 }}>
+          {REVIEW_STATUS_TABS_NEW.map(t => (
+            <button key={t.key} onClick={() => { setStatusTab(t.key); setPage(1) }}
+              style={{
+                padding: '5px 14px', border: `1px solid ${statusTab === t.key ? t.color : '#e5e7eb'}`,
+                borderRadius: 20, background: statusTab === t.key ? t.color + '15' : '#fff',
+                color: statusTab === t.key ? t.color : '#6b7280',
+                cursor: 'pointer', fontSize: 13, fontWeight: statusTab === t.key ? 600 : 400,
+              }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <form onSubmit={handleSearch} style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+          <input value={keyword} onChange={e => setKeyword(e.target.value)}
+            placeholder="搜索标题..."
+            style={{ padding: '6px 12px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 13, width: 200 }} />
+          <button type="submit" style={{ padding: '6px 14px', background: '#c2410c', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13 }}>搜索</button>
+          <button type="button" onClick={() => { setKeyword(''); setPage(1); load() }}
+            style={{ padding: '6px 12px', background: '#f3f4f6', color: '#6b7280', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13 }}>刷新</button>
+        </form>
+      </div>
+
+      {/* 内容列表 */}
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af' }}>加载中...</div>
+      ) : error ? (
+        <div style={{ textAlign: 'center', padding: 40, color: '#ef4444' }}>{error}</div>
+      ) : !data?.items.length ? (
+        <div style={{ textAlign: 'center', padding: 60, color: '#9ca3af' }}>
+          <div style={{ fontSize: 40, marginBottom: 12 }}>🎉</div>
+          <div>暂无{REVIEW_STATUS_TABS_NEW.find(t => t.key === statusTab)?.label || ''}的内容</div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {data.items.map(item => (
+            <div key={`${item.contentType}-${item.id}`} style={{
+              background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12,
+              padding: '14px 18px', display: 'flex', gap: 14, alignItems: 'flex-start',
+            }}>
+              {/* 封面图 */}
+              {item.cover ? (
+                <img src={item.cover} alt="" style={{ width: 80, height: 54, objectFit: 'cover', borderRadius: 8, flexShrink: 0 }} />
+              ) : (
+                <div style={{ width: 80, height: 54, background: '#f3f4f6', borderRadius: 8, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>
+                  {item.contentType === 'video' ? '🎥' : item.contentType === 'column' ? '📚' : item.contentType === 'service' ? '🛠' : '📝'}
+                </div>
+              )}
+
+              {/* 主信息 */}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                  <ContentTypeBadge type={item.contentType} />
+                  <ReviewStatusBadgeNew status={item.reviewStatus} />
+                  <span style={{ fontSize: 13, fontWeight: 600, color: '#111' }}>{item.title}</span>
+                </div>
+                <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {item.excerpt || item.description || '暂无摘要'}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: '#9ca3af' }}>
+                  <span>
+                    <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#e5e7eb', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 4, fontSize: 10 }}>
+                      {item.author.nickname?.[0] || item.author.username[0]}
+                    </span>
+                    {item.author.nickname || item.author.username}
+                  </span>
+                  <span>提交于 {new Date(item.createdAt).toLocaleDateString('zh-CN')}</span>
+                  {item.tags && item.tags.length > 0 && (
+                    <span style={{ display: 'flex', gap: 4 }}>
+                      {item.tags.slice(0, 3).map(tag => (
+                        <span key={tag} style={{ background: '#f3f4f6', padding: '1px 6px', borderRadius: 8, fontSize: 11 }}>{tag}</span>
+                      ))}
+                    </span>
+                  )}
+                  {item.reviewNote && (
+                    <span style={{ color: '#f59e0b', background: '#fffbeb', padding: '1px 8px', borderRadius: 8, border: '1px solid #fde68a' }}>
+                      💡 {item.reviewNote}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 操作按钮 */}
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
+                <button onClick={() => { setPreviewItem(item); setPreviewOpen(true) }}
+                  style={{ padding: '5px 12px', background: '#f3f4f6', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#374151' }}>
+                  👁 预览
+                </button>
+                {item.reviewStatus === 'pending' || item.reviewStatus === 'suggested' ? (
+                  <>
+                    <button onClick={() => openReview(item, 'approve')}
+                      style={{ padding: '5px 12px', background: '#d1fae5', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#065f46', fontWeight: 600 }}>
+                      ✅ 通过
+                    </button>
+                    <button onClick={() => openReview(item, 'suggest')}
+                      style={{ padding: '5px 12px', background: '#dbeafe', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#1e40af', fontWeight: 600 }}>
+                      💡 建议
+                    </button>
+                    <button onClick={() => openReview(item, 'reject')}
+                      style={{ padding: '5px 12px', background: '#fee2e2', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#991b1b', fontWeight: 600 }}>
+                      ❌ 不通过
+                    </button>
+                  </>
+                ) : item.reviewStatus === 'approved' ? (
+                  <button onClick={() => openReview(item, 'reject')}
+                    style={{ padding: '5px 12px', background: '#fee2e2', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#991b1b' }}>
+                    下架
+                  </button>
+                ) : item.reviewStatus === 'rejected' ? (
+                  <button onClick={() => openReview(item, 'approve')}
+                    style={{ padding: '5px 12px', background: '#d1fae5', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#065f46' }}>
+                    重新审核
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 分页 */}
+      {data && data.total > 20 && (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 24 }}>
+          <button disabled={page === 1} onClick={() => setPage(p => p - 1)}
+            style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: page === 1 ? 'not-allowed' : 'pointer', color: page === 1 ? '#9ca3af' : '#374151' }}>
+            上一页
+          </button>
+          <span style={{ padding: '6px 12px', fontSize: 13, color: '#6b7280' }}>{第} {page} 页</span>
+          <button disabled={data.items.length < 20} onClick={() => setPage(p => p + 1)}
+            style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: data.items.length < 20 ? 'not-allowed' : 'pointer', color: data.items.length < 20 ? '#9ca3af' : '#374151' }}>
+            下一页
+          </button>
+        </div>
+      )}
+
+      {/* iframe 预览弹窗 */}
+      {previewOpen && previewItem && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 9000,
+          background: 'rgba(0,0,0,0.7)',
+          display: 'flex', flexDirection: 'column',
+        }}>
+          {/* 弹窗头部 */}
+          <div style={{
+            background: '#1f2937', color: '#fff', padding: '10px 20px',
+            display: 'flex', alignItems: 'center', gap: 12,
+          }}>
+            <ContentTypeBadge type={previewItem.contentType} />
+            <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{previewItem.title}</span>
+            <span style={{ fontSize: 12, color: '#9ca3af' }}>预览模式 — 真实前台渲染</span>
+            <button onClick={() => setPreviewOpen(false)}
+              style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 20, lineHeight: 1 }}>✕</button>
+          </div>
+          {/* iframe */}
+          <iframe
+            src={`${frontendBase}${previewItem.previewUrl}?preview=1`}
+            style={{ flex: 1, border: 'none', background: '#fff' }}
+            title="内容预览"
+          />
+          {/* 弹窗底部快捷操作 */}
+          {(previewItem.reviewStatus === 'pending' || previewItem.reviewStatus === 'suggested') && (
+            <div style={{
+              background: '#1f2937', padding: '12px 20px',
+              display: 'flex', gap: 10, justifyContent: 'flex-end',
+            }}>
+              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'approve') }}
+                style={{ padding: '7px 20px', background: '#10b981', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                ✅ 审核通过
+              </button>
+              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'suggest') }}
+                style={{ padding: '7px 20px', background: '#3b82f6', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                💡 发送建议
+              </button>
+              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'reject') }}
+                style={{ padding: '7px 20px', background: '#ef4444', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                ❌ 不通过
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 审核确认弹窗 */}
+      {reviewTarget && reviewAction && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9100, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ background: '#fff', borderRadius: 16, padding: 28, width: 480, maxWidth: '90vw', boxShadow: '0 20px 60px rgba(0,0,0,0.2)' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>
+              {reviewAction === 'approve' ? '✅ 确认审核通过' : reviewAction === 'suggest' ? '💡 发送审核建议' : '❌ 确认不通过'}
+            </h3>
+            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 16 }}>
+              <ContentTypeBadge type={reviewTarget.contentType} />
+              <span style={{ marginLeft: 8 }}>{reviewTarget.title}</span>
+            </div>
+
+            {reviewAction === 'approve' ? (
+              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: 14, marginBottom: 16, fontSize: 13, color: '#166534' }}>
+                内容将立即公开发布，并通知作者审核通过。
+              </div>
+            ) : (
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: '#374151', display: 'block', marginBottom: 6 }}>
+                  {reviewAction === 'suggest' ? '建议内容（将发送给作者）*' : '不通过原因（将发送给作者）*'}
+                </label>
+                <textarea
+                  value={reviewNote}
+                  onChange={e => setReviewNote(e.target.value)}
+                  placeholder={reviewAction === 'suggest' ? '请输入建议内容，作者可选择直接发布或修改后重新提交...' : '请输入不通过的具体原因...'}
+                  rows={4}
+                  style={{ width: '100%', padding: '10px 12px', border: '1px solid #e5e7eb', borderRadius: 10, fontSize: 13, resize: 'vertical', boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
+
+            {reviewAction === 'suggest' && (
+              <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: 12, marginBottom: 16, fontSize: 12, color: '#1e40af' }}>
+                💡 作者收到建议后，可选择「直接发布」或「修改后重新提交」。
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={() => { setReviewTarget(null); setReviewAction(null) }}
+                style={{ padding: '8px 20px', background: '#f3f4f6', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14 }}>
+                取消
+              </button>
+              <button onClick={confirmReview} disabled={reviewLoading}
+                style={{
+                  padding: '8px 24px', border: 'none', borderRadius: 8, cursor: reviewLoading ? 'not-allowed' : 'pointer',
+                  fontSize: 14, fontWeight: 600, color: '#fff',
+                  background: reviewAction === 'approve' ? '#10b981' : reviewAction === 'suggest' ? '#3b82f6' : '#ef4444',
+                  opacity: reviewLoading ? 0.7 : 1,
+                }}>
+                {reviewLoading ? '处理中...' : '确认提交'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast 提示 */}
+      {toast && (
+        <div style={{
+          position: 'fixed', bottom: 32, left: '50%', transform: 'translateX(-50%)',
+          background: '#1f2937', color: '#fff', padding: '10px 24px', borderRadius: 24,
+          fontSize: 14, zIndex: 9999, boxShadow: '0 4px 20px rgba(0,0,0,0.3)',
+        }}>
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function ContentAudit({ session }: { session: AdminSession }) {
   const [tab, setTab] = useState<ContentTab>('all')

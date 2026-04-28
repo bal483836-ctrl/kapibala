@@ -691,9 +691,13 @@ model Video {
   createdAt  DateTime @default(now())
   publishedAt DateTime?
   updatedAt  DateTime @updatedAt
+  reviewStatus String  @default("pending")  // pending | approved | rejected | suggested
+  reviewNote   String?                        // 审核建议/原因
+  publishedWithSuggestion Boolean @default(false)
 
   author User @relation(fields: [authorId], references: [id])
   @@index([tags], type: Gin)
+  @@index([reviewStatus])
 }
 
 model Skill {
@@ -1187,6 +1191,9 @@ model Service {
   rewardPoints Int           @default(0)
   rewardAmount Decimal       @default(0) @db.Decimal(14,2)
   responseTime String?
+  reviewStatus String        @default("pending")  // pending | approved | rejected | suggested
+  reviewNote   String?                              // 审核建议/原因
+  publishedWithSuggestion Boolean @default(false)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   author       User          @relation("ServiceAuthor", fields: [authorId], references: [id], onDelete: Cascade)
@@ -1194,6 +1201,7 @@ model Service {
   @@index([authorId])
   @@index([status, createdAt])
   @@index([category, status])
+  @@index([reviewStatus])
 }
 
 model ServiceOrder {
@@ -1230,11 +1238,15 @@ model Column {
   subscribersCount Int      @default(0)
   postsCount       Int      @default(0)
   status           String   @default("active")
+  reviewStatus     String   @default("pending")  // pending | approved | rejected | suggested
+  reviewNote       String?                         // 审核建议/原因
+  publishedWithSuggestion Boolean @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   author           User     @relation("ColumnAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   subscriptions    ColumnSubscription[]
   @@index([authorId])
+  @@index([reviewStatus])
 }
 
 model ColumnSubscription {
