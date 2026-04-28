@@ -169,6 +169,11 @@ export function registerBookmarkRoutes(app: FastifyInstance) {
       return { bookmarked: true, folderId: body.folderId ?? existing.folderId, updated: true }
     }
 
+    // 对具备强外键的内容先做显式存在性校验，避免外键异常变成 500
+    if (body.targetType === 'post') {
+      const post = await app.prisma.post.findUnique({ where: { id: body.targetId }, select: { id: true } })
+      if (!post) throw app.httpErrors.notFound('帖子不存在或已被删除')
+    }
     // 新收藏
     const bookmark = await app.prisma.bookmark.create({
       data: {
