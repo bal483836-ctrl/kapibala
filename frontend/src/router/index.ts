@@ -7,6 +7,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/space', name: 'space', component: () => import('@/views/SpaceView.vue'), meta: { title: '我的空间', requireAuth: true } },
   { path: '/notes/:id?', name: 'notes', component: () => import('@/views/NotesView.vue'), meta: { title: '笔记', requireAuth: true } },
   { path: '/plaza', name: 'plaza', component: () => import('@/views/PlazaView.vue'), meta: { title: '广场' } },
+  { path: '/plaza/columns/:id', name: 'column-detail', component: () => import('@/views/PlazaDetailView.vue'), meta: { title: '专栏详情' } },
   { path: '/plaza/:kind/:id', name: 'plaza-detail', component: () => import('@/views/PlazaDetailView.vue'), meta: { title: '广场详情' } },
   { path: '/tools', name: 'tools', component: () => import('@/views/ToolsView.vue'), meta: { title: 'AI 工具' } },
   { path: '/video/:id', name: 'videoDetail', component: () => import('@/views/VideoDetailView.vue'), meta: { title: '视频播放' } },
@@ -35,7 +36,9 @@ const router = createRouter({
 router.beforeEach(async (to, _from, next) => {
   NProgress.start()
   document.title = `${(to.meta.title as string) || ''} · kapibala 社区`
-  if (to.meta.requireAuth) {
+  // preview=1 参数：后台审核 iframe 预览模式，跳过登录检查
+  const isPreviewMode = to.query.preview === '1'
+  if (to.meta.requireAuth && !isPreviewMode) {
     const { useAuthStore } = await import('@/stores/auth')
     const auth = useAuthStore()
     if (!auth.isLoggedIn) {

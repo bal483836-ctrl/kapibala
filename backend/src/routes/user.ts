@@ -55,7 +55,7 @@ function mapSubscriptionItem(item: any) {
     amount: Number(item.column.price || 0),
     priceLabel: item.column.pricing === 'free' ? '免费订阅' : `¥${Number(item.column.price || 0)}/${item.column.frequency || '月'}`,
     createdAt: item.createdAt,
-    refUrl: `/columns/${item.columnId}`
+    refUrl: `/plaza/columns/${item.columnId}`
   }
 }
 

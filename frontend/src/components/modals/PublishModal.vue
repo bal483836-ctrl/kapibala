@@ -423,7 +423,7 @@ async function submit() {
         : '专栏已创建成功'
       ui.toast(msg, 'success')
       ui.closePublish()
-      router.push(`/columns/${created.id}`)
+      router.push(`/plaza/columns/${created.id}`)
       return
     }
 

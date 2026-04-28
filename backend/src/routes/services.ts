@@ -239,8 +239,9 @@ export function registerServiceRoutes(app: FastifyInstance) {
   // ── 服务详情 ──────────────────────────────────────────────────────────────
   app.get('/services/:id', { preHandler: app.optionalAuth }, async (req) => {
     const { id } = req.params as { id: string }
+    const isPreview = (req.query as Record<string, string>).preview === '1'
     const service = await app.prisma.service.findFirst({
-      where: { id, status: 'ACTIVE' },
+      where: isPreview ? { id } : { id, status: 'ACTIVE' },
       include: {
         author: { select: { id: true, nickname: true, avatar: true, bio: true, level: true } },
         orders: {

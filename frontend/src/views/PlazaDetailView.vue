@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { DatasetApi, McpApi, ModelApi, ReportApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
+import { ColumnApi, DatasetApi, McpApi, ModelApi, ReportApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
@@ -9,7 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import type { Dataset, McpServer, Model, RewardTargetType, Service, SkillCard } from '@/types'
 
-type PlazaDetailKind = 'models' | 'datasets' | 'skills' | 'mcp' | 'services'
+type PlazaDetailKind = 'models' | 'datasets' | 'skills' | 'mcp' | 'services' | 'columns'
 type DetailLike = Record<string, any>
 type NonServiceSection = {
   title: string
@@ -63,6 +63,8 @@ const createdOrderId = ref('')
 const kind = computed(() => (route.params.kind as PlazaDetailKind) || 'models')
 const id = computed(() => String(route.params.id || ''))
 const isService = computed(() => kind.value === 'services')
+const isColumn = computed(() => kind.value === 'columns')
+const isPreviewMode = computed(() => route.query.preview === '1')
 
 const kindLabel = computed(() => ({
   models: '模型',
@@ -70,6 +72,7 @@ const kindLabel = computed(() => ({
   skills: 'Skill',
   mcp: 'MCP Server',
   services: '服务市场',
+  columns: '专栏',
 }[kind.value]))
 
 function hashSeed(input: string) {
@@ -677,6 +680,7 @@ async function reportCurrentDetail() {
     skills: 'skill',
     mcp: 'mcp',
     services: 'service',
+    columns: 'service',
   }
   const reason = window.prompt(`请输入对当前${kindLabel.value}的举报原因`, '违规内容')?.trim()
   if (!reason) return
@@ -757,7 +761,8 @@ async function loadDetail() {
     else if (kind.value === 'datasets') detail.value = await DatasetApi.detail(id.value) as Dataset
     else if (kind.value === 'skills') detail.value = await SkillApi.detail(id.value) as SkillCard
     else if (kind.value === 'mcp') detail.value = await McpApi.detail(id.value) as McpServer
-    else detail.value = await ServiceApi.detail(id.value) as ServiceDetail
+    else if (kind.value === 'columns') detail.value = await ColumnApi.detail(id.value)
+    else detail.value = await ServiceApi.detail(id.value, isPreviewMode.value ? { preview: '1' } : undefined) as ServiceDetail
   } catch (error: any) {
     const status = Number(error?.response?.status || error?.status || 0)
     const message = error?.response?.data?.message || error?.message || ''
@@ -790,6 +795,9 @@ onMounted(() => {
 
 <template>
   <div class="plaza-detail-page">
+    <div v-if="isPreviewMode" class="preview-mode-bar">
+      ⚠️ 预览模式 — 此内容尚未发布，仅供内容审核查看，普通用户无法访问
+    </div>
     <div v-if="loading" class="pd-loading">正在加载详情…</div>
     <div v-else-if="detailUnavailable" class="pd-empty-state">
       <div class="pd-empty-icon">🛑</div>
@@ -1508,5 +1516,20 @@ onMounted(() => {
   background: rgba(201, 120, 82, .08);
   border-color: var(--amber);
   color: var(--amber);
+}
+</style>
+
+<style scoped>
+.preview-mode-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: #f59e0b;
+  color: #1c1917;
+  text-align: center;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 </style>

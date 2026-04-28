@@ -3081,7 +3081,7 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
           author: { select: { id: true, username: true, nickname: true, avatar: true } },
         },
       })
-      columns.forEach(c => results.push({ ...c, contentType: 'column', previewUrl: `/column/${c.id}` }))
+      columns.forEach(c => results.push({ ...c, contentType: 'column', previewUrl: `/plaza/columns/${c.id}` }))
     }
 
     // 服务
@@ -3097,7 +3097,7 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
           author: { select: { id: true, username: true, nickname: true, avatar: true } },
         },
       })
-      services.forEach(s => results.push({ ...s, contentType: 'service', previewUrl: `/service/${s.id}` }))
+      services.forEach(s => results.push({ ...s, contentType: 'service', previewUrl: `/plaza/services/${s.id}` }))
     }
 
     // 按时间倒序排列

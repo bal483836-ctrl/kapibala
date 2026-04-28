@@ -15,6 +15,7 @@ const router = useRouter()
 const ui = useUiStore()
 const inbox = useInboxStore()
 const auth = useAuthStore()
+const isPreviewMode = computed(() => route.query.preview === '1')
 
 const video = ref<Video | null>(null)
 const loading = ref(true)
@@ -56,7 +57,8 @@ function authorBg(v: Video) {
 async function loadVideo(id: string) {
   loading.value = true
   try {
-    video.value = await VideoApi.detail(id) as any
+    const params = isPreviewMode.value ? { preview: '1' } : undefined
+    video.value = await VideoApi.detail(id, params) as any
     liked.value = false
     favorited.value = false
     resetRewardState()
@@ -204,6 +206,9 @@ onMounted(() => {
 
 <template>
   <div class="vd-page">
+    <div v-if="isPreviewMode" class="preview-mode-bar">
+      ⚠️ 预览模式 — 此内容尚未发布，仅供内容审核查看，普通用户无法访问
+    </div>
     <!-- 返回按钮 -->
     <button class="vd-back" @click="goBack()">← 返回</button>
 
@@ -570,5 +575,20 @@ onMounted(() => {
   .vd-page { padding: 12px 14px 32px; }
   .vd-title { font-size: 18px; }
   .vd-player { border-radius: 12px; }
+}
+</style>
+
+<style scoped>
+.preview-mode-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: #f59e0b;
+  color: #1c1917;
+  text-align: center;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 </style>

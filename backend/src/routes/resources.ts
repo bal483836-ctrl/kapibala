@@ -679,9 +679,10 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/videos/:id', async (req) => {
     const id = (req.params as { id: string }).id
+    const isPreview = (req.query as Record<string, string>).preview === '1'
     const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
-    if (!video || !video.publishedAt) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'video', video.id)
+    if (!video || (!video.publishedAt && !isPreview)) throw app.httpErrors.notFound()
+    if (!isPreview) await ensureResourceVisible(app, 'video', video.id)
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
     return video
   })

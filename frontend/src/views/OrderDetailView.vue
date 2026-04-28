@@ -210,7 +210,7 @@ watch(orderId, () => {
             <p>如果仍需补充需求、修改交付说明或处理售后，可回到消息中心订单卡片，通过私信与订单双入口继续跟进。</p>
             <div class="action-row action-row-wrap">
               <button class="secondary-btn" @click="backToProfile">回消息中心</button>
-              <button class="secondary-btn" @click="router.push(`/plaza/service/${order.service.id}`)">查看服务详情</button>
+              <button class="secondary-btn" @click="router.push(`/plaza/services/${order.service.id}`)">查看服务详情</button>
             </div>
           </article>
         </section>

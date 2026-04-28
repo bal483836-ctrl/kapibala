@@ -108,7 +108,7 @@ function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skil
     case 'idea':
       return `/idea/${targetId}`
     case 'service':
-      return `/plaza/service/${targetId}`
+      return `/plaza/services/${targetId}`
     default:
       return `/plaza/${targetType}/${targetId}`
   }

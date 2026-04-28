@@ -14,6 +14,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const auth = useAuthStore()
+const isPreviewMode = computed(() => route.query.preview === '1')
 
 // 数据
 const post = ref<Post | null>(null)
@@ -510,6 +511,9 @@ function authorColor(name: string): string {
 
 <template>
   <div class="pd-page">
+    <div v-if="isPreviewMode" class="preview-mode-bar">
+      ⚠️ 预览模式 — 此内容尚未发布，仅供内容审核查看，普通用户无法访问
+    </div>
     <!-- 左侧目录导航 -->
     <div class="pdtoc scr">
       <div style="margin-bottom:11px">
@@ -1356,5 +1360,20 @@ function authorColor(name: string): string {
 :root[data-theme='light'] .pdact.on .pdact-ico svg {
   stroke: var(--amber);
   fill: var(--amber);
+}
+</style>
+
+<style scoped>
+.preview-mode-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: #f59e0b;
+  color: #1c1917;
+  text-align: center;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 </style>

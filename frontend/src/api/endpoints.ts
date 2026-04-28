@@ -140,7 +140,7 @@ export const McpApi = {
 }
 export const VideoApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
-  detail: (id: string) => apiGet<Video>(`/videos/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Video>(`/videos/${id}`, params),
   create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
 }
@@ -242,7 +242,7 @@ export const SearchApi = {
 // -------- Services --------
 export const ServiceApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
-  detail: (id: string) => apiGet<Service>(`/services/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Service>(`/services/${id}`, params),
   create: (body: { title: string; description: string; category?: string; price: number; cover?: string; tags?: string[]; responseTime?: string }) => apiPost<{ id: string; status: string }>('/services', body),
   order: (id: string, body: { requirement?: string } = {}) => apiPost<{ orderId: string; status: string }>(`/services/${id}/order`, body),
   orderList: (q: { role?: 'buyer' | 'seller' | 'all'; status?: string; take?: number } = {}) => apiGet<ServiceOrderListResponse>('/services/orders', q),
