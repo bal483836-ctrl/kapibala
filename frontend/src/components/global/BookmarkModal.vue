@@ -24,6 +24,7 @@ const loading = ref(false)
 const selectedFolderId = ref<string | null>(null)
 const isBookmarked = ref(false)
 const currentFolderId = ref<string | null>(null)
+const hasValidTarget = computed(() => Boolean(props.targetType && props.targetId && props.targetId !== 'demo'))
 
 // 新建收藏夹
 const showCreateForm = ref(false)
@@ -33,6 +34,11 @@ const creating = ref(false)
 
 watch(() => props.visible, async (val) => {
   if (val) {
+    if (!hasValidTarget.value) {
+      ui.toast('内容尚未加载完成，暂时无法收藏', 'warning')
+      close()
+      return
+    }
     await loadData()
   } else {
     showCreateForm.value = false
@@ -42,6 +48,7 @@ watch(() => props.visible, async (val) => {
 })
 
 async function loadData() {
+  if (!hasValidTarget.value) return
   loading.value = true
   try {
     const [folderList, checkResult] = await Promise.all([
@@ -81,6 +88,11 @@ async function createFolder() {
 }
 
 async function confirmBookmark() {
+  if (!hasValidTarget.value) {
+    ui.toast('内容尚未加载完成，暂时无法收藏', 'warning')
+    close()
+    return
+  }
   loading.value = true
   try {
     const result = await BookmarkApi.add({
@@ -103,6 +115,11 @@ async function confirmBookmark() {
 }
 
 async function cancelBookmark() {
+  if (!hasValidTarget.value) {
+    ui.toast('内容尚未加载完成，暂时无法取消收藏', 'warning')
+    close()
+    return
+  }
   loading.value = true
   try {
     await BookmarkApi.remove(props.targetType, props.targetId)

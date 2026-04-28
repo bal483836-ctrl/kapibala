@@ -48,14 +48,16 @@ function buildWsUrl() {
     const base = new URL(apiBase)
     base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
     const basePath = base.pathname.replace(/\/$/, '')
-    base.pathname = `${basePath || ''}/ws`
+    const wsBasePath = basePath && basePath !== '/' ? basePath : '/api'
+    base.pathname = `${wsBasePath}/ws`
     base.search = `token=${encodeURIComponent(token)}`
     return base.toString()
   }
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const basePath = apiBase.replace(/\/$/, '')
-  return `${protocol}//${window.location.host}${basePath || ''}/ws?token=${encodeURIComponent(token)}`
+  const wsBasePath = basePath && basePath !== '/' ? basePath : '/api'
+  return `${protocol}//${window.location.host}${wsBasePath}/ws?token=${encodeURIComponent(token)}`
 }
 
 function scheduleReconnect() {

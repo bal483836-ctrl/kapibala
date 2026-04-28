@@ -28,7 +28,30 @@ const MoveBookmarkBody = z.object({
 
 const VALID_TARGET_TYPES = ['post', 'video', 'idea', 'tool', 'resource'] as const
 
+function assertBookmarkModelsAvailable(app: FastifyInstance) {
+  const prisma = app.prisma as any
+  if (!prisma.bookmarkFolder || !prisma.bookmark) {
+    throw app.httpErrors.serviceUnavailable(
+      '收藏功能数据库模型尚未初始化，请在 backend 执行 pnpm prisma:generate && pnpm prisma:deploy 后重启服务',
+    )
+  }
+}
+
+function rethrowBookmarkStorageError(app: FastifyInstance, err: any): never {
+  if (err?.code === 'P2021' || err?.code === 'P2022') {
+    throw app.httpErrors.serviceUnavailable(
+      '收藏功能数据库迁移尚未执行，请在 backend 执行 pnpm prisma:deploy 后重启服务',
+    )
+  }
+  throw err
+}
+
 export function registerBookmarkRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', async (req) => {
+    if (req.url.includes('/bookmark-folders') || req.url.includes('/bookmarks')) {
+      assertBookmarkModelsAvailable(app)
+    }
+  })
 
   // ════════════════════════════════════════
   // 收藏夹 CRUD
@@ -37,21 +60,25 @@ export function registerBookmarkRoutes(app: FastifyInstance) {
   // 获取当前用户的所有收藏夹
   app.get('/bookmark-folders', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
-    const folders = await app.prisma.bookmarkFolder.findMany({
-      where: { userId },
-      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-      include: { _count: { select: { bookmarks: true } } },
-    })
-    return folders.map((f: any) => ({
-      id: f.id,
-      name: f.name,
-      description: f.description || '',
-      icon: f.icon || '📁',
-      isDefault: f.isDefault,
-      itemCount: f._count.bookmarks,
-      createdAt: f.createdAt,
-      updatedAt: f.updatedAt,
-    }))
+    try {
+      const folders = await app.prisma.bookmarkFolder.findMany({
+        where: { userId },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+        include: { _count: { select: { bookmarks: true } } },
+      })
+      return folders.map((f: any) => ({
+        id: f.id,
+        name: f.name,
+        description: f.description || '',
+        icon: f.icon || '📁',
+        isDefault: f.isDefault,
+        itemCount: f._count.bookmarks,
+        createdAt: f.createdAt,
+        updatedAt: f.updatedAt,
+      }))
+    } catch (err) {
+      rethrowBookmarkStorageError(app, err)
+    }
   })
 
   // 创建收藏夹
@@ -224,12 +251,16 @@ export function registerBookmarkRoutes(app: FastifyInstance) {
 
     if (!targetType || !targetId) throw app.httpErrors.badRequest('缺少 targetType 或 targetId')
 
-    const bookmark = await app.prisma.bookmark.findUnique({
-      where: { userId_targetType_targetId: { userId, targetType, targetId } },
-    })
-    return {
-      bookmarked: !!bookmark,
-      folderId: bookmark?.folderId || null,
+    try {
+      const bookmark = await app.prisma.bookmark.findUnique({
+        where: { userId_targetType_targetId: { userId, targetType, targetId } },
+      })
+      return {
+        bookmarked: !!bookmark,
+        folderId: bookmark?.folderId || null,
+      }
+    } catch (err) {
+      rethrowBookmarkStorageError(app, err)
     }
   })
 

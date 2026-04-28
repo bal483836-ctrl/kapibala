@@ -313,6 +313,10 @@ const showBookmarkModal = ref(false)
 function toggleBookmark() {
   if (!post.value) return
   if (!auth.isLoggedIn) { ui.openLogin(); return }
+  if (post.value.id === 'demo') {
+    ui.toast('帖子内容尚未加载完成，暂时无法收藏', 'warning')
+    return
+  }
   showBookmarkModal.value = true
 }
 function onBookmarkDone(result: { bookmarked: boolean }) {
@@ -764,7 +768,7 @@ function authorColor(name: string): string {
         <div class="pdact-lbl">收藏</div>
       </div>
       <BookmarkModal
-        v-if="post"
+        v-if="post && post.id !== 'demo'"
         :visible="showBookmarkModal"
         @update:visible="showBookmarkModal = $event"
         target-type="post"
