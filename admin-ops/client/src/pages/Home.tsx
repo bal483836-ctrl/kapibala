@@ -1659,6 +1659,9 @@ function ContentAudit({ session }: { session: AdminSession }) {
     const pushAll = (items: any[] | undefined, defaultType: string) => {
       if (!Array.isArray(items)) return
       for (const x of items) {
+        // 公告由管理员独立管理，不应出现在内容审核列表（双重保险）
+        const rawType = (x?.type || '').toString().toUpperCase()
+        if (rawType === 'ANNOUNCEMENT') continue
         const sourceType = inferSourceType(x, defaultType as ContentTab)
         if (tab !== 'all') {
           // 手动过滤：防止接口返回了他类

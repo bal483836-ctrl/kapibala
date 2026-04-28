@@ -910,7 +910,12 @@ export function registerAdminRoutes(app: FastifyInstance) {
       where.deletedAt = null
       where.visibility = 'PRIVATE'
     }
-    if (q.type !== 'all') where.type = q.type.toUpperCase() as any
+    if (q.type !== 'all') {
+      where.type = q.type.toUpperCase() as any
+    } else {
+      // 默认排除公告类型：公告由管理员独立管理，不应出现在内容审核列表
+      where.type = { not: 'ANNOUNCEMENT' as any }
+    }
 
     const [total, items] = await Promise.all([
       app.prisma.post.count({ where }),
