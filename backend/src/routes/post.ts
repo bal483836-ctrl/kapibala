@@ -173,7 +173,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     if (req.user?.sub) {
       const [liked, saved] = await Promise.all([
         app.prisma.like.findFirst({ where: { userId: req.user.sub, postId: id } }),
-        app.prisma.bookmark.findUnique({ where: { userId_postId: { userId: req.user.sub, postId: id } } })
+        app.prisma.bookmark.findUnique({ where: { userId_targetType_targetId: { userId: req.user.sub, targetType: 'post', targetId: id } } })
       ])
       dto.isLiked = !!liked
       dto.isBookmarked = !!saved
@@ -293,7 +293,7 @@ export function registerPostRoutes(app: FastifyInstance) {
   app.post('/posts/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await app.prisma.bookmark.findUnique({
-      where: { userId_postId: { userId: req.user!.sub, postId: id } }
+      where: { userId_targetType_targetId: { userId: req.user!.sub, targetType: 'post', targetId: id } }
     })
     if (existing) {
       await app.prisma.bookmark.delete({ where: { id: existing.id } })
@@ -301,7 +301,7 @@ export function registerPostRoutes(app: FastifyInstance) {
       return { bookmarked: false }
     }
 
-    await app.prisma.bookmark.create({ data: { userId: req.user!.sub, postId: id } })
+    await app.prisma.bookmark.create({ data: { userId: req.user!.sub, targetType: 'post', targetId: id, postId: id } })
     await app.prisma.post.update({ where: { id }, data: { collectsCount: { increment: 1 } } })
     // 埋点：收藏帖子
     publishTrackEvent({
