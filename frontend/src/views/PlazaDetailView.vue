@@ -188,7 +188,12 @@ const headerMeta = computed(() => {
   if (kind.value === 'datasets') return [`📅 Updated: ${dateText(item.updatedAt || item.createdAt)}`, `📊 ${item.rows ? Number(item.rows).toLocaleString() : item.size || '未提供'}`]
   if (kind.value === 'skills') return [`👤 ${authorName(item)}`, `📅 ${dateText(item.createdAt)}`]
   if (kind.value === 'mcp') return [`👤 ${authorName(item)}`, `${statusLabel(item.status)} · ${item.slug || '未命名'}`]
-  return [`👤 ${authorName(item)}`, `⭐ ${Number(item.rating || 0).toFixed(1)}`, `${item.ordersCount || 0} 已完成`]
+  return [
+    `👤 ${authorName(item)}`,
+    `🏷️ ${(item as any).category || '专业服务'}`,
+    `⏱ ${(item as any).responseTime || '24h 内响应'}`,
+    `✅ ${item.ordersCount || 0} 已完成`,
+  ]
 })
 
 const resourceTabs = computed(() => {
@@ -257,7 +262,7 @@ const primaryStatCards = computed(() => {
   return [
     { label: '已完成订单', value: String(svc.ordersCount || 0), accent: 'var(--green)' },
     { label: '平均响应', value: svc.responseTime || '24h内', accent: 'var(--al)' },
-    { label: '综合评分', value: `⭐ ${Number(svc.rating || 0).toFixed(1)}`, accent: 'var(--amber)' },
+    { label: '综合评分', value: Number(svc.rating || 0) > 0 ? `⭐ ${Number(svc.rating).toFixed(1)}` : '暂无评分', accent: 'var(--amber)' },
     { label: '好评率', value: positiveRate, accent: 'var(--tx)' },
   ]
 })
@@ -833,7 +838,6 @@ onMounted(() => {
 
           <div v-if="isService" class="dp-actions svc-top-actions">
             <button class="svc-top-btn svc-top-btn-secondary" @click="openServiceChat()">💬 咨询卖家</button>
-            <button class="svc-top-btn svc-top-btn-secondary" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
             <button class="svc-top-btn svc-top-btn-secondary" @click="reportCurrentDetail()">🚩 举报</button>
             <button class="svc-top-btn svc-top-btn-primary" @click="openServiceOrder()">立即购买 <span class="svc-top-price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></button>
           </div>
