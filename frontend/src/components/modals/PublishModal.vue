@@ -15,7 +15,9 @@ const router = useRouter()
 const step = ref<'selector' | 'form'>('selector')
 const kind = ref<'article' | 'video' | 'column' | 'service'>('article')
 const title = ref('')
-const tags = ref('')
+const tagInput = ref('')
+const tagList = ref<string[]>([])
+const TAG_LIMIT = 6
 const content = ref('')
 const cover = ref('')
 const loading = ref(false)
@@ -89,8 +91,8 @@ async function openNotePicker() {
 function pickNote(note: Note) {
   content.value = note.contentMarkdown || ''
   if (!title.value && note.title) title.value = note.title
-  if (!tags.value && note.tags?.length) {
-    tags.value = note.tags.filter(t => !t.startsWith('__type:')).join(', ')
+  if (!tagList.value.length && note.tags?.length) {
+    setTagsFromArray(note.tags.filter(t => !t.startsWith('__type:')))
   }
   showNotePicker.value = false
   ui.toast(`已从笔记「${note.title || '无标题'}」导入内容`, 'success')
@@ -178,8 +180,27 @@ function humanSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
+function setTagsFromArray(items: string[]) {
+  tagList.value = []
+  for (const item of items) {
+    const v = item.trim()
+    if (v && !tagList.value.includes(v) && tagList.value.length < TAG_LIMIT) tagList.value.push(v)
+  }
+}
+
+function addTag() {
+  const v = tagInput.value.trim()
+  if (v && !tagList.value.includes(v) && tagList.value.length < TAG_LIMIT) tagList.value.push(v)
+  if (v) tagInput.value = ''
+}
+
+function removeTag(idx: number) {
+  tagList.value.splice(idx, 1)
+}
+
 function normalizeTags() {
-  return tags.value.split(/[,，\s]+/).filter(Boolean)
+  addTag()
+  return tagList.value.slice(0, TAG_LIMIT)
 }
 
 /** 前端可见性 → 后端 visibility 枚举 */
@@ -327,7 +348,7 @@ function selectKind(k: string) {
 /* ═══════════════════════ 重置 ═══════════════════════ */
 function reset() {
   step.value = 'selector'
-  title.value = ''; tags.value = ''; content.value = ''; cover.value = ''
+  title.value = ''; tagInput.value = ''; tagList.value = []; content.value = ''; cover.value = ''
   videoUrl.value = ''; articlePrice.value = ''
   articleVisibility.value = 'public'; columnPricing.value = 'free'
   columnPrice.value = ''; columnFrequency.value = '每周至少1篇'
@@ -524,8 +545,27 @@ function svcTypeLabel(val: string) {
       <span class="fl" style="margin-top:0">文章标题 *</span>
       <input class="fi" v-model="title" placeholder="给你的文章起个吸引人的标题" maxlength="240" />
 
-      <span class="fl">标签</span>
-      <input class="fi" v-model="tags" placeholder="LLM, RAG, 微调... (逗号分隔)" />
+      <span class="fl">标签 <span class="tag-count-hint">{{ tagList.length }}/{{ TAG_LIMIT }}</span></span>
+      <div class="tag-editor">
+        <div class="tag-pills-row">
+          <span v-for="(tag, idx) in tagList" :key="`${tag}-${idx}`" class="tag-pill-edit">
+            {{ tag }}
+            <button type="button" class="tag-remove-btn" @click="removeTag(idx)" title="删除标签">×</button>
+          </span>
+        </div>
+        <div v-if="tagList.length < TAG_LIMIT" class="tag-input-row">
+          <input
+            v-model="tagInput"
+            class="tag-input-field"
+            placeholder="输入标签后按 Enter 或逗号添加"
+            maxlength="20"
+            @keydown.enter.prevent="addTag"
+            @keydown.comma.prevent="addTag"
+            @blur="addTag"
+          />
+        </div>
+        <div v-else class="tag-limit-hint">已达到最多 {{ TAG_LIMIT }} 个标签</div>
+      </div>
 
       <div class="note-import-row">
         <span class="fl" style="margin-bottom:0">正文（Markdown）*</span>
@@ -655,8 +695,27 @@ function svcTypeLabel(val: string) {
       <span class="fl">简介</span>
       <textarea class="fi" style="height:60px" v-model="content" placeholder="视频内容简介..."></textarea>
 
-      <span class="fl">标签</span>
-      <input class="fi" v-model="tags" placeholder="LLM, 微调, 教程..." />
+      <span class="fl">标签 <span class="tag-count-hint">{{ tagList.length }}/{{ TAG_LIMIT }}</span></span>
+      <div class="tag-editor">
+        <div class="tag-pills-row">
+          <span v-for="(tag, idx) in tagList" :key="`${tag}-${idx}`" class="tag-pill-edit">
+            {{ tag }}
+            <button type="button" class="tag-remove-btn" @click="removeTag(idx)" title="删除标签">×</button>
+          </span>
+        </div>
+        <div v-if="tagList.length < TAG_LIMIT" class="tag-input-row">
+          <input
+            v-model="tagInput"
+            class="tag-input-field"
+            placeholder="输入标签后按 Enter 或逗号添加"
+            maxlength="20"
+            @keydown.enter.prevent="addTag"
+            @keydown.comma.prevent="addTag"
+            @blur="addTag"
+          />
+        </div>
+        <div v-else class="tag-limit-hint">已达到最多 {{ TAG_LIMIT }} 个标签</div>
+      </div>
 
       <span class="fl">封面</span>
       <div class="cover-row">
@@ -751,8 +810,27 @@ function svcTypeLabel(val: string) {
         </div>
       </div>
 
-      <span class="fl">标签</span>
-      <input class="fi" v-model="tags" placeholder="AI, 教程, 深度学习..." />
+      <span class="fl">标签 <span class="tag-count-hint">{{ tagList.length }}/{{ TAG_LIMIT }}</span></span>
+      <div class="tag-editor">
+        <div class="tag-pills-row">
+          <span v-for="(tag, idx) in tagList" :key="`${tag}-${idx}`" class="tag-pill-edit">
+            {{ tag }}
+            <button type="button" class="tag-remove-btn" @click="removeTag(idx)" title="删除标签">×</button>
+          </span>
+        </div>
+        <div v-if="tagList.length < TAG_LIMIT" class="tag-input-row">
+          <input
+            v-model="tagInput"
+            class="tag-input-field"
+            placeholder="输入标签后按 Enter 或逗号添加"
+            maxlength="20"
+            @keydown.enter.prevent="addTag"
+            @keydown.comma.prevent="addTag"
+            @blur="addTag"
+          />
+        </div>
+        <div v-else class="tag-limit-hint">已达到最多 {{ TAG_LIMIT }} 个标签</div>
+      </div>
 
       <!-- 关联内容 -->
       <div class="col-content-section">
@@ -916,8 +994,27 @@ function svcTypeLabel(val: string) {
         </div>
       </div>
 
-      <span class="fl">标签</span>
-      <input class="fi" v-model="tags" placeholder="微调, 部署, 咨询..." />
+      <span class="fl">标签 <span class="tag-count-hint">{{ tagList.length }}/{{ TAG_LIMIT }}</span></span>
+      <div class="tag-editor">
+        <div class="tag-pills-row">
+          <span v-for="(tag, idx) in tagList" :key="`${tag}-${idx}`" class="tag-pill-edit">
+            {{ tag }}
+            <button type="button" class="tag-remove-btn" @click="removeTag(idx)" title="删除标签">×</button>
+          </span>
+        </div>
+        <div v-if="tagList.length < TAG_LIMIT" class="tag-input-row">
+          <input
+            v-model="tagInput"
+            class="tag-input-field"
+            placeholder="输入标签后按 Enter 或逗号添加"
+            maxlength="20"
+            @keydown.enter.prevent="addTag"
+            @keydown.comma.prevent="addTag"
+            @blur="addTag"
+          />
+        </div>
+        <div v-else class="tag-limit-hint">已达到最多 {{ TAG_LIMIT }} 个标签</div>
+      </div>
 
       <div class="form-actions">
         <button class="btn btn-g btn-sm" @click="ui.closePublish()">取消</button>
@@ -945,6 +1042,82 @@ function svcTypeLabel(val: string) {
 .upload-zone { border: 2px dashed var(--bd2); border-radius: 9px; padding: 18px; text-align: center; cursor: pointer; margin-top: 4px; margin-bottom: 12px; transition: border-color .15s; }
 .upload-zone:hover { border-color: var(--amber); }
 .upload-zone.uploading { border-color: var(--amber); opacity: .75; cursor: progress; }
+
+/* 标签编辑器 */
+.tag-count-hint {
+  font-size: 10px;
+  color: var(--tx3);
+  font-weight: 400;
+  margin-left: 4px;
+}
+.tag-editor {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.tag-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  min-height: 0;
+}
+.tag-pills-row:empty {
+  margin-bottom: 0;
+}
+.tag-pill-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: rgba(212, 132, 74, 0.12);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.tag-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: none;
+  background: rgba(212, 132, 74, 0.25);
+  color: var(--amber);
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s;
+}
+.tag-remove-btn:hover {
+  background: rgba(212, 132, 74, 0.45);
+}
+.tag-input-row {
+  width: 100%;
+}
+.tag-input-field {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0.5px solid var(--bd);
+  border-radius: 7px;
+  background: var(--s2);
+  color: var(--tx);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s;
+  box-sizing: border-box;
+}
+.tag-input-field:focus {
+  border-color: var(--amber);
+}
+.tag-limit-hint {
+  font-size: 11px;
+  color: var(--tx3);
+  padding: 4px 2px;
+}
 
 /* ═══════════════════════ Chip 选择器 ═══════════════════════ */
 .chip-row { display: flex; gap: 7px; margin-top: 4px; margin-bottom: 12px; flex-wrap: wrap; }
