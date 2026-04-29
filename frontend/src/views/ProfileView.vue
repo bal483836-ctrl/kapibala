@@ -2788,16 +2788,31 @@ onUnmounted(() => {
           <span>浏览足迹</span>
           <strong>{{ visibleHistory.length }} 条</strong>
         </div>
-        <div v-for="item in visibleHistory" :key="item.id" class="crow history-row" @click="openProfileRef(item.refUrl)">
-          <span class="history-row-icon">{{ historyIcon(item.type) }}</span>
-          <div class="history-row-copy">
-            <div class="history-title">{{ item.title }}</div>
-            <div class="history-sub">{{ item.type }}<span v-if="item.metaLabel"> · {{ item.metaLabel }}</span><span v-else-if="item.subtitle"> · {{ item.subtitle }}</span></div>
-            <div v-if="item.subtitle && item.metaLabel" class="history-meta-line">{{ item.subtitle }}</div>
+        <div v-for="item in visibleHistory" :key="item.id" class="history-rich-card" @click="openProfileRef(item.refUrl)">
+          <div class="hrc-cover" v-if="item.cover || item.metaLabel === '作者主页'">
+            <img v-if="item.cover" :src="item.cover" :alt="item.title" class="hrc-cover-img" />
+            <div v-else-if="item.metaLabel === '作者主页'" class="hrc-cover-avatar"
+              :style="item.authorColor ? { background: item.authorColor } : { background: 'linear-gradient(135deg,var(--primary),#c46a2a)' }">
+              {{ (item.authorName || '?')[0].toUpperCase() }}
+            </div>
           </div>
-          <span class="row-time">{{ formatRelativeTime(item.createdAt) }}</span>
+          <div class="hrc-body">
+            <div class="hrc-tag-row">
+              <span class="hrc-tag">{{ item.metaLabel || '浏览' }}</span>
+            </div>
+            <div class="hrc-title">{{ item.title }}</div>
+            <div class="hrc-meta">
+              <span v-if="item.authorName" class="hrc-author">
+                <span v-if="item.authorAvatar" class="hrc-author-ava" :style="item.authorColor ? { background: item.authorColor } : {}">
+                  {{ item.authorAvatar[0]?.toUpperCase() || '?' }}
+                </span>
+                <span>{{ item.authorName }}</span>
+              </span>
+              <span class="hrc-time">{{ formatRelativeTime(item.createdAt) }}</span>
+            </div>
+          </div>
         </div>
-        <div v-if="!visibleHistory.length" class="profile-empty">暂无历史活动</div>
+        <div v-if="!visibleHistory.length" class="profile-empty">暂无浏览记录</div>
       </section>
 
       <section v-else-if="activePanel === 'follows'" class="ppanel panel-scroll">
@@ -5507,6 +5522,117 @@ onUnmounted(() => {
 
 .history-tag {
   font-size: 9px;
+}
+
+/* Rich history card (CSDN-style) */
+.history-rich-card {
+  display: flex;
+  gap: 12px;
+  background: var(--s2);
+  border: 0.5px solid var(--bd);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.history-rich-card:hover { background: var(--bg2, #f5f5f5); }
+
+.hrc-cover {
+  flex-shrink: 0;
+  width: 80px;
+  height: 56px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg3, #e8e8e8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hrc-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hrc-cover-avatar {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.hrc-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hrc-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hrc-tag {
+  font-size: 10px;
+  color: var(--primary, #e67e22);
+  background: var(--primary-bg, #fff7ed);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-weight: 500;
+}
+
+.hrc-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tx);
+  line-height: 1.45;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.hrc-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--tx3);
+  margin-top: auto;
+}
+
+.hrc-author {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hrc-author-ava {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--primary), #c46a2a);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+}
+.hrc-time {
+  margin-left: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .follow-row {

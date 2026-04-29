@@ -68,6 +68,9 @@ export interface ProfileHistoryItem {
   createdAt: ISODate
   refUrl: string
   cover?: string
+  authorName?: string
+  authorAvatar?: string
+  authorColor?: string
   metaLabel?: string
 }
 
