@@ -332,6 +332,19 @@ const rewardTargetType = computed<RewardTargetType>(() => {
   return 'service'
 })
 
+// 后端 Bookmark targetType 枚举：'post' | 'video' | 'idea' | 'tool' | 'resource'
+const bookmarkTargetType = computed<'post' | 'video' | 'idea' | 'tool' | 'resource'>(() => {
+  const map: Record<string, 'post' | 'video' | 'idea' | 'tool' | 'resource'> = {
+    models: 'resource',
+    datasets: 'resource',
+    skills: 'resource',
+    mcp: 'resource',
+    services: 'resource',
+    columns: 'resource',
+  }
+  return map[kind.value] ?? 'resource'
+})
+
 const installCommand = computed(() => {
   const item = detail.value
   if (!item) return ''
@@ -850,7 +863,7 @@ onMounted(() => {
               v-if="detail"
               :visible="showBookmarkModal"
               @update:visible="showBookmarkModal = $event"
-              :target-type="kind"
+              :target-type="bookmarkTargetType"
               :target-id="detail.id"
               :target-title="detail.name || detail.title"
               :target-cover="detail.cover || detail.icon || undefined"
