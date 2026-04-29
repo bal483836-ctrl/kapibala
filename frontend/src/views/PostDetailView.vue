@@ -296,6 +296,10 @@ onUnmounted(() => {
 async function toggleLike() {
   if (!post.value) return
   if (!auth.isLoggedIn) { ui.openLogin(); return }
+  if (post.value.id === 'demo') {
+    ui.toast('演示内容暂不支持点赞', 'info')
+    return
+  }
   post.value.isLiked = !post.value.isLiked
   post.value.likes += post.value.isLiked ? 1 : -1
   ui.toast(post.value.isLiked ? '👍 已点赞' : '取消点赞')

@@ -89,6 +89,7 @@ function goVideoDetail(id: string) {
 
 async function doLike() {
   if (!video.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
   liked.value = !liked.value
   video.value.likes = Math.max(0, Number(video.value.likes || 0) + (liked.value ? 1 : -1))
   ui.toast(liked.value ? '已点赞' : '取消点赞', 'success')

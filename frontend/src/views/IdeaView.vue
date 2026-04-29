@@ -574,6 +574,10 @@ function ensureAuth() {
 async function toggleLike() {
   if (!currentIdeaId.value || likingInProgress.value) return
   if (!ensureAuth()) return
+  if (currentIdeaId.value.startsWith('demo')) {
+    ui.toast('演示数据暂不支持点赞', 'info')
+    return
+  }
   likingInProgress.value = true
   // 乐观更新
   liked.value = !liked.value
@@ -601,6 +605,10 @@ const showBookmarkModal = ref(false)
 function toggleBookmark() {
   if (!currentIdeaId.value) return
   if (!ensureAuth()) return
+  if (currentIdeaId.value.startsWith('demo')) {
+    ui.toast('演示数据暂不支持收藏', 'info')
+    return
+  }
   showBookmarkModal.value = true
 }
 function onBookmarkDone(result: { bookmarked: boolean }) {
@@ -691,6 +699,10 @@ function handleFileAccess() {
 async function submitComment() {
   const ideaId = currentIdeaId.value
   if (!ideaId || !commentDraft.value.trim() || !ensureAuth()) return
+  if (ideaId.startsWith('demo')) {
+    ui.toast('演示数据暂不支持评论', 'info')
+    return
+  }
   const content = commentDraft.value.trim()
   commentSubmitting.value = true
   try {
