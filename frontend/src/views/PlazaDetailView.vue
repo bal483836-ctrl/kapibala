@@ -561,18 +561,6 @@ function openExternal(url?: string) {
   }
   window.open(url, '_blank', 'noopener,noreferrer')
   ui.toast('已在新标签页打开资源入口', 'success')
-  if (detail.value && id.value) {
-    const resourceTypeMap: Record<string, string> = {
-      models: 'model', datasets: 'dataset', skills: 'skill',
-      mcp: 'mcp', services: 'service', columns: 'column',
-    }
-    trackEvent('resource.downloaded', {
-      resourceType: resourceTypeMap[kind.value] || 'resource',
-      resourceId: id.value,
-      title: titleOf(detail.value),
-      url,
-    })
-  }
 }
 
 const showBookmarkModal = ref(false)

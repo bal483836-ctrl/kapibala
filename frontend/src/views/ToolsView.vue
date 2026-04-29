@@ -910,14 +910,6 @@ function openOfficial() {
   }
   openUrl(currentTool.value.url, '官网地址')
   ui.toast('已在新标签页打开官网', 'success')
-  if (currentToolId.value && !currentToolId.value.startsWith('demo')) {
-    trackEvent('resource.downloaded', {
-      resourceType: 'tool',
-      resourceId: currentTool.value.id || currentToolId.value,
-      title: currentTool.value.name,
-      url: currentTool.value.url,
-    })
-  }
 }
 
 function shareTool() {

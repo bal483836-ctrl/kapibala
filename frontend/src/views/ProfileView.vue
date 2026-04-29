@@ -26,7 +26,6 @@ const ui = useUiStore()
 const auth = useAuthStore()
 type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'security' | 'privacy'
 type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns' | 'ideas'
-type HistoryTab = 'all' | 'browse' | 'download'
 type FollowTab = 'following' | 'followers' | 'subscriptions'
 type CreateTab = 'content' | 'stats'
 type CreateContentType = 'all' | 'article' | 'video' | 'resource' | 'column' | 'idea' | 'service'
@@ -69,7 +68,6 @@ interface SocialProfileRow {
 
 const activePanel = ref<Panel>((route.query.tab as Panel) || 'info')
 const profileTab = ref<ProfileContentTab>('posts')
-const historyTab = ref<HistoryTab>('all')
 const followTab = ref<FollowTab>('following')
 const createTab = ref<CreateTab>('content')
 const createContentType = ref<CreateContentType>('all')
@@ -982,21 +980,18 @@ function normalizeHistoryType(item: ProfileHistoryItem) {
 }
 
 const visibleHistory = computed(() => {
-  // 始终隐藏学习类记录（学习节点已在专门的"学习"页面展示）
-  const filtered = historyItems.value.filter((item) => normalizeHistoryType(item) !== 'learn')
-  if (historyTab.value === 'all') return filtered
-  return filtered.filter((item) => normalizeHistoryType(item) === historyTab.value)
+  // 仅展示浏览记录（学习节点在"学习"页面，下载记录已下线）
+  return historyItems.value.filter((item) => normalizeHistoryType(item) === 'browse')
 })
 
 async function clearProfileHistory() {
   if (!auth.isLoggedIn) return
-  const label = historyTab.value === 'all' ? '全部浏览/下载历史' : historyTab.value === 'browse' ? '浏览历史' : '下载事件历史'
-  const ok = window.confirm(`确定清空${label}吗？此操作会删除对应的行为记录。`)
+  const ok = window.confirm('确定清空浏览历史吗？此操作会删除对应的行为记录。')
   if (!ok) return
   collectionsLoading.value = true
   try {
-    await UserApi.clearHistory(historyTab.value)
-    historyItems.value = await UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value)
+    await UserApi.clearHistory('browse')
+    historyItems.value = await UserApi.history(30, 'browse')
     ui.toast('历史记录已清空', 'success')
   } catch (error: any) {
     ui.toast(error?.response?.data?.message || error?.message || '历史记录清空失败', 'error')
@@ -1890,7 +1885,7 @@ async function loadProfileCollections() {
   try {
     const [bookmarkResult, historyResult, contentsResult] = await Promise.allSettled([
       UserApi.bookmarks(20),
-      UserApi.history(30, historyTab.value === 'all' ? undefined : historyTab.value),
+      UserApi.history(30, 'browse'),
       UserApi.myContents(100)
     ])
 
@@ -2455,11 +2450,6 @@ watch(filteredApiMarketItems, (items) => {
   }
 })
 
-watch(historyTab, () => {
-  if (activePanel.value === 'history') {
-    loadProfileCollections().catch(() => undefined)
-  }
-})
 
 onMounted(() => {
   if (route.query.tab) activePanel.value = route.query.tab as Panel
@@ -2794,13 +2784,8 @@ onUnmounted(() => {
           <div class="ppanel-title">🕐 历史记录</div>
           <button class="btn btn-g btn-sm" :disabled="collectionsLoading || !visibleHistory.length" @click="clearProfileHistory">清空</button>
         </div>
-        <div class="seg-tabs">
-          <button class="btn btn-sm" :class="historyTab === 'all' ? 'btn-p' : 'btn-g'" @click="historyTab = 'all'">全部</button>
-          <button class="btn btn-sm" :class="historyTab === 'browse' ? 'btn-p' : 'btn-g'" @click="historyTab = 'browse'">浏览</button>
-          <button class="btn btn-sm" :class="historyTab === 'download' ? 'btn-p' : 'btn-g'" @click="historyTab = 'download'">下载</button>
-        </div>
         <div class="history-inline-summary">
-          <span>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : '下载记录' }}</span>
+          <span>浏览足迹</span>
           <strong>{{ visibleHistory.length }} 条</strong>
         </div>
         <div v-for="item in visibleHistory" :key="item.id" class="crow history-row" @click="openProfileRef(item.refUrl)">

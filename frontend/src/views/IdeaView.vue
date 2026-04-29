@@ -632,14 +632,6 @@ function openEmbedUrl() {
     return
   }
   window.open(currentIdea.value.embedUrl, '_blank', 'noopener,noreferrer')
-  if (currentIdeaId.value && !currentIdeaId.value.startsWith('demo')) {
-    trackEvent('resource.downloaded', {
-      resourceType: 'idea',
-      resourceId: currentIdeaId.value,
-      title: currentIdea.value.name,
-      url: currentIdea.value.embedUrl,
-    })
-  }
 }
 
 function openRepoUrl() {
@@ -648,14 +640,6 @@ function openRepoUrl() {
     return
   }
   window.open(currentIdea.value.repoUrl, '_blank', 'noopener,noreferrer')
-  if (currentIdeaId.value && !currentIdeaId.value.startsWith('demo')) {
-    trackEvent('resource.downloaded', {
-      resourceType: 'idea',
-      resourceId: currentIdeaId.value,
-      title: currentIdea.value.name,
-      url: currentIdea.value.repoUrl,
-    })
-  }
 }
 
 // ── 投币 ──────────────────────────────────────────────────────────────────────
