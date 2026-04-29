@@ -15,7 +15,7 @@ const recentListQuerySchema = z.object({
 
 const historyListQuerySchema = z.object({
   take: z.coerce.number().int().min(1).max(100).default(20),
-  tab: z.enum(['all', 'browse', 'learn', 'download']).default('all')
+  tab: z.enum(['all', 'browse', 'learn', 'download']).default('browse')
 })
 
 function mapBookmarkItem(item: any) {
@@ -172,6 +172,14 @@ async function getProfileStats(app: FastifyInstance, userId: string) {
 
 type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
 
+type ContentEnrichment = {
+  cover?: string | null
+  authorName?: string
+  authorAvatar?: string | null
+  authorColor?: string | null
+  resolvedTitle?: string
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
@@ -298,101 +306,149 @@ function mapTrackEventToHistory(item: { id: string; eventName: string; propertie
   }
 }
 
-async function getHistory(app: FastifyInstance, userId: string, take: number, tab: HistoryTab) {
-  const includeBrowse = tab === 'all' || tab === 'browse'
-  const includeLearn = tab === 'all' || tab === 'learn'
-  const includeDownload = tab === 'all' || tab === 'download'
+async function getHistory(app: FastifyInstance, userId: string, take: number, _tab: HistoryTab) {
+  const trackEvents = await app.prisma.trackEvent.findMany({
+    where: {
+      userId,
+      internal: false,
+      eventName: { in: ['community.post.viewed', 'resource.viewed', 'social.profile.viewed'] }
+    },
+    orderBy: { occurredAt: 'desc' },
+    take: take * 4,
+    select: { id: true, eventName: true, properties: true, context: true, occurredAt: true }
+  }).catch((err) => {
+    app.log.warn({ err, userId }, 'profile track history query failed')
+    return []
+  })
 
-  const [learnProgressResult, purchasesResult, orderTransactionsResult, trackEventsResult] = await Promise.allSettled([
-    includeLearn ? app.prisma.learnProgress.findMany({
-      where: { userId, done: true },
-      orderBy: { updatedAt: 'desc' },
-      take,
-      include: {
-        node: {
-          include: { track: true }
-        }
-      }
-    }) : Promise.resolve([]),
-    includeDownload ? app.prisma.resourcePurchase.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take
-    }) : Promise.resolve([]),
-    includeDownload ? app.prisma.transaction.findMany({
-      where: {
-        userId,
-        status: 'SUCCESS',
-        kind: { in: ['BUY', 'SUB'] }
-      },
-      orderBy: { createdAt: 'desc' },
-      take
-    }) : Promise.resolve([]),
-    (includeBrowse || includeDownload) ? app.prisma.trackEvent.findMany({
-      where: {
-        userId,
-        internal: false,
-        eventName: {
-          in: includeBrowse && includeDownload
-            ? ['page.viewed', 'community.post.viewed', 'resource.viewed', 'resource.downloaded', 'social.profile.viewed', 'search.queried', 'search.result.clicked']
-            : includeDownload
-              ? ['resource.downloaded']
-              : ['page.viewed', 'community.post.viewed', 'resource.viewed', 'social.profile.viewed', 'search.queried', 'search.result.clicked']
-        }
-      },
-      orderBy: { occurredAt: 'desc' },
-      take: take * 4,
-      select: { id: true, eventName: true, properties: true, context: true, occurredAt: true }
-    }) : Promise.resolve([])
+  // Collect IDs by content type for batch enrichment
+  const postIds = new Set<string>()
+  const videoIds = new Set<string>()
+  const ideaIds = new Set<string>()
+  const toolIds = new Set<string>()
+  const modelIds = new Set<string>()
+  const datasetIds = new Set<string>()
+  const serviceIds = new Set<string>()
+  const profileIds = new Set<string>()
+
+  for (const event of trackEvents) {
+    const props = asRecord(event.properties)
+    const rt = stringProp(props, 'resourceType') || stringProp(props, 'type') || ''
+    const rid = stringProp(props, 'resourceId') || stringProp(props, 'id') || ''
+
+    if (event.eventName === 'community.post.viewed') {
+      if (rid) postIds.add(rid)
+    } else if (event.eventName === 'resource.viewed' && rid) {
+      if (rt === 'video') videoIds.add(rid)
+      else if (rt === 'idea') ideaIds.add(rid)
+      else if (rt === 'tool') toolIds.add(rid)
+      else if (rt === 'model') modelIds.add(rid)
+      else if (rt === 'dataset') datasetIds.add(rid)
+      else if (rt === 'service' || rt === 'services') serviceIds.add(rid)
+    } else if (event.eventName === 'social.profile.viewed') {
+      const pid = stringProp(props, 'profileId') || stringProp(props, 'userId') || rid
+      if (pid) profileIds.add(pid)
+    }
+  }
+
+  const authorSelect = { select: { id: true, name: true, avatar: true, avatarColor: true } } as const
+
+  const [postsData, videosData, ideasData, toolsData, modelsData, datasetsData, servicesData, profilesData] = await Promise.allSettled([
+    postIds.size ? app.prisma.post.findMany({ where: { id: { in: [...postIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
+    videoIds.size ? app.prisma.video.findMany({ where: { id: { in: [...videoIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
+    ideaIds.size ? app.prisma.idea.findMany({ where: { id: { in: [...ideaIds] } }, select: { id: true, name: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
+    toolIds.size ? app.prisma.tool.findMany({ where: { id: { in: [...toolIds] } }, select: { id: true, name: true, cover: true } }) : Promise.resolve([]),
+    modelIds.size ? app.prisma.model.findMany({ where: { id: { in: [...modelIds] } }, select: { id: true, name: true, author: authorSelect.select } }) : Promise.resolve([]),
+    datasetIds.size ? app.prisma.dataset.findMany({ where: { id: { in: [...datasetIds] } }, select: { id: true, name: true, author: authorSelect.select } }) : Promise.resolve([]),
+    serviceIds.size ? app.prisma.service.findMany({ where: { id: { in: [...serviceIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
+    profileIds.size ? app.prisma.user.findMany({ where: { id: { in: [...profileIds] } }, select: { id: true, name: true, avatar: true, avatarColor: true } }) : Promise.resolve([]),
   ])
 
-  if (learnProgressResult.status === 'rejected') app.log.warn({ err: learnProgressResult.reason, userId }, 'profile learn history query failed')
-  if (purchasesResult.status === 'rejected') app.log.warn({ err: purchasesResult.reason, userId }, 'profile purchase history query failed')
-  if (orderTransactionsResult.status === 'rejected') app.log.warn({ err: orderTransactionsResult.reason, userId }, 'profile transaction history query failed')
-  if (trackEventsResult.status === 'rejected') app.log.warn({ err: trackEventsResult.reason, userId }, 'profile track history query failed')
+  const enrichMap = new Map<string, ContentEnrichment>()
 
-  const learnProgress = learnProgressResult.status === 'fulfilled' ? learnProgressResult.value : []
-  const purchases = purchasesResult.status === 'fulfilled' ? purchasesResult.value : []
-  const orderTransactions = orderTransactionsResult.status === 'fulfilled' ? orderTransactionsResult.value : []
-  const trackEvents = trackEventsResult.status === 'fulfilled' ? trackEventsResult.value : []
+  if (postsData.status === 'fulfilled') {
+    for (const p of postsData.value) enrichMap.set(`post:${p.id}`, { cover: p.cover, authorName: p.author.name, authorAvatar: p.author.avatar, authorColor: p.author.avatarColor })
+  }
+  if (videosData.status === 'fulfilled') {
+    for (const v of videosData.value) enrichMap.set(`video:${v.id}`, { cover: v.cover, authorName: v.author.name, authorAvatar: v.author.avatar, authorColor: v.author.avatarColor })
+  }
+  if (ideasData.status === 'fulfilled') {
+    for (const i of ideasData.value) enrichMap.set(`idea:${i.id}`, { cover: i.cover, authorName: i.author.name, authorAvatar: i.author.avatar, authorColor: i.author.avatarColor, resolvedTitle: i.name })
+  }
+  if (toolsData.status === 'fulfilled') {
+    for (const t of toolsData.value) enrichMap.set(`tool:${t.id}`, { cover: t.cover })
+  }
+  if (modelsData.status === 'fulfilled') {
+    for (const m of modelsData.value) enrichMap.set(`model:${m.id}`, { authorName: m.author.name, authorAvatar: m.author.avatar, authorColor: m.author.avatarColor })
+  }
+  if (datasetsData.status === 'fulfilled') {
+    for (const d of datasetsData.value) enrichMap.set(`dataset:${d.id}`, { authorName: d.author.name, authorAvatar: d.author.avatar, authorColor: d.author.avatarColor })
+  }
+  if (servicesData.status === 'fulfilled') {
+    for (const s of servicesData.value) enrichMap.set(`service:${s.id}`, { cover: s.cover, authorName: s.author.name, authorAvatar: s.author.avatar, authorColor: s.author.avatarColor, resolvedTitle: s.title })
+  }
+  if (profilesData.status === 'fulfilled') {
+    for (const u of profilesData.value) enrichMap.set(`profile:${u.id}`, { authorName: u.name, authorAvatar: u.avatar, authorColor: u.avatarColor })
+  }
 
-  const rows = [
-    ...trackEvents.map(mapTrackEventToHistory),
-    ...learnProgress.map((item) => ({
-      id: `learn:${item.id}`,
-      type: '学习',
-      title: item.node.title,
-      subtitle: item.node.track.title,
-      createdAt: item.doneAt || item.updatedAt,
-      refUrl: '/learn',
-      metaLabel: '已完成学习节点'
-    })),
-    ...purchases.map((item) => ({
-      id: `purchase:${item.id}`,
-      type: '下载',
-      title: `${item.resourceType.toUpperCase()} 资源已解锁`,
-      subtitle: item.resourceId,
-      createdAt: item.createdAt,
-      refUrl: resourceRef(item.resourceType, item.resourceId),
-      metaLabel: '资源购买记录'
-    })),
-    ...orderTransactions.map((item) => ({
-      id: `transaction:${item.id}`,
-      type: '下载',
-      title: item.description || '内容交易记录',
-      subtitle: item.kind === 'SUB' ? '订阅支付' : '资源购买',
-      createdAt: item.createdAt,
-      refUrl: '/profile?tab=wallet',
-      metaLabel: '钱包交易记录'
-    }))
-  ]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  const rows = trackEvents.map((event) => {
+    const props = asRecord(event.properties)
+    const rt = stringProp(props, 'resourceType') || stringProp(props, 'type') || ''
+    const rid = stringProp(props, 'resourceId') || stringProp(props, 'id') || ''
+    let title = stringProp(props, 'title') || '内容浏览'
+    let cover: string | undefined
+    let authorName: string | undefined
+    let authorAvatar: string | undefined
+    let authorColor: string | undefined
+    let refUrl = '/'
+    let metaLabel = '浏览'
+
+    if (event.eventName === 'community.post.viewed') {
+      const enrich = rid ? enrichMap.get(`post:${rid}`) : undefined
+      cover = enrich?.cover ?? undefined
+      authorName = enrich?.authorName
+      authorAvatar = enrich?.authorAvatar ?? undefined
+      authorColor = enrich?.authorColor ?? undefined
+      if (rid) refUrl = `/post/${rid}`
+      metaLabel = '文章'
+    } else if (event.eventName === 'resource.viewed') {
+      const key = rt === 'services' ? `service:${rid}` : `${rt}:${rid}`
+      const enrich = rid ? enrichMap.get(key) : undefined
+      cover = enrich?.cover ?? undefined
+      authorName = enrich?.authorName
+      authorAvatar = enrich?.authorAvatar ?? undefined
+      authorColor = enrich?.authorColor ?? undefined
+      if (enrich?.resolvedTitle) title = enrich.resolvedTitle
+      refUrl = resourceRef(rt === 'services' ? 'service' : rt, rid)
+      metaLabel = resourceLabel(rt)
+    } else if (event.eventName === 'social.profile.viewed') {
+      const pid = stringProp(props, 'profileId') || stringProp(props, 'userId') || rid
+      const enrich = pid ? enrichMap.get(`profile:${pid}`) : undefined
+      authorName = enrich?.authorName
+      authorAvatar = enrich?.authorAvatar ?? undefined
+      authorColor = enrich?.authorColor ?? undefined
+      title = stringProp(props, 'profileName') || enrich?.authorName ? `${enrich?.authorName || stringProp(props, 'profileName')} 的主页` : '作者主页'
+      if (pid) refUrl = `/author/${pid}`
+      metaLabel = '作者主页'
+    }
+
+    return {
+      id: `track:${event.id}`,
+      type: '浏览',
+      title,
+      createdAt: event.occurredAt,
+      refUrl,
+      cover,
+      authorName,
+      authorAvatar,
+      authorColor,
+      metaLabel
+    }
+  }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 
   const seen = new Set<string>()
   return rows.filter((item) => {
-    const normalizedType = item.type === '学习' ? 'learn' : item.type === '下载' ? 'download' : 'browse'
-    if (tab !== 'all' && normalizedType !== tab) return false
-    const key = `${normalizedType}:${item.refUrl}:${item.title}`
+    const key = `${item.refUrl}:${item.title}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -566,21 +622,13 @@ export function registerUserRoutes(app: FastifyInstance) {
   })
 
   app.delete('/users/me/history', { preHandler: app.authenticate }, async (req) => {
-    const { tab } = historyListQuerySchema.pick({ tab: true }).parse(req.query || {})
-    const eventNames = tab === 'download'
-      ? ['resource.downloaded']
-      : tab === 'learn'
-        ? []
-        : ['page.viewed', 'community.post.viewed', 'resource.viewed', 'social.profile.viewed', 'search.queried', 'search.result.clicked', 'resource.downloaded']
-
-    if (eventNames.length > 0) {
-      await app.prisma.trackEvent.deleteMany({
-        where: {
-          userId: req.user!.sub,
-          eventName: { in: eventNames }
-        }
-      })
-    }
+    const browseEventNames = ['community.post.viewed', 'resource.viewed', 'social.profile.viewed']
+    await app.prisma.trackEvent.deleteMany({
+      where: {
+        userId: req.user!.sub,
+        eventName: { in: browseEventNames }
+      }
+    })
 
     return { ok: true, cleared: eventNames.length > 0 }
   })

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { PostApi, IdeaApi, UserApi } from '@/api/endpoints'
+import { trackEvent } from '@/lib/track'
 
 const route = useRoute()
 const router = useRouter()
@@ -200,6 +201,10 @@ onMounted(async () => {
   const authorId = (route.params.id as string) || auth.user?.id
   if (!authorId) return
   try {
+    // Track author profile view (only for other users' pages)
+    if (authorId !== auth.user?.id) {
+      trackEvent('social.profile.viewed', { profileId: authorId })
+    }
     const [postsRes, ideasRes] = await Promise.allSettled([
       PostApi.list({ page: 1, pageSize: 20, author: authorId } as any),
       IdeaApi.list({ author: authorId, status: 'approved', pageSize: 20 })
