@@ -26,7 +26,7 @@ const ui = useUiStore()
 const auth = useAuthStore()
 type Panel = 'info' | 'wallet' | 'favorites' | 'history' | 'follows' | 'create' | 'api' | 'security' | 'privacy'
 type ProfileContentTab = 'posts' | 'videos' | 'resources' | 'columns' | 'ideas'
-type HistoryTab = 'all' | 'browse' | 'learn' | 'download'
+type HistoryTab = 'all' | 'browse' | 'download'
 type FollowTab = 'following' | 'followers' | 'subscriptions'
 type CreateTab = 'content' | 'stats'
 type CreateContentType = 'all' | 'article' | 'video' | 'resource' | 'column' | 'idea' | 'service'
@@ -982,17 +982,15 @@ function normalizeHistoryType(item: ProfileHistoryItem) {
 }
 
 const visibleHistory = computed(() => {
-  if (historyTab.value === 'all') return historyItems.value
-  return historyItems.value.filter((item) => normalizeHistoryType(item) === historyTab.value)
+  // 始终隐藏学习类记录（学习节点已在专门的"学习"页面展示）
+  const filtered = historyItems.value.filter((item) => normalizeHistoryType(item) !== 'learn')
+  if (historyTab.value === 'all') return filtered
+  return filtered.filter((item) => normalizeHistoryType(item) === historyTab.value)
 })
 
 async function clearProfileHistory() {
   if (!auth.isLoggedIn) return
-  if (historyTab.value === 'learn') {
-    ui.toast('学习历史来自已完成学习节点，暂不支持在历史记录中直接清空', 'info')
-    return
-  }
-  const label = historyTab.value === 'all' ? '全部可清理历史' : historyTab.value === 'browse' ? '浏览历史' : '下载事件历史'
+  const label = historyTab.value === 'all' ? '全部浏览/下载历史' : historyTab.value === 'browse' ? '浏览历史' : '下载事件历史'
   const ok = window.confirm(`确定清空${label}吗？此操作会删除对应的行为记录。`)
   if (!ok) return
   collectionsLoading.value = true
@@ -2799,11 +2797,10 @@ onUnmounted(() => {
         <div class="seg-tabs">
           <button class="btn btn-sm" :class="historyTab === 'all' ? 'btn-p' : 'btn-g'" @click="historyTab = 'all'">全部</button>
           <button class="btn btn-sm" :class="historyTab === 'browse' ? 'btn-p' : 'btn-g'" @click="historyTab = 'browse'">浏览</button>
-          <button class="btn btn-sm" :class="historyTab === 'learn' ? 'btn-p' : 'btn-g'" @click="historyTab = 'learn'">学习</button>
           <button class="btn btn-sm" :class="historyTab === 'download' ? 'btn-p' : 'btn-g'" @click="historyTab = 'download'">下载</button>
         </div>
         <div class="history-inline-summary">
-          <span>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : historyTab === 'learn' ? '学习行为' : '下载记录' }}</span>
+          <span>{{ historyTab === 'all' ? '全部记录' : historyTab === 'browse' ? '浏览足迹' : '下载记录' }}</span>
           <strong>{{ visibleHistory.length }} 条</strong>
         </div>
         <div v-for="item in visibleHistory" :key="item.id" class="crow history-row" @click="openProfileRef(item.refUrl)">

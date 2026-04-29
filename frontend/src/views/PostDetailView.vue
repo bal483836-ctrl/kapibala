@@ -9,6 +9,7 @@ import type { Post, Comment } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
+import { trackEvent } from '@/lib/track'
 
 const route = useRoute()
 const router = useRouter()
@@ -208,6 +209,13 @@ async function load() {
     ])
     post.value = postData
     comments.value = commentsData
+    // 浏览埋点 → 个人中心历史记录
+    if (postData?.id && postData.id !== 'demo') {
+      trackEvent('community.post.viewed', {
+        id: postData.id,
+        title: postData.title,
+      })
+    }
     // 获取作者其他文章
     if (postData.author?.id) {
       try {

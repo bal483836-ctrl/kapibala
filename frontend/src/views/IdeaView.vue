@@ -9,6 +9,7 @@ import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import UploadIdeaModal from '@/components/modals/UploadIdeaModal.vue'
 import { renderMarkdown } from '@/utils/markdown'
+import { trackEvent } from '@/lib/track'
 
 const route = useRoute()
 const router = useRouter()
@@ -488,6 +489,14 @@ async function loadIdeaDetail(id: string) {
     ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
     liked.value = !!detail.isLiked
     bookmarked.value = !!detail.isBookmarked
+    // 浏览埋点 → 个人中心历史记录（跳过演示数据）
+    if (detail?.id && !id.startsWith('demo')) {
+      trackEvent('resource.viewed', {
+        resourceType: 'idea',
+        resourceId: detail.id,
+        title: detail.name || detail.tagline || 'Idea',
+      })
+    }
   } catch {
     if (!ideaDetailCache.value[id]) {
       const bySlug = (ideaItems.value.length ? ideaItems.value : fallbackIdeas).find(item => item.slug === id || item.id === id)
@@ -623,6 +632,14 @@ function openEmbedUrl() {
     return
   }
   window.open(currentIdea.value.embedUrl, '_blank', 'noopener,noreferrer')
+  if (currentIdeaId.value && !currentIdeaId.value.startsWith('demo')) {
+    trackEvent('resource.downloaded', {
+      resourceType: 'idea',
+      resourceId: currentIdeaId.value,
+      title: currentIdea.value.name,
+      url: currentIdea.value.embedUrl,
+    })
+  }
 }
 
 function openRepoUrl() {
@@ -631,6 +648,14 @@ function openRepoUrl() {
     return
   }
   window.open(currentIdea.value.repoUrl, '_blank', 'noopener,noreferrer')
+  if (currentIdeaId.value && !currentIdeaId.value.startsWith('demo')) {
+    trackEvent('resource.downloaded', {
+      resourceType: 'idea',
+      resourceId: currentIdeaId.value,
+      title: currentIdea.value.name,
+      url: currentIdea.value.repoUrl,
+    })
+  }
 }
 
 // ── 投币 ──────────────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { trackEvent } from '@/lib/track'
 import type { Dataset, McpServer, Model, RewardTargetType, Service, SkillCard } from '@/types'
 
 type PlazaDetailKind = 'models' | 'datasets' | 'skills' | 'mcp' | 'services' | 'columns'
@@ -560,6 +561,18 @@ function openExternal(url?: string) {
   }
   window.open(url, '_blank', 'noopener,noreferrer')
   ui.toast('已在新标签页打开资源入口', 'success')
+  if (detail.value && id.value) {
+    const resourceTypeMap: Record<string, string> = {
+      models: 'model', datasets: 'dataset', skills: 'skill',
+      mcp: 'mcp', services: 'service', columns: 'column',
+    }
+    trackEvent('resource.downloaded', {
+      resourceType: resourceTypeMap[kind.value] || 'resource',
+      resourceId: id.value,
+      title: titleOf(detail.value),
+      url,
+    })
+  }
 }
 
 const showBookmarkModal = ref(false)
@@ -781,6 +794,18 @@ async function loadDetail() {
     else if (kind.value === 'mcp') detail.value = await McpApi.detail(id.value) as McpServer
     else if (kind.value === 'columns') detail.value = await ColumnApi.detail(id.value)
     else detail.value = await ServiceApi.detail(id.value, isPreviewMode.value ? { preview: '1' } : undefined) as ServiceDetail
+    // 浏览埋点 → 个人中心历史记录
+    if (detail.value && id.value) {
+      const resourceTypeMap: Record<string, string> = {
+        models: 'model', datasets: 'dataset', skills: 'skill',
+        mcp: 'mcp', services: 'service', columns: 'column',
+      }
+      trackEvent('resource.viewed', {
+        resourceType: resourceTypeMap[kind.value] || 'resource',
+        resourceId: id.value,
+        title: titleOf(detail.value),
+      })
+    }
   } catch (error: any) {
     const status = Number(error?.response?.status || error?.status || 0)
     const message = error?.response?.data?.message || error?.message || ''

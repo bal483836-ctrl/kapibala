@@ -9,6 +9,7 @@ import { useUiStore } from '@/stores/ui'
 import { useInboxStore } from '@/stores/inbox'
 import type { Video } from '@/types'
 import { useAuthStore } from '@/stores/auth'
+import { trackEvent } from '@/lib/track'
 
 const route = useRoute()
 const router = useRouter()
@@ -64,6 +65,14 @@ async function loadVideo(id: string) {
     resetRewardState()
     authorFollowed.value = false
     window.scrollTo(0, 0)
+    // 浏览埋点 → 个人中心历史记录
+    if (video.value?.id) {
+      trackEvent('resource.viewed', {
+        resourceType: 'video',
+        resourceId: video.value.id,
+        title: video.value.title,
+      })
+    }
     loadRecs()
   } catch (e) {
     ui.toast('视频加载失败', 'error')

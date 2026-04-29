@@ -5,6 +5,7 @@ import { ToolApi, SiteConfigApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
+import { trackEvent } from '@/lib/track'
 import type { Tool as ApiTool, ToolReviewItem as ApiToolReviewItem } from '@/types'
 
 const ui = useUiStore()
@@ -808,6 +809,15 @@ async function openToolDetail(id: string) {
   starRating.value = 5
   syncToolQuery(id)
   void loadToolDetail(id)
+  // 浏览埋点 → 个人中心历史记录
+  const tool = toolDetailCache.value[id] || toolItems.value.find(item => item.id === id || item.slug === id)
+  if (tool && !id.startsWith('demo')) {
+    trackEvent('resource.viewed', {
+      resourceType: 'tool',
+      resourceId: tool.id || id,
+      title: tool.name || id,
+    })
+  }
   await nextTick()
   if (detailScrollEl.value) detailScrollEl.value.scrollTo({ top: 0 })
 }
@@ -900,6 +910,14 @@ function openOfficial() {
   }
   openUrl(currentTool.value.url, '官网地址')
   ui.toast('已在新标签页打开官网', 'success')
+  if (currentToolId.value && !currentToolId.value.startsWith('demo')) {
+    trackEvent('resource.downloaded', {
+      resourceType: 'tool',
+      resourceId: currentTool.value.id || currentToolId.value,
+      title: currentTool.value.name,
+      url: currentTool.value.url,
+    })
+  }
 }
 
 function shareTool() {
