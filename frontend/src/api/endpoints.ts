@@ -46,7 +46,8 @@ export const UserApi = {
     fd.append('file', file)
     return apiPost<{ url: string }>('/users/me/avatar', fd)
   },
-  myContents: (take = 100) => apiGet<{ items: any[]; total: number }>('/users/me/contents', { take })
+  myContents: (take = 100) => apiGet<{ items: any[]; total: number }>('/users/me/contents', { take }),
+  publicContents: (id: string) => apiGet<{ posts: any[]; ideas: any[]; videos: any[] }>(`/users/${id}/public-contents`)
 }
 
 // -------- Posts (plaza / home / author) --------

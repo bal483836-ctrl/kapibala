@@ -482,6 +482,44 @@ export function registerUserRoutes(app: FastifyInstance) {
     }
   })
 
+  app.get('/users/:id/public-contents', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const user = await app.prisma.user.findUnique({ where: { id }, select: { id: true } })
+    if (!user) throw app.httpErrors.notFound('用户不存在')
+
+    const [posts, ideas, approvedVideoIds] = await Promise.all([
+      app.prisma.post.findMany({
+        where: { authorId: id, deletedAt: null, visibility: 'PUBLIC', reviewStatus: 'approved', type: { not: 'ANNOUNCEMENT' } },
+        orderBy: { publishedAt: 'desc' },
+        take: 30,
+        select: { id: true, title: true, excerpt: true, cover: true, tags: true, category: true, viewsCount: true, likesCount: true, commentsCount: true, createdAt: true, publishedAt: true }
+      }),
+      app.prisma.idea.findMany({
+        where: { authorId: id, reviewStatus: 'approved' },
+        orderBy: { publishedAt: 'desc' },
+        take: 30,
+        select: { id: true, slug: true, name: true, tagline: true, cover: true, icon: true, tags: true, category: true, viewsCount: true, likesCount: true, createdAt: true, publishedAt: true }
+      }),
+      app.prisma.searchProjection.findMany({
+        where: { sourceType: 'video', visibility: 'PUBLIC' },
+        select: { sourceId: true }
+      }).then(rows => new Set(rows.map(r => r.sourceId))).catch(() => new Set<string>())
+    ])
+
+    const videos = await app.prisma.video.findMany({
+      where: { authorId: id, id: { in: [...approvedVideoIds] }, publishedAt: { not: null } },
+      orderBy: { publishedAt: 'desc' },
+      take: 30,
+      select: { id: true, title: true, description: true, cover: true, duration: true, tags: true, viewsCount: true, likesCount: true, createdAt: true, publishedAt: true }
+    }).catch(() => [])
+
+    return {
+      posts: posts.map(p => ({ ...p, refUrl: `/post/${p.id}` })),
+      ideas: ideas.map(i => ({ ...i, title: i.name, refUrl: `/ideas/${i.slug}` })),
+      videos: videos.map(v => ({ ...v, refUrl: `/video/${v.id}` }))
+    }
+  })
+
   app.put('/users/me', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       nickname: z.string().min(1).max(30).optional(),
