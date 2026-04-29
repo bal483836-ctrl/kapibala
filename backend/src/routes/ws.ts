@@ -36,6 +36,23 @@ export function pushToUser(userId: string, payload: Record<string, unknown>) {
   return sent
 }
 
+/** Push a JSON payload to every live authenticated socket. */
+export function pushToAll(payload: Record<string, unknown>) {
+  const line = JSON.stringify(payload)
+  let sent = 0
+  for (const set of clients.values()) {
+    for (const c of set) {
+      try {
+        c.socket.send(line)
+        sent++
+      } catch {
+        // swallow socket errors for global fan-out
+      }
+    }
+  }
+  return sent
+}
+
 /**
  * Publish a realtime event through Redis so all instances, including the local
  * one, relay it through the same path. This avoids duplicate delivery when the
@@ -49,13 +66,25 @@ export async function publishRealtimeEvent(userId: string, payload: Record<strin
   }
 }
 
+export async function publishGlobalRealtimeEvent(payload: Record<string, unknown>) {
+  try {
+    await redis.publish('kpbl:push', JSON.stringify({ broadcast: true, payload }))
+  } catch {
+    pushToAll(payload)
+  }
+}
+
 export function registerWsRoutes(app: FastifyInstance) {
   const sub = redis.duplicate()
   sub.subscribe('kpbl:push').catch(() => undefined)
   sub.on('message', (_channel, raw) => {
     try {
-      const msg = JSON.parse(raw) as { userId: string; payload: Record<string, unknown> }
-      pushToUser(msg.userId, msg.payload)
+      const msg = JSON.parse(raw) as { userId?: string; broadcast?: boolean; payload: Record<string, unknown> }
+      if (msg.broadcast) {
+        pushToAll(msg.payload)
+      } else if (msg.userId) {
+        pushToUser(msg.userId, msg.payload)
+      }
     } catch {
       // ignore malformed broadcast messages
     }

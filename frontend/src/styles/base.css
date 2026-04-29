@@ -21,9 +21,9 @@ body { overscroll-behavior: none; }
 /* Basic focus ring override */
 :focus-visible { outline: none; }
 
-/* Vue router transition helper */
-.route-enter-active, .route-leave-active { transition: opacity .18s ease, transform .18s ease; }
-.route-enter-from, .route-leave-to { opacity: 0; transform: translateY(4px); }
+/* Vue router transition helper: keep navigation responsive and avoid serialised leave/enter waits. */
+.route-enter-active, .route-leave-active { transition: opacity .10s ease, transform .10s ease; }
+.route-enter-from, .route-leave-to { opacity: 0; transform: translateY(2px); }
 
 /* Marked + KaTeX minor tweaks */
 .md-body pre { background: var(--s2); border: .5px solid var(--bd); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12.5px; }

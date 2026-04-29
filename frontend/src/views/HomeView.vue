@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { PostApi, VideoApi, FeedbackApi, SiteConfigApi } from '@/api/endpoints'
 import type { Post, Video } from '@/types'
@@ -88,6 +88,7 @@ const feedbackCategory = ref<'feature' | 'bug' | 'ux' | 'other'>('feature')
 const feedbackSubmitting = ref(false)
 /* ---- 平台公告（动态加载） ---- */
 const siteAnnouncement = ref<{ title: string; content: string } | null>(null)
+let announcementRefreshTimer: number | null = null
 const page = ref(1)
 const hasMore = ref(true)
 const total = ref(0)
@@ -188,28 +189,51 @@ async function loadMore() {
   }
 }
 
-async function loadAside() {
-  try {
-    hot.value = await PostApi.hot()
-  } catch {
-    hot.value = []
+function applyAnnouncementConfig(value: any) {
+  if (value?.title) {
+    siteAnnouncement.value = { title: value.title, content: value.content || '' }
+  } else {
+    siteAnnouncement.value = null
   }
-  try {
-    trending.value = await PostApi.trending()
-  } catch {
-    trending.value = []
-  }
+}
+
+async function loadSiteAnnouncement() {
   try {
     const res = await SiteConfigApi.get('announcement')
-    if (res?.value?.title) {
-      siteAnnouncement.value = { title: res.value.title, content: res.value.content || '' }
-    }
+    applyAnnouncementConfig(res?.value)
   } catch {
     // 无公告时保持默认
   }
 }
 
-onMounted(() => { load(); loadAside() })
+async function loadAside() {
+  const [hotResult, trendingResult] = await Promise.allSettled([
+    PostApi.hot(),
+    PostApi.trending(),
+    loadSiteAnnouncement(),
+  ])
+  hot.value = hotResult.status === 'fulfilled' ? hotResult.value : []
+  trending.value = trendingResult.status === 'fulfilled' ? trendingResult.value : []
+}
+
+function handleSiteConfigUpdated(event: Event) {
+  const detail = (event as CustomEvent<{ key?: string; value?: any }>).detail
+  if (detail?.key !== 'announcement') return
+  applyAnnouncementConfig(detail.value)
+}
+
+onMounted(() => {
+  window.addEventListener('kpbl:site-config-updated', handleSiteConfigUpdated)
+  load()
+  loadAside()
+  announcementRefreshTimer = window.setInterval(loadSiteAnnouncement, 45000)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kpbl:site-config-updated', handleSiteConfigUpdated)
+  if (announcementRefreshTimer) window.clearInterval(announcementRefreshTimer)
+  announcementRefreshTimer = null
+})
 
 function switchTab(t: FeedTab) {
   tab.value = t

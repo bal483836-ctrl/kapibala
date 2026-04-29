@@ -351,44 +351,45 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, _t
     }
   }
 
-  const authorSelect = { select: { id: true, name: true, avatar: true, avatarColor: true } } as const
+  const authorSelect = { select: { id: true, username: true, nickname: true, avatar: true, avatarColor: true } } as const
+  const authorName = (author?: { nickname?: string | null; username?: string | null } | null) => author?.nickname || author?.username || '用户'
 
   const [postsData, videosData, ideasData, toolsData, modelsData, datasetsData, servicesData, profilesData] = await Promise.allSettled([
-    postIds.size ? app.prisma.post.findMany({ where: { id: { in: [...postIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
-    videoIds.size ? app.prisma.video.findMany({ where: { id: { in: [...videoIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
-    ideaIds.size ? app.prisma.idea.findMany({ where: { id: { in: [...ideaIds] } }, select: { id: true, name: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
+    postIds.size ? app.prisma.post.findMany({ where: { id: { in: [...postIds] } }, select: { id: true, title: true, cover: true, author: authorSelect } }) : Promise.resolve([]),
+    videoIds.size ? app.prisma.video.findMany({ where: { id: { in: [...videoIds] } }, select: { id: true, title: true, cover: true, author: authorSelect } }) : Promise.resolve([]),
+    ideaIds.size ? app.prisma.idea.findMany({ where: { id: { in: [...ideaIds] } }, select: { id: true, name: true, cover: true, author: authorSelect } }) : Promise.resolve([]),
     toolIds.size ? app.prisma.tool.findMany({ where: { id: { in: [...toolIds] } }, select: { id: true, name: true, cover: true } }) : Promise.resolve([]),
-    modelIds.size ? app.prisma.model.findMany({ where: { id: { in: [...modelIds] } }, select: { id: true, name: true, author: authorSelect.select } }) : Promise.resolve([]),
-    datasetIds.size ? app.prisma.dataset.findMany({ where: { id: { in: [...datasetIds] } }, select: { id: true, name: true, author: authorSelect.select } }) : Promise.resolve([]),
-    serviceIds.size ? app.prisma.service.findMany({ where: { id: { in: [...serviceIds] } }, select: { id: true, title: true, cover: true, author: authorSelect.select } }) : Promise.resolve([]),
-    profileIds.size ? app.prisma.user.findMany({ where: { id: { in: [...profileIds] } }, select: { id: true, name: true, avatar: true, avatarColor: true } }) : Promise.resolve([]),
+    modelIds.size ? app.prisma.model.findMany({ where: { id: { in: [...modelIds] } }, select: { id: true, name: true, author: authorSelect } }) : Promise.resolve([]),
+    datasetIds.size ? app.prisma.dataset.findMany({ where: { id: { in: [...datasetIds] } }, select: { id: true, name: true, author: authorSelect } }) : Promise.resolve([]),
+    serviceIds.size ? app.prisma.service.findMany({ where: { id: { in: [...serviceIds] } }, select: { id: true, title: true, cover: true, author: authorSelect } }) : Promise.resolve([]),
+    profileIds.size ? app.prisma.user.findMany({ where: { id: { in: [...profileIds] } }, select: { id: true, username: true, nickname: true, avatar: true, avatarColor: true } }) : Promise.resolve([]),
   ])
 
   const enrichMap = new Map<string, ContentEnrichment>()
 
   if (postsData.status === 'fulfilled') {
-    for (const p of postsData.value) enrichMap.set(`post:${p.id}`, { cover: p.cover, authorName: p.author.name, authorAvatar: p.author.avatar, authorColor: p.author.avatarColor })
+    for (const p of postsData.value) enrichMap.set(`post:${p.id}`, { cover: p.cover, authorName: authorName(p.author), authorAvatar: p.author.avatar, authorColor: p.author.avatarColor })
   }
   if (videosData.status === 'fulfilled') {
-    for (const v of videosData.value) enrichMap.set(`video:${v.id}`, { cover: v.cover, authorName: v.author.name, authorAvatar: v.author.avatar, authorColor: v.author.avatarColor })
+    for (const v of videosData.value) enrichMap.set(`video:${v.id}`, { cover: v.cover, authorName: authorName(v.author), authorAvatar: v.author.avatar, authorColor: v.author.avatarColor })
   }
   if (ideasData.status === 'fulfilled') {
-    for (const i of ideasData.value) enrichMap.set(`idea:${i.id}`, { cover: i.cover, authorName: i.author.name, authorAvatar: i.author.avatar, authorColor: i.author.avatarColor, resolvedTitle: i.name })
+    for (const i of ideasData.value) enrichMap.set(`idea:${i.id}`, { cover: i.cover, authorName: authorName(i.author), authorAvatar: i.author.avatar, authorColor: i.author.avatarColor, resolvedTitle: i.name })
   }
   if (toolsData.status === 'fulfilled') {
     for (const t of toolsData.value) enrichMap.set(`tool:${t.id}`, { cover: t.cover })
   }
   if (modelsData.status === 'fulfilled') {
-    for (const m of modelsData.value) enrichMap.set(`model:${m.id}`, { authorName: m.author.name, authorAvatar: m.author.avatar, authorColor: m.author.avatarColor })
+    for (const m of modelsData.value) enrichMap.set(`model:${m.id}`, { authorName: authorName(m.author), authorAvatar: m.author.avatar, authorColor: m.author.avatarColor })
   }
   if (datasetsData.status === 'fulfilled') {
-    for (const d of datasetsData.value) enrichMap.set(`dataset:${d.id}`, { authorName: d.author.name, authorAvatar: d.author.avatar, authorColor: d.author.avatarColor })
+    for (const d of datasetsData.value) enrichMap.set(`dataset:${d.id}`, { authorName: authorName(d.author), authorAvatar: d.author.avatar, authorColor: d.author.avatarColor })
   }
   if (servicesData.status === 'fulfilled') {
-    for (const s of servicesData.value) enrichMap.set(`service:${s.id}`, { cover: s.cover, authorName: s.author.name, authorAvatar: s.author.avatar, authorColor: s.author.avatarColor, resolvedTitle: s.title })
+    for (const s of servicesData.value) enrichMap.set(`service:${s.id}`, { cover: s.cover, authorName: authorName(s.author), authorAvatar: s.author.avatar, authorColor: s.author.avatarColor, resolvedTitle: s.title })
   }
   if (profilesData.status === 'fulfilled') {
-    for (const u of profilesData.value) enrichMap.set(`profile:${u.id}`, { authorName: u.name, authorAvatar: u.avatar, authorColor: u.avatarColor })
+    for (const u of profilesData.value) enrichMap.set(`profile:${u.id}`, { authorName: authorName(u), authorAvatar: u.avatar, authorColor: u.avatarColor })
   }
 
   const rows = trackEvents.map((event) => {
@@ -630,7 +631,7 @@ export function registerUserRoutes(app: FastifyInstance) {
       }
     })
 
-    return { ok: true, cleared: eventNames.length > 0 }
+    return { ok: true, cleared: browseEventNames.length > 0 }
   })
 
   app.get('/users/me/stats', { preHandler: app.authenticate }, async (req) => {

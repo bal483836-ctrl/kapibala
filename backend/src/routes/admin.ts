@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { env } from '../config/index.js'
 import { publicUser } from '../services/auth.js'
 import { publishTrackEvent } from '../services/community-events.js'
+import { publishGlobalRealtimeEvent } from './ws.js'
 
 type AdminActor = { sub: string; role?: string }
 
@@ -24,6 +25,66 @@ function ensureAdmin(user: { role?: string } | null | undefined) {
 
 function requireAdmin(app: FastifyInstance, user: AdminActor | undefined) {
   if (!ensureAdmin(user)) throw app.httpErrors.forbidden('仅管理员可访问')
+}
+
+type AnnouncementConfigSource = {
+  id: string
+  title: string
+  contentMarkdown?: string | null
+  excerpt?: string | null
+}
+
+function announcementToSiteConfig(post: AnnouncementConfigSource) {
+  return {
+    id: post.id,
+    title: post.title,
+    content: post.contentMarkdown || post.excerpt || '',
+    source: 'admin-announcement',
+  }
+}
+
+async function broadcastSiteConfigUpdate(key: string, value: unknown, updatedAt: Date | string | null) {
+  try {
+    await publishGlobalRealtimeEvent({
+      type: 'site-config.updated',
+      key,
+      value,
+      updatedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
+    })
+  } catch {
+    // Realtime refresh is best-effort; API write remains the source of truth.
+  }
+}
+
+async function upsertAnnouncementSiteConfig(app: FastifyInstance, post: AnnouncementConfigSource, updatedBy: string) {
+  const value = announcementToSiteConfig(post)
+  const config = await app.prisma.siteConfig.upsert({
+    where: { key: 'announcement' },
+    update: { value, updatedBy },
+    create: { key: 'announcement', value, updatedBy },
+  })
+  await broadcastSiteConfigUpdate('announcement', config.value, config.updatedAt)
+  return config
+}
+
+async function syncLatestPublishedAnnouncementConfig(app: FastifyInstance, updatedBy: string, fallback?: AnnouncementConfigSource | null) {
+  const latest = fallback || await app.prisma.post.findFirst({
+    where: { type: 'ANNOUNCEMENT', visibility: 'PUBLIC', deletedAt: null },
+    orderBy: [{ publishedAt: 'desc' }, { updatedAt: 'desc' }],
+  })
+
+  if (latest) {
+    await upsertAnnouncementSiteConfig(app, latest, updatedBy)
+    return
+  }
+
+  const value = { title: '', content: '', source: 'admin-announcement' }
+  const config = await app.prisma.siteConfig.upsert({
+    where: { key: 'announcement' },
+    update: { value, updatedBy },
+    create: { key: 'announcement', value, updatedBy },
+  })
+  await broadcastSiteConfigUpdate('announcement', config.value, config.updatedAt)
 }
 
 function toDateLabel(date: Date) {
@@ -2214,6 +2275,9 @@ export function registerAdminRoutes(app: FastifyInstance) {
       },
       include: { author: true, noteSources: true },
     })
+    if (post.visibility === 'PUBLIC') {
+      await upsertAnnouncementSiteConfig(app, post, req.user!.sub)
+    }
     return { item: serializePostDetail(post) }
   })
 
@@ -2236,6 +2300,9 @@ export function registerAdminRoutes(app: FastifyInstance) {
       data.excerpt = body.contentMarkdown.replace(/[#*_`>\[\]]/g, '').slice(0, 200)
     }
     const updated = await app.prisma.post.update({ where: { id }, data, include: { author: true, noteSources: true } })
+    if (updated.visibility === 'PUBLIC' && !updated.deletedAt) {
+      await upsertAnnouncementSiteConfig(app, updated, req.user!.sub)
+    }
     return { item: serializePostDetail(updated) }
   })
 
@@ -2250,6 +2317,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       data: { visibility: 'PUBLIC', publishedAt: post.publishedAt || new Date(), deletedAt: null },
       include: { author: true, noteSources: true },
     })
+    await upsertAnnouncementSiteConfig(app, updated, req.user!.sub)
     return { item: serializePostDetail(updated) }
   })
 
@@ -2264,6 +2332,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       data: { visibility: 'PRIVATE', deletedAt: null },
       include: { author: true, noteSources: true },
     })
+    await syncLatestPublishedAnnouncementConfig(app, req.user!.sub)
     return { item: serializePostDetail(updated) }
   })
 
@@ -2274,6 +2343,9 @@ export function registerAdminRoutes(app: FastifyInstance) {
     const post = await app.prisma.post.findUnique({ where: { id } })
     if (!post || post.type !== 'ANNOUNCEMENT') throw app.httpErrors.notFound('公告不存在')
     await app.prisma.post.delete({ where: { id } })
+    if (post.visibility === 'PUBLIC' && !post.deletedAt) {
+      await syncLatestPublishedAnnouncementConfig(app, req.user!.sub)
+    }
     return { ok: true }
   })
 
@@ -2481,6 +2553,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       update: { value: body.value, updatedBy: req.user!.sub },
       create: { key, value: body.value, updatedBy: req.user!.sub },
     })
+    await broadcastSiteConfigUpdate(key, config.value, config.updatedAt)
     return { key, value: config.value, updatedAt: config.updatedAt }
   })
 
@@ -2742,6 +2815,7 @@ function serializeAdminTool(tool: any) {
 export function registerSiteConfigPublicRoutes(app: FastifyInstance) {
   /** 公开读取站点配置（供社区前端调用） */
   app.get('/site-config/:key', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store, max-age=0')
     const { key } = req.params as { key: string }
     const allowedKeys = ['announcement', 'weekly_tool', 'video_banner']
     if (!allowedKeys.includes(key)) return reply.badRequest(`不支持的配置键：${key}`)

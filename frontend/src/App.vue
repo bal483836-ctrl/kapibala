@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, watch } from 'vue'
+import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import NavBar from '@/components/global/NavBar.vue'
 import LoginModal from '@/components/global/LoginModal.vue'
 import PublishModal from '@/components/modals/PublishModal.vue'
@@ -11,7 +12,6 @@ import DetailRouter from '@/components/modals/DetailRouter.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useInboxStore } from '@/stores/inbox'
 import { useUiStore } from '@/stores/ui'
-import { tracker, trackEvent } from '@/lib/track'
 
 const auth = useAuthStore()
 const inbox = useInboxStore()
@@ -23,6 +23,36 @@ let reconnectTimer: number | null = null
 let reconnectCount = 0
 const MAX_RECONNECT = 10
 const BASE_RECONNECT_DELAY = 3000
+
+function identifyTrackingUser(userId: string | null) {
+  import('@/lib/track')
+    .then(({ tracker }) => tracker.identify(userId))
+    .catch(() => undefined)
+}
+
+function trackSessionRestoreLogin() {
+  import('@/lib/track')
+    .then(({ trackEvent }) => trackEvent('user.login', { method: 'session_restore' }))
+    .catch(() => undefined)
+}
+
+function hydrateInboxInBackground(force = false) {
+  if (!auth.isLoggedIn) return
+  const run = () => {
+    inbox.hydrate(force).catch(() => undefined)
+  }
+  const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts?: { timeout?: number }) => number)
+  if (ric) ric(run, { timeout: 1200 })
+  else window.setTimeout(run, 0)
+}
+
+function routeViewKey(route: RouteLocationNormalizedLoaded) {
+  const params = Object.entries(route.params || {})
+    .map(([key, value]) => `${key}:${Array.isArray(value) ? value.join(',') : String(value ?? '')}`)
+    .sort()
+    .join('|')
+  return `${String(route.name || route.path)}:${params}`
+}
 
 function clearRealtimeTimers() {
   if (heartbeat) window.clearInterval(heartbeat)
@@ -95,6 +125,10 @@ function connectRealtime() {
     try {
       const payload = JSON.parse(String(event.data || '{}'))
       if (payload.type === 'hello' || payload.type === 'pong') return
+      if (payload.type === 'site-config.updated') {
+        window.dispatchEvent(new CustomEvent('kpbl:site-config-updated', { detail: payload }))
+        return
+      }
       inbox.applyRealtime(payload)
     } catch {
       // ignore malformed realtime frames
@@ -113,33 +147,33 @@ function connectRealtime() {
   })
 }
 
-onMounted(async () => {
+onMounted(() => {
   ui.initTheme()
-  await auth.restoreSession()
-  await inbox.hydrate()
-  if (auth.isLoggedIn) {
-    connectRealtime()
-    // 恢复会话后识别用户
-    tracker.identify(auth.user?.id ?? null)
-  }
   ui.bindGlobalHotkeys()
+
+  auth.restoreSession()
+    .then(() => {
+      if (!auth.isLoggedIn) return
+      connectRealtime()
+      hydrateInboxInBackground()
+      identifyTrackingUser(auth.user?.id ?? null)
+    })
+    .catch(() => undefined)
 })
 
-watch(() => auth.accessToken, async (token, previous) => {
+watch(() => auth.accessToken, (token, previous) => {
   if (token && token !== previous) {
-    await inbox.hydrate(true)
     connectRealtime()
-    // 登录后识别用户
-    tracker.identify(auth.user?.id ?? null)
-    trackEvent('user.login', { method: 'session_restore' })
+    hydrateInboxInBackground(true)
+    identifyTrackingUser(auth.user?.id ?? null)
+    trackSessionRestoreLogin()
     return
   }
 
   if (!token && previous) {
     closeRealtime()
     inbox.reset()
-    // 退出后清除用户标识
-    tracker.identify(null)
+    identifyTrackingUser(null)
   }
 })
 
@@ -156,8 +190,8 @@ onBeforeUnmount(() => {
   <NavBar />
   <main id="main">
     <RouterView v-slot="{ Component, route }">
-      <transition name="route" mode="out-in">
-        <component :is="Component" :key="route.fullPath" />
+      <transition name="route">
+        <component :is="Component" :key="routeViewKey(route)" />
       </transition>
     </RouterView>
   </main>
