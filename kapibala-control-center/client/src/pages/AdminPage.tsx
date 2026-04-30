@@ -62,13 +62,16 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
+import ReportPanel from "@/components/ops/ReportPanel";
+import type { ReportSession } from "@/lib/report-api";
+import { loginForReports } from "@/lib/report-api";
 
 const heroLight =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663577959334/jNJ3VJHzL6XvXn4dVQvrJD/kapibala-admin-hero-archive-console-CRH7CQtzakeBS5AHge2cuz.webp";
 const heroDark =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663577959334/jNJ3VJHzL6XvXn4dVQvrJD/kapibala-admin-night-shift-console-WK5myetr5gLfKBtmBzU9pJ.webp";
 
-type AdminView = "overview" | "notice" | "feedback" | "content" | "orders";
+type AdminView = "overview" | "notice" | "feedback" | "content" | "orders" | "reports";
 
 const navItems: { key: AdminView; label: string; desc: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: "overview", label: "总览", desc: "查看关键指标与回写动态", icon: ChartNoAxesCombined },
@@ -76,6 +79,7 @@ const navItems: { key: AdminView; label: string; desc: string; icon: React.Compo
   { key: "feedback", label: "反馈桌", desc: "查看前台反馈并回写私信", icon: MessageCircleMore },
   { key: "content", label: "内容调度", desc: "推荐位、审核与加推控制", icon: Boxes },
   { key: "orders", label: "订单处理", desc: "订单状态与通知回写", icon: BriefcaseBusiness },
+  { key: "reports", label: "举报管理", desc: "查看举报、下架内容与回复举报者", icon: ShieldHalf },
 ];
 
 /* ─── Markdown Toolbar Actions ─── */
@@ -148,6 +152,13 @@ export default function AdminPage() {
   const [loginOtp, setLoginOtp] = useState("246810");
   const [remember, setRemember] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+
+  /* ── Report session (real backend API) ── */
+  const [reportSession, setReportSession] = useState<ReportSession | null>(null);
+  const [reportLoginLoading, setReportLoginLoading] = useState(false);
+  const [reportApiBase, setReportApiBase] = useState("");
+  const [reportUsername, setReportUsername] = useState("");
+  const [reportPassword, setReportPassword] = useState("");
 
   /* ── Notice editor state ── */
   const [editingNotice, setEditingNotice] = useState<NoticeItem | null>(null);
@@ -1055,6 +1066,97 @@ export default function AdminPage() {
     </div>
   );
 
+  /* ── 举报管理登录处理 ── */
+  const handleReportLogin = async () => {
+    if (!reportUsername.trim() || !reportPassword.trim()) {
+      toast("请输入后端管理员账号与密码");
+      return;
+    }
+    setReportLoginLoading(true);
+    try {
+      const session = await loginForReports({
+        apiBase: reportApiBase.trim() || undefined,
+        username: reportUsername.trim(),
+        password: reportPassword,
+      });
+      setReportSession(session);
+      toast.success("已连接后端举报管理接口");
+    } catch (e: any) {
+      toast.error(e?.message || "登录失败，请检查账号密码或 API 地址");
+    } finally {
+      setReportLoginLoading(false);
+    }
+  };
+
+  const renderReportsDesk = () => {
+    if (!reportSession) {
+      return (
+        <div className="space-y-6">
+          <section className="archive-panel p-6">
+            <div className="archive-panel-head px-0 pt-0">
+              <div>
+                <p className="section-eyebrow">连接后端</p>
+                <h3 className="section-title">登录后端管理接口以查看举报</h3>
+              </div>
+              <ShieldHalf className="h-5 w-5 text-red-500" />
+            </div>
+            <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 16, lineHeight: 1.7 }}>
+              举报管理需要连接社区后端的真实 API。请输入后端管理员账号密码进行认证。
+              如果后端与当前页面不在同一域，请填写 API 基址址（如 https://api.kapibala.com/api）。
+            </p>
+            <div className="space-y-3" style={{ maxWidth: 400 }}>
+              <input
+                value={reportApiBase}
+                onChange={(e) => setReportApiBase(e.target.value)}
+                className="archive-input"
+                placeholder="API 基址址（留空则使用同域 /api）"
+              />
+              <input
+                value={reportUsername}
+                onChange={(e) => setReportUsername(e.target.value)}
+                className="archive-input"
+                placeholder="管理员账号"
+              />
+              <input
+                value={reportPassword}
+                onChange={(e) => setReportPassword(e.target.value)}
+                className="archive-input"
+                type="password"
+                placeholder="管理员密码"
+              />
+              <Button
+                className="archive-primary-button w-full justify-center"
+                onClick={handleReportLogin}
+                disabled={reportLoginLoading}
+              >
+                {reportLoginLoading ? "连接中…" : "连接后端并加载举报"}
+              </Button>
+            </div>
+          </section>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-6">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <p className="section-eyebrow">举报管理</p>
+            <h3 className="section-title">已连接后端举报管理接口</h3>
+          </div>
+          <Button
+            variant="outline"
+            className="archive-secondary-button"
+            onClick={() => { setReportSession(null); toast("已断开后端连接"); }}
+          >
+            断开连接
+          </Button>
+        </div>
+        <ReportPanel session={reportSession} />
+      </div>
+    );
+  };
+
   if (!authenticated) {
     return (
       <div className="archive-page min-h-screen">
@@ -1260,6 +1362,7 @@ export default function AdminPage() {
             {activeView === "feedback" ? renderFeedbackDesk() : null}
             {activeView === "content" ? renderContentDesk() : null}
             {activeView === "orders" ? renderOrdersDesk() : null}
+            {activeView === "reports" ? renderReportsDesk() : null}
           </main>
         </div>
       </div>
