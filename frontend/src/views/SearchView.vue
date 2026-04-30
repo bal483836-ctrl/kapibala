@@ -9,7 +9,7 @@ const router = useRouter()
 
 // ─── 搜索状态 ───────────────────────────────────────────────
 type SearchMode = 'kw' | 'ai'
-type ContentTab = 'all' | 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'tool' | 'service'
+type ContentTab = 'all' | 'post' | 'video' | 'idea' | 'model' | 'dataset' | 'skill' | 'mcp' | 'tool' | 'service'
 type SortType = '综合' | '最新' | '收藏最多' | '热度最高'
 
 const query = ref((route.query.q as string) || '')
@@ -55,6 +55,7 @@ const contentTabs: { key: ContentTab; label: string }[] = [
   { key: 'all',     label: '全部'   },
   { key: 'post',    label: '帖子'   },
   { key: 'video',   label: '视频'   },
+  { key: 'idea',    label: 'Ideas'  },
   { key: 'model',   label: '模型'   },
   { key: 'dataset', label: '数据集' },
   { key: 'skill',   label: 'Skills' },
@@ -205,11 +206,23 @@ function mapSearchResponse(data: SearchResponse): SearchResult[] {
       cover: `linear-gradient(135deg,#0a2a2a 0%,#1a5a5a 100%)`
     })
   }
-
+  // ideas
+  for (const idea of (data.ideas || [])) {
+    const authorName = idea.author?.nickname || ''
+    results.push({
+      id: idea.id, type: 'idea' as ContentTab,
+      title: idea.name, excerpt: idea.tagline || idea.description,
+      author: authorName || '匿名',
+      date: idea.createdAt?.slice(0, 10) || '', views: idea.views || 0, likes: idea.likes || 0,
+      comments: idea.comments || 0, tags: idea.tags || [], icon: '💡',
+      downloads: idea.forks,
+      srcIcon: idea.icon || 'I', srcColor: nextColor(), srcName: authorName || '',
+      cover: `linear-gradient(135deg,#1a3a2a 0%,#2a6a4a 100%)`
+    })
+  }
   return results
 }
-
-// ─── AI 回答内容 ────────────────────────────────────────────
+// ─── AI 回答内容容 ────────────────────────────────────────────
 interface AiSection {
   icon?: string
   heading?: string
@@ -395,12 +408,12 @@ function formatNum(n: number) {
 }
 
 function typeLabel(t: ContentTab) {
-  const m: Record<ContentTab, string> = { all:'全部', post:'帖子', video:'视频', model:'模型', dataset:'数据集', skill:'Skill', mcp:'MCP', tool:'工具', service:'服务' }
+  const m: Record<ContentTab, string> = { all:'全部', post:'帖子', video:'视频', idea:'Ideas', model:'模型', dataset:'数据集', skill:'Skill', mcp:'MCP', tool:'工具', service:'服务' }
   return m[t]
 }
 
 function typeIcon(t: ContentTab) {
-  const m: Record<ContentTab, string> = { all:'🌐', post:'📝', video:'🎬', model:'🤖', dataset:'📦', skill:'✨', mcp:'🔌', tool:'🛠', service:'💼' }
+  const m: Record<ContentTab, string> = { all:'🌐', post:'📝', video:'🎬', idea:'💡', model:'🤖', dataset:'📦', skill:'✨', mcp:'🔌', tool:'🛠', service:'💼' }
   return m[t]
 }
 

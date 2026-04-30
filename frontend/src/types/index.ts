@@ -858,6 +858,26 @@ export interface Service extends RewardStats {
   author?: UserProfile | { id?: Id; nickname?: string; avatar?: string }
 }
 
+export interface IdeaSearchResult {
+  id: Id
+  name: string
+  slug: string
+  tagline?: string
+  description: string
+  category: string
+  tags: string[]
+  status: string
+  sdk: string
+  cover?: string
+  icon?: string
+  likes: number
+  views: number
+  forks: number
+  comments: number
+  createdAt: ISODate
+  author?: { id: string; nickname: string; avatar?: string }
+}
+
 export interface SearchResponse {
   notes: NoteSearchResult[]
   posts: Post[]
@@ -869,4 +889,5 @@ export interface SearchResponse {
   skills: SkillCard[]
   mcp: McpServer[]
   services: Service[]
+  ideas: IdeaSearchResult[]
 }

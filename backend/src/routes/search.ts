@@ -10,7 +10,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const normalizedQuery = normalizeSearchQuery(rawQuery)
 
     if (normalizedQuery.length < 2) {
-      return { notes: [], posts: [], users: [], tools: [], models: [], datasets: [], videos: [], skills: [], mcp: [], services: [] }
+      return { notes: [], posts: [], users: [], tools: [], models: [], datasets: [], videos: [], skills: [], mcp: [], services: [], ideas: [] }
     }
 
     const cacheKey = getSearchCacheKey(normalizedQuery + (scope ? `:${scope}` : ''))
@@ -23,7 +23,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const queryAll = !scope || scope === 'all'
     const shouldQuery = (type: string) => queryAll || scope === type
 
-    const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services] = await Promise.all([
+    const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services, ideas] = await Promise.all([
       shouldQuery('notes')
         ? app.prisma.searchProjection.findMany({
             where: {
@@ -112,6 +112,18 @@ export function registerSearchRoutes(app: FastifyInstance) {
             take: 6,
             include: { author: true },
             orderBy: { ordersCount: 'desc' }
+          })
+        : Promise.resolve([]),
+
+      shouldQuery('ideas')
+        ? app.prisma.idea.findMany({
+            where: {
+              publishedAt: { not: null },
+              OR: [{ name: ilike }, { description: ilike }, { tagline: ilike }]
+            },
+            take: 8,
+            include: { author: true },
+            orderBy: [{ score: 'desc' }, { likesCount: 'desc' }]
           })
         : Promise.resolve([])
     ])
@@ -232,6 +244,25 @@ export function registerSearchRoutes(app: FastifyInstance) {
         ordersCount: service.ordersCount,
         createdAt: service.createdAt,
         author: service.author ? { id: service.author.id, nickname: service.author.nickname, avatar: service.author.avatar } : undefined
+      })),
+      ideas: (ideas as any[]).map((idea: any) => ({
+        id: idea.id,
+        name: idea.name,
+        slug: idea.slug,
+        tagline: idea.tagline,
+        description: idea.description,
+        category: idea.category,
+        tags: idea.tags,
+        status: idea.status,
+        sdk: idea.sdk,
+        cover: idea.cover,
+        icon: idea.icon,
+        likes: idea.likesCount,
+        views: idea.viewsCount,
+        forks: idea.forksCount,
+        comments: idea.commentsCount,
+        createdAt: idea.createdAt,
+        author: idea.author ? { id: idea.author.id, nickname: idea.author.nickname, avatar: idea.author.avatar } : undefined
       }))
     }
 
@@ -241,7 +272,8 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const totalResults =
       (response.notes?.length || 0) + (response.posts?.length || 0) + (response.users?.length || 0) +
       (response.tools?.length || 0) + (response.models?.length || 0) + (response.datasets?.length || 0) +
-      (response.videos?.length || 0) + (response.skills?.length || 0) + (response.mcp?.length || 0) + (response.services?.length || 0)
+      (response.videos?.length || 0) + (response.skills?.length || 0) + (response.mcp?.length || 0) + (response.services?.length || 0) +
+      (response.ideas?.length || 0)
     let userId: string | null = null
     try { await req.jwtVerify(); userId = (req.user as { sub?: string })?.sub || null } catch { /* anon */ }
     void publishTrackEvent({
