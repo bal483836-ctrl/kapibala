@@ -164,7 +164,7 @@ watch(() => route.params.id, async () => {
 </script>
 
 <template>
-  <div class="author-page">
+  <div class="page on author-page" style="flex-direction:column; overflow-y:auto">
     <!-- 加载中骨架 -->
     <div v-if="loading" class="author-skeleton">
       <div class="skel-cover"></div>
@@ -336,6 +336,7 @@ watch(() => route.params.id, async () => {
 
 <style scoped>
 .author-page {
+  width: 100%;
   max-width: 100%;
 }
 
