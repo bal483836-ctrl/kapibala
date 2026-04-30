@@ -1337,6 +1337,7 @@ model Idea {
   rewardPoints Int      @default(0)
   rewardAmount Decimal  @default(0) @db.Decimal(14,2)
   commentsCount Int     @default(0)
+  score        Float    @default(0)
 
   // 硬件配置
   hardware     String?
@@ -1383,6 +1384,7 @@ model Idea {
   @@index([status])
   @@index([authorId])
   @@index([slug])
+  @@index([score])
 }
 
 model IdeaComment {

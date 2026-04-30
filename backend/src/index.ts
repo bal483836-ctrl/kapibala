@@ -39,6 +39,8 @@ import { registerColumnRoutes } from './routes/column.js'
 import { registerTrackRoutes } from './routes/track.js'
 import { registerFeedbackRoutes } from './routes/feedback.js'
 import { registerBookmarkRoutes } from './routes/bookmark.js'
+import { registerRecommendationRoutes } from './routes/recommendation.js'
+import { registerScoreRecalcWorker } from './services/recommendation.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
 import { startNoteSearchProjectionConsumer, stopNoteSearchProjectionConsumer } from './services/note-search-projection-consumer.js'
@@ -210,6 +212,7 @@ export async function buildApp() {
     registerTrackRoutes(scoped)
     registerFeedbackRoutes(scoped)
     registerBookmarkRoutes(scoped)
+    registerRecommendationRoutes(scoped)
     registerSiteConfigPublicRoutes(scoped)
   }, { prefix: '/api' })
 
@@ -224,6 +227,9 @@ export async function buildApp() {
 
   // 启动埋点 Worker（消费 Redis Stream 写入 PostgreSQL）
   await startTrackWorker().catch((err) => app.log.warn({ err }, 'track worker start failed'))
+
+  // 启动推荐分数定时重算 Worker（每 5 分钟）
+  registerScoreRecalcWorker(app)
 
   // 每小时运行一次日聚合（仅当到达凌晨 02:00 UTC 时）与过期清理
   const aggregationInterval = setInterval(() => {
