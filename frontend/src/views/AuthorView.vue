@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
+import { useInboxStore } from '@/stores/inbox'
 import { UserApi } from '@/api/endpoints'
 import { trackEvent } from '@/lib/track'
 
@@ -10,6 +11,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const ui = useUiStore()
+const inbox = useInboxStore()
 
 type ContentTab = 'posts' | 'ideas' | 'videos'
 const activeTab = ref<ContentTab>('posts')
@@ -21,6 +23,7 @@ const isOwnProfile = computed(() => auth.user?.id === authorId.value)
 const user = ref<any>(null)
 const loading = ref(true)
 const followPending = ref(false)
+const dmPending = ref(false)
 
 // ── 内容数据 ──
 const posts = ref<any[]>([])
@@ -96,6 +99,31 @@ async function toggleFollow() {
     ui.toast(e?.response?.data?.message || '操作失败', 'warning')
   } finally {
     followPending.value = false
+  }
+}
+
+async function openDm() {
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  if (isOwnProfile.value) return
+  if (!user.value?.id) {
+    ui.toast('当前用户暂不支持私信', 'warning')
+    return
+  }
+  dmPending.value = true
+  try {
+    await inbox.openDmThread({
+      peerId: user.value.id,
+      actorName: user.value.nickname || user.value.name || user.value.username || '用户',
+      actorAvatar: user.value.avatar || null,
+      subtitle: user.value.username ? `@${user.value.username}` : '',
+      actorSubtitle: user.value.bio || `${user.value.nickname || user.value.username || '用户'} · 创作者`,
+      avatarColor: user.value.avatarColor || undefined
+    })
+    ui.openMsgDrawer('dm')
+  } catch (error: any) {
+    ui.toast(error?.message || '私信入口打开失败', 'warning')
+  } finally {
+    dmPending.value = false
   }
 }
 
@@ -181,13 +209,24 @@ watch(() => route.params.id, async () => {
             </div>
           </div>
 
+          <!-- 操作按钮区域 -->
           <div class="au-actions">
-            <button v-if="!isOwnProfile" class="au-follow-btn"
-              :class="{ 'following': user.isFollowing }"
-              :disabled="followPending"
-              @click="toggleFollow">
-              {{ followPending ? '...' : (user.isFollowing ? '已关注' : '+ 关注') }}
-            </button>
+            <!-- 他人主页：显示私信 + 关注按钮并排 -->
+            <template v-if="!isOwnProfile">
+              <button class="au-dm-btn" :disabled="dmPending" @click="openDm">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                </svg>
+                {{ dmPending ? '...' : '私信' }}
+              </button>
+              <button class="au-follow-btn"
+                :class="{ 'following': user.isFollowing }"
+                :disabled="followPending"
+                @click="toggleFollow">
+                {{ followPending ? '...' : (user.isFollowing ? '已关注' : '+ 关注') }}
+              </button>
+            </template>
+            <!-- 自己的主页：显示编辑资料按钮 -->
             <button v-else class="au-follow-btn au-edit-btn" @click="router.push('/profile')">
               编辑资料
             </button>
@@ -427,9 +466,13 @@ watch(() => route.params.id, async () => {
 
 .au-link:hover { color: var(--primary, #e67e22); }
 
+/* ── Actions (关注 + 私信按钮并排) ── */
 .au-actions {
   padding-top: 52px;
   flex-shrink: 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
 }
 
 .au-follow-btn {
@@ -456,6 +499,33 @@ watch(() => route.params.id, async () => {
 .au-follow-btn.following:hover:not(:disabled) {
   border-color: var(--red, #e74c3c);
   color: var(--red, #e74c3c);
+}
+
+.au-dm-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 18px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1.5px solid var(--bd);
+  background: transparent;
+  color: var(--tx2);
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.au-dm-btn:hover:not(:disabled) {
+  border-color: var(--primary, #e67e22);
+  color: var(--primary, #e67e22);
+  background: rgba(212, 132, 74, 0.06);
+}
+
+.au-dm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .au-edit-btn {
