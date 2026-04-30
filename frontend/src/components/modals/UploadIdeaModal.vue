@@ -32,6 +32,51 @@ const iconUrl = ref('')            // 上传后的图标 URL
 const hardware = ref('')
 const license = ref('')
 
+// ── App 运行模式配置 ──────────────────────────────────────────────────────────
+type AppMode = 'EXTERNAL' | 'CONTAINER'
+const appMode = ref<AppMode>('EXTERNAL')
+const externalUrl = ref('')
+const codeArchiveUrl = ref('')
+const codeArchiveUploading = ref(false)
+const entryFile = ref('app.py')
+const runtimeVersion = ref('')
+const containerPort = ref(7860)
+const containerMemory = ref(512)
+const containerCpu = ref(1)
+const containerEnv = ref<Array<{ key: string; value: string }>>([])
+
+function addEnvVar() {
+  containerEnv.value.push({ key: '', value: '' })
+}
+function removeEnvVar(idx: number) {
+  containerEnv.value.splice(idx, 1)
+}
+
+async function uploadCodeArchive(evt: Event) {
+  const file = (evt.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  const validExts = ['.zip', '.tar', '.tar.gz', '.tgz']
+  const ext = file.name.toLowerCase().match(/\.(zip|tar|tar\.gz|tgz)$/)
+  if (!ext) {
+    ui.toast('请上传 .zip / .tar / .tar.gz 格式的代码包', 'warning')
+    return
+  }
+  if (file.size > 500 * 1024 * 1024) {
+    ui.toast('代码包不能超过 500MB', 'warning')
+    return
+  }
+  codeArchiveUploading.value = true
+  try {
+    const res = await NoteApi.uploadAttachmentFile(file)
+    codeArchiveUrl.value = res.url
+    ui.toast('代码包上传成功', 'success')
+  } catch (err: any) {
+    ui.toast(err?.message || '代码包上传失败', 'warning')
+  } finally {
+    codeArchiveUploading.value = false
+  }
+}
+
 // ── 下载限制 ──────────────────────────────────────────────────────────────────
 type FileAccessMode = 'free' | 'apply' | 'paid'
 const fileAccessMode = ref<FileAccessMode>('free')
@@ -450,6 +495,11 @@ async function submit() {
     const filesMeta = uploadedFiles.value.map(f => ({
       id: f.id, name: f.name, url: f.url, size: String(f.size)
     }))
+    // 确定 embedUrl：外部链接模式使用 externalUrl，容器模式后端自动分配
+    const finalEmbedUrl = appMode.value === 'EXTERNAL'
+      ? (externalUrl.value.trim() || embedUrl.value.trim() || undefined)
+      : undefined
+    const envVars = containerEnv.value.filter(e => e.key.trim())
     const result = await IdeaApi.create({
       name: name.value.trim(),
       slug: slugify(name.value.trim()),
@@ -458,7 +508,7 @@ async function submit() {
       category: category.value || undefined,
       tags: [...tags, ...extraTags],
       sdk: sdk.value,
-      embedUrl: embedUrl.value.trim() || undefined,
+      embedUrl: finalEmbedUrl,
       cover: iconUrl.value || undefined,
       icon: iconUrl.value || icon.value || undefined,
       hardware: hardware.value.trim() || undefined,
@@ -466,6 +516,17 @@ async function submit() {
       introHeading: introContent.value.trim() ? `关于 ${name.value.trim()}` : undefined,
       introParagraphs: introParagraphs.length ? introParagraphs : undefined,
       features: filesMeta.length ? filesMeta : undefined,
+      // App 运行配置
+      appMode: appMode.value,
+      externalUrl: appMode.value === 'EXTERNAL' ? (externalUrl.value.trim() || undefined) : undefined,
+      codeArchiveUrl: codeArchiveUrl.value || undefined,
+      codeSize: totalUploadSize.value || undefined,
+      entryFile: entryFile.value.trim() || undefined,
+      runtimeVersion: runtimeVersion.value.trim() || undefined,
+      containerPort: appMode.value === 'CONTAINER' ? containerPort.value : undefined,
+      containerMemory: appMode.value === 'CONTAINER' ? containerMemory.value : undefined,
+      containerCpu: appMode.value === 'CONTAINER' ? containerCpu.value : undefined,
+      containerEnv: envVars.length ? envVars : undefined,
     } as any)
     ui.toast('Idea 已提交，等待审核后将在社区展示', 'success')
     emit('created', result.id, result.slug)
@@ -792,13 +853,104 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
               </div>
             </div>
 
-            <!-- 其他配置 -->
+            <!-- App 运行模式选择 -->
             <div class="uim-field">
-              <label class="uim-label">在线体验地址 (embed URL)</label>
-              <input class="uim-input" v-model="embedUrl" placeholder="https://huggingface.co/spaces/..." />
-              <div class="uim-hint">填写后用户可在 App 标签页直接体验</div>
+              <label class="uim-label">App 运行模式</label>
+              <div class="uim-hint" style="margin-bottom:8px">选择应用的加载方式，两种模式都需要上传代码</div>
+              <div class="uim-access-modes">
+                <div class="uim-access-card" :class="{ on: appMode === 'EXTERNAL' }" @click="appMode = 'EXTERNAL'">
+                  <div class="uim-access-card-icon">🌐</div>
+                  <div class="uim-access-card-body">
+                    <div class="uim-access-card-title">外部链接</div>
+                    <div class="uim-access-card-desc">通过 iframe 加载已部署的外部应用（Gradio / Streamlit / Vercel 等）</div>
+                  </div>
+                  <div class="uim-access-radio" :class="{ checked: appMode === 'EXTERNAL' }"></div>
+                </div>
+                <div class="uim-access-card" :class="{ on: appMode === 'CONTAINER' }" @click="appMode = 'CONTAINER'">
+                  <div class="uim-access-card-icon">🐳</div>
+                  <div class="uim-access-card-body">
+                    <div class="uim-access-card-title">容器化运行</div>
+                    <div class="uim-access-card-desc">平台自动构建并运行你的代码，分配独立运行环境</div>
+                  </div>
+                  <div class="uim-access-radio" :class="{ checked: appMode === 'CONTAINER' }"></div>
+                </div>
+              </div>
             </div>
 
+            <!-- 外部链接模式配置 -->
+            <div v-if="appMode === 'EXTERNAL'" class="uim-field">
+              <label class="uim-label">应用体验地址 <span class="uim-required">*</span></label>
+              <input class="uim-input" v-model="externalUrl" placeholder="https://your-app.hf.space 或 https://your-app.vercel.app" />
+              <div class="uim-hint">填写已部署的应用 URL，用户可在 App 标签页直接体验</div>
+            </div>
+
+            <!-- 容器化模式配置 -->
+            <div v-if="appMode === 'CONTAINER'" class="uim-container-config">
+              <div class="uim-field">
+                <label class="uim-label">代码包 <span class="uim-required">*</span></label>
+                <div class="uim-hint" style="margin-bottom:6px">上传项目代码压缩包（.zip / .tar.gz），平台将自动构建并运行</div>
+                <div class="uim-code-upload-area">
+                  <div v-if="codeArchiveUrl" class="uim-code-uploaded">
+                    <span class="uim-code-uploaded-icon">📦</span>
+                    <span class="uim-code-uploaded-text">代码包已上传</span>
+                    <button class="uim-code-uploaded-clear" @click="codeArchiveUrl = ''">重新上传</button>
+                  </div>
+                  <label v-else class="uim-code-upload-btn" :class="{ uploading: codeArchiveUploading }">
+                    <span v-if="codeArchiveUploading">上传中...</span>
+                    <span v-else>📤 选择代码包</span>
+                    <input type="file" accept=".zip,.tar,.tar.gz,.tgz" hidden @change="uploadCodeArchive" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="uim-field-row">
+                <div class="uim-field">
+                  <label class="uim-label">入口文件</label>
+                  <input class="uim-input" v-model="entryFile" placeholder="app.py" />
+                  <div class="uim-hint">应用启动入口，默认 app.py</div>
+                </div>
+                <div class="uim-field">
+                  <label class="uim-label">运行时版本</label>
+                  <input class="uim-input" v-model="runtimeVersion" placeholder="python3.11" />
+                  <div class="uim-hint">如 python3.11、node18</div>
+                </div>
+              </div>
+
+              <div class="uim-field-row">
+                <div class="uim-field">
+                  <label class="uim-label">端口</label>
+                  <input class="uim-input" type="number" v-model.number="containerPort" placeholder="7860" />
+                  <div class="uim-hint">应用监听端口，默认 7860</div>
+                </div>
+                <div class="uim-field">
+                  <label class="uim-label">内存 (MB)</label>
+                  <input class="uim-input" type="number" v-model.number="containerMemory" placeholder="512" />
+                  <div class="uim-hint">分配内存，默认 512MB</div>
+                </div>
+                <div class="uim-field">
+                  <label class="uim-label">CPU (核)</label>
+                  <input class="uim-input" type="number" v-model.number="containerCpu" placeholder="1" />
+                  <div class="uim-hint">分配 CPU，默认 1 核</div>
+                </div>
+              </div>
+
+              <!-- 环境变量 -->
+              <div class="uim-field">
+                <label class="uim-label">环境变量</label>
+                <div class="uim-hint" style="margin-bottom:6px">配置应用运行时的环境变量（如 API Key 等）</div>
+                <div class="uim-env-list">
+                  <div v-for="(env, idx) in containerEnv" :key="idx" class="uim-env-row">
+                    <input class="uim-input uim-env-key" v-model="env.key" placeholder="KEY" />
+                    <span class="uim-env-eq">=</span>
+                    <input class="uim-input uim-env-val" v-model="env.value" placeholder="value" />
+                    <button class="uim-file-remove" @click="removeEnvVar(idx)">✕</button>
+                  </div>
+                </div>
+                <button class="uim-add-env-btn" @click="addEnvVar">+ 添加环境变量</button>
+              </div>
+            </div>
+
+            <!-- 其他配置 -->
             <div class="uim-field-row">
               <div class="uim-field">
                 <label class="uim-label">硬件需求</label>
@@ -1162,6 +1314,43 @@ function goStep(s: 'basic' | 'intro' | 'advanced') {
   font-weight: 600;
 }
 .uim-price-input { border-radius: 0 8px 8px 0; max-width: 160px; }
+
+/* ── App 容器配置 ── */
+.uim-container-config { display: flex; flex-direction: column; gap: 14px; }
+.uim-code-upload-area { display: flex; align-items: center; gap: 10px; }
+.uim-code-upload-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px;
+  border: 1.5px dashed var(--bd2); border-radius: 10px; background: var(--s1);
+  font-size: 13px; color: var(--tx2); cursor: pointer; transition: all 0.15s;
+  font-family: var(--fn);
+}
+.uim-code-upload-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
+.uim-code-upload-btn.uploading { opacity: 0.6; cursor: wait; }
+.uim-code-uploaded {
+  display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+  background: rgba(34, 197, 94, 0.08); border: 0.5px solid rgba(34, 197, 94, 0.25);
+  border-radius: 10px;
+}
+.uim-code-uploaded-icon { font-size: 18px; }
+.uim-code-uploaded-text { font-size: 13px; color: #22c55e; font-weight: 500; }
+.uim-code-uploaded-clear {
+  margin-left: auto; padding: 3px 10px; border-radius: 6px;
+  border: 0.5px solid var(--bd2); background: var(--s2); font-size: 11px;
+  color: var(--tx3); cursor: pointer; font-family: var(--fn); transition: all 0.12s;
+}
+.uim-code-uploaded-clear:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
+.uim-env-list { display: flex; flex-direction: column; gap: 6px; }
+.uim-env-row { display: flex; align-items: center; gap: 6px; }
+.uim-env-key { flex: 1; max-width: 160px; font-family: monospace; }
+.uim-env-eq { color: var(--tx3); font-size: 13px; font-weight: 600; flex-shrink: 0; }
+.uim-env-val { flex: 2; font-family: monospace; }
+.uim-add-env-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 5px 12px;
+  border: 0.5px dashed var(--bd2); border-radius: 7px; background: none;
+  font-size: 12px; color: var(--tx3); cursor: pointer; font-family: var(--fn);
+  transition: all 0.12s; margin-top: 4px; width: fit-content;
+}
+.uim-add-env-btn:hover { border-color: var(--amber, #f59e0b); color: var(--amber, #f59e0b); }
 
 /* ── 高级配置 ── */
 .uim-info-box {

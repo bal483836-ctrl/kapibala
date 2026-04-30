@@ -175,7 +175,12 @@ export const IdeaApi = {
     category?: string; tags?: string[]; sdk?: string; embedUrl?: string;
     repoUrl?: string; cover?: string; icon?: string; license?: string;
     hardware?: string; introHeading?: string; introParagraphs?: string[];
-    features?: any; usageSections?: any
+    features?: any; usageSections?: any;
+    // App 运行配置
+    appMode?: string; externalUrl?: string; codeArchiveUrl?: string;
+    codeSize?: number; entryFile?: string; runtimeVersion?: string;
+    containerPort?: number; containerMemory?: number; containerCpu?: number;
+    containerEnv?: Array<{ key: string; value: string }>;
   }) => apiPost<{ id: string; slug: string }>('/ideas', body),
   like: (id: string) => apiPost<{ liked: boolean; likes: number }>(`/ideas/${id}/like`),
   bookmark: (id: string) => apiPost<{ bookmarked: boolean }>(`/ideas/${id}/bookmark`),
@@ -185,7 +190,26 @@ export const IdeaApi = {
     apiPost<IdeaCommentItem>(`/ideas/${id}/comments`, { content, parentId }),
   likeComment: (ideaId: string, commentId: string) =>
     apiPost<{ liked: boolean; likes: number }>(`/ideas/${ideaId}/comments/${commentId}/like`),
-  publishWithSuggestion: (id: string) => apiPost<{ ok: boolean }>(`/ideas/${id}/publish-with-suggestion`)
+  publishWithSuggestion: (id: string) => apiPost<{ ok: boolean }>(`/ideas/${id}/publish-with-suggestion`),
+  // App Runtime API
+  getRuntime: (id: string) => apiGet<{
+    mode: string; status: string; buildStatus: string; url: string | null;
+    containerId: string | null; memory: number | null; cpu: number | null;
+    port: number | null; lastDeployed: string | null;
+  }>(`/ideas/${id}/runtime`),
+  getAppUrl: (id: string) => apiGet<{ url: string | null; mode: string; status: string }>(`/ideas/${id}/app-url`),
+  getBuildLogs: (id: string) => apiGet<{ logs: string; buildStatus: string }>(`/ideas/${id}/build-logs`),
+  triggerBuild: (id: string) => apiPost<{ success: boolean; containerId?: string; containerUrl?: string; logs: string; error?: string }>(`/ideas/${id}/build`),
+  stopContainer: (id: string) => apiPost<{ success: boolean; message: string }>(`/ideas/${id}/stop`),
+  restartContainer: (id: string) => apiPost<{ success: boolean; message: string }>(`/ideas/${id}/restart`),
+  pauseContainer: (id: string) => apiPost<{ success: boolean; message: string }>(`/ideas/${id}/pause`),
+  resumeContainer: (id: string) => apiPost<{ success: boolean; message: string }>(`/ideas/${id}/resume`),
+  updateAppConfig: (id: string, body: {
+    appMode?: string; externalUrl?: string; codeArchiveUrl?: string;
+    codeSize?: number; entryFile?: string; runtimeVersion?: string;
+    containerPort?: number; containerMemory?: number; containerCpu?: number;
+    containerEnv?: Array<{ key: string; value: string }>;
+  }) => apiPatch<{ ok: boolean }>(`/ideas/${id}/app-config`, body),
 }
 
 // -------- Learning / Knowledge Tree --------

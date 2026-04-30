@@ -102,6 +102,17 @@ interface IdeaDetail extends IdeaCard {
   publishedAt: string | null
   isLiked?: boolean
   isBookmarked?: boolean
+  // App 运行相关字段
+  appMode?: 'EXTERNAL' | 'CONTAINER' | null
+  externalUrl?: string | null
+  containerUrl?: string | null
+  containerStatus?: string | null
+  entryFile?: string | null
+  runtimeVersion?: string | null
+  containerPort?: number | null
+  containerMemory?: number | null
+  containerCpu?: number | null
+  codeArchiveUrl?: string | null
 }
 
 // ── 状态 ──────────────────────────────────────────────────────────────────────
@@ -1172,9 +1183,43 @@ watch(() => route.params.id, (id) => {
 
           <!-- App Tab -->
           <div v-show="activeTab === 'app'" class="idea-app-area">
-            <div v-if="currentIdea.embedUrl" class="idea-embed-wrap">
-              <iframe :src="currentIdea.embedUrl" class="idea-embed-iframe" frameborder="0" allow="accelerometer; camera; encrypted-media; gyroscope; microphone" allowfullscreen></iframe>
+            <!-- 有可用的 embedUrl（外部链接模式或容器已分配 URL） -->
+            <div v-if="currentIdea.embedUrl || currentIdea.externalUrl || currentIdea.containerUrl" class="idea-embed-wrap">
+              <div class="idea-embed-toolbar">
+                <span class="idea-embed-mode-badge" :class="currentIdea.appMode === 'CONTAINER' ? 'container' : 'external'">
+                  {{ currentIdea.appMode === 'CONTAINER' ? '🐳 容器运行' : '🌐 外部链接' }}
+                </span>
+                <span v-if="currentIdea.appMode === 'CONTAINER' && currentIdea.containerStatus" class="idea-container-status" :class="currentIdea.containerStatus">
+                  <span class="status-dot"></span>
+                  {{ currentIdea.containerStatus === 'RUNNING' ? '运行中' : currentIdea.containerStatus === 'BUILDING' ? '构建中' : currentIdea.containerStatus === 'STOPPED' ? '已停止' : currentIdea.containerStatus }}
+                </span>
+                <button class="idea-embed-fullscreen" @click="openEmbedUrl" title="在新窗口打开">↗</button>
+              </div>
+              <iframe :src="(currentIdea.containerUrl || currentIdea.externalUrl || currentIdea.embedUrl) ?? undefined" class="idea-embed-iframe" frameborder="0" allow="accelerometer; camera; encrypted-media; gyroscope; microphone; clipboard-write" allowfullscreen></iframe>
             </div>
+            <!-- 容器模式但尚未就绪 -->
+            <div v-else-if="currentIdea.appMode === 'CONTAINER'" class="idea-embed-placeholder">
+              <div class="embed-ph-icon">🐳</div>
+              <div class="embed-ph-title">{{ currentIdea.name }}</div>
+              <div class="embed-ph-desc">{{ currentIdea.tagline || currentIdea.description }}</div>
+              <div class="embed-ph-status">
+                <span class="idea-status-badge" :style="{ background: getStatusMeta(currentIdea.status || 'PENDING').bg, color: getStatusMeta(currentIdea.status || 'PENDING').color }">
+                  <span class="status-dot" :style="{ background: getStatusMeta(currentIdea.status || 'PENDING').dot }"></span>
+                  {{ getStatusMeta(currentIdea.status || 'PENDING').label }}
+                </span>
+              </div>
+              <div class="embed-ph-hint" v-if="currentIdea.containerStatus === 'BUILDING'">\u{1F528} 应用正在构建中，请稍后刷新...</div>
+              <div class="embed-ph-hint" v-else-if="currentIdea.containerStatus === 'ERROR'">\u{26A0}\u{FE0F} 构建失败，请联系作者检查日志</div>
+              <div class="embed-ph-hint" v-else-if="currentIdea.containerStatus === 'STOPPED'">\u{23F8}\u{FE0F} 应用已停止，等待作者重新启动</div>
+              <div class="embed-ph-hint" v-else>\u{1F680} 应用等待构建，作者发布后将自动部署</div>
+              <div class="embed-ph-config" v-if="currentIdea.entryFile || currentIdea.runtimeVersion">
+                <span v-if="currentIdea.entryFile">📄 {{ currentIdea.entryFile }}</span>
+                <span v-if="currentIdea.runtimeVersion">⚙️ {{ currentIdea.runtimeVersion }}</span>
+                <span v-if="currentIdea.containerPort">🔌 :{{ currentIdea.containerPort }}</span>
+                <span v-if="currentIdea.containerMemory">💾 {{ currentIdea.containerMemory }}MB</span>
+              </div>
+            </div>
+            <!-- 无任何配置 -->
             <div v-else class="idea-embed-placeholder">
               <div class="embed-ph-icon">{{ getIconForIdea(currentIdea) }}</div>
               <div class="embed-ph-title">{{ currentIdea.name }}</div>
@@ -1185,9 +1230,7 @@ watch(() => route.params.id, (id) => {
                   {{ getStatusMeta(currentIdea.status).label }}
                 </span>
               </div>
-              <div class="embed-ph-hint" v-if="currentIdea.status === 'BUILDING'">应用正在构建中，请稍后再来...</div>
-              <div class="embed-ph-hint" v-else-if="currentIdea.status === 'ERROR'">应用遇到错误，请联系作者</div>
-              <div class="embed-ph-hint" v-else>应用暂未提供在线体验</div>
+              <div class="embed-ph-hint">应用暂未提供在线体验</div>
             </div>
           </div>
 
@@ -1376,7 +1419,23 @@ watch(() => route.params.id, (id) => {
 
 /* App 区域 */
 .idea-app-area{height:100%;display:flex;flex-direction:column}
-.idea-embed-wrap{flex:1;display:flex;background:var(--s1)}
+.idea-embed-wrap{flex:1;display:flex;flex-direction:column;background:var(--s1)}
+.idea-embed-toolbar{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--s2);border-bottom:0.5px solid var(--bd);flex-shrink:0}
+.idea-embed-mode-badge{font-size:11px;padding:3px 10px;border-radius:6px;font-weight:500}
+.idea-embed-mode-badge.external{background:rgba(99,179,237,.12);color:#63b3ed}
+.idea-embed-mode-badge.container{background:rgba(34,197,94,.12);color:#22c55e}
+.idea-container-status{display:flex;align-items:center;gap:5px;font-size:11px;padding:3px 10px;border-radius:6px}
+.idea-container-status .status-dot{width:6px;height:6px;border-radius:50%}
+.idea-container-status.RUNNING{background:rgba(34,197,94,.1);color:#22c55e}
+.idea-container-status.RUNNING .status-dot{background:#22c55e}
+.idea-container-status.BUILDING{background:rgba(245,158,11,.1);color:#f59e0b}
+.idea-container-status.BUILDING .status-dot{background:#f59e0b}
+.idea-container-status.STOPPED{background:rgba(156,163,175,.1);color:#9ca3af}
+.idea-container-status.STOPPED .status-dot{background:#9ca3af}
+.idea-container-status.ERROR{background:rgba(239,68,68,.1);color:#ef4444}
+.idea-container-status.ERROR .status-dot{background:#ef4444}
+.idea-embed-fullscreen{margin-left:auto;width:28px;height:28px;border-radius:7px;border:0.5px solid var(--bd2);background:var(--s1);color:var(--tx2);cursor:pointer;font-size:14px;display:flex;align-items:center;justify-content:center;transition:all .12s}
+.idea-embed-fullscreen:hover{border-color:var(--amber,#f59e0b);color:var(--amber,#f59e0b)}
 .idea-embed-iframe{width:100%;height:100%;border:none;flex:1}
 .idea-embed-placeholder{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;text-align:center;background:var(--s1)}
 .embed-ph-icon{font-size:56px;margin-bottom:16px;filter:drop-shadow(0 4px 12px rgba(0,0,0,.15))}
@@ -1384,6 +1443,7 @@ watch(() => route.params.id, (id) => {
 .embed-ph-desc{font-size:13px;color:var(--tx2);max-width:480px;line-height:1.6;margin-bottom:16px}
 .embed-ph-status{margin-bottom:12px}
 .embed-ph-hint{font-size:12px;color:var(--tx3)}
+.embed-ph-config{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;font-size:11.5px;color:var(--tx3)}
 
 /* 介绍区域 */
 .idea-intro-area{padding:20px}

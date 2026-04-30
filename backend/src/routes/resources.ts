@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { rateLimitCheck } from '../db/redis.js'
 import { publishTrackEvent } from '../services/community-events.js'
+import { getIdeaRuntime } from '../services/idea-runtime.js'
 
 export const IdeaCommentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -1117,6 +1118,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
       introParagraphs?: string[]
       features?: any
       usageSections?: any
+      // App 运行配置
+      appMode?: string           // EXTERNAL | CONTAINER
+      externalUrl?: string       // 外部部署 URL
+      codeArchiveUrl?: string    // 代码压缩包 URL
+      codeSize?: number          // 代码包大小
+      entryFile?: string         // 入口文件
+      runtimeVersion?: string    // 运行时版本
+      containerPort?: number     // 应用端口
+      containerMemory?: number   // 内存限制 MB
+      containerCpu?: number      // CPU 核数
+      containerEnv?: Array<{ key: string; value: string }> // 环境变量
     }
     const slug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     const idea = await app.prisma.idea.create({
@@ -1129,7 +1141,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         category: body.category || 'AI 应用',
         tags: body.tags || [],
         sdk: (body.sdk as any) || 'GRADIO',
-        embedUrl: body.embedUrl || null,
+        embedUrl: body.embedUrl || body.externalUrl || null,
         repoUrl: body.repoUrl || null,
         cover: body.cover || null,
         icon: body.icon || null,
@@ -1140,6 +1152,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
         features: body.features || null,
         usageSections: body.usageSections || null,
         status: 'BUILDING',
+        // App 运行配置
+        appMode: (body.appMode as any) || 'EXTERNAL',
+        externalUrl: body.externalUrl || null,
+        codeArchiveUrl: body.codeArchiveUrl || null,
+        codeSize: body.codeSize || null,
+        entryFile: body.entryFile || null,
+        runtimeVersion: body.runtimeVersion || null,
+        containerPort: body.containerPort || null,
+        containerMemory: body.containerMemory || null,
+        containerCpu: body.containerCpu || null,
+        containerEnv: body.containerEnv || undefined,
       }
     })
     await createPendingProjection(app, {
@@ -1404,6 +1427,135 @@ export function registerResourceRoutes(app: FastifyInstance) {
         publishedAt: new Date(),
       } as any
     })
+    return { ok: true }
+  })
+
+  // ── Idea App Runtime API ────────────────────────────────────────────────────────
+
+  // 获取 App 运行状态（公开接口）
+  app.get('/ideas/:id/runtime', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const runtime = getIdeaRuntime(app)
+    return runtime.getContainerStatus(id)
+  })
+
+  // 获取 App 运行 URL（公开接口）
+  app.get('/ideas/:id/app-url', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const runtime = getIdeaRuntime(app)
+    return runtime.getAppUrl(id)
+  })
+
+  // 获取构建日志（作者才能看）
+  app.get('/ideas/:id/build-logs', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以查看构建日志')
+    const runtime = getIdeaRuntime(app)
+    return runtime.getBuildLogs(id)
+  })
+
+  // 触发构建（作者才能操作）
+  app.post('/ideas/:id/build', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以触发构建')
+    if (idea.appMode !== 'CONTAINER') throw app.httpErrors.badRequest('当前为外部链接模式，无需构建')
+    if (!idea.codeArchiveUrl) throw app.httpErrors.badRequest('请先上传代码包')
+    const runtime = getIdeaRuntime(app)
+    const result = await runtime.triggerBuild({
+      ideaId: id,
+      sdk: idea.sdk,
+      codeArchiveUrl: idea.codeArchiveUrl,
+      entryFile: idea.entryFile || undefined,
+      runtimeVersion: idea.runtimeVersion || undefined,
+      containerPort: idea.containerPort || undefined,
+      containerMemory: idea.containerMemory || undefined,
+      containerCpu: idea.containerCpu || undefined,
+      containerEnv: (idea.containerEnv as any) || undefined,
+    })
+    return result
+  })
+
+  // 停止容器（作者才能操作）
+  app.post('/ideas/:id/stop', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以停止容器')
+    const runtime = getIdeaRuntime(app)
+    return runtime.stopContainer(id)
+  })
+
+  // 重启容器（作者才能操作）
+  app.post('/ideas/:id/restart', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以重启容器')
+    const runtime = getIdeaRuntime(app)
+    return runtime.restartContainer(id)
+  })
+
+  // 暂停容器（作者才能操作）
+  app.post('/ideas/:id/pause', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以暂停容器')
+    const runtime = getIdeaRuntime(app)
+    return runtime.pauseContainer(id)
+  })
+
+  // 恢复容器（作者才能操作）
+  app.post('/ideas/:id/resume', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以恢复容器')
+    const runtime = getIdeaRuntime(app)
+    return runtime.resumeContainer(id)
+  })
+
+  // 更新 App 配置（作者才能操作）
+  app.patch('/ideas/:id/app-config', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    const idea = await app.prisma.idea.findUnique({ where: { id }, select: { authorId: true } })
+    if (!idea) throw app.httpErrors.notFound()
+    if (idea.authorId !== userId) throw app.httpErrors.forbidden('只有作者可以修改配置')
+    const body = req.body as {
+      appMode?: string
+      externalUrl?: string
+      codeArchiveUrl?: string
+      codeSize?: number
+      entryFile?: string
+      runtimeVersion?: string
+      containerPort?: number
+      containerMemory?: number
+      containerCpu?: number
+      containerEnv?: Array<{ key: string; value: string }>
+    }
+    const data: any = {}
+    if (body.appMode !== undefined) data.appMode = body.appMode
+    if (body.externalUrl !== undefined) { data.externalUrl = body.externalUrl; data.embedUrl = body.externalUrl }
+    if (body.codeArchiveUrl !== undefined) data.codeArchiveUrl = body.codeArchiveUrl
+    if (body.codeSize !== undefined) data.codeSize = body.codeSize
+    if (body.entryFile !== undefined) data.entryFile = body.entryFile
+    if (body.runtimeVersion !== undefined) data.runtimeVersion = body.runtimeVersion
+    if (body.containerPort !== undefined) data.containerPort = body.containerPort
+    if (body.containerMemory !== undefined) data.containerMemory = body.containerMemory
+    if (body.containerCpu !== undefined) data.containerCpu = body.containerCpu
+    if (body.containerEnv !== undefined) data.containerEnv = body.containerEnv
+    await app.prisma.idea.update({ where: { id }, data })
     return { ok: true }
   })
 

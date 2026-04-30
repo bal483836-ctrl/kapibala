@@ -1285,6 +1285,19 @@ enum IdeaStatus {
   STOPPED
 }
 
+enum IdeaAppMode {
+  EXTERNAL    // 用户自行部署，填写外部 URL，iframe 加载
+  CONTAINER   // 平台容器化运行，自动构建部署
+}
+
+enum IdeaBuildStatus {
+  IDLE        // 未构建
+  QUEUED      // 排队中
+  BUILDING    // 构建中
+  SUCCESS     // 构建成功
+  FAILED      // 构建失败
+}
+
 enum IdeaSdk {
   GRADIO
   STREAMLIT
@@ -1327,6 +1340,30 @@ model Idea {
 
   // 硬件配置
   hardware     String?
+
+  // ── App 运行配置 ──
+  appMode         IdeaAppMode    @default(EXTERNAL)
+  // 外部模式：用户填写的已部署应用 URL
+  externalUrl     String?
+  // 容器模式：平台分配的内部运行 URL
+  containerUrl    String?
+  // 容器模式：构建状态
+  buildStatus     IdeaBuildStatus @default(IDLE)
+  buildLogs       String?         // 最近一次构建日志
+  buildStartedAt  DateTime?
+  buildFinishedAt DateTime?
+  // 容器模式：运行时配置
+  containerPort   Int?            // 应用监听端口（默认 7860 Gradio / 8501 Streamlit）
+  containerEnv    Json?           // 环境变量 [{key, value}]
+  containerId     String?         // Docker 容器 ID（运行时填充）
+  containerMemory Int?            @default(512)  // 内存限制 MB
+  containerCpu    Float?          @default(1.0)  // CPU 核数限制
+  // 代码包
+  codeArchiveUrl  String?         // 上传的代码压缩包 URL（S3）
+  codeSize        Int?            // 代码包大小 bytes
+  entryFile       String?         // 入口文件（如 app.py / index.js）
+  runtimeVersion  String?         // 运行时版本（python:3.11 / node:20）
+  lastDeployedAt  DateTime?       // 最近一次部署时间
 
   // 审核状态
   reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
