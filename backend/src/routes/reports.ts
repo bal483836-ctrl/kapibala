@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { publishTrackEvent } from '../services/community-events.js'
 
 const CreateReportBody = z.object({
-  targetType: z.enum(['post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service']),
+  targetType: z.enum(['post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service', 'idea']),
   targetId: z.string().min(1),
   reason: z.string().min(2).max(50),
   detail: z.string().max(1000).optional(),
@@ -46,6 +46,10 @@ async function ensureTargetExists(app: FastifyInstance, targetType: string, targ
     }
     case 'SERVICE': {
       const count = await app.prisma.service.count({ where: { id: targetId } })
+      return count > 0
+    }
+    case 'IDEA': {
+      const count = await app.prisma.idea.count({ where: { id: targetId } })
       return count > 0
     }
     default:

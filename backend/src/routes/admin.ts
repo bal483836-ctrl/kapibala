@@ -1369,7 +1369,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       page: z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(100).default(20),
       status: z.enum(['all', 'pending', 'in_review', 'action_taken', 'rejected']).default('all'),
-      targetType: z.enum(['all', 'post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service']).default('all'),
+      targetType: z.enum(['all', 'post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service', 'idea']).default('all'),
       query: z.string().trim().optional(),
     }).parse(req.query || {})
 
@@ -1435,6 +1435,9 @@ export function registerAdminRoutes(app: FastifyInstance) {
     }
     if (body.action === 'accept' && record.targetType === 'SERVICE') {
       await app.prisma.service.update({ where: { id: record.targetId }, data: { status: 'PAUSED' } }).catch(() => null)
+    }
+    if (body.action === 'accept' && record.targetType === 'IDEA') {
+      await app.prisma.idea.update({ where: { id: record.targetId }, data: { status: 'PAUSED' } }).catch(() => null)
     }
 
     await Promise.all([

@@ -16,6 +16,7 @@ declare module 'vue' {
     NotesFolderTreeNode: typeof import('./components/notes/NotesFolderTreeNode.vue')['default']
     NotificationPanel: typeof import('./components/global/NotificationPanel.vue')['default']
     PublishModal: typeof import('./components/modals/PublishModal.vue')['default']
+    ReportModal: typeof import('./components/global/ReportModal.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchOverlay: typeof import('./components/global/SearchOverlay.vue')['default']

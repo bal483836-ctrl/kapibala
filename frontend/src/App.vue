@@ -9,6 +9,7 @@ import NotificationPanel from '@/components/global/NotificationPanel.vue'
 import SearchOverlay from '@/components/global/SearchOverlay.vue'
 import ToastHost from '@/components/global/ToastHost.vue'
 import DetailRouter from '@/components/modals/DetailRouter.vue'
+import ReportModal from '@/components/global/ReportModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useInboxStore } from '@/stores/inbox'
 import { useUiStore } from '@/stores/ui'
@@ -201,5 +202,6 @@ onBeforeUnmount(() => {
   <NotificationPanel />
   <SearchOverlay />
   <DetailRouter />
+  <ReportModal v-model="ui.reportOpen" :target="ui.reportTarget" @submitted="ui.closeReport()" />
   <ToastHost />
 </template>

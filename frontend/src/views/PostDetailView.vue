@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PostApi, ReportApi, UserApi } from '@/api/endpoints'
+import { PostApi, UserApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
@@ -376,27 +376,18 @@ async function toggleAuthorFollow() {
   }
 }
 
-// 分享
-async function reportPost() {
+// 举报
+function reportPost() {
   if (!post.value) return
   if (!auth.isLoggedIn) {
     ui.openLogin()
     return
   }
-  const reason = window.prompt('请输入举报原因（如：垃圾广告、侵权、违规内容）', '违规内容')?.trim()
-  if (!reason) return
-  const detail = window.prompt('可补充更多说明，帮助平台更快处理（选填）', '')?.trim() || undefined
-  try {
-    const result = await ReportApi.submit({
-      targetType: 'post',
-      targetId: post.value.id,
-      reason,
-      detail,
-    })
-    ui.toast(result.duplicated ? '你已提交过该内容的待处理举报' : '举报已提交，平台会尽快处理', 'success')
-  } catch (error: any) {
-    ui.toast(error?.message || '举报提交失败，请稍后重试', 'error')
-  }
+  ui.openReport({
+    targetType: 'post',
+    targetId: post.value.id,
+    targetTitle: post.value.title || '帖子',
+  })
 }
 
 function share() {

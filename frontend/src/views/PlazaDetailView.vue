@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ColumnApi, DatasetApi, McpApi, ModelApi, ReportApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
+import { ColumnApi, DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
@@ -687,7 +687,7 @@ function closeServicePanel() {
   servicePanel.value = 'empty'
 }
 
-async function reportCurrentDetail() {
+function reportCurrentDetail() {
   if (!detail.value) return
   if (!auth.isLoggedIn) {
     ui.openLogin()
@@ -701,20 +701,11 @@ async function reportCurrentDetail() {
     services: 'service',
     columns: 'service',
   }
-  const reason = window.prompt(`请输入对当前${kindLabel.value}的举报原因`, '违规内容')?.trim()
-  if (!reason) return
-  const detailText = window.prompt('可补充更多说明，帮助平台更快处理（选填）', '')?.trim() || undefined
-  try {
-    const result = await ReportApi.submit({
-      targetType: typeMap[kind.value],
-      targetId: String((detail.value as any).id || id.value),
-      reason,
-      detail: detailText,
-    })
-    ui.toast(result.duplicated ? '你已提交过该对象的待处理举报' : `${kindLabel.value}举报已提交`, 'success')
-  } catch (error: any) {
-    ui.toast(error?.message || '举报提交失败，请稍后重试', 'error')
-  }
+  ui.openReport({
+    targetType: typeMap[kind.value],
+    targetId: String((detail.value as any).id || id.value),
+    targetTitle: (detail.value as any).title || (detail.value as any).name || kindLabel.value,
+  })
 }
 
 function sendChat() {

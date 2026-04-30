@@ -290,7 +290,7 @@ export const MessageCenterApi = {
 }
 
 export const ReportApi = {
-  submit: (body: { targetType: 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service'; targetId: string; reason: string; detail?: string }) =>
+  submit: (body: { targetType: 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service' | 'idea'; targetId: string; reason: string; detail?: string }) =>
     apiPost<{ ok: boolean; id: string; status: string; duplicated?: boolean }>('/reports', body),
   mine: (q: { page?: number; pageSize?: number } = {}) =>
     apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: Array<{ id: string; targetType: string; targetId: string; reason: string; detail?: string; status: string; resolutionNote?: string; handledAt?: string; createdAt: string }> }>('/reports/mine', q)

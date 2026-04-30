@@ -2,6 +2,14 @@ import { defineStore } from 'pinia'
 
 export type DetailKind = 'model' | 'dataset' | 'skill' | 'mcp' | 'svc' | 'tool' | 'video' | 'post' | 'idea'
 
+export type ReportTargetType = 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service' | 'idea'
+
+export interface ReportTarget {
+  targetType: ReportTargetType
+  targetId: string
+  targetTitle?: string
+}
+
 export type ThemeMode = 'light' | 'dark'
 
 const THEME_STORAGE_KEY = 'kapibala.themeMode'
@@ -42,6 +50,8 @@ interface UiState {
   preferDarkMode: boolean
   themeMode: ThemeMode
   sidebarCollapsed: boolean
+  reportOpen: boolean
+  reportTarget: ReportTarget | null
 }
 
 export const useUiStore = defineStore('ui', {
@@ -63,7 +73,9 @@ export const useUiStore = defineStore('ui', {
     toastType: 'info',
     preferDarkMode: true,
     themeMode: readStoredThemeMode(),
-    sidebarCollapsed: false
+    sidebarCollapsed: false,
+    reportOpen: false,
+    reportTarget: null
   }),
   actions: {
     openLogin() { this.loginOpen = true },
@@ -109,6 +121,7 @@ export const useUiStore = defineStore('ui', {
           if (this.searchOpen) this.closeSearch()
           else if (this.loginOpen) this.closeLogin()
           else if (this.publishOpen) this.closePublish()
+          else if (this.reportOpen) this.closeReport()
           else if (this.detailOpen) this.closeDetail()
         }
       })
@@ -129,6 +142,14 @@ export const useUiStore = defineStore('ui', {
     },
     initTheme() {
       this.applyTheme(readStoredThemeMode())
+    },
+    openReport(target: ReportTarget) {
+      this.reportTarget = target
+      this.reportOpen = true
+    },
+    closeReport() {
+      this.reportOpen = false
+      this.reportTarget = null
     }
   }
 })
