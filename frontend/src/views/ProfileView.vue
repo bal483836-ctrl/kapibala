@@ -2553,7 +2553,7 @@ onUnmounted(() => {
                   { id: 'videos', label: '视频' },
                   { id: 'resources', label: '资源' },
                   { id: 'columns', label: '专栏' },
-                  { id: 'ideas', label: '想法' }
+                  { id: 'ideas', label: 'Ideas' }
                 ]"
                 :key="tab.id"
                 class="profile-tab"
@@ -2583,7 +2583,7 @@ onUnmounted(() => {
                   </div>
                 </div>
               </div>
-              <div v-if="!myPosts.filter(row => row.kind === 'idea').length" class="profile-empty">还没有发布想法，去分享你的第一个创意吧。</div>
+              <div v-if="!myPosts.filter(row => row.kind === 'idea').length" class="profile-empty">还没有发布 Ideas，去分享你的第一个创意吧。</div>
             </div>
             <!-- 其他 Tab 通用卡片列表 -->
             <div v-else class="profile-card-list">
