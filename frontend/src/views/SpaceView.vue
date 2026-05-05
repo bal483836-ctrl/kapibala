@@ -223,8 +223,71 @@ function scheduleReminder(todo: TodoItem) {
 }
 
 // ── 编辑布局模式 ──
+const LAYOUT_STORAGE_KEY = 'kapibala.space.layout'
+
+interface WidgetLayout {
+  order: string[]  // 卡片顺序（data-widget-id 数组）
+  sizes: Record<string, { width?: string; height?: string }>  // 卡片自定义尺寸
+}
+
 const editMode = ref(false)
 let dragSrc: HTMLElement | null = null
+
+// 保存布局到 localStorage
+function saveLayoutToStorage() {
+  const grid = document.getElementById('dashGrid')
+  if (!grid) return
+  const widgets = grid.querySelectorAll('.dw[data-widget-id]')
+  const order: string[] = []
+  const sizes: Record<string, { width?: string; height?: string }> = {}
+  widgets.forEach(el => {
+    const wid = (el as HTMLElement).dataset.widgetId!
+    order.push(wid)
+    const style = (el as HTMLElement).style
+    if (style.width || style.height) {
+      sizes[wid] = {}
+      if (style.width) sizes[wid].width = style.width
+      if (style.height) sizes[wid].height = style.height
+    }
+  })
+  const layout: WidgetLayout = { order, sizes }
+  localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout))
+}
+
+// 从 localStorage 恢复布局
+function restoreLayoutFromStorage() {
+  try {
+    const stored = localStorage.getItem(LAYOUT_STORAGE_KEY)
+    if (!stored) return
+    const layout: WidgetLayout = JSON.parse(stored)
+    const grid = document.getElementById('dashGrid')
+    if (!grid) return
+
+    // 恢复顺序
+    if (layout.order && layout.order.length > 0) {
+      const widgetMap = new Map<string, HTMLElement>()
+      grid.querySelectorAll('.dw[data-widget-id]').forEach(el => {
+        widgetMap.set((el as HTMLElement).dataset.widgetId!, el as HTMLElement)
+      })
+      // 按保存的顺序重新插入卡片
+      for (const wid of layout.order) {
+        const el = widgetMap.get(wid)
+        if (el) grid.appendChild(el)
+      }
+    }
+
+    // 恢复尺寸
+    if (layout.sizes) {
+      for (const [wid, size] of Object.entries(layout.sizes)) {
+        const el = grid.querySelector(`[data-widget-id="${wid}"]`) as HTMLElement
+        if (el) {
+          if (size.width) { el.style.width = size.width; el.style.gridColumn = 'auto' }
+          if (size.height) { el.style.height = size.height; el.style.minHeight = size.height }
+        }
+      }
+    }
+  } catch { /* noop */ }
+}
 
 function toggleEditMode() {
   editMode.value = !editMode.value
@@ -232,6 +295,7 @@ function toggleEditMode() {
     ui.toast('进入编辑模式 — 拖拽移动，右下角缩放', 'info')
     nextTick(() => initDragAndResize())
   } else {
+    saveLayoutToStorage()
     ui.toast('布局已保存', 'success')
     cleanupDragAndResize()
   }
@@ -725,7 +789,10 @@ onMounted(() => {
   loadTodosFromStorage()
   loadQuickLinksFromStorage()
   todos.value.forEach(t => { if (t.time && !t.done) scheduleReminder(t) })
-  nextTick(() => initClockObserver())
+  nextTick(() => {
+    restoreLayoutFromStorage()
+    initClockObserver()
+  })
   requestNotificationPermission()
   loadAllData()
 })
@@ -775,7 +842,7 @@ onUnmounted(() => {
         <!-- 12列仪表盘网格 -->
         <div class="dash-grid" id="dashGrid">
           <!-- 卡片0：时钟 -->
-          <div class="dw dw-3" id="dw-clock" :draggable="editMode">
+          <div class="dw dw-3" id="dw-clock" data-widget-id="clock" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">🕐</span><span class="wt">当前时间</span></div>
@@ -800,7 +867,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片1：快捷入口 -->
-          <div class="dw dw-4" :draggable="editMode">
+          <div class="dw dw-4" data-widget-id="quicklinks" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh"><span class="wi">⚡</span><span class="wt">快捷入口</span></div>
@@ -820,7 +887,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片2：本周数据（真实） -->
-          <div class="dw dw-5" :draggable="editMode">
+          <div class="dw dw-5" data-widget-id="weekstats" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
@@ -836,7 +903,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片3：待办清单 -->
-          <div class="dw dw-4" :draggable="editMode" style="position:relative">
+          <div class="dw dw-4" data-widget-id="todos" :draggable="editMode" style="position:relative">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
@@ -888,7 +955,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片4：最近文档（用户笔记） -->
-          <div class="dw dw-8" :draggable="editMode">
+          <div class="dw dw-8" data-widget-id="recentdocs" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
@@ -908,7 +975,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片5：学习进度（真实数据） -->
-          <div class="dw dw-6" :draggable="editMode">
+          <div class="dw dw-6" data-widget-id="learning" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
@@ -929,7 +996,7 @@ onUnmounted(() => {
           </div>
 
           <!-- 卡片6：Token 消耗趋势（真实数据） -->
-          <div class="dw dw-12" :draggable="editMode">
+          <div class="dw dw-12" data-widget-id="tokens" :draggable="editMode">
             <span v-if="editMode" class="dw-drag-handle">⠿⠿</span>
             <svg v-if="editMode" class="dw-resize-handle" fill="none" viewBox="0 0 14 14"><path d="M13 1L1 13M13 6L13 13L6 13" stroke="var(--amber)" stroke-linecap="round" stroke-width="1.5"/></svg>
             <div class="wh">
