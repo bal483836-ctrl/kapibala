@@ -53,7 +53,7 @@ export const UserApi = {
 // -------- Posts (plaza / home / author) --------
 export const PostApi = {
   list: (q: PostListQuery) => apiGet<PaginatedResult<Post>>('/posts', q as Record<string, unknown>),
-  detail: (id: string) => apiGet<Post>(`/posts/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Post>(`/posts/${id}`, params),
   create: (body: PublishPayload) => apiPost<Post>('/posts', body),
   update: (id: string, body: Partial<PublishPayload>) => apiPut<Post>(`/posts/${id}`, body),
   remove: (id: string) => apiDelete<void>(`/posts/${id}`),
@@ -109,20 +109,20 @@ export const NoteApi = {
 // -------- Models / Datasets / Tools / Skills / MCP / Video --------
 export const ModelApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Model>>('/models', q),
-  detail: (id: string) => apiGet<Model>(`/models/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Model>(`/models/${id}`, params),
   create: (body: { name: string; displayName: string; description: string; parameters?: string; context?: string; modality?: string; license?: string; repoUrl?: string; tags?: string[] }) => apiPost<{ id: string }>('/models', body),
   download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`),
   like: (id: string) => apiPost<{ liked: boolean }>(`/models/${id}/like`)
 }
 export const DatasetApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Dataset>>('/datasets', q),
-  detail: (id: string) => apiGet<Dataset>(`/datasets/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Dataset>(`/datasets/${id}`, params),
   create: (body: { name: string; description: string; size?: string; format?: string; license?: string; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/datasets/${id}/like`)
 }
 export const ToolApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Tool>>('/tools', q),
-  detail: (id: string) => apiGet<Tool>(`/tools/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<Tool>(`/tools/${id}`, params),
   reviews: (id: string) => apiGet<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`),
   create: (body: { name: string; slug: string; tagline?: string; description: string; category?: string; pricing?: string; url?: string; tags?: string[]; cover?: string; icon?: string }) => apiPost<{ id: string }>('/tools', body),
   categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/tools/categories'),
@@ -131,14 +131,14 @@ export const ToolApi = {
 }
 export const SkillApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<SkillCard>>('/skills', q),
-  detail: (id: string) => apiGet<SkillCard>(`/skills/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<SkillCard>(`/skills/${id}`, params),
   create: (body: { name: string; description: string; category?: string; prompt: string; examples?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/skills', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/skills/${id}/like`),
   use: (id: string) => apiPost<{ prompt?: string; examples?: string[] }>(`/skills/${id}/use`)
 }
 export const McpApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<McpServer>>('/mcp', q),
-  detail: (id: string) => apiGet<McpServer>(`/mcp/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<McpServer>(`/mcp/${id}`, params),
   create: (body: { name: string; slug: string; description: string; url: string; capabilities?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/mcp', body)
 }
 export const VideoApi = {
@@ -168,7 +168,7 @@ export interface IdeaCommentItem {
 
 export const IdeaApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/ideas', q),
-  detail: (id: string) => apiGet<any>(`/ideas/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<any>(`/ideas/${id}`, params),
   categories: () => apiGet<Array<{ key: string; name: string; count: number }>>('/ideas/categories'),
   create: (body: {
     name: string; slug?: string; tagline?: string; description: string;
@@ -279,7 +279,7 @@ export const ServiceApi = {
 // -------- Columns --------
 export const ColumnApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/columns', q),
-  detail: (id: string) => apiGet<any>(`/columns/${id}`),
+  detail: (id: string, params?: Record<string, unknown>) => apiGet<any>(`/columns/${id}`, params),
   create: (body: { title: string; description?: string; cover?: string | null; pricing?: string; price?: number; frequency?: string; tags?: string[] }) => apiPost<{ id: string; status: string; message: string }>('/columns', body),
   update: (id: string, body: Record<string, unknown>) => apiPatch<{ id: string; status: string }>(`/columns/${id}`, body),
   remove: (id: string) => apiDelete<{ ok: boolean }>(`/columns/${id}`),

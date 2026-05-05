@@ -784,7 +784,8 @@ async function loadCatalog() {
 async function loadToolDetail(id: string) {
   if (toolDetailCache.value[id]) return
   try {
-    const detail = await ToolApi.detail(id)
+    const isPreview = route.query.preview === '1'
+    const detail = await ToolApi.detail(id, isPreview ? { preview: '1' } : undefined)
     toolDetailCache.value = { ...toolDetailCache.value, [id]: detail }
   } catch {
     const bySlug = toolItems.value.find(item => item.slug === id || item.id === id)

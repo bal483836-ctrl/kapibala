@@ -13,6 +13,7 @@ import { trackEvent } from '@/lib/track'
 
 const route = useRoute()
 const router = useRouter()
+const isPreviewMode = computed(() => route.query.preview === '1')
 const ui = useUiStore()
 const auth = useAuthStore()
 const { rewarding, rewarded: coined, resetRewardState, submitReward } = useRewardAction()
@@ -496,7 +497,7 @@ function scheduleKeywordReload() {
 
 async function loadIdeaDetail(id: string) {
   try {
-    const detail = await IdeaApi.detail(id)
+    const detail = await IdeaApi.detail(id, isPreviewMode.value ? { preview: '1' } : undefined)
     ideaDetailCache.value = { ...ideaDetailCache.value, [id]: detail }
     liked.value = !!detail.isLiked
     bookmarked.value = !!detail.isBookmarked

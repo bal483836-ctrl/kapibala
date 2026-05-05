@@ -776,12 +776,13 @@ async function loadDetail() {
     liked.value = false
     resetRewardState()
     followed.value = false
-    if (kind.value === 'models') detail.value = await ModelApi.detail(id.value) as Model
-    else if (kind.value === 'datasets') detail.value = await DatasetApi.detail(id.value) as Dataset
-    else if (kind.value === 'skills') detail.value = await SkillApi.detail(id.value) as SkillCard
-    else if (kind.value === 'mcp') detail.value = await McpApi.detail(id.value) as McpServer
-    else if (kind.value === 'columns') detail.value = await ColumnApi.detail(id.value)
-    else detail.value = await ServiceApi.detail(id.value, isPreviewMode.value ? { preview: '1' } : undefined) as ServiceDetail
+    const previewParams = isPreviewMode.value ? { preview: '1' } : undefined
+    if (kind.value === 'models') detail.value = await ModelApi.detail(id.value, previewParams) as Model
+    else if (kind.value === 'datasets') detail.value = await DatasetApi.detail(id.value, previewParams) as Dataset
+    else if (kind.value === 'skills') detail.value = await SkillApi.detail(id.value, previewParams) as SkillCard
+    else if (kind.value === 'mcp') detail.value = await McpApi.detail(id.value, previewParams) as McpServer
+    else if (kind.value === 'columns') detail.value = await ColumnApi.detail(id.value, previewParams)
+    else detail.value = await ServiceApi.detail(id.value, previewParams) as ServiceDetail
     // 浏览埋点 → 个人中心历史记录
     if (detail.value && id.value) {
       const resourceTypeMap: Record<string, string> = {

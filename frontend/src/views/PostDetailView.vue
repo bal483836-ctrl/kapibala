@@ -204,7 +204,7 @@ async function load() {
   authorFollowed.value = false
   try {
     const [postData, commentsData] = await Promise.all([
-      PostApi.detail(route.params.id as string),
+      PostApi.detail(route.params.id as string, isPreviewMode.value ? { preview: '1' } : undefined),
       PostApi.comments(route.params.id as string),
     ])
     post.value = postData
