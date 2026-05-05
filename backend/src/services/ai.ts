@@ -2,7 +2,7 @@ import { env } from '../config/index.js'
 
 export type ChatRole = 'user' | 'assistant' | 'system'
 export type ChatMessage = { role: ChatRole; content: string }
-export type AiProviderId = 'deepseek' | 'openai' | 'anthropic' | 'mock'
+export type AiProviderId = 'deepseek' | 'kimi' | 'openai' | 'anthropic' | 'mock'
 export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
 export type TaskComplexity = 'simple' | 'complex'
 
@@ -74,6 +74,21 @@ const MODEL_ALIAS_MAP: Record<string, string> = {
   'deepseek r1': 'deepseek-reasoner',
   'deepseek-reasoner': 'deepseek-reasoner',
   'deepseek reasoner': 'deepseek-reasoner',
+  'deepseek-v4-pro': 'deepseek-v4-pro',
+  'deepseek v4 pro': 'deepseek-v4-pro',
+  'deepseek-v4-flash': 'deepseek-v4-flash',
+  'deepseek v4 flash': 'deepseek-v4-flash',
+  'kimi-k2.6': 'kimi-k2.6',
+  'kimi k2.6': 'kimi-k2.6',
+  'kimi-k2.5': 'kimi-k2.5',
+  'kimi k2.5': 'kimi-k2.5',
+  'kimi-k2-0905-preview': 'kimi-k2-0905-preview',
+  'kimi-k2-turbo-preview': 'kimi-k2-turbo-preview',
+  'kimi-k2-thinking': 'kimi-k2-thinking',
+  'kimi-k2-thinking-turbo': 'kimi-k2-thinking-turbo',
+  'moonshot-v1-8k': 'moonshot-v1-8k',
+  'moonshot-v1-32k': 'moonshot-v1-32k',
+  'moonshot-v1-128k': 'moonshot-v1-128k',
   'gpt-4.1': 'gpt-4.1',
   'gpt 4.1': 'gpt-4.1',
   'gpt-4o-mini': 'gpt-4o-mini',
@@ -113,6 +128,7 @@ function providerForModel(model: string): AiProviderId | null {
   const normalized = normalizeModelId(model)
   if (!normalized) return null
   if (normalized.startsWith('deepseek')) return 'deepseek'
+  if (normalized.startsWith('kimi') || normalized.startsWith('moonshot')) return 'kimi'
   if (normalized.startsWith('gpt') || normalized.startsWith('openai') || normalized.startsWith('o')) return 'openai'
   if (normalized.startsWith('claude')) return 'anthropic'
   return null
@@ -354,6 +370,56 @@ class AnthropicProvider implements AiProvider {
   }
 }
 
+class KimiProvider implements AiProvider {
+  id: AiProviderId = 'kimi'
+
+  constructor(private apiKey: string) {}
+
+  async chat(messages: ChatMessage[], model = 'kimi-k2.6'): Promise<string> {
+    const baseUrl = env.AI_KIMI_BASE_URL.replace(/\/$/, '')
+    const data = await postJson(`${baseUrl}/chat/completions`, {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: false
+    })
+    return data?.choices?.[0]?.message?.content ?? ''
+  }
+
+  async *stream(messages: ChatMessage[], model = 'kimi-k2.6', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const baseUrl = env.AI_KIMI_BASE_URL.replace(/\/$/, '')
+    const body = await postStream(`${baseUrl}/chat/completions`, {
+      authorization: `Bearer ${this.apiKey}`
+    }, {
+      model,
+      messages,
+      temperature: 0.3,
+      stream: true
+    }, signal)
+    for await (const payload of iterateSseLines(body as any)) {
+      if (!payload) continue
+      if (payload === '[DONE]') {
+        yield { delta: '', done: true }
+        return
+      }
+      try {
+        const parsed = JSON.parse(payload)
+        const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
+        if (delta) yield { delta: String(delta), done: false }
+        if (parsed?.choices?.[0]?.finish_reason) {
+          yield { delta: '', done: true }
+          return
+        }
+      } catch {
+        // skip malformed
+      }
+    }
+    yield { delta: '', done: true }
+  }
+}
+
 class MockProvider implements AiProvider {
   id: AiProviderId = 'mock'
 
@@ -383,12 +449,13 @@ function buildMockReply(messages: ChatMessage[]): string {
 
 const providers: Partial<Record<AiProviderId, AiProvider>> = {}
 if (env.AI_DEEPSEEK_KEY) providers.deepseek = new DeepSeekProvider(env.AI_DEEPSEEK_KEY)
+if (env.AI_KIMI_KEY) providers.kimi = new KimiProvider(env.AI_KIMI_KEY)
 if (env.AI_OPENAI_KEY) providers.openai = new OpenAIProvider(env.AI_OPENAI_KEY)
 if (env.AI_ANTHROPIC_KEY) providers.anthropic = new AnthropicProvider(env.AI_ANTHROPIC_KEY)
 providers.mock = new MockProvider()
 
 function enabledProviderIds(): AiProviderId[] {
-  return (['deepseek', 'openai', 'anthropic', 'mock'] as AiProviderId[]).filter((id) => Boolean(providers[id]))
+  return (['deepseek', 'kimi', 'openai', 'anthropic', 'mock'] as AiProviderId[]).filter((id) => Boolean(providers[id]))
 }
 
 export function listAvailableModels(): AvailableModel[] {
@@ -397,7 +464,7 @@ export function listAvailableModels(): AvailableModel[] {
   if (providers.deepseek) {
     items.push({
       id: 'deepseek-chat',
-      label: 'DeepSeek Chat',
+      label: 'DeepSeek Chat (V3)',
       provider: 'deepseek',
       enabled: true,
       kind: 'chat',
@@ -406,12 +473,69 @@ export function listAvailableModels(): AvailableModel[] {
     })
     items.push({
       id: 'deepseek-reasoner',
-      label: 'DeepSeek Reasoner',
+      label: 'DeepSeek Reasoner (R1)',
       provider: 'deepseek',
       enabled: true,
       kind: 'reasoning',
       recommendedFor: ['chat', 'inline', 'router'],
       description: '适合复杂推理、结构化分析和多步骤任务。'
+    })
+    items.push({
+      id: 'deepseek-v4-pro',
+      label: 'DeepSeek V4 Pro',
+      provider: 'deepseek',
+      enabled: true,
+      kind: 'reasoning',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '最新旗舰模型，1M上下文，384K输出，支持思考模式和工具调用。'
+    })
+    items.push({
+      id: 'deepseek-v4-flash',
+      label: 'DeepSeek V4 Flash',
+      provider: 'deepseek',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+      description: '高性价比旗舰，1M上下文，极低输入成本，适合大规模调用。'
+    })
+  }
+
+  if (providers.kimi) {
+    items.push({
+      id: 'kimi-k2.6',
+      label: 'Kimi K2.6',
+      provider: 'kimi',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: '最新旗舰多模态模型，支持文本/图片/视频理解，256K上下文。'
+    })
+    items.push({
+      id: 'kimi-k2.5',
+      label: 'Kimi K2.5',
+      provider: 'kimi',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'inline'],
+      description: '多模态模型，支持思考模式和网页搜索，性价比高。'
+    })
+    items.push({
+      id: 'kimi-k2-0905-preview',
+      label: 'Kimi K2',
+      provider: 'kimi',
+      enabled: true,
+      kind: 'chat',
+      recommendedFor: ['chat', 'inline', 'router'],
+      description: 'Agent编码增强模型，适合工具调用和复杂任务。'
+    })
+    items.push({
+      id: 'kimi-k2-thinking',
+      label: 'Kimi K2 Thinking',
+      provider: 'kimi',
+      enabled: true,
+      kind: 'reasoning',
+      recommendedFor: ['chat', 'router'],
+      description: '深度推理模型，适合数学、逻辑和复杂分析任务。'
     })
   }
 

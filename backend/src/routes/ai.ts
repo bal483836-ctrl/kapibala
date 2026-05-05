@@ -16,6 +16,13 @@ import {
   estimateMessagesTokens,
   recordAiUsageLog
 } from '../services/ai-metering.js'
+import {
+  acquireConcurrencySlot,
+  releaseConcurrencySlot,
+  reportProviderSuccess,
+  reportProviderFailure,
+  getConcurrencyStatus
+} from '../services/ai-concurrency.js'
 
 const ChatBody = z.object({
   messages: z.array(z.object({
@@ -74,10 +81,15 @@ export function registerAiRoutes(app: FastifyInstance) {
 
     await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
 
+    // 并发控制：获取执行许可
+    const userId = req.user?.sub || 'anonymous'
+    await acquireConcurrencySlot(userId, expectedRoute.providerId)
+
     try {
       const result = await routeChatResult(body.messages, body.model, scene)
       const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
 
+      reportProviderSuccess(result.route.providerId)
       await commitUserAiQuotaUsage(app.prisma, req.user?.sub, result.route.providerId, totalTokens)
       await recordAiUsageLog({
         prisma: app.prisma,
@@ -102,6 +114,7 @@ export function registerAiRoutes(app: FastifyInstance) {
         route: result.route
       }
     } catch (error) {
+      reportProviderFailure(expectedRoute.providerId)
       await recordAiUsageLog({
         prisma: app.prisma,
         userId: req.user?.sub,
@@ -120,6 +133,8 @@ export function registerAiRoutes(app: FastifyInstance) {
         }
       }).catch(() => undefined)
       throw error
+    } finally {
+      releaseConcurrencySlot(userId)
     }
   })
 
@@ -206,8 +221,12 @@ export function registerAiRoutes(app: FastifyInstance) {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
 
+    // 并发控制：获取执行许可
+    const userId = req.user?.sub || 'anonymous'
+
     try {
       await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
+      await acquireConcurrencySlot(userId, expectedRoute.providerId)
 
       const { route, iterator, getText } = routeChatStream(body.messages, body.model, scene, abortController.signal)
       send({ route })
@@ -221,6 +240,7 @@ export function registerAiRoutes(app: FastifyInstance) {
       const responseText = getText()
       const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
 
+      reportProviderSuccess(route.providerId)
       await commitUserAiQuotaUsage(app.prisma, req.user?.sub, route.providerId, totalTokens)
       await recordAiUsageLog({
         prisma: app.prisma,
@@ -242,6 +262,7 @@ export function registerAiRoutes(app: FastifyInstance) {
 
       reply.raw.write('data: [DONE]\n\n')
     } catch (error) {
+      reportProviderFailure(expectedRoute.providerId)
       await recordAiUsageLog({
         prisma: app.prisma,
         userId: req.user?.sub,
@@ -261,6 +282,7 @@ export function registerAiRoutes(app: FastifyInstance) {
       }).catch(() => undefined)
       send({ error: (error as Error).message })
     } finally {
+      releaseConcurrencySlot(userId)
       try { reply.raw.end() } catch { /* ignore */ }
     }
   })

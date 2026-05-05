@@ -41,21 +41,33 @@ function getPricePerMillionCny(provider: string, model: string) {
   const normalizedProvider = String(provider || '').trim().toLowerCase()
   const normalizedModel = normalizeModelId(model)
 
-  if (normalizedProvider !== 'deepseek') {
-    return { input: 0, output: 0 }
-  }
-
-  if (normalizedModel === 'deepseek-reasoner') {
+  if (normalizedProvider === 'deepseek') {
+    if (normalizedModel === 'deepseek-reasoner' || normalizedModel === 'deepseek-v4-pro') {
+      return {
+        input: env.AI_PRICE_DEEPSEEK_REASONER_INPUT_CNY_PER_MTOK,
+        output: env.AI_PRICE_DEEPSEEK_REASONER_OUTPUT_CNY_PER_MTOK
+      }
+    }
     return {
-      input: env.AI_PRICE_DEEPSEEK_REASONER_INPUT_CNY_PER_MTOK,
-      output: env.AI_PRICE_DEEPSEEK_REASONER_OUTPUT_CNY_PER_MTOK
+      input: env.AI_PRICE_DEEPSEEK_CHAT_INPUT_CNY_PER_MTOK,
+      output: env.AI_PRICE_DEEPSEEK_CHAT_OUTPUT_CNY_PER_MTOK
     }
   }
 
-  return {
-    input: env.AI_PRICE_DEEPSEEK_CHAT_INPUT_CNY_PER_MTOK,
-    output: env.AI_PRICE_DEEPSEEK_CHAT_OUTPUT_CNY_PER_MTOK
+  if (normalizedProvider === 'kimi') {
+    if (normalizedModel.includes('thinking')) {
+      return {
+        input: env.AI_PRICE_KIMI_THINKING_INPUT_CNY_PER_MTOK,
+        output: env.AI_PRICE_KIMI_THINKING_OUTPUT_CNY_PER_MTOK
+      }
+    }
+    return {
+      input: env.AI_PRICE_KIMI_INPUT_CNY_PER_MTOK,
+      output: env.AI_PRICE_KIMI_OUTPUT_CNY_PER_MTOK
+    }
   }
+
+  return { input: 0, output: 0 }
 }
 
 export function estimateAiCostCny(provider: string, model: string, inputTokens: number, outputTokens: number): number {
