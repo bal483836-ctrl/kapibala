@@ -1029,7 +1029,7 @@ export async function seedMarketModels(session: AdminSession) {
 // ===== 内容审核 API =====
 export interface ReviewQueueItem {
   id: string
-  contentType: 'post' | 'video' | 'column' | 'service'
+  contentType: 'post' | 'video' | 'column' | 'service' | 'idea' | 'model' | 'dataset' | 'skill' | 'mcp' | 'tool'
   title: string
   excerpt?: string
   description?: string
@@ -1045,6 +1045,7 @@ export interface ReviewQueueItem {
   pricing?: string
   category?: string
   price?: number
+  slug?: string
   previewUrl: string
   author: { id: string; username: string; nickname?: string; avatar?: string }
 }
@@ -1052,7 +1053,10 @@ export interface ReviewQueueItem {
 export interface ReviewQueueResponse {
   items: ReviewQueueItem[]
   total: number
-  stats: { post: number; video: number; column: number; service: number; total: number }
+  page?: number
+  pageSize?: number
+  hasMore?: boolean
+  stats: { post: number; video: number; column: number; service: number; idea: number; model: number; dataset: number; skill: number; mcp: number; tool: number; total: number }
 }
 
 export async function getReviewQueue(

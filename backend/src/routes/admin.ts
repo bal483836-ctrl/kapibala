@@ -3121,7 +3121,7 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
 
   // ===== 内容审核模块 =====
 
-  /** 获取统一待审核队列（帖子、视频、专栏、服务） */
+  /** 获取统一待审核队列（帖子、视频、专栏、服务、Idea、模型、数据集、Skill、MCP、工具） */
   app.get('/admin/review/queue', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)
     const q = req.query as { type?: string; status?: string; page?: string; limit?: string; keyword?: string }
@@ -3131,7 +3131,13 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
     const status = q.status || 'pending'
     const keyword = q.keyword?.trim()
 
+    // 对于没有 reviewStatus 字段的资源（Model/Dataset/Skill/MCP/Tool），通过 SearchProjection 表判断审核状态
+    // pending = 没有对应的 SearchProjection 记录
+    // approved = 有对应的 SearchProjection 记录
+    // 这些资源不支持 suggested/rejected 状态
+
     const results: any[] = []
+    const countPromises: Promise<number>[] = []
 
     // 帖子（排除公告）
     if (!q.type || q.type === 'post') {
@@ -3197,26 +3203,245 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
       services.forEach(s => results.push({ ...s, contentType: 'service', previewUrl: `/plaza/services/${s.id}` }))
     }
 
+    // Idea
+    if (!q.type || q.type === 'idea') {
+      const where: any = { reviewStatus: status }
+      if (keyword) where.OR = [{ name: { contains: keyword, mode: 'insensitive' } }, { description: { contains: keyword, mode: 'insensitive' } }]
+      const ideas = await app.prisma.idea.findMany({
+        where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+        select: {
+          id: true, name: true, slug: true, description: true, cover: true, category: true,
+          reviewStatus: true, reviewNote: true, publishedWithSuggestion: true,
+          createdAt: true, updatedAt: true, tags: true,
+          author: { select: { id: true, username: true, nickname: true, avatar: true } },
+        },
+      })
+      ideas.forEach(i => results.push({ ...i, title: i.name, contentType: 'idea', previewUrl: `/ideas/${i.slug}` }))
+    }
+
+    // 模型（通过 SearchProjection 判断审核状态）
+    if (!q.type || q.type === 'model') {
+      if (status === 'pending') {
+        // 查找没有对应 SearchProjection 记录的模型
+        const allModels = await app.prisma.model.findMany({
+          where: keyword ? { OR: [{ displayName: { contains: keyword, mode: 'insensitive' } }, { name: { contains: keyword, mode: 'insensitive' } }] } : undefined,
+          orderBy: { createdAt: 'desc' }, take: limit * 2, skip,
+          select: { id: true, name: true, displayName: true, description: true, tags: true, createdAt: true, updatedAt: true, author: { select: { id: true, username: true, nickname: true, avatar: true } } },
+        })
+        const projectedIds = allModels.length > 0
+          ? (await app.prisma.searchProjection.findMany({ where: { sourceType: 'model', sourceId: { in: allModels.map(m => m.id) } }, select: { sourceId: true } })).map(p => p.sourceId)
+          : []
+        const pendingModels = allModels.filter(m => !projectedIds.includes(m.id))
+        pendingModels.slice(0, limit).forEach(m => results.push({
+          ...m, title: m.displayName || m.name, contentType: 'model',
+          reviewStatus: 'pending', reviewNote: null, publishedWithSuggestion: false,
+          previewUrl: `/plaza/models/${m.id}`,
+          author: m.author,
+        }))
+      } else if (status === 'approved') {
+        const projections = await app.prisma.searchProjection.findMany({
+          where: { sourceType: 'model', ...(keyword ? { title: { contains: keyword, mode: 'insensitive' } } : {}) },
+          orderBy: { updatedAt: 'desc' }, take: limit, skip,
+          select: { sourceId: true, title: true, excerpt: true, tags: true, createdAt: true, updatedAt: true, ownerId: true },
+        })
+        for (const p of projections) {
+          const model = await app.prisma.model.findUnique({ where: { id: p.sourceId }, select: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+          results.push({
+            id: p.sourceId, title: p.title, excerpt: p.excerpt, tags: p.tags,
+            contentType: 'model', reviewStatus: 'approved', reviewNote: null, publishedWithSuggestion: false,
+            createdAt: p.createdAt, updatedAt: p.updatedAt,
+            previewUrl: `/plaza/models/${p.sourceId}`,
+            author: model?.author || { id: p.ownerId || '', username: 'unknown', nickname: null, avatar: null },
+          })
+        }
+      }
+    }
+
+    // 数据集（通过 SearchProjection 判断审核状态）
+    if (!q.type || q.type === 'dataset') {
+      if (status === 'pending') {
+        const allDatasets = await app.prisma.dataset.findMany({
+          where: keyword ? { OR: [{ name: { contains: keyword, mode: 'insensitive' } }, { description: { contains: keyword, mode: 'insensitive' } }] } : undefined,
+          orderBy: { createdAt: 'desc' }, take: limit * 2, skip,
+          select: { id: true, name: true, description: true, tags: true, createdAt: true, updatedAt: true, author: { select: { id: true, username: true, nickname: true, avatar: true } } },
+        })
+        const projectedIds = allDatasets.length > 0
+          ? (await app.prisma.searchProjection.findMany({ where: { sourceType: 'dataset', sourceId: { in: allDatasets.map(d => d.id) } }, select: { sourceId: true } })).map(p => p.sourceId)
+          : []
+        const pendingDatasets = allDatasets.filter(d => !projectedIds.includes(d.id))
+        pendingDatasets.slice(0, limit).forEach(d => results.push({
+          ...d, title: d.name, contentType: 'dataset',
+          reviewStatus: 'pending', reviewNote: null, publishedWithSuggestion: false,
+          previewUrl: `/plaza/datasets/${d.id}`,
+          author: d.author,
+        }))
+      } else if (status === 'approved') {
+        const projections = await app.prisma.searchProjection.findMany({
+          where: { sourceType: 'dataset', ...(keyword ? { title: { contains: keyword, mode: 'insensitive' } } : {}) },
+          orderBy: { updatedAt: 'desc' }, take: limit, skip,
+          select: { sourceId: true, title: true, excerpt: true, tags: true, createdAt: true, updatedAt: true, ownerId: true },
+        })
+        for (const p of projections) {
+          const dataset = await app.prisma.dataset.findUnique({ where: { id: p.sourceId }, select: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+          results.push({
+            id: p.sourceId, title: p.title, excerpt: p.excerpt, tags: p.tags,
+            contentType: 'dataset', reviewStatus: 'approved', reviewNote: null, publishedWithSuggestion: false,
+            createdAt: p.createdAt, updatedAt: p.updatedAt,
+            previewUrl: `/plaza/datasets/${p.sourceId}`,
+            author: dataset?.author || { id: p.ownerId || '', username: 'unknown', nickname: null, avatar: null },
+          })
+        }
+      }
+    }
+
+    // Skill（通过 SearchProjection 判断审核状态）
+    if (!q.type || q.type === 'skill') {
+      if (status === 'pending') {
+        const allSkills = await app.prisma.skill.findMany({
+          where: keyword ? { OR: [{ name: { contains: keyword, mode: 'insensitive' } }, { description: { contains: keyword, mode: 'insensitive' } }] } : undefined,
+          orderBy: { createdAt: 'desc' }, take: limit * 2, skip,
+          select: { id: true, name: true, description: true, category: true, tags: true, createdAt: true, updatedAt: true, author: { select: { id: true, username: true, nickname: true, avatar: true } } },
+        })
+        const projectedIds = allSkills.length > 0
+          ? (await app.prisma.searchProjection.findMany({ where: { sourceType: 'skill', sourceId: { in: allSkills.map(s => s.id) } }, select: { sourceId: true } })).map(p => p.sourceId)
+          : []
+        const pendingSkills = allSkills.filter(s => !projectedIds.includes(s.id))
+        pendingSkills.slice(0, limit).forEach(s => results.push({
+          ...s, title: s.name, contentType: 'skill',
+          reviewStatus: 'pending', reviewNote: null, publishedWithSuggestion: false,
+          previewUrl: `/plaza/skills/${s.id}`,
+          author: s.author,
+        }))
+      } else if (status === 'approved') {
+        const projections = await app.prisma.searchProjection.findMany({
+          where: { sourceType: 'skill', ...(keyword ? { title: { contains: keyword, mode: 'insensitive' } } : {}) },
+          orderBy: { updatedAt: 'desc' }, take: limit, skip,
+          select: { sourceId: true, title: true, excerpt: true, tags: true, createdAt: true, updatedAt: true, ownerId: true },
+        })
+        for (const p of projections) {
+          const skill = await app.prisma.skill.findUnique({ where: { id: p.sourceId }, select: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+          results.push({
+            id: p.sourceId, title: p.title, excerpt: p.excerpt, tags: p.tags,
+            contentType: 'skill', reviewStatus: 'approved', reviewNote: null, publishedWithSuggestion: false,
+            createdAt: p.createdAt, updatedAt: p.updatedAt,
+            previewUrl: `/plaza/skills/${p.sourceId}`,
+            author: skill?.author || { id: p.ownerId || '', username: 'unknown', nickname: null, avatar: null },
+          })
+        }
+      }
+    }
+
+    // MCP（通过 SearchProjection 判断审核状态）
+    if (!q.type || q.type === 'mcp') {
+      if (status === 'pending') {
+        const allMcps = await app.prisma.mcpServer.findMany({
+          where: keyword ? { OR: [{ name: { contains: keyword, mode: 'insensitive' } }, { description: { contains: keyword, mode: 'insensitive' } }] } : undefined,
+          orderBy: { createdAt: 'desc' }, take: limit * 2, skip,
+          select: { id: true, name: true, description: true, tags: true, createdAt: true, updatedAt: true, author: { select: { id: true, username: true, nickname: true, avatar: true } } },
+        })
+        const projectedIds = allMcps.length > 0
+          ? (await app.prisma.searchProjection.findMany({ where: { sourceType: 'mcp', sourceId: { in: allMcps.map(m => m.id) } }, select: { sourceId: true } })).map(p => p.sourceId)
+          : []
+        const pendingMcps = allMcps.filter(m => !projectedIds.includes(m.id))
+        pendingMcps.slice(0, limit).forEach(m => results.push({
+          ...m, title: m.name, contentType: 'mcp',
+          reviewStatus: 'pending', reviewNote: null, publishedWithSuggestion: false,
+          previewUrl: `/plaza/mcp/${m.id}`,
+          author: m.author,
+        }))
+      } else if (status === 'approved') {
+        const projections = await app.prisma.searchProjection.findMany({
+          where: { sourceType: 'mcp', ...(keyword ? { title: { contains: keyword, mode: 'insensitive' } } : {}) },
+          orderBy: { updatedAt: 'desc' }, take: limit, skip,
+          select: { sourceId: true, title: true, excerpt: true, tags: true, createdAt: true, updatedAt: true, ownerId: true },
+        })
+        for (const p of projections) {
+          const mcp = await app.prisma.mcpServer.findUnique({ where: { id: p.sourceId }, select: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+          results.push({
+            id: p.sourceId, title: p.title, excerpt: p.excerpt, tags: p.tags,
+            contentType: 'mcp', reviewStatus: 'approved', reviewNote: null, publishedWithSuggestion: false,
+            createdAt: p.createdAt, updatedAt: p.updatedAt,
+            previewUrl: `/plaza/mcp/${p.sourceId}`,
+            author: mcp?.author || { id: p.ownerId || '', username: 'unknown', nickname: null, avatar: null },
+          })
+        }
+      }
+    }
+
+    // 工具（通过 status 字段判断审核状态）
+    if (!q.type || q.type === 'tool') {
+      const toolStatusMap: Record<string, string> = { pending: 'pending', approved: 'published', rejected: 'rejected' }
+      const toolStatus = toolStatusMap[status]
+      if (toolStatus) {
+        const where: any = { status: toolStatus }
+        if (keyword) where.OR = [{ name: { contains: keyword, mode: 'insensitive' } }, { description: { contains: keyword, mode: 'insensitive' } }]
+        const tools = await app.prisma.tool.findMany({
+          where, orderBy: { createdAt: 'desc' }, take: limit, skip,
+          select: {
+            id: true, name: true, slug: true, tagline: true, description: true, cover: true, icon: true,
+            category: true, tags: true, status: true, createdAt: true, updatedAt: true,
+            author: { select: { id: true, username: true, nickname: true, avatar: true } },
+          },
+        })
+        tools.forEach(t => results.push({
+          ...t, title: t.name, contentType: 'tool',
+          reviewStatus: t.status === 'published' ? 'approved' : t.status === 'rejected' ? 'rejected' : 'pending',
+          reviewNote: null, publishedWithSuggestion: false,
+          previewUrl: `/tools/${t.slug}`,
+          author: t.author || { id: '', username: 'unknown', nickname: null, avatar: null },
+        }))
+      }
+    }
+
     // 按时间倒序排列
     results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 
     // 统计各类型待审核数量
-    const [pendingPosts, pendingVideos, pendingColumns, pendingServices] = await Promise.all([
+    const [pendingPosts, pendingVideos, pendingColumns, pendingServices, pendingIdeas, pendingTools] = await Promise.all([
       app.prisma.post.count({ where: { reviewStatus: 'pending', deletedAt: null, type: { not: 'ANNOUNCEMENT' } } }),
       app.prisma.video.count({ where: { reviewStatus: 'pending' } }),
       app.prisma.column.count({ where: { reviewStatus: 'pending' } }),
       app.prisma.service.count({ where: { reviewStatus: 'pending' } }),
+      app.prisma.idea.count({ where: { reviewStatus: 'pending' } }),
+      app.prisma.tool.count({ where: { status: 'pending' } }),
     ])
+
+    // 统计通过 SearchProjection 管理的资源待审核数量
+    const [totalModels, projectedModels, totalDatasets, projectedDatasets, totalSkills, projectedSkills, totalMcps, projectedMcps] = await Promise.all([
+      app.prisma.model.count(),
+      app.prisma.searchProjection.count({ where: { sourceType: 'model' } }),
+      app.prisma.dataset.count(),
+      app.prisma.searchProjection.count({ where: { sourceType: 'dataset' } }),
+      app.prisma.skill.count(),
+      app.prisma.searchProjection.count({ where: { sourceType: 'skill' } }),
+      app.prisma.mcpServer.count(),
+      app.prisma.searchProjection.count({ where: { sourceType: 'mcp' } }),
+    ])
+    const pendingModels = Math.max(0, totalModels - projectedModels)
+    const pendingDatasets = Math.max(0, totalDatasets - projectedDatasets)
+    const pendingSkills = Math.max(0, totalSkills - projectedSkills)
+    const pendingMcps = Math.max(0, totalMcps - projectedMcps)
+
+    const totalPending = pendingPosts + pendingVideos + pendingColumns + pendingServices + pendingIdeas + pendingTools + pendingModels + pendingDatasets + pendingSkills + pendingMcps
 
     return {
       items: results.slice(0, limit),
       total: results.length,
+      page,
+      pageSize: limit,
+      hasMore: results.length >= limit,
       stats: {
         post: pendingPosts,
         video: pendingVideos,
         column: pendingColumns,
         service: pendingServices,
-        total: pendingPosts + pendingVideos + pendingColumns + pendingServices,
+        idea: pendingIdeas,
+        model: pendingModels,
+        dataset: pendingDatasets,
+        skill: pendingSkills,
+        mcp: pendingMcps,
+        tool: pendingTools,
+        total: totalPending,
       },
     }
   })
@@ -3258,6 +3483,59 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
       authorId = service.authorId; title = service.title
       const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
       await app.prisma.service.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null, status: body.action === 'approve' ? 'ACTIVE' : body.action === 'reject' ? 'REJECTED' : undefined } as any })
+    } else if (contentType === 'idea') {
+      const idea = await app.prisma.idea.findUnique({ where: { id } })
+      if (!idea) throw app.httpErrors.notFound('内容不存在')
+      authorId = idea.authorId; title = idea.name
+      const newStatus = body.action === 'approve' ? 'approved' : body.action === 'suggest' ? 'suggested' : 'rejected'
+      await app.prisma.idea.update({ where: { id }, data: { reviewStatus: newStatus, reviewNote: body.note || null, publishedAt: body.action === 'approve' ? new Date() : undefined } })
+    } else if (contentType === 'model') {
+      const model = await app.prisma.model.findUnique({ where: { id } })
+      if (!model) throw app.httpErrors.notFound('内容不存在')
+      authorId = model.authorId; title = model.displayName || model.name
+      if (body.action === 'approve') {
+        await app.prisma.searchProjection.upsert({ where: { sourceType_sourceId: { sourceType: 'model', sourceId: id } }, create: { sourceType: 'model', sourceId: id, ownerId: model.authorId, title: model.displayName || model.name, excerpt: model.description?.slice(0, 200), tags: model.tags }, update: { title: model.displayName || model.name, excerpt: model.description?.slice(0, 200), tags: model.tags } })
+      } else if (body.action === 'reject') {
+        await app.prisma.searchProjection.deleteMany({ where: { sourceType: 'model', sourceId: id } })
+      }
+    } else if (contentType === 'dataset') {
+      const dataset = await app.prisma.dataset.findUnique({ where: { id } })
+      if (!dataset) throw app.httpErrors.notFound('内容不存在')
+      authorId = dataset.authorId; title = dataset.name
+      if (body.action === 'approve') {
+        await app.prisma.searchProjection.upsert({ where: { sourceType_sourceId: { sourceType: 'dataset', sourceId: id } }, create: { sourceType: 'dataset', sourceId: id, ownerId: dataset.authorId, title: dataset.name, excerpt: dataset.description?.slice(0, 200), tags: dataset.tags }, update: { title: dataset.name, excerpt: dataset.description?.slice(0, 200), tags: dataset.tags } })
+      } else if (body.action === 'reject') {
+        await app.prisma.searchProjection.deleteMany({ where: { sourceType: 'dataset', sourceId: id } })
+      }
+    } else if (contentType === 'skill') {
+      const skill = await app.prisma.skill.findUnique({ where: { id } })
+      if (!skill) throw app.httpErrors.notFound('内容不存在')
+      authorId = skill.authorId; title = skill.name
+      if (body.action === 'approve') {
+        await app.prisma.searchProjection.upsert({ where: { sourceType_sourceId: { sourceType: 'skill', sourceId: id } }, create: { sourceType: 'skill', sourceId: id, ownerId: skill.authorId, title: skill.name, excerpt: skill.description?.slice(0, 200), tags: skill.tags }, update: { title: skill.name, excerpt: skill.description?.slice(0, 200), tags: skill.tags } })
+      } else if (body.action === 'reject') {
+        await app.prisma.searchProjection.deleteMany({ where: { sourceType: 'skill', sourceId: id } })
+      }
+    } else if (contentType === 'mcp') {
+      const mcp = await app.prisma.mcpServer.findUnique({ where: { id } })
+      if (!mcp) throw app.httpErrors.notFound('内容不存在')
+      authorId = mcp.authorId; title = mcp.name
+      if (body.action === 'approve') {
+        await app.prisma.searchProjection.upsert({ where: { sourceType_sourceId: { sourceType: 'mcp', sourceId: id } }, create: { sourceType: 'mcp', sourceId: id, ownerId: mcp.authorId, title: mcp.name, excerpt: mcp.description?.slice(0, 200), tags: mcp.tags }, update: { title: mcp.name, excerpt: mcp.description?.slice(0, 200), tags: mcp.tags } })
+      } else if (body.action === 'reject') {
+        await app.prisma.searchProjection.deleteMany({ where: { sourceType: 'mcp', sourceId: id } })
+      }
+    } else if (contentType === 'tool') {
+      const tool = await app.prisma.tool.findUnique({ where: { id } })
+      if (!tool) throw app.httpErrors.notFound('内容不存在')
+      authorId = tool.authorId || ''; title = tool.name
+      const newToolStatus = body.action === 'approve' ? 'published' : body.action === 'reject' ? 'rejected' : 'pending'
+      await app.prisma.tool.update({ where: { id }, data: { status: newToolStatus } })
+      if (body.action === 'approve') {
+        await app.prisma.searchProjection.upsert({ where: { sourceType_sourceId: { sourceType: 'tool', sourceId: id } }, create: { sourceType: 'tool', sourceId: id, ownerId: tool.authorId, title: tool.name, excerpt: tool.description?.slice(0, 200), tags: tool.tags }, update: { title: tool.name, excerpt: tool.description?.slice(0, 200), tags: tool.tags } })
+      } else if (body.action === 'reject') {
+        await app.prisma.searchProjection.deleteMany({ where: { sourceType: 'tool', sourceId: id } })
+      }
     } else {
       throw app.httpErrors.badRequest('不支持的内容类型')
     }
@@ -3298,6 +3576,8 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
       await app.prisma.column.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved' } })
     } else if (contentType === 'service') {
       await app.prisma.service.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved', status: 'ACTIVE' } as any })
+    } else if (contentType === 'idea') {
+      await app.prisma.idea.update({ where: { id }, data: { publishedWithSuggestion: true, reviewStatus: 'approved', publishedAt: new Date() } })
     }
     return { ok: true }
   })

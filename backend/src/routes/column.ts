@@ -69,8 +69,10 @@ export function registerColumnRoutes(app: FastifyInstance) {
     })
     if (!col) throw app.httpErrors.notFound()
     // 先审后发：非作者本人访问未审核通过的专栏时返回 404
+    // preview=1 参数允许管理后台预览未审核内容
     const isOwner = req.user?.sub === col.authorId
-    if (!isOwner && col.reviewStatus !== 'approved') {
+    const isPreview = (req.query as Record<string, string>).preview === '1'
+    if (!isOwner && !isPreview && col.reviewStatus !== 'approved') {
       throw app.httpErrors.notFound()
     }
     const dto: any = {

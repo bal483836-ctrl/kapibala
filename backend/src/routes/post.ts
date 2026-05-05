@@ -170,8 +170,10 @@ export function registerPostRoutes(app: FastifyInstance) {
     if (!post || post.deletedAt) throw app.httpErrors.notFound()
 
     // 先审后发：非作者本人访问未审核通过的帖子时返回 404
+    // preview=1 参数允许管理后台预览未审核内容
     const isOwner = req.user?.sub === post.authorId
-    if (!isOwner && post.reviewStatus !== 'approved') {
+    const isPreview = (req.query as Record<string, string>).preview === '1'
+    if (!isOwner && !isPreview && post.reviewStatus !== 'approved') {
       throw app.httpErrors.notFound()
     }
 

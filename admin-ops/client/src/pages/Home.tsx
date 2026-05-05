@@ -1645,6 +1645,12 @@ const REVIEW_TYPE_TABS = [
   { key: 'video', label: '视频' },
   { key: 'column', label: '专栏' },
   { key: 'service', label: '服务' },
+  { key: 'idea', label: 'Idea' },
+  { key: 'model', label: '模型' },
+  { key: 'dataset', label: '数据集' },
+  { key: 'skill', label: 'Skill' },
+  { key: 'mcp', label: 'MCP' },
+  { key: 'tool', label: '工具' },
 ] as const
 
 const REVIEW_STATUS_TABS_NEW = [
@@ -1659,6 +1665,12 @@ const REVIEW_CONTENT_TYPE_COLOR: Record<string, string> = {
   video: '#ef4444',
   column: '#3b82f6',
   service: '#f59e0b',
+  idea: '#10b981',
+  model: '#6366f1',
+  dataset: '#0ea5e9',
+  skill: '#ec4899',
+  mcp: '#14b8a6',
+  tool: '#f97316',
 }
 
 function ReviewStatusBadgeNew({ status }: { status: string }) {
@@ -1784,6 +1796,7 @@ function ContentReview({ session }: { session: AdminSession }) {
     }
   }
 
+  // 预览链接指向社区前端，带 preview=1 参数让未审核内容可被预览
   const frontendBase = session.apiBase.replace('/api', '').replace(':4000', ':5173')
 
   return (
@@ -1946,15 +1959,15 @@ function ContentReview({ session }: { session: AdminSession }) {
       )}
 
       {/* 分页 */}
-      {data && data.total > 20 && (
+      {data && (data.items.length > 0 || page > 1) && (
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 24 }}>
           <button disabled={page === 1} onClick={() => setPage(p => p - 1)}
             style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: page === 1 ? 'not-allowed' : 'pointer', color: page === 1 ? '#9ca3af' : '#374151' }}>
             上一页
           </button>
           <span style={{ padding: '6px 12px', fontSize: 13, color: '#6b7280' }}>第 {page} 页</span>
-          <button disabled={data.items.length < 20} onClick={() => setPage(p => p + 1)}
-            style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: data.items.length < 20 ? 'not-allowed' : 'pointer', color: data.items.length < 20 ? '#9ca3af' : '#374151' }}>
+          <button disabled={!data.hasMore && data.items.length < 20} onClick={() => setPage(p => p + 1)}
+            style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: (!data.hasMore && data.items.length < 20) ? 'not-allowed' : 'pointer', color: (!data.hasMore && data.items.length < 20) ? '#9ca3af' : '#374151' }}>
             下一页
           </button>
         </div>
