@@ -21,7 +21,8 @@ export function registerColumnRoutes(app: FastifyInstance) {
       author: z.string().optional(),
     }).parse(req.query)
 
-    const where: any = { status: 'active' }
+    // 先审后发：只展示审核通过且状态为 active 的专栏
+    const where: any = { status: 'active', reviewStatus: 'approved' }
     if (q.author) where.authorId = q.author
 
     const [total, items] = await Promise.all([
@@ -58,15 +59,20 @@ export function registerColumnRoutes(app: FastifyInstance) {
     }
   })
 
-  // ── 专栏详情 ──────────────────────────────────────────────────────────────
-  app.get('/columns/:id', async (req) => {
+  // ── 专栏详情 ──────────────────────────────────────────────────────────────────
+  app.get('/columns/:id', { preHandler: app.optionalAuth }, async (req) => {
     const { id } = req.params as { id: string }
     const col = await app.prisma.column.findUnique({
       where: { id },
       include: { author: { select: { id: true, nickname: true, avatar: true } } },
     })
     if (!col) throw app.httpErrors.notFound()
-    return {
+    // 先审后发：非作者本人访问未审核通过的专栏时返回 404
+    const isOwner = req.user?.sub === col.authorId
+    if (!isOwner && col.reviewStatus !== 'approved') {
+      throw app.httpErrors.notFound()
+    }
+    const dto: any = {
       id: col.id,
       title: col.title,
       description: col.description,
@@ -81,9 +87,15 @@ export function registerColumnRoutes(app: FastifyInstance) {
       updatedAt: col.updatedAt,
       author: col.author ? { id: col.author.id, name: col.author.nickname, avatar: col.author.avatar } : undefined,
     }
+    // 为作者本人附加审核状态和原因
+    if (isOwner) {
+      dto.reviewStatus = (col as any).reviewStatus || 'pending'
+      dto.reviewNote = (col as any).reviewNote || null
+    }
+    return dto
   })
 
-  // ── 创建专栏 ──────────────────────────────────────────────────────────────
+  // ── 创建专栏 ──────────────────────────────────────────────────────────────────
   app.post('/columns', { preHandler: app.authenticate }, async (req) => {
     const body = CreateColumn.parse(req.body)
     const col = await app.prisma.column.create({
@@ -95,9 +107,10 @@ export function registerColumnRoutes(app: FastifyInstance) {
         pricing: body.pricing,
         price: body.price,
         frequency: body.frequency || null,
+        reviewStatus: 'pending',  // 先审后发：新专栏默认待审核
       },
     })
-    return { id: col.id, status: col.status, message: '专栏已创建成功' }
+    return { id: col.id, status: col.status, reviewStatus: 'pending', message: '专栏已创建，等待管理员审核后将在社区展示' }
   })
 
   // ── 更新专栏 ──────────────────────────────────────────────────────────────
@@ -115,9 +128,11 @@ export function registerColumnRoutes(app: FastifyInstance) {
         pricing: body.pricing,
         price: body.price,
         frequency: body.frequency,
+        reviewStatus: 'pending',  // 修改后重新进入审核
+        reviewNote: null,
       },
     })
-    return { id: updated.id, status: updated.status }
+    return { id: updated.id, status: updated.status, reviewStatus: 'pending', message: '专栏已修改，等待管理员重新审核' }
   })
 
   // ── 删除专栏 ──────────────────────────────────────────────────────────────

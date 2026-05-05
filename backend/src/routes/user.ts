@@ -755,18 +755,21 @@ export function registerUserRoutes(app: FastifyInstance) {
       const services = await app.prisma.service.findMany({
         where: { authorId: userId },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, title: true, status: true, createdAt: true, cover: true }
+        select: { id: true, title: true, status: true, reviewStatus: true, reviewNote: true, publishedWithSuggestion: true, createdAt: true, cover: true }
       })
       services.forEach((s: any) => {
-        const reviewStatus = s.status === 'ACTIVE' ? 'approved'
+        // 优先使用 reviewStatus 字段，降级到 status 推断
+        const reviewSt = s.reviewStatus
+          ? s.reviewStatus
+          : s.status === 'ACTIVE' ? 'approved'
           : s.status === 'REJECTED' ? 'rejected'
           : s.status === 'DRAFT' ? 'suggested'
           : 'pending'
         results.push({
           id: s.id, kind: 'service', title: s.title,
-          reviewStatus,
-          reviewNote: null,
-          publishedWithSuggestion: false,
+          reviewStatus: reviewSt,
+          reviewNote: s.reviewNote || null,
+          publishedWithSuggestion: s.publishedWithSuggestion || false,
           cover: s.cover || null,
           createdAt: s.createdAt, publishedAt: null,
           refUrl: `/plaza/services/${s.id}`

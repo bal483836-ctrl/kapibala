@@ -41,6 +41,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
             where: {
               deletedAt: null,
               visibility: 'PUBLIC',
+              reviewStatus: 'approved',  // 先审后发：搜索结果只展示审核通过的帖子
               OR: [{ title: ilike }, { excerpt: ilike }]
             },
             take: 10,
@@ -107,6 +108,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         ? app.prisma.service.findMany({
             where: {
               status: 'ACTIVE',
+              reviewStatus: 'approved',  // 先审后发：搜索结果只展示审核通过的服务
               OR: [{ title: ilike }, { description: ilike }]
             },
             take: 6,

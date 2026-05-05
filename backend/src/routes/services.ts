@@ -188,7 +188,8 @@ export function registerServiceRoutes(app: FastifyInstance) {
   // ── 服务列表 ──────────────────────────────────────────────────────────────
   app.get('/services', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
-    const where: Prisma.ServiceWhereInput = { status: 'ACTIVE' }
+    // 先审后发：只展示审核通过且状态为 ACTIVE 的服务
+    const where: Prisma.ServiceWhereInput = { status: 'ACTIVE', reviewStatus: 'approved' }
     if (q.kw) {
       where.OR = [
         { title: { contains: q.kw, mode: 'insensitive' } },
@@ -241,7 +242,8 @@ export function registerServiceRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string }
     const isPreview = (req.query as Record<string, string>).preview === '1'
     const service = await app.prisma.service.findFirst({
-      where: isPreview ? { id } : { id, status: 'ACTIVE' },
+      // 先审后发：非预览模式下只展示审核通过且状态为 ACTIVE 的服务（作者预览自己服务时不受限制）
+      where: isPreview ? { id } : { id, status: 'ACTIVE', reviewStatus: 'approved' },
       include: {
         author: { select: { id: true, nickname: true, avatar: true, bio: true, level: true } },
         orders: {
@@ -317,7 +319,8 @@ export function registerServiceRoutes(app: FastifyInstance) {
       requirement: z.string().optional(),
     }).parse(req.body)
 
-    const service = await app.prisma.service.findFirst({ where: { id, status: 'ACTIVE' } })
+    // 只能购买审核通过且状态为 ACTIVE 的服务
+    const service = await app.prisma.service.findFirst({ where: { id, status: 'ACTIVE', reviewStatus: 'approved' } })
     if (!service) throw app.httpErrors.notFound()
     if (service.authorId === req.user!.sub) throw app.httpErrors.badRequest('不能购买自己的服务')
 

@@ -214,11 +214,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/models/:id', async (req) => {
+  app.get('/models/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const model = await app.prisma.model.findUnique({ where: { id }, include: { author: true } })
     if (!model) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'model', model.id)
+    // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
+    const isOwner = req.user?.sub === model.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'model', model.id)
 
     return {
       id: model.id,
@@ -311,11 +313,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/datasets/:id', async (req) => {
+  app.get('/datasets/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const dataset = await app.prisma.dataset.findUnique({ where: { id }, include: { author: true } })
     if (!dataset) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'dataset', dataset.id)
+    // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
+    const isOwner = req.user?.sub === dataset.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'dataset', dataset.id)
     const fields = inferDatasetFields(dataset.tags)
     return {
       id: dataset.id,
@@ -408,7 +412,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/tools/:id', async (req) => {
+  app.get('/tools/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const tool = await app.prisma.tool.findFirst({
       where: { OR: [{ id }, { slug: id }] },
@@ -419,7 +423,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       }
     })
     if (!tool) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'tool', tool.id)
+    // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
+    const isOwner = req.user?.sub === tool.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'tool', tool.id)
     const reviewPayload = await buildToolReviewPayload(app, tool.id)
     return {
       id: tool.id,
@@ -529,11 +535,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/skills/:id', async (req) => {
+  app.get('/skills/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: true } })
     if (!skill) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'skill', skill.id)
+    // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
+    const isOwner = req.user?.sub === skill.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'skill', skill.id)
     return {
       id: skill.id,
       name: skill.name,
@@ -604,11 +612,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/mcp/:id', async (req) => {
+  app.get('/mcp/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const server = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: true } })
     if (!server) throw app.httpErrors.notFound()
-    await ensureResourceVisible(app, 'mcp', server.id)
+    // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
+    const isOwner = req.user?.sub === server.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'mcp', server.id)
     return {
       id: server.id,
       name: server.name,
@@ -678,14 +688,22 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/videos/:id', async (req) => {
+  app.get('/videos/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const isPreview = (req.query as Record<string, string>).preview === '1'
     const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
     if (!video || (!video.publishedAt && !isPreview)) throw app.httpErrors.notFound()
-    if (!isPreview) await ensureResourceVisible(app, 'video', video.id)
+    // 先审后发：作者本人可查看未审核视频，其他人必须审核通过
+    const isOwner = req.user?.sub === video.authorId
+    if (!isPreview && !isOwner) await ensureResourceVisible(app, 'video', video.id)
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
-    return video
+    const dto = { ...video } as any
+    // 为作者本人附加审核状态信息
+    if (isOwner) {
+      dto.reviewStatus = (video as any).reviewStatus || 'pending'
+      dto.reviewNote = (video as any).reviewNote || null
+    }
+    return dto
   })
   // ── 创建模型 ──────────────────────────────────────────────────────────────
   app.post('/models', { preHandler: app.authenticate }, async (req) => {
@@ -1037,7 +1055,6 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/ideas/:id', { preHandler: app.optionalAuth }, async (req) => {
     const { id } = req.params as { id: string }
-    await ensureResourceVisible(app, 'idea', id)
     const userId = req.user?.sub
 
     const idea = await app.prisma.idea.findUnique({
@@ -1045,6 +1062,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
       include: { author: { select: { id: true, nickname: true, avatar: true, username: true } } }
     })
     if (!idea) throw app.httpErrors.notFound()
+    // 先审后发：作者本人可查看未审核 Idea，其他人必须审核通过
+    const isOwner = userId === idea.authorId
+    if (!isOwner) await ensureResourceVisible(app, 'idea', id)
 
     // 更新浏览数
     await app.prisma.idea.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => {})

@@ -64,7 +64,8 @@ export function registerPostRoutes(app: FastifyInstance) {
       .parse(req.query)
 
     // 排除公告类型帖子：公告由管理员独立管理，不应出现在社区帖子流中
-    const where: any = { deletedAt: null, visibility: 'PUBLIC', type: { not: 'ANNOUNCEMENT' } }
+    // 先审后发：只展示审核通过的帖子（作者查看自己帖子时可看到所有状态）
+    const where: any = { deletedAt: null, visibility: 'PUBLIC', type: { not: 'ANNOUNCEMENT' }, reviewStatus: 'approved' }
     const useCache = shouldCachePublicPostsQuery(q, req.user?.sub)
     const cacheKey = useCache ? getPublicPostsCacheKey(q) : null
     if (q.tag) where.tags = { has: q.tag }
@@ -127,7 +128,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     if (cached) return cached
 
     const list = await app.prisma.post.findMany({
-      where: { deletedAt: null, visibility: 'PUBLIC' },
+      where: { deletedAt: null, visibility: 'PUBLIC', reviewStatus: 'approved' },
       orderBy: [{ score: 'desc' }],
       take: 10,
       include: { author: true }
@@ -144,7 +145,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     const rows = await app.prisma
       .$queryRaw<Array<{ tag: string; count: bigint }>>`
         SELECT unnest(tags) AS tag, COUNT(*)::bigint AS count
-        FROM "Post" WHERE "deletedAt" IS NULL AND visibility = 'PUBLIC'
+        FROM "Post" WHERE "deletedAt" IS NULL AND visibility = 'PUBLIC' AND "reviewStatus" = 'approved'
         GROUP BY tag ORDER BY count DESC LIMIT 16
       `
       .catch(() => [])
@@ -167,9 +168,20 @@ export function registerPostRoutes(app: FastifyInstance) {
     })
     if (!post || post.deletedAt) throw app.httpErrors.notFound()
 
+    // 先审后发：非作者本人访问未审核通过的帖子时返回 404
+    const isOwner = req.user?.sub === post.authorId
+    if (!isOwner && post.reviewStatus !== 'approved') {
+      throw app.httpErrors.notFound()
+    }
+
     app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
 
     const dto = postToDto(post) as any
+    // 为作者本人附加审核状态和原因
+    if (isOwner) {
+      dto.reviewStatus = post.reviewStatus || 'pending'
+      dto.reviewNote = (post as any).reviewNote || null
+    }
     if (req.user?.sub) {
       const [liked, saved] = await Promise.all([
         app.prisma.like.findFirst({ where: { userId: req.user.sub, postId: id } }),
@@ -195,12 +207,16 @@ export function registerPostRoutes(app: FastifyInstance) {
         type: body.type.toUpperCase() as any,
         category: body.category,
         visibility: body.visibility.toUpperCase() as any,
+        reviewStatus: 'pending',  // 先审后发：新帖子默认待审核
         publishedAt: new Date()
       },
       include: { author: true }
     })
     await cacheDel('posts:hot', 'tags:trending')
-    return postToDto(post)
+    const dto = postToDto(post) as any
+    dto.reviewStatus = 'pending'
+    dto.message = '内容已提交，等待管理员审核后将在社区展示'
+    return dto
   })
 
   app.put('/posts/:id', { preHandler: app.authenticate }, async (req) => {
@@ -214,12 +230,17 @@ export function registerPostRoutes(app: FastifyInstance) {
       data: {
         ...body,
         type: body.type ? (body.type.toUpperCase() as any) : undefined,
-        visibility: body.visibility ? (body.visibility.toUpperCase() as any) : undefined
+        visibility: body.visibility ? (body.visibility.toUpperCase() as any) : undefined,
+        reviewStatus: 'pending',  // 修改后重新进入审核
+        reviewNote: null,
       },
       include: { author: true }
     })
     await cacheDel('posts:hot')
-    return postToDto(post)
+    const dto = postToDto(post) as any
+    dto.reviewStatus = 'pending'
+    dto.message = '内容已修改，等待管理员重新审核'
+    return dto
   })
 
   app.delete('/posts/:id', { preHandler: app.authenticate }, async (req) => {
