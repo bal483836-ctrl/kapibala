@@ -2861,8 +2861,12 @@ function serializeMarketModel(item: any) {
     modelKey: item.modelKey,
     provider: item.provider,
     vendor: item.vendor ?? null,
+    modelType: item.modelType ?? '',
     name: item.name,
     description: item.description,
+    inputPriceCny: item.inputPriceCny ?? 0,
+    outputPriceCny: item.outputPriceCny ?? 0,
+    platformFeeRate: item.platformFeeRate ?? 0.03,
     inputPriceText: item.inputPriceText,
     outputPriceText: item.outputPriceText,
     contextWindow: item.contextWindow,
@@ -2891,8 +2895,12 @@ const MarketModelBodySchema = z.object({
   modelKey: z.string().min(1).max(100),
   provider: z.string().min(1).max(100),
   vendor: z.string().max(100).optional().nullable(),
+  modelType: z.string().max(50).default(''),
   name: z.string().min(1).max(200),
   description: z.string().max(1000).default(''),
+  inputPriceCny: z.number().min(0).default(0),
+  outputPriceCny: z.number().min(0).default(0),
+  platformFeeRate: z.number().min(0).max(1).default(0.03),
   inputPriceText: z.string().max(50).default(''),
   outputPriceText: z.string().max(50).default(''),
   contextWindow: z.string().max(50).default(''),
@@ -2925,14 +2933,15 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
     const q = z.object({
       page: z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(100).default(50),
-      query: z.string().optional(),
+       query: z.string().optional(),
       status: z.string().default('all'),
       provider: z.string().optional(),
+      modelType: z.string().optional(),
     }).parse(req.query)
-
     const where: any = {}
     if (q.status !== 'all') where.status = q.status
     if (q.provider && q.provider !== 'all') where.provider = { contains: q.provider, mode: 'insensitive' }
+    if (q.modelType && q.modelType !== 'all') where.modelType = { equals: q.modelType, mode: 'insensitive' }
     if (q.query) {
       where.OR = [
         { name: { contains: q.query, mode: 'insensitive' } },

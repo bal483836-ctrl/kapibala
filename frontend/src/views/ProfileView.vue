@@ -468,6 +468,7 @@ if (typeof document !== 'undefined') {
 const apiRouteExpandedId = ref('scene-note-helper')
 const apiMarketQuery = ref('')
 const apiMarketProvider = ref('all')
+const apiMarketModelType = ref('all')
 const apiMarketCapability = ref('all')
 const apiMarketBilling = ref<'metered' | 'subscription'>('metered')
 const apiSelectedModelId = ref('gpt-4o')
@@ -1368,10 +1369,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'gpt-4o',
     provider: 'OpenAI',
     vendor: 'OpenAI',
+    modelType: 'openai',
     name: 'gpt-4o',
     description: '旗舰多模态模型，支持图像理解与复杂生成。',
-    inputPriceText: '$2.50/1M',
-    outputPriceText: '$10.00/1M',
+    inputPriceCny: 18.0,
+    outputPriceCny: 72.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥18.54/1M',
+    outputPriceText: '¥74.16/1M',
     rating: 4.8,
     ratingCount: 128000,
     contextWindow: '128K',
@@ -1398,10 +1403,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'gpt-4o-mini',
     provider: 'OpenAI',
     vendor: 'OpenAI',
+    modelType: 'openai',
     name: 'gpt-4o-mini',
     description: '轻量高效，适合高频低成本场景。',
-    inputPriceText: '$0.15/1M',
-    outputPriceText: '$0.60/1M',
+    inputPriceCny: 1.08,
+    outputPriceCny: 4.32,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥1.11/1M',
+    outputPriceText: '¥4.45/1M',
     rating: 4.5,
     ratingCount: 128000,
     contextWindow: '128K',
@@ -1415,10 +1424,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'o1',
     provider: 'OpenAI',
     vendor: 'OpenAI',
+    modelType: 'openai',
     name: 'o1',
     description: '思考增强型模型，数学/科学/代码复杂问题首选。',
-    inputPriceText: '$15.00/1M',
-    outputPriceText: '$60.00/1M',
+    inputPriceCny: 108.0,
+    outputPriceCny: 432.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥111.24/1M',
+    outputPriceText: '¥444.96/1M',
     rating: 4.9,
     ratingCount: 200000,
     contextWindow: '200K',
@@ -1432,10 +1445,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'claude-3-5-sonnet',
     provider: 'Anthropic',
     vendor: 'Anthropic',
+    modelType: 'anthropic',
     name: 'claude-3-5-sonnet',
     description: '代码能力顶尖，长文档理解与安全性俱佳。',
-    inputPriceText: '$3.00/1M',
-    outputPriceText: '$15.00/1M',
+    inputPriceCny: 21.6,
+    outputPriceCny: 108.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥22.25/1M',
+    outputPriceText: '¥111.24/1M',
     rating: 4.9,
     ratingCount: 200000,
     contextWindow: '200K',
@@ -1449,10 +1466,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'deepseek-v3',
     provider: 'DeepSeek',
     vendor: 'DeepSeek',
+    modelType: 'deepseek',
     name: 'DeepSeek-V3',
     description: '国产旗舰，中文理解极强，性价比出色。',
-    inputPriceText: '$0.27/1M',
-    outputPriceText: '$1.10/1M',
+    inputPriceCny: 2.0,
+    outputPriceCny: 8.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥2.06/1M',
+    outputPriceText: '¥8.24/1M',
     rating: 4.8,
     ratingCount: 128000,
     contextWindow: '128K',
@@ -1466,10 +1487,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'deepseek-r1',
     provider: 'DeepSeek',
     vendor: 'DeepSeek',
+    modelType: 'deepseek',
     name: 'DeepSeek-R1',
     description: '开源推理模型，数学竞赛级别能力突出。',
-    inputPriceText: '$0.55/1M',
-    outputPriceText: '$2.19/1M',
+    inputPriceCny: 4.0,
+    outputPriceCny: 16.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥4.12/1M',
+    outputPriceText: '¥16.48/1M',
     rating: 4.8,
     ratingCount: 128000,
     contextWindow: '128K',
@@ -1483,10 +1508,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'gemini-2-0-flash',
     provider: 'Google',
     vendor: 'Google',
+    modelType: 'google',
     name: 'gemini-2.0-flash',
     description: '超快多模态模型，适合轻量交互场景。',
-    inputPriceText: '$0.10/1M',
-    outputPriceText: '$0.40/1M',
+    inputPriceCny: 0.5,
+    outputPriceCny: 2.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥0.52/1M',
+    outputPriceText: '¥2.06/1M',
     rating: 4.7,
     ratingCount: 86000,
     contextWindow: '1M',
@@ -1500,10 +1529,14 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
     id: 'qwen2-5-72b',
     provider: 'Qwen',
     vendor: '通义千问',
+    modelType: 'qwen',
     name: 'qwen2.5-72b',
     description: '中文理解与代码生成均衡，企业落地友好，可灵活私有化。',
-    inputPriceText: '$0.60/1M',
-    outputPriceText: '$2.40/1M',
+    inputPriceCny: 4.0,
+    outputPriceCny: 12.0,
+    platformFeeRate: 0.03,
+    inputPriceText: '¥4.12/1M',
+    outputPriceText: '¥12.36/1M',
     rating: 4.8,
     ratingCount: 92000,
     contextWindow: '128K',
@@ -1532,12 +1565,13 @@ const apiMarketTitle = computed(() => ({
 const filteredApiMarketItems = computed(() => apiMarketItems.value.filter((item) => {
   const keyword = apiMarketQuery.value.trim().toLowerCase()
   const providerMatch = apiMarketProvider.value === 'all' || String(item.provider || '').toLowerCase() === apiMarketProvider.value
+  const modelTypeMatch = apiMarketModelType.value === 'all' || String(item.modelType || '').toLowerCase() === apiMarketModelType.value
   const capabilityMatch = apiMarketCapability.value === 'all' || [item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(apiMarketCapability.value)
   const billingMatch = apiMarketBilling.value === 'subscription'
     ? String(item.inputPriceText || '').includes('订阅')
     : !String(item.inputPriceText || '').includes('订阅')
   const keywordMatch = !keyword || [item.name, item.provider, item.description, ...(item.capabilityTags || [])].join(' ').toLowerCase().includes(keyword)
-  return providerMatch && capabilityMatch && billingMatch && keywordMatch
+  return providerMatch && modelTypeMatch && capabilityMatch && billingMatch && keywordMatch
 }))
 
 
@@ -3596,29 +3630,40 @@ onUnmounted(() => {
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">供应商</div>
                 <button class="api-filter-item" :class="{ on: apiMarketProvider === 'all' }" @click="apiMarketProvider = 'all'">全部供应商 <span>{{ apiMarketItems.length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'openai' }" @click="apiMarketProvider = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => item.provider === 'OpenAI').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'anthropic' }" @click="apiMarketProvider = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => item.provider === 'Anthropic').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'google' }" @click="apiMarketProvider = 'google'">Google <span>{{ apiMarketItems.filter(item => item.provider === 'Google').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'deepseek' }" @click="apiMarketProvider = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => item.provider === 'DeepSeek').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'qwen' }" @click="apiMarketProvider = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => item.provider === 'Qwen' || item.provider === '通义千问').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'openai' }" @click="apiMarketProvider = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'openai').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'anthropic' }" @click="apiMarketProvider = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'anthropic').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'google' }" @click="apiMarketProvider = 'google'">Google <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'google').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'deepseek' }" @click="apiMarketProvider = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'deepseek').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'kimi' }" @click="apiMarketProvider = 'kimi'">Kimi <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'kimi' || String(item.provider || '').toLowerCase() === 'moonshot').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'qwen' }" @click="apiMarketProvider = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'qwen' || item.provider === '通义千问').length }}</span></button>
+              </div>
+              <div class="api-market-filter-group">
+                <div class="api-market-filter-title">模型类型</div>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'all' }" @click="apiMarketModelType = 'all'">全部类型 <span>{{ apiMarketItems.length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'deepseek' }" @click="apiMarketModelType = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'deepseek').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'kimi' }" @click="apiMarketModelType = 'kimi'">Kimi <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'kimi').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'openai' }" @click="apiMarketModelType = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'openai').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'anthropic' }" @click="apiMarketModelType = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'anthropic').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'google' }" @click="apiMarketModelType = 'google'">Google <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'google').length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'qwen' }" @click="apiMarketModelType = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'qwen').length }}</span></button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">能力</div>
                 <button class="api-filter-item" :class="{ on: apiMarketCapability === 'all' }" @click="apiMarketCapability = 'all'">全部 <span>{{ apiMarketItems.length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '对话' }" @click="apiMarketCapability = '对话'">对话 <span>15</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '代码' }" @click="apiMarketCapability = '代码'">代码 <span>8</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '视觉' }" @click="apiMarketCapability = '视觉'">视觉 <span>6</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '推理' }" @click="apiMarketCapability = '推理'">推理 <span>4</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '对话' }" @click="apiMarketCapability = '对话'">对话 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('对话'))).length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '代码' }" @click="apiMarketCapability = '代码'">代码 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('代码'))).length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '视觉' }" @click="apiMarketCapability = '视觉'">视觉 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('视觉'))).length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketCapability === '推理' }" @click="apiMarketCapability = '推理'">推理 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('推理'))).length }}</span></button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">计费类型</div>
-                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'metered' }" @click="apiMarketBilling = 'metered'">按量计费 <span>18</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'subscription' }" @click="apiMarketBilling = 'subscription'">包月订阅 <span>2</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'metered' }" @click="apiMarketBilling = 'metered'">按量计费 <span>{{ apiMarketItems.length }}</span></button>
+                <button class="api-filter-item" :class="{ on: apiMarketBilling === 'subscription' }" @click="apiMarketBilling = 'subscription'">包月订阅 <span>0</span></button>
               </div>
               <div class="api-market-endpoint-card">
                 <div class="api-market-endpoint-title">统一 API 端点</div>
-                <div class="api-market-endpoint-value" @click="copyText('https://api.kapibala.ai/v1', '已复制 API 端点')">https://api.kapibala.ai/v1</div>
-                <div class="api-market-endpoint-sub">兼容 OpenAI 格式</div>
+                <div class="api-market-endpoint-value" @click="copyText(apiCenter?.market?.endpoint || 'https://api.kapibala.ai/v1', '已复制 API 端点')">{{ apiCenter?.market?.endpoint || 'https://api.kapibala.ai/v1' }}</div>
+                <div class="api-market-endpoint-sub">兼容 OpenAI 格式·平台收取 3% 手续费</div>
               </div>
             </aside>
 
@@ -3627,7 +3672,7 @@ onUnmounted(() => {
                 <div>
                   <div class="section-title section-tight">{{ apiMarketTitle }} <span class="api-market-total">共 {{ filteredApiMarketItems.length }} 个模型</span></div>
                 </div>
-                <button class="btn btn-g btn-xs" @click="apiMarketProvider = 'all'; apiMarketCapability = 'all'; apiMarketBilling = 'metered'; apiMarketQuery = ''">全部重置</button>
+                <button class="btn btn-g btn-xs" @click="apiMarketProvider = 'all'; apiMarketModelType = 'all'; apiMarketCapability = 'all'; apiMarketBilling = 'metered'; apiMarketQuery = ''">全部重置</button>
               </div>
 
               <div v-if="filteredApiMarketItems.length" class="api-market-list-stack">
@@ -3647,8 +3692,8 @@ onUnmounted(() => {
                       </div>
                     </div>
                     <div class="api-market-model-price">
-                      <div><span>输入</span><strong>{{ model.inputPriceText }}</strong></div>
-                      <div><span>输出</span><strong>{{ model.outputPriceText }}</strong></div>
+                      <div><span>输入</span><strong>{{ model.inputPriceCny ? ('¥' + (model.inputPriceCny * (1 + (model.platformFeeRate || 0.03))).toFixed(2) + '/1M') : model.inputPriceText }}</strong></div>
+                      <div><span>输出</span><strong>{{ model.outputPriceCny ? ('¥' + (model.outputPriceCny * (1 + (model.platformFeeRate || 0.03))).toFixed(2) + '/1M') : model.outputPriceText }}</strong></div>
                     </div>
                     <div class="api-market-model-rating">
                       <div class="api-market-rating-stars">{{ formatRatingStars(model.rating) }}</div>

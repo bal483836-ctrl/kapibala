@@ -1200,50 +1200,67 @@ export function registerWalletRoutes(app: FastifyInstance) {
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
       })
       if (dbItems.length > 0) {
-        items = dbItems.map((m) => ({
-          id: m.modelKey,
-          provider: m.provider,
-          vendor: m.vendor ?? undefined,
-          name: m.name,
-          description: m.description,
-          inputPriceText: m.inputPriceText,
-          outputPriceText: m.outputPriceText,
-          rating: m.rating,
-          ratingCount: m.ratingCount,
-          contextWindow: m.contextWindow,
-          latencyText: m.latencyText,
-          successRateText: m.successRateText,
-          maxOutputText: m.maxOutputText,
-          capabilityTags: Array.isArray(m.capabilityTags) ? m.capabilityTags : [],
-          useCases: Array.isArray(m.useCases) ? m.useCases : [],
-          modalities: Array.isArray(m.modalities) ? m.modalities : [],
-          trainingCutoff: m.trainingCutoff ?? undefined,
-          rpmLimitText: m.rpmLimitText ?? undefined,
-          tpmLimitText: m.tpmLimitText ?? undefined,
-          concurrencyText: m.concurrencyText ?? undefined,
-          featureSupportText: m.featureSupportText ?? undefined,
-          communityReview: m.communityReview ?? undefined,
-          status: m.status,
-        }))
+        items = dbItems.map((m) => {
+          const feeRate = (m as any).platformFeeRate ?? 0.03
+          const inputCny = (m as any).inputPriceCny ?? 0
+          const outputCny = (m as any).outputPriceCny ?? 0
+          const computedInputText = inputCny > 0 ? `¥${(inputCny * (1 + feeRate)).toFixed(2)}/1M tokens` : m.inputPriceText
+          const computedOutputText = outputCny > 0 ? `¥${(outputCny * (1 + feeRate)).toFixed(2)}/1M tokens` : m.outputPriceText
+          return {
+            id: m.modelKey,
+            provider: m.provider,
+            vendor: m.vendor ?? undefined,
+            modelType: (m as any).modelType ?? '',
+            name: m.name,
+            description: m.description,
+            inputPriceCny: inputCny,
+            outputPriceCny: outputCny,
+            platformFeeRate: feeRate,
+            inputPriceText: computedInputText,
+            outputPriceText: computedOutputText,
+            rating: m.rating,
+            ratingCount: m.ratingCount,
+            contextWindow: m.contextWindow,
+            latencyText: m.latencyText,
+            successRateText: m.successRateText,
+            maxOutputText: m.maxOutputText,
+            capabilityTags: Array.isArray(m.capabilityTags) ? m.capabilityTags : [],
+            useCases: Array.isArray(m.useCases) ? m.useCases : [],
+            modalities: Array.isArray(m.modalities) ? m.modalities : [],
+            trainingCutoff: m.trainingCutoff ?? undefined,
+            rpmLimitText: m.rpmLimitText ?? undefined,
+            tpmLimitText: m.tpmLimitText ?? undefined,
+            concurrencyText: m.concurrencyText ?? undefined,
+            featureSupportText: m.featureSupportText ?? undefined,
+            communityReview: m.communityReview ?? undefined,
+            status: m.status,
+          }
+        })
       }
     } catch {
       // 表不存在时回退到默认数据
     }
 
-    // 如果数据库为空，使用内置默认数据
+    // 如果数据库为空，使用内置默认数据（真实价格 + 3%手续费）
     if (items.length === 0) {
+      const fee = 1.03 // 3%手续费
       items = [
-        // ── DeepSeek 系列（真实数据） ──
-        { id: 'deepseek-v4-pro', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek V4 Pro', description: '最新旗舰推理模型，1M上下文窗口，384K最大输出，支持深度思考和工具调用，综合能力最强。', inputPriceText: '¥3/1M tokens', outputPriceText: '¥6/1M tokens', rating: 4.9, ratingCount: 210000, contextWindow: '1M', latencyText: '450ms', successRateText: '99.3%', maxOutputText: '384K', capabilityTags: ['推理', '工具调用', '深度思考', '超长上下文'], modalities: ['文本'], trainingCutoff: '2025年5月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式 / ✓ 思考模式', status: 'connected', communityReview: { author: 'ai_researcher', content: 'V4 Pro 推理能力极强，数学和代码任务表现超越 o3，价格还很便宜。', ageLabel: '1天前' } },
-        { id: 'deepseek-v4-flash', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek V4 Flash', description: '高性价比旗舰，1M上下文，极低输入成本（¥0.8/1M），适合大规模调用和日常任务。', inputPriceText: '¥0.8/1M tokens', outputPriceText: '¥2/1M tokens', rating: 4.8, ratingCount: 185000, contextWindow: '1M', latencyText: '220ms', successRateText: '99.5%', maxOutputText: '384K', capabilityTags: ['超低价', '超长上下文', '工具调用'], modalities: ['文本'], trainingCutoff: '2025年5月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式', status: 'connected', communityReview: { author: 'startup_cto', content: '日常任务首选，性价比无敌，输入成本几乎可以忽略不计。', ageLabel: '3天前' } },
-        { id: 'deepseek-chat', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek V3 (Chat)', description: '通用对话模型，128K上下文，中文理解极强，性价比出色，适合日常对话和内容生成。', inputPriceText: '¥1/1M tokens', outputPriceText: '¥2/1M tokens', rating: 4.8, ratingCount: 156000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '8K', capabilityTags: ['中文优化', '超低价', '函数调用'], modalities: ['文本'], trainingCutoff: '2025年3月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式 / ✓ FIM补全', status: 'connected' },
-        { id: 'deepseek-reasoner', provider: 'DeepSeek', vendor: 'DeepSeek', name: 'DeepSeek R1', description: '开源推理模型，数学竞赛级别能力，支持思维链输出，适合复杂逻辑和科学计算。', inputPriceText: '¥3/1M tokens', outputPriceText: '¥6/1M tokens', rating: 4.8, ratingCount: 142000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8K', capabilityTags: ['推理', '数学', '思维链'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 思维链输出', status: 'connected' },
-        // ── Kimi/Moonshot 系列（真实数据） ──
-        { id: 'kimi-k2.6', provider: 'Kimi', vendor: 'Moonshot AI', name: 'Kimi K2.6', description: '最新旗舰多模态模型，支持文本/图片/视频理解，256K上下文，综合能力顶尖。', inputPriceText: '¥4.2/1M tokens', outputPriceText: '¥18/1M tokens', rating: 4.9, ratingCount: 98000, contextWindow: '256K', latencyText: '380ms', successRateText: '99.1%', maxOutputText: '16K', capabilityTags: ['多模态', '视觉', '视频理解', '长上下文'], modalities: ['文本', '图像', '视频'], trainingCutoff: '2025年4月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 图片理解 / ✓ 视频理解 / ✓ 函数调用', status: 'connected', communityReview: { author: 'multimodal_dev', content: '视频理解能力很强，图文混合任务效果出色，中文交互体验一流。', ageLabel: '2天前' } },
-        { id: 'kimi-k2.5', provider: 'Kimi', vendor: 'Moonshot AI', name: 'Kimi K2.5', description: '多模态模型，支持思考模式和联网搜索，128K上下文，性价比高。', inputPriceText: '¥2.1/1M tokens', outputPriceText: '¥9/1M tokens', rating: 4.7, ratingCount: 86000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.0%', maxOutputText: '16K', capabilityTags: ['多模态', '联网搜索', '思考模式'], modalities: ['文本', '图像'], trainingCutoff: '2025年2月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 图片理解 / ✓ 联网搜索 / ✓ 思考模式', status: 'connected' },
-        { id: 'kimi-k2-0905-preview', provider: 'Kimi', vendor: 'Moonshot AI', name: 'Kimi K2', description: 'Agent编码增强模型，128K上下文，适合工具调用、代码生成和复杂任务编排。', inputPriceText: '¥2.1/1M tokens', outputPriceText: '¥9/1M tokens', rating: 4.7, ratingCount: 72000, contextWindow: '128K', latencyText: '350ms', successRateText: '98.9%', maxOutputText: '16K', capabilityTags: ['Agent', '代码', '工具调用'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 函数调用 / ✓ Agent模式', status: 'connected' },
-        { id: 'kimi-k2-thinking', provider: 'Kimi', vendor: 'Moonshot AI', name: 'Kimi K2 Thinking', description: '深度推理模型，支持思维链输出，适合数学、逻辑和复杂分析任务。', inputPriceText: '¥4.2/1M tokens', outputPriceText: '¥18/1M tokens', rating: 4.8, ratingCount: 65000, contextWindow: '128K', latencyText: '580ms', successRateText: '98.7%', maxOutputText: '16K', capabilityTags: ['推理', '思维链', '数学'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '60 req/min', tpmLimitText: '500K tokens/min', concurrencyText: '30', featureSupportText: '✓ 思维链输出 / ✓ 深度推理', status: 'connected' },
-        { id: 'moonshot-v1-128k', provider: 'Kimi', vendor: 'Moonshot AI', name: 'Moonshot V1 128K', description: '经典长文本模型，128K超长上下文，适合文档分析和长文本处理。', inputPriceText: '¥60/1M tokens', outputPriceText: '¥60/1M tokens', rating: 4.5, ratingCount: 120000, contextWindow: '128K', latencyText: '400ms', successRateText: '99.0%', maxOutputText: '4K', capabilityTags: ['长文本', '文档分析'], modalities: ['文本'], trainingCutoff: '2024年6月', rpmLimitText: '60 req/min', tpmLimitText: '500K tokens/min', concurrencyText: '30', featureSupportText: '✓ 超长上下文', status: 'available' },
+        // ── DeepSeek 系列 ──
+        { id: 'deepseek-v4-pro', provider: 'DeepSeek', vendor: 'DeepSeek', modelType: 'deepseek', name: 'DeepSeek V4 Pro', description: '最新旗舰推理模型，1M上下文窗口，384K最大输出，支持深度思考和工具调用。', inputPriceCny: 1.05, outputPriceCny: 25.3, platformFeeRate: 0.03, inputPriceText: `¥${(1.05*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(25.3*fee).toFixed(2)}/1M tokens`, rating: 4.9, ratingCount: 210000, contextWindow: '1M', latencyText: '450ms', successRateText: '99.3%', maxOutputText: '384K', capabilityTags: ['推理', '工具调用', '深度思考', '超长上下文'], modalities: ['文本'], trainingCutoff: '2025年5月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式 / ✓ 思考模式', status: 'connected', communityReview: { author: 'ai_researcher', content: 'V4 Pro 推理能力极强，数学和代码任务表现超越 o3，价格还很便宜。', ageLabel: '1天前' } },
+        { id: 'deepseek-v4-flash', provider: 'DeepSeek', vendor: 'DeepSeek', modelType: 'deepseek', name: 'DeepSeek V4 Flash', description: '高性价比旗舰，1M上下文，极低输入成本，适合大规模调用和日常任务。', inputPriceCny: 0.20, outputPriceCny: 2.0, platformFeeRate: 0.03, inputPriceText: `¥${(0.20*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(2.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 185000, contextWindow: '1M', latencyText: '220ms', successRateText: '99.5%', maxOutputText: '384K', capabilityTags: ['超低价', '超长上下文', '工具调用'], modalities: ['文本'], trainingCutoff: '2025年5月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式', status: 'connected', communityReview: { author: 'startup_cto', content: '日常任务首选，性价比无敌，输入成本几乎可以忽略不计。', ageLabel: '3天前' } },
+        { id: 'deepseek-chat', provider: 'DeepSeek', vendor: 'DeepSeek', modelType: 'deepseek', name: 'DeepSeek V3 (Chat)', description: '通用对话模型，128K上下文，中文理解极强，性价比出色。', inputPriceCny: 1.0, outputPriceCny: 2.0, platformFeeRate: 0.03, inputPriceText: `¥${(1.0*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(2.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 156000, contextWindow: '128K', latencyText: '280ms', successRateText: '99.2%', maxOutputText: '8K', capabilityTags: ['中文优化', '超低价', '函数调用'], modalities: ['文本'], trainingCutoff: '2025年3月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 函数调用 / ✓ JSON模式 / ✓ FIM补全', status: 'connected' },
+        { id: 'deepseek-reasoner', provider: 'DeepSeek', vendor: 'DeepSeek', modelType: 'deepseek', name: 'DeepSeek R1', description: '开源推理模型，数学竞赛级别能力，支持思维链输出。', inputPriceCny: 3.0, outputPriceCny: 6.0, platformFeeRate: 0.03, inputPriceText: `¥${(3.0*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(6.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 142000, contextWindow: '128K', latencyText: '540ms', successRateText: '98.8%', maxOutputText: '8K', capabilityTags: ['推理', '数学', '思维链'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '动态调整', tpmLimitText: '动态调整', concurrencyText: '动态', featureSupportText: '✓ 思维链输出', status: 'connected' },
+        // ── Kimi/Moonshot 系列 ──
+        { id: 'kimi-k2.6', provider: 'Kimi', vendor: 'Moonshot AI', modelType: 'kimi', name: 'Kimi K2.6', description: '最新旗舰多模态模型，支持文本/图片/视频理解，256K上下文。', inputPriceCny: 6.9, outputPriceCny: 29.0, platformFeeRate: 0.03, inputPriceText: `¥${(6.9*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(29.0*fee).toFixed(2)}/1M tokens`, rating: 4.9, ratingCount: 98000, contextWindow: '256K', latencyText: '380ms', successRateText: '99.1%', maxOutputText: '16K', capabilityTags: ['多模态', '视觉', '视频理解', '长上下文'], modalities: ['文本', '图像', '视频'], trainingCutoff: '2025年4月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 图片理解 / ✓ 视频理解 / ✓ 函数调用', status: 'connected', communityReview: { author: 'multimodal_dev', content: '视频理解能力很强，图文混合任务效果出色。', ageLabel: '2天前' } },
+        { id: 'kimi-k2.5', provider: 'Kimi', vendor: 'Moonshot AI', modelType: 'kimi', name: 'Kimi K2.5', description: '多模态模型，支持思考模式和联网搜索，128K上下文。', inputPriceCny: 4.4, outputPriceCny: 14.5, platformFeeRate: 0.03, inputPriceText: `¥${(4.4*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(14.5*fee).toFixed(2)}/1M tokens`, rating: 4.7, ratingCount: 86000, contextWindow: '128K', latencyText: '320ms', successRateText: '99.0%', maxOutputText: '16K', capabilityTags: ['多模态', '联网搜索', '思考模式'], modalities: ['文本', '图像'], trainingCutoff: '2025年2月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 图片理解 / ✓ 联网搜索 / ✓ 思考模式', status: 'connected' },
+        { id: 'kimi-k2-0905-preview', provider: 'Kimi', vendor: 'Moonshot AI', modelType: 'kimi', name: 'Kimi K2', description: 'Agent编码增强模型，128K上下文，适合工具调用和代码生成。', inputPriceCny: 2.1, outputPriceCny: 9.0, platformFeeRate: 0.03, inputPriceText: `¥${(2.1*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(9.0*fee).toFixed(2)}/1M tokens`, rating: 4.7, ratingCount: 72000, contextWindow: '128K', latencyText: '350ms', successRateText: '98.9%', maxOutputText: '16K', capabilityTags: ['Agent', '代码', '工具调用'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '100 req/min', tpmLimitText: '1M tokens/min', concurrencyText: '50', featureSupportText: '✓ 函数调用 / ✓ Agent模式', status: 'connected' },
+        { id: 'kimi-k2-thinking', provider: 'Kimi', vendor: 'Moonshot AI', modelType: 'kimi', name: 'Kimi K2 Thinking', description: '深度推理模型，支持思维链输出。', inputPriceCny: 4.2, outputPriceCny: 18.0, platformFeeRate: 0.03, inputPriceText: `¥${(4.2*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(18.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 65000, contextWindow: '128K', latencyText: '580ms', successRateText: '98.7%', maxOutputText: '16K', capabilityTags: ['推理', '思维链', '数学'], modalities: ['文本'], trainingCutoff: '2025年1月', rpmLimitText: '60 req/min', tpmLimitText: '500K tokens/min', concurrencyText: '30', featureSupportText: '✓ 思维链输出 / ✓ 深度推理', status: 'connected' },
+        // ── OpenAI 系列 ──
+        { id: 'gpt-4.1', provider: 'OpenAI', vendor: 'OpenAI', modelType: 'openai', name: 'GPT-4.1', description: '最新旗舰模型，128K上下文，适合高质量生成与复杂对话。', inputPriceCny: 14.5, outputPriceCny: 58.0, platformFeeRate: 0.03, inputPriceText: `¥${(14.5*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(58.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 180000, contextWindow: '128K', latencyText: '350ms', successRateText: '99.5%', maxOutputText: '32K', capabilityTags: ['通用', '代码', '函数调用'], modalities: ['文本'], trainingCutoff: '2025年2月', rpmLimitText: '500 req/min', tpmLimitText: '800K tokens/min', concurrencyText: '50', featureSupportText: '✓ 函数调用 / ✓ JSON模式 / ✓ 视觉', status: 'connected' },
+        { id: 'gpt-4o-mini', provider: 'OpenAI', vendor: 'OpenAI', modelType: 'openai', name: 'GPT-4o Mini', description: '轻量高效，适合高频低成本场景。', inputPriceCny: 1.09, outputPriceCny: 4.35, platformFeeRate: 0.03, inputPriceText: `¥${(1.09*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(4.35*fee).toFixed(2)}/1M tokens`, rating: 4.5, ratingCount: 128000, contextWindow: '128K', latencyText: '190ms', successRateText: '98.9%', maxOutputText: '16K', capabilityTags: ['轻量', '低成本'], modalities: ['文本', '图像'], trainingCutoff: '2024年10月', rpmLimitText: '500 req/min', tpmLimitText: '2M tokens/min', concurrencyText: '100', featureSupportText: '✓ 函数调用 / ✓ 视觉', status: 'connected' },
+        // ── Anthropic 系列 ──
+        { id: 'claude-sonnet-4-6', provider: 'Anthropic', vendor: 'Anthropic', modelType: 'anthropic', name: 'Claude Sonnet 4.6', description: '适合长文本理解、写作和复杂问答，代码能力顶尖。', inputPriceCny: 21.8, outputPriceCny: 109.0, platformFeeRate: 0.03, inputPriceText: `¥${(21.8*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(109.0*fee).toFixed(2)}/1M tokens`, rating: 4.9, ratingCount: 200000, contextWindow: '200K', latencyText: '430ms', successRateText: '99.3%', maxOutputText: '64K', capabilityTags: ['代码', '长文', '推理'], modalities: ['文本', '图像'], trainingCutoff: '2025年3月', rpmLimitText: '60 req/min', tpmLimitText: '400K tokens/min', concurrencyText: '30', featureSupportText: '✓ 函数调用 / ✓ 思维链 / ✓ 视觉', status: 'connected' },
+        { id: 'claude-3-5-sonnet-latest', provider: 'Anthropic', vendor: 'Anthropic', modelType: 'anthropic', name: 'Claude 3.5 Sonnet', description: '适合长文本理解、写作和复杂问答。', inputPriceCny: 21.8, outputPriceCny: 109.0, platformFeeRate: 0.03, inputPriceText: `¥${(21.8*fee).toFixed(2)}/1M tokens`, outputPriceText: `¥${(109.0*fee).toFixed(2)}/1M tokens`, rating: 4.8, ratingCount: 175000, contextWindow: '200K', latencyText: '450ms', successRateText: '99.2%', maxOutputText: '8K', capabilityTags: ['代码', '长文', '写作'], modalities: ['文本', '图像'], trainingCutoff: '2025年1月', rpmLimitText: '60 req/min', tpmLimitText: '400K tokens/min', concurrencyText: '30', featureSupportText: '✓ 函数调用 / ✓ 视觉', status: 'connected' },
       ]
     }
 
@@ -1271,14 +1288,29 @@ export function registerWalletRoutes(app: FastifyInstance) {
       capabilityFilterItems.push({ id: tag, label: tag, count })
     }
 
+    // 动态构建模型类型分组
+    const modelTypeCounts = new Map<string, number>()
+    for (const item of items) {
+      const mt = String((item as any).modelType || '').toLowerCase()
+      if (mt) modelTypeCounts.set(mt, (modelTypeCounts.get(mt) || 0) + 1)
+    }
+    const modelTypeLabelMap: Record<string, string> = { deepseek: 'DeepSeek', kimi: 'Kimi', openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', qwen: '通义千问', zhipu: '智谱', baichuan: '百川' }
+    const modelTypeFilterItems = [{ id: 'all', label: '全部类型', count: items.length }]
+    for (const [key, count] of modelTypeCounts.entries()) {
+      modelTypeFilterItems.push({ id: key, label: modelTypeLabelMap[key] || key, count })
+    }
+
     return {
       total: items.length,
       providerGroups: [{ label: '供应商', items: providerFilterItems }],
+      modelTypeGroups: [{ label: '模型类型', items: modelTypeFilterItems }],
       capabilityGroups: [{ label: '能力', items: capabilityFilterItems }],
       billingGroups: [
         { label: '计费类型', items: [{ id: 'metered', label: '按量计费', count: items.length }, { id: 'subscription', label: '包月订阅', count: 0 }] },
       ],
       endpoint: 'https://api.kapibala.ai/v1',
+      platformFeeRate: 0.03,
+      platformFeeNote: '平台收取3%手续费，以上价格均已包含手续费',
       items,
     }
   }

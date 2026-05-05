@@ -644,8 +644,12 @@ export interface ApiMarketModel {
   id: Id
   provider: string
   vendor?: string
+  modelType?: string
   name: string
   description: string
+  inputPriceCny?: number
+  outputPriceCny?: number
+  platformFeeRate?: number
   inputPriceText: string
   outputPriceText: string
   rating: number
@@ -678,9 +682,12 @@ export interface ApiCenterOverview {
   market: {
     total: number
     providerGroups: ApiProviderFilterGroup[]
+    modelTypeGroups?: ApiProviderFilterGroup[]
     capabilityGroups: ApiProviderFilterGroup[]
     billingGroups: ApiProviderFilterGroup[]
     endpoint: string
+    platformFeeRate?: number
+    platformFeeNote?: string
     items: ApiMarketModel[]
   }
 }

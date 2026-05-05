@@ -40,6 +40,7 @@ import { registerTrackRoutes } from './routes/track.js'
 import { registerFeedbackRoutes } from './routes/feedback.js'
 import { registerBookmarkRoutes } from './routes/bookmark.js'
 import { registerRecommendationRoutes } from './routes/recommendation.js'
+import { registerGatewayRoutes } from './routes/gateway.js'
 import { registerScoreRecalcWorker } from './services/recommendation.js'
 import { startNoteNotificationConsumer, stopNoteNotificationConsumer } from './services/note-notification-consumer.js'
 import { startNoteAuditConsumer, stopNoteAuditConsumer } from './services/note-audit-consumer.js'
@@ -215,6 +216,11 @@ export async function buildApp() {
     registerRecommendationRoutes(scoped)
     registerSiteConfigPublicRoutes(scoped)
   }, { prefix: '/api' })
+
+  // OpenAI-compatible API Gateway (外部用户通过 API Key 调用)
+  await app.register(async (scoped) => {
+    registerGatewayRoutes(scoped)
+  })
 
   if (env.ENABLE_NOTE_SIDE_EFFECT_QUEUE && env.ENABLE_EMBEDDED_QUEUE_WORKER) {
     noteSideEffectWorker = createNoteSideEffectWorker()

@@ -940,8 +940,12 @@ export type AdminMarketModel = {
   modelKey: string
   provider: string
   vendor?: string | null
+  modelType: string
   name: string
   description: string
+  inputPriceCny: number
+  outputPriceCny: number
+  platformFeeRate: number
   inputPriceText: string
   outputPriceText: string
   contextWindow: string
@@ -967,12 +971,13 @@ export type AdminMarketModel = {
 
 export async function getMarketModels(
   session: AdminSession,
-  params: { page?: number; pageSize?: number; query?: string; status?: string; provider?: string } = {}
+  params: { page?: number; pageSize?: number; query?: string; status?: string; provider?: string; modelType?: string } = {}
 ) {
-  const { page = 1, pageSize = 50, query, status = 'all', provider } = params
+  const { page = 1, pageSize = 50, query, status = 'all', provider, modelType } = params
   const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize), status })
   if (query) qs.set('query', query)
   if (provider) qs.set('provider', provider)
+  if (modelType) qs.set('modelType', modelType)
   return request<AdminListResult<AdminMarketModel>>(`/admin/market-models?${qs}`, {
     apiBase: session.apiBase,
     accessToken: session.accessToken,

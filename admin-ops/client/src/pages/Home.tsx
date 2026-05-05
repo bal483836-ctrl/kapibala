@@ -3403,7 +3403,8 @@ function MarketModelForm({
   saving: boolean
 }) {
   const [form, setForm] = useState<Partial<AdminMarketModel>>({
-    modelKey: '', provider: '', vendor: '', name: '', description: '',
+    modelKey: '', provider: '', vendor: '', modelType: '', name: '', description: '',
+    inputPriceCny: 0, outputPriceCny: 0, platformFeeRate: 0.03,
     inputPriceText: '', outputPriceText: '', contextWindow: '', latencyText: '',
     successRateText: '', maxOutputText: '', rating: 4.5, ratingCount: 0,
     capabilityTags: [], useCases: [], modalities: [],
@@ -3447,6 +3448,24 @@ function MarketModelForm({
         <F label="模型 Key（唯一标识）" fkey="modelKey" placeholder="gpt-4o" half />
         <F label="供应商（provider）" fkey="provider" placeholder="OpenAI" half />
         <F label="供应商别名（vendor）" fkey="vendor" placeholder="OpenAI" half />
+        <div style={{ gridColumn: 'span 1' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>模型类型（modelType）</label>
+          <select
+            value={form.modelType ?? ''}
+            onChange={e => set('modelType', e.target.value)}
+            style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+          >
+            <option value="">请选择</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="kimi">Kimi (Moonshot)</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="google">Google</option>
+            <option value="qwen">通义千问</option>
+            <option value="zhipu">智谱</option>
+            <option value="baichuan">百川</option>
+          </select>
+        </div>
         <F label="显示名称" fkey="name" placeholder="gpt-4o" half />
         <div style={{ gridColumn: 'span 2' }}>
           <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>描述</label>
@@ -3458,8 +3477,16 @@ function MarketModelForm({
             style={{ width: '100%', padding: '6px 10px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb', resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box' }}
           />
         </div>
-        <F label="输入价格（inputPriceText）" fkey="inputPriceText" placeholder="$2.50/1M" half />
-        <F label="输出价格（outputPriceText）" fkey="outputPriceText" placeholder="$10.00/1M" half />
+        <F label="输入价格 CNY/1M tokens（原价）" fkey="inputPriceCny" type="number" placeholder="1.0" half />
+        <F label="输出价格 CNY/1M tokens（原价）" fkey="outputPriceCny" type="number" placeholder="2.0" half />
+        <F label="手续费率（默认0.03即3%）" fkey="platformFeeRate" type="number" placeholder="0.03" half />
+        <div style={{ gridColumn: 'span 1' }}>
+          <label style={{ display: 'block', fontSize: 11, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>含费展示价（自动计算）</label>
+          <div style={{ fontSize: 12, color: '#374151', padding: '6px 0' }}>
+            输入: ¥{((form.inputPriceCny || 0) * (1 + (form.platformFeeRate || 0.03))).toFixed(2)}/1M &nbsp;|&nbsp;
+            输出: ¥{((form.outputPriceCny || 0) * (1 + (form.platformFeeRate || 0.03))).toFixed(2)}/1M
+          </div>
+        </div>
         <F label="上下文窗口" fkey="contextWindow" placeholder="128K" half />
         <F label="平均延迟" fkey="latencyText" placeholder="320ms" half />
         <F label="可用率" fkey="successRateText" placeholder="99.5%" half />
@@ -3585,6 +3612,7 @@ function ProductModels({ session }: { session: AdminSession }) {
   const [statusFilter, setStatusFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [providerFilter, setProviderFilter] = useState('all')
+  const [modelTypeFilter, setModelTypeFilter] = useState('all')
   const [editingModel, setEditingModel] = useState<AdminMarketModel | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [previewModel, setPreviewModel] = useState<AdminMarketModel | null>(null)
@@ -3593,8 +3621,8 @@ function ProductModels({ session }: { session: AdminSession }) {
   const [searchDraft, setSearchDraft] = useState('')
 
   const { data, loading, error, reload } = useApi(
-    () => getMarketModels(session, { status: statusFilter, query: searchQuery, provider: providerFilter }),
-    [session, statusFilter, searchQuery, providerFilter]
+    () => getMarketModels(session, { status: statusFilter, query: searchQuery, provider: providerFilter, modelType: modelTypeFilter }),
+    [session, statusFilter, searchQuery, providerFilter, modelTypeFilter]
   )
 
   const handleSave = async (formData: Partial<AdminMarketModel>) => {
@@ -3734,6 +3762,21 @@ function ProductModels({ session }: { session: AdminSession }) {
             >
               <option value="all">全部供应商</option>
               {providers.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+            <select
+              value={modelTypeFilter}
+              onChange={e => setModelTypeFilter(e.target.value)}
+              style={{ padding: '5px 8px', fontSize: 12, borderRadius: 6, border: '1px solid #e5e7eb' }}
+            >
+              <option value="all">全部类型</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="kimi">Kimi</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="google">Google</option>
+              <option value="qwen">通义千问</option>
+              <option value="zhipu">智谱</option>
+              <option value="baichuan">百川</option>
             </select>
             <div style={{ display: 'flex', gap: 4 }}>
               {statusOptions.map(t => (

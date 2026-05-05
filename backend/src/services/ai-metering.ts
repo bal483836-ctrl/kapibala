@@ -99,12 +99,31 @@ export async function assertUserAiQuotaAvailable(
   provider: string,
   estimatedTokens: number
 ) {
-  if (!userId || estimatedTokens <= 0) return null
+  if (!userId) {
+    throw new Error('请先登录后再使用 AI 功能。')
+  }
+  if (estimatedTokens <= 0) return null
 
-  const apiKey = await findActiveApiKey(prisma, userId, provider)
-  if (!apiKey) return null
+  // 先尝试查找匹配 provider 的 Key，找不到则查找任意启用的 Key
+  let apiKey = await findActiveApiKey(prisma, userId, provider)
+  if (!apiKey) {
+    apiKey = await prisma.apiKey.findFirst({
+      where: {
+        userId,
+        enabled: true,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: new Date() } }
+        ]
+      },
+      orderBy: [{ createdAt: 'asc' }]
+    })
+  }
+  if (!apiKey) {
+    throw new Error('请先在「我的 > API 中心」创建一个 API Key 后再使用 AI 功能。')
+  }
 
-  if (apiKey.quotaTokens > 0n && apiKey.usedTokens + BigInt(estimatedTokens) > apiKey.quotaTokens) {
+  if (!apiKey.unlimitedQuota && apiKey.quotaTokens > 0n && apiKey.usedTokens + BigInt(estimatedTokens) > apiKey.quotaTokens) {
     throw new Error('当前 AI Token 配额不足，请在钱包中扩容或调整可用密钥后重试。')
   }
 
@@ -119,18 +138,33 @@ export async function commitUserAiQuotaUsage(
 ) {
   if (!userId || totalTokens <= 0) return null
 
-  const apiKey = await findActiveApiKey(prisma, userId, provider)
+  // 先尝试查找匹配 provider 的 Key，找不到则查找任意启用的 Key
+  let apiKey = await findActiveApiKey(prisma, userId, provider)
+  if (!apiKey) {
+    apiKey = await prisma.apiKey.findFirst({
+      where: {
+        userId,
+        enabled: true,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: new Date() } }
+        ]
+      },
+      orderBy: [{ createdAt: 'asc' }]
+    })
+  }
   if (!apiKey) return null
 
   const delta = BigInt(totalTokens)
-  if (apiKey.quotaTokens > 0n && apiKey.usedTokens + delta > apiKey.quotaTokens) {
-    throw new Error('当前 AI Token 配额不足，请在钱包中扩容或调整可用密钥后重试。')
+  if (!apiKey.unlimitedQuota && apiKey.quotaTokens > 0n && apiKey.usedTokens + delta > apiKey.quotaTokens) {
+    // 配额不足时仍然记录用量（不抛错，因为调用已完成）
   }
 
   return prisma.apiKey.update({
     where: { id: apiKey.id },
     data: {
-      usedTokens: { increment: delta }
+      usedTokens: { increment: delta },
+      lastUsedAt: new Date()
     }
   })
 }
