@@ -10,7 +10,7 @@
  * 参考：PostHog / Mixpanel / Amplitude / Snowplow 行业最佳实践
  */
 
-import { redis } from '../db/redis.js'
+import { redis, isRedisReady } from '../db/redis.js'
 import { prisma } from '../db/prisma.js'
 
 // ===== 业务域 =====
@@ -132,6 +132,8 @@ export async function publishTrackEvent(payload: TrackEventPayload): Promise<voi
 }
 
 async function _publishInternal(payload: TrackEventPayload): Promise<void> {
+  // 0. Redis 不可用时直接跳过，避免报错
+  if (!isRedisReady()) return
   // 1. 检查规则
   const rule = await getRule(payload.eventName)
   if (rule && !rule.enabled) return

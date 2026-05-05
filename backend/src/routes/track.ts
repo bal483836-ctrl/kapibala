@@ -146,7 +146,14 @@ export function registerTrackRoutes(app: FastifyInstance) {
       occurredAt: ev.occurredAt,
     }))
 
-    const result = await batchPublishTrackEvents(enriched)
+    // 容错：埋点不应阻塞或导致 500，Redis 不可用时降级
+    let result = { accepted: 0, rejected: 0 }
+    try {
+      result = await batchPublishTrackEvents(enriched)
+    } catch (err) {
+      req.log.error({ err }, '[track] batchPublishTrackEvents failed')
+      result = { accepted: 0, rejected: enriched.length }
+    }
     reply.code(202)
     return { ok: true, accepted: result.accepted, rejected: result.rejected }
   })

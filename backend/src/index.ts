@@ -59,7 +59,19 @@ function isPrismaSchemaNotReadyError(err: unknown) {
 
 function isPrismaDatabaseUnavailableError(err: unknown) {
   const code = getPrismaRuntimeCode(err)
+  // P1000: auth failed, P1001: can't reach, P1002: timeout, P1003: not exist
+  // P1008: operations timed out, P1017: server closed connection
+  // P2024: connection pool timeout
   return code === 'P1000' || code === 'P1001' || code === 'P1002' || code === 'P1003'
+    || code === 'P1008' || code === 'P1017' || code === 'P2024'
+}
+
+function isRedisConnectionError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false
+  const msg = 'message' in err ? String((err as { message?: unknown }).message) : ''
+  return msg.includes('ECONNREFUSED') || msg.includes('ECONNRESET')
+    || msg.includes('ETIMEDOUT') || msg.includes('Connection is closed')
+    || msg.includes('maxRetriesPerRequest')
 }
 
 function getErrorStatusCode(err: unknown) {
@@ -131,6 +143,24 @@ export async function buildApp() {
       return reply.code(503).send({
         code: 'DATABASE_UNAVAILABLE',
         message: '数据库暂时不可用，请确认 PostgreSQL 已启动且 DATABASE_URL 配置正确'
+      })
+    }
+
+    // Redis 连接错误降级处理
+    if (isRedisConnectionError(err)) {
+      req.log.warn({ err }, 'redis connection error, degrading gracefully')
+      return reply.code(503).send({
+        code: 'REDIS_UNAVAILABLE',
+        message: '缓存服务暂时不可用，请稍后重试'
+      })
+    }
+
+    // Zod 验证错误返回 400 而不是 500
+    if (err && typeof err === 'object' && 'issues' in err && Array.isArray((err as any).issues)) {
+      return reply.code(400).send({
+        code: 'VALIDATION_ERROR',
+        message: '请求参数验证失败',
+        details: (err as any).issues
       })
     }
 

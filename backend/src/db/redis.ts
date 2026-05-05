@@ -1,32 +1,93 @@
 import { Redis } from 'ioredis'
 import { env } from '../config/index.js'
 
+/**
+ * Redis 连接配置 — 加强容错
+ * - maxRetriesPerRequest: 单次命令最大重试次数
+ * - retryStrategy: 断连后自动重连策略（指数退避，最大 5s）
+ * - reconnectOnError: 特定错误时自动重连
+ */
 export const redis = new Redis(env.REDIS_URL, {
   maxRetriesPerRequest: 3,
   enableReadyCheck: true,
-  lazyConnect: false
+  lazyConnect: false,
+  retryStrategy(times) {
+    const delay = Math.min(times * 200, 5000)
+    return delay
+  },
+  reconnectOnError(err) {
+    const targetErrors = ['READONLY', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT']
+    return targetErrors.some(e => err.message.includes(e))
+  }
 })
 
 export const pubRedis = redis.duplicate()
 export const subRedis = redis.duplicate()
 
-redis.on('error', (err: Error) => console.error('[redis]', err.message))
+/** Redis 连接状态标记 */
+let redisReady = true
+redis.on('ready', () => { redisReady = true })
+redis.on('error', (err: Error) => {
+  console.error('[redis]', err.message)
+  redisReady = false
+})
+redis.on('close', () => { redisReady = false })
+redis.on('reconnecting', () => { redisReady = false })
 
+/** 检查 Redis 是否可用 */
+export function isRedisReady(): boolean {
+  return redisReady && redis.status === 'ready'
+}
+
+/**
+ * 安全的缓存读取 — Redis 不可用时返回 null（降级为无缓存）
+ */
 export async function cacheGet<T>(key: string): Promise<T | null> {
-  const v = await redis.get(key)
-  return v ? (JSON.parse(v) as T) : null
+  if (!isRedisReady()) return null
+  try {
+    const v = await redis.get(key)
+    return v ? (JSON.parse(v) as T) : null
+  } catch (err) {
+    console.error('[redis:cacheGet]', (err as Error).message)
+    return null
+  }
 }
 
+/**
+ * 安全的缓存写入 — Redis 不可用时静默跳过
+ */
 export async function cacheSet<T>(key: string, value: T, ttl = 60): Promise<void> {
-  await redis.set(key, JSON.stringify(value), 'EX', ttl)
+  if (!isRedisReady()) return
+  try {
+    await redis.set(key, JSON.stringify(value), 'EX', ttl)
+  } catch (err) {
+    console.error('[redis:cacheSet]', (err as Error).message)
+  }
 }
 
+/**
+ * 安全的缓存删除 — Redis 不可用时静默跳过
+ */
 export async function cacheDel(...keys: string[]): Promise<void> {
-  if (keys.length) await redis.del(...keys)
+  if (!isRedisReady() || keys.length === 0) return
+  try {
+    await redis.del(...keys)
+  } catch (err) {
+    console.error('[redis:cacheDel]', (err as Error).message)
+  }
 }
 
+/**
+ * 速率限制检查 — Redis 不可用时默认放行（降级为不限速）
+ */
 export async function rateLimitCheck(key: string, limit: number, windowSec: number) {
-  const current = await redis.incr(key)
-  if (current === 1) await redis.expire(key, windowSec)
-  return { allowed: current <= limit, current }
+  if (!isRedisReady()) return { allowed: true, current: 0 }
+  try {
+    const current = await redis.incr(key)
+    if (current === 1) await redis.expire(key, windowSec)
+    return { allowed: current <= limit, current }
+  } catch (err) {
+    console.error('[redis:rateLimitCheck]', (err as Error).message)
+    return { allowed: true, current: 0 }
+  }
 }
