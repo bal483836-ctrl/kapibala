@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { publishGlobalRealtimeEvent } from './ws.js'
 
 const CreateColumn = z.object({
   title: z.string().min(1).max(200),
@@ -110,6 +111,7 @@ export function registerColumnRoutes(app: FastifyInstance) {
         reviewStatus: 'pending',  // 先审后发：新专栏默认待审核
       },
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'column', contentId: col.id, title: body.title, authorId: req.user!.sub, ts: Date.now() })
     return { id: col.id, status: col.status, reviewStatus: 'pending', message: '专栏已创建，等待管理员审核后将在社区展示' }
   })
 

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { createServiceOrderHoldLedger, settleCompletedServiceOrder } from '../services/service-settlement.js'
+import { publishGlobalRealtimeEvent } from './ws.js'
 
 const ServiceBody = z.object({
   title: z.string().min(1).max(100),
@@ -287,6 +288,7 @@ export function registerServiceRoutes(app: FastifyInstance) {
         status: 'PENDING', // 需要审核
       }
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'service', contentId: service.id, title: body.title, authorId: req.user!.sub, ts: Date.now() })
     return { id: service.id, status: service.status }
   })
 

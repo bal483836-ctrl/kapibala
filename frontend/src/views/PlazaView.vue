@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
@@ -180,13 +180,26 @@ watch(serviceCategory, () => {
   if (tab.value === 'services') load()
 })
 
+function handleContentSync(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string; contentType?: string }>).detail
+  if (detail?.type === 'content.reviewed') {
+    // 资源审核状态变化时自动刷新当前页面
+    void load()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('kpbl:content-sync', handleContentSync)
   models.value = fallbackModels
   datasets.value = fallbackDatasets
   skills.value = fallbackSkills
   mcps.value = fallbackMcps
   services.value = fallbackServices.map(normalizeService)
   load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kpbl:content-sync', handleContentSync)
 })
 </script>
 

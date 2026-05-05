@@ -1651,6 +1651,16 @@ export function registerAdminRoutes(app: FastifyInstance) {
 
     await Promise.all(notifyTasks)
 
+    // 实时同步：广播下架事件，通知社区前端刷新
+    void publishGlobalRealtimeEvent({
+      type: 'content.reviewed',
+      contentType: sourceType,
+      contentId: sourceId,
+      action: 'takedown',
+      title,
+      ts: Date.now(),
+    })
+
     return {
       ok: true,
       sourceType,
@@ -1806,6 +1816,16 @@ export function registerAdminRoutes(app: FastifyInstance) {
       entityId: sourceId,
       action: 'admin.content.restore',
       payload: { note: body.note || null },
+    })
+
+    // 实时同步：广播恢复上架事件，通知社区前端刷新
+    void publishGlobalRealtimeEvent({
+      type: 'content.reviewed',
+      contentType: sourceType,
+      contentId: sourceId,
+      action: 'restore',
+      title,
+      ts: Date.now(),
     })
 
     return { ok: true, sourceType, sourceId, notifiedAuthor: authorId ? 1 : 0 }
@@ -3252,6 +3272,17 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
     await notifyUser(app, authorId, notifTitle, notifBody, `/${contentType}/${id}`, { contentType, contentId: id, action: body.action, note: body.note } as any)
 
     await app.prisma.auditLog.create({ data: { actorId, entityType: contentType, entityId: id, action: `admin.review.${body.action}`, visibility: 'admin', payload: { title, note: body.note } as any } })
+
+    // 实时同步：广播审核事件，通知社区前端刷新
+    await publishGlobalRealtimeEvent({
+      type: 'content.reviewed',
+      contentType,
+      contentId: id,
+      action: body.action,
+      title,
+      ts: Date.now(),
+    })
+
     return { ok: true, action: body.action }
   })
 

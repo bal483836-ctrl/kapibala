@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { VideoApi, SiteConfigApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
@@ -159,6 +159,20 @@ onMounted(async () => {
   } catch {
     // 无 Banner 时保持默认文案
   }
+})
+
+function handleContentSync(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string; contentType?: string }>).detail
+  if (detail?.type === 'content.reviewed' && (!detail.contentType || detail.contentType === 'video')) {
+    page.value = 1
+    void loadList()
+  }
+}
+
+window.addEventListener('kpbl:content-sync', handleContentSync)
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kpbl:content-sync', handleContentSync)
 })
 
 // 监听路由 query 变化

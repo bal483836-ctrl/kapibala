@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ToolApi, SiteConfigApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
@@ -931,10 +931,22 @@ function handleDetailScroll(event: Event) {
   headerCollapsed.value = target.scrollTop > collapseThreshold
 }
 
+function handleContentSync(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string; contentType?: string }>).detail
+  if (detail?.type === 'content.reviewed' && (!detail.contentType || detail.contentType === 'tool')) {
+    void loadCatalog()
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('kpbl:content-sync', handleContentSync)
   await loadCatalog()
   const initialTool = typeof route.query.tool === 'string' ? route.query.tool : ''
   if (initialTool) void openToolDetail(initialTool)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kpbl:content-sync', handleContentSync)
 })
 
 watch(() => route.query.tool, (tool) => {

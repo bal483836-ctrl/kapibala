@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -799,10 +799,22 @@ function authorInitial(author: IdeaCard['author'] | IdeaComment['author']): stri
 
 // ── 生命周期 ──────────────────────────────────────────────────────────────────
 
+function handleContentSync(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string; contentType?: string }>).detail
+  if (detail?.type === 'content.reviewed' && (!detail.contentType || detail.contentType === 'idea')) {
+    void reloadIdeas()
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('kpbl:content-sync', handleContentSync)
   await Promise.all([loadCategories(), loadIdeasPage(1)])
   const routeId = route.params.id as string | undefined
   if (routeId) void openIdeaDetail(routeId)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kpbl:content-sync', handleContentSync)
 })
 
 watch([activeCategory, activeSdk, sortBy], () => {

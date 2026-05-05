@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { rateLimitCheck } from '../db/redis.js'
 import { publishTrackEvent } from '../services/community-events.js'
 import { getIdeaRuntime } from '../services/idea-runtime.js'
+import { publishGlobalRealtimeEvent } from './ws.js'
 
 export const IdeaCommentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -729,6 +730,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'model', contentId: model.id, title: body.displayName || body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: model.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -768,6 +770,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'dataset', contentId: dataset.id, title: body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: dataset.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -805,6 +808,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'skill', contentId: skill.id, title: body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: skill.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -852,6 +856,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'mcp', contentId: server.id, title: body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: server.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -880,6 +885,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200) || body.tagline,
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'tool', contentId: tool.id, title: body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: tool.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -942,6 +948,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       excerpt: body.description?.slice(0, 200),
       tags: body.tags,
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'video', contentId: video.id, title: body.title, authorId: req.user!.sub, ts: Date.now() })
     return { id: video.id, status: 'pending', message: '资源已提交，等待管理员审核后将在社区展示' }
   })
 
@@ -1199,6 +1206,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       userId: req.user!.sub,
       properties: { ideaId: idea.id, category: idea.category, tagsCount: (body.tags || []).length },
     })
+    void publishGlobalRealtimeEvent({ type: 'content.submitted', contentType: 'idea', contentId: idea.id, title: body.name, authorId: req.user!.sub, ts: Date.now() })
     return { id: idea.id, slug: idea.slug, status: 'pending', message: 'Idea 已提交，等待管理员审核后将在社区展示' }
   })
 

@@ -130,6 +130,10 @@ function connectRealtime() {
         window.dispatchEvent(new CustomEvent('kpbl:site-config-updated', { detail: payload }))
         return
       }
+      if (payload.type === 'content.reviewed' || payload.type === 'content.submitted') {
+        window.dispatchEvent(new CustomEvent('kpbl:content-sync', { detail: payload }))
+        return
+      }
       inbox.applyRealtime(payload)
     } catch {
       // ignore malformed realtime frames

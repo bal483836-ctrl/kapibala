@@ -222,8 +222,19 @@ function handleSiteConfigUpdated(event: Event) {
   applyAnnouncementConfig(detail.value)
 }
 
+function handleContentSync(event: Event) {
+  const detail = (event as CustomEvent<{ type?: string; contentType?: string; action?: string }>).detail
+  if (!detail) return
+  // 审核通过、下架、恢复上架时自动刷新帖子列表
+  if (detail.type === 'content.reviewed') {
+    load()
+    loadAside()
+  }
+}
+
 onMounted(() => {
   window.addEventListener('kpbl:site-config-updated', handleSiteConfigUpdated)
+  window.addEventListener('kpbl:content-sync', handleContentSync)
   load()
   loadAside()
   announcementRefreshTimer = window.setInterval(loadSiteAnnouncement, 45000)
@@ -231,6 +242,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('kpbl:site-config-updated', handleSiteConfigUpdated)
+  window.removeEventListener('kpbl:content-sync', handleContentSync)
   if (announcementRefreshTimer) window.clearInterval(announcementRefreshTimer)
   announcementRefreshTimer = null
 })

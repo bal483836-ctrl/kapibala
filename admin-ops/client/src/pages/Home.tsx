@@ -258,6 +258,43 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /* ===== 管理后台 WebSocket 实时同步 ===== */
+  useEffect(() => {
+    if (!session) return
+    const wsBase = session.apiBase.replace(/^\/api$/, '').replace(/\/api$/, '').replace(/^http/, 'ws')
+    const wsUrl = `${wsBase || window.location.origin.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(session.accessToken)}`
+    let ws: WebSocket | null = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let alive = true
+
+    function connect() {
+      if (!alive) return
+      ws = new WebSocket(wsUrl)
+      ws.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data)
+          if (payload.type === 'content.submitted' || payload.type === 'content.reviewed') {
+            window.dispatchEvent(new CustomEvent('admin:content-sync', { detail: payload }))
+          }
+        } catch { /* ignore */ }
+      }
+      ws.onclose = () => {
+        if (alive) reconnectTimer = setTimeout(connect, 3000)
+      }
+      ws.onerror = () => {
+        ws?.close()
+      }
+    }
+    connect()
+
+    return () => {
+      alive = false
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      ws?.close()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.accessToken])
+
   function handleLogin() {
     if (!loginUser.trim() || !loginPwd.trim()) { showToast('请输入用户名和密码'); return }
     setLoginLoading(true); setLoginError('')
@@ -1701,6 +1738,18 @@ function ContentReview({ session }: { session: AdminSession }) {
   }
 
   useEffect(() => { load() }, [typeTab, statusTab, page])
+
+  // 实时同步：监听社区新内容提交事件，自动刷新审核队列
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.type === 'content.submitted') {
+        load()
+      }
+    }
+    window.addEventListener('admin:content-sync', handler)
+    return () => window.removeEventListener('admin:content-sync', handler)
+  })
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()

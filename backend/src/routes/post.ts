@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
 import { publishTrackEvent } from '../services/community-events.js'
 import { getPublicPostsCacheKey, shouldCachePublicPostsQuery } from '../lib/hot-path.js'
+import { publishGlobalRealtimeEvent } from './ws.js'
 
 const CreatePost = z.object({
   title: z.string().min(1).max(240),
@@ -213,6 +214,17 @@ export function registerPostRoutes(app: FastifyInstance) {
       include: { author: true }
     })
     await cacheDel('posts:hot', 'tags:trending')
+
+    // 实时同步：广播新内容提交事件，通知管理后台刷新审核队列
+    void publishGlobalRealtimeEvent({
+      type: 'content.submitted',
+      contentType: 'post',
+      contentId: post.id,
+      title: post.title,
+      authorId: req.user!.sub,
+      ts: Date.now(),
+    })
+
     const dto = postToDto(post) as any
     dto.reviewStatus = 'pending'
     dto.message = '内容已提交，等待管理员审核后将在社区展示'
