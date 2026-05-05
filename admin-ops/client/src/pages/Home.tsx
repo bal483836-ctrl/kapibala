@@ -102,6 +102,7 @@ import {
   getReviewQueue,
   submitReview,
   publishWithSuggestion,
+  getReviewPreview,
 } from '@/lib/admin-api'
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -1692,6 +1693,228 @@ function ReviewStatusBadgeNew({ status }: { status: string }) {
   )
 }
 
+/** 审核预览内容渲染组件 */
+function ReviewPreviewContent({ detail, contentType }: { detail: Record<string, any>; contentType: string }) {
+  const labelStyle: React.CSSProperties = { fontSize: 12, color: '#6b7280', marginBottom: 4 }
+  const valueStyle: React.CSSProperties = { fontSize: 14, color: '#111827', marginBottom: 16 }
+  const sectionStyle: React.CSSProperties = { marginBottom: 20 }
+  const tagStyle: React.CSSProperties = { display: 'inline-block', background: '#f3f4f6', padding: '2px 8px', borderRadius: 8, fontSize: 12, marginRight: 6, marginBottom: 4 }
+
+  // 作者信息
+  const author = detail.author
+  const authorBlock = author ? (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 20, padding: '10px 14px', background: '#f9fafb', borderRadius: 10 }}>
+      {author.avatar && <img src={author.avatar} alt="" style={{ width: 32, height: 32, borderRadius: '50%' }} />}
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>{author.nickname || author.username}</div>
+        <div style={{ fontSize: 11, color: '#9ca3af' }}>@{author.username}</div>
+      </div>
+    </div>
+  ) : null
+
+  // 封面图
+  const coverBlock = detail.cover ? (
+    <div style={sectionStyle}>
+      <div style={labelStyle}>封面</div>
+      <img src={detail.cover} alt="封面" style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 10, objectFit: 'cover' }} />
+    </div>
+  ) : null
+
+  // 标签
+  const tagsBlock = detail.tags && detail.tags.length > 0 ? (
+    <div style={sectionStyle}>
+      <div style={labelStyle}>标签</div>
+      <div>{detail.tags.map((t: string) => <span key={t} style={tagStyle}>{t}</span>)}</div>
+    </div>
+  ) : null
+
+  // 帖子：渲染 Markdown
+  if (contentType === 'post') {
+    return (
+      <div>
+        {authorBlock}
+        {coverBlock}
+        {detail.excerpt && <div style={{ ...sectionStyle, padding: '10px 14px', background: '#fffbeb', borderRadius: 8, borderLeft: '3px solid #f59e0b', fontSize: 13, color: '#92400e' }}>{detail.excerpt}</div>}
+        {tagsBlock}
+        <div style={labelStyle}>正文内容</div>
+        <div
+          className="markdown-body"
+          style={{ fontSize: 14, lineHeight: 1.7, color: '#1f2937' }}
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.contentMarkdown || '') }}
+        />
+      </div>
+    )
+  }
+
+  // 视频
+  if (contentType === 'video') {
+    return (
+      <div>
+        {authorBlock}
+        {coverBlock}
+        {detail.playUrl && (
+          <div style={sectionStyle}>
+            <div style={labelStyle}>播放地址</div>
+            <a href={detail.playUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.playUrl}</a>
+          </div>
+        )}
+        {detail.duration && <div style={sectionStyle}><div style={labelStyle}>时长</div><div style={valueStyle}>{Math.floor(detail.duration / 60)}分{detail.duration % 60}秒</div></div>}
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div style={valueStyle}>{detail.description}</div></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // 专栏
+  if (contentType === 'column') {
+    return (
+      <div>
+        {authorBlock}
+        {coverBlock}
+        <div style={sectionStyle}><div style={labelStyle}>定价</div><div style={valueStyle}>{detail.pricing === 'free' ? '免费' : `¥${detail.price}`}{detail.frequency ? ` / ${detail.frequency}` : ''}</div></div>
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{detail.description}</div></div>}
+      </div>
+    )
+  }
+
+  // 服务
+  if (contentType === 'service') {
+    return (
+      <div>
+        {authorBlock}
+        {coverBlock}
+        <div style={{ display: 'flex', gap: 20, marginBottom: 16 }}>
+          {detail.category && <div><div style={labelStyle}>分类</div><div style={valueStyle}>{detail.category}</div></div>}
+          <div><div style={labelStyle}>价格</div><div style={valueStyle}>¥{detail.price}</div></div>
+        </div>
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>服务描述</div><div style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{detail.description}</div></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // Idea
+  if (contentType === 'idea') {
+    return (
+      <div>
+        {authorBlock}
+        {detail.icon && <img src={detail.icon} alt="" style={{ width: 48, height: 48, borderRadius: 10, marginBottom: 12 }} />}
+        {coverBlock}
+        {detail.tagline && <div style={{ ...sectionStyle, fontSize: 15, color: '#6b7280', fontStyle: 'italic' }}>{detail.tagline}</div>}
+        <div style={{ display: 'flex', gap: 20, marginBottom: 16, flexWrap: 'wrap' }}>
+          {detail.category && <div><div style={labelStyle}>分类</div><div style={valueStyle}>{detail.category}</div></div>}
+          {detail.sdk && <div><div style={labelStyle}>SDK</div><div style={valueStyle}>{detail.sdk}</div></div>}
+        </div>
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {detail.introHeading && <div style={sectionStyle}><div style={labelStyle}>介绍标题</div><div style={valueStyle}>{detail.introHeading}</div></div>}
+        {detail.introParagraphs?.length > 0 && <div style={sectionStyle}><div style={labelStyle}>介绍段落</div>{detail.introParagraphs.map((p: string, i: number) => <p key={i} style={{ fontSize: 13, color: '#374151', marginBottom: 6 }}>{p}</p>)}</div>}
+        {detail.embedUrl && <div style={sectionStyle}><div style={labelStyle}>嵌入地址</div><a href={detail.embedUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.embedUrl}</a></div>}
+        {detail.repoUrl && <div style={sectionStyle}><div style={labelStyle}>仓库地址</div><a href={detail.repoUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.repoUrl}</a></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // 模型
+  if (contentType === 'model') {
+    return (
+      <div>
+        {authorBlock}
+        <div style={{ display: 'flex', gap: 20, marginBottom: 16, flexWrap: 'wrap' }}>
+          {detail.name && <div><div style={labelStyle}>模型名称</div><div style={valueStyle}>{detail.name}</div></div>}
+          {detail.parameters && <div><div style={labelStyle}>参数量</div><div style={valueStyle}>{detail.parameters}</div></div>}
+          {detail.context && <div><div style={labelStyle}>上下文窗口</div><div style={valueStyle}>{detail.context}</div></div>}
+          {detail.modality && <div><div style={labelStyle}>模态</div><div style={valueStyle}>{detail.modality}</div></div>}
+          {detail.license && <div><div style={labelStyle}>许可证</div><div style={valueStyle}>{detail.license}</div></div>}
+        </div>
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {detail.repoUrl && <div style={sectionStyle}><div style={labelStyle}>仓库地址</div><a href={detail.repoUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.repoUrl}</a></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // 数据集
+  if (contentType === 'dataset') {
+    return (
+      <div>
+        {authorBlock}
+        <div style={{ display: 'flex', gap: 20, marginBottom: 16, flexWrap: 'wrap' }}>
+          {detail.size && <div><div style={labelStyle}>大小</div><div style={valueStyle}>{detail.size}</div></div>}
+          {detail.rows != null && <div><div style={labelStyle}>行数</div><div style={valueStyle}>{detail.rows.toLocaleString()}</div></div>}
+          {detail.format && <div><div style={labelStyle}>格式</div><div style={valueStyle}>{detail.format}</div></div>}
+          {detail.license && <div><div style={labelStyle}>许可证</div><div style={valueStyle}>{detail.license}</div></div>}
+        </div>
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {detail.url && <div style={sectionStyle}><div style={labelStyle}>下载地址</div><a href={detail.url} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.url}</a></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // Skill
+  if (contentType === 'skill') {
+    return (
+      <div>
+        {authorBlock}
+        {detail.category && <div style={sectionStyle}><div style={labelStyle}>分类</div><div style={valueStyle}>{detail.category}</div></div>}
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {detail.prompt && <div style={sectionStyle}><div style={labelStyle}>Prompt</div><pre style={{ background: '#f3f4f6', padding: 14, borderRadius: 8, fontSize: 12, whiteSpace: 'pre-wrap', overflowX: 'auto' }}>{detail.prompt}</pre></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // MCP
+  if (contentType === 'mcp') {
+    return (
+      <div>
+        {authorBlock}
+        {detail.slug && <div style={sectionStyle}><div style={labelStyle}>Slug</div><div style={valueStyle}>{detail.slug}</div></div>}
+        {detail.url && <div style={sectionStyle}><div style={labelStyle}>服务地址</div><a href={detail.url} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.url}</a></div>}
+        {detail.capabilities?.length > 0 && <div style={sectionStyle}><div style={labelStyle}>能力</div><div>{detail.capabilities.map((c: string) => <span key={c} style={tagStyle}>{c}</span>)}</div></div>}
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // Tool
+  if (contentType === 'tool') {
+    return (
+      <div>
+        {authorBlock}
+        {detail.icon && <img src={detail.icon} alt="" style={{ width: 48, height: 48, borderRadius: 10, marginBottom: 12 }} />}
+        {coverBlock}
+        {detail.tagline && <div style={{ ...sectionStyle, fontSize: 15, color: '#6b7280', fontStyle: 'italic' }}>{detail.tagline}</div>}
+        <div style={{ display: 'flex', gap: 20, marginBottom: 16, flexWrap: 'wrap' }}>
+          {detail.category && <div><div style={labelStyle}>分类</div><div style={valueStyle}>{detail.category}</div></div>}
+          {detail.pricing && <div><div style={labelStyle}>定价</div><div style={valueStyle}>{detail.pricing}</div></div>}
+        </div>
+        {detail.url && <div style={sectionStyle}><div style={labelStyle}>工具地址</div><a href={detail.url} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#3b82f6', wordBreak: 'break-all' }}>{detail.url}</a></div>}
+        {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div className="markdown-body" style={{ fontSize: 14, lineHeight: 1.7 }} dangerouslySetInnerHTML={{ __html: renderMarkdown(detail.description) }} /></div>}
+        {detail.introHeading && <div style={sectionStyle}><div style={labelStyle}>介绍标题</div><div style={valueStyle}>{detail.introHeading}</div></div>}
+        {detail.codeExample && <div style={sectionStyle}><div style={labelStyle}>代码示例</div><pre style={{ background: '#f3f4f6', padding: 14, borderRadius: 8, fontSize: 12, whiteSpace: 'pre-wrap', overflowX: 'auto' }}>{detail.codeExample}</pre></div>}
+        {tagsBlock}
+      </div>
+    )
+  }
+
+  // 通用 fallback
+  return (
+    <div>
+      {authorBlock}
+      {coverBlock}
+      {detail.description && <div style={sectionStyle}><div style={labelStyle}>描述</div><div style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{detail.description}</div></div>}
+      {tagsBlock}
+      <details style={{ marginTop: 16 }}>
+        <summary style={{ fontSize: 12, color: '#9ca3af', cursor: 'pointer' }}>查看原始数据</summary>
+        <pre style={{ fontSize: 11, background: '#f9fafb', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 300 }}>{JSON.stringify(detail, null, 2)}</pre>
+      </details>
+    </div>
+  )
+}
+
 function ContentTypeBadge({ type }: { type: string }) {
   const color = REVIEW_CONTENT_TYPE_COLOR[type] || '#6b7280'
   return (
@@ -1717,6 +1940,23 @@ function ContentReview({ session }: { session: AdminSession }) {
   // 预览相关
   const [previewItem, setPreviewItem] = useState<ReviewQueueItem | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewDetail, setPreviewDetail] = useState<Record<string, any> | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+
+  async function openPreview(item: ReviewQueueItem) {
+    setPreviewItem(item)
+    setPreviewOpen(true)
+    setPreviewDetail(null)
+    setPreviewLoading(true)
+    try {
+      const detail = await getReviewPreview(session, item.contentType, item.id)
+      setPreviewDetail(detail)
+    } catch (e: any) {
+      setPreviewDetail({ _error: e?.message || '加载失败' })
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
 
   // 审核操作相关
   const [reviewTarget, setReviewTarget] = useState<ReviewQueueItem | null>(null)
@@ -1796,8 +2036,6 @@ function ContentReview({ session }: { session: AdminSession }) {
     }
   }
 
-  // 预览链接指向社区前端，带 preview=1 参数让未审核内容可被预览
-  const frontendBase = session.apiBase.replace('/api', '').replace(':4000', ':5173')
 
   return (
     <div style={{ padding: '0 0 40px' }}>
@@ -1922,7 +2160,7 @@ function ContentReview({ session }: { session: AdminSession }) {
 
               {/* 操作按钮 */}
               <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
-                <button onClick={() => { setPreviewItem(item); setPreviewOpen(true) }}
+                <button onClick={() => openPreview(item)}
                   style={{ padding: '5px 12px', background: '#f3f4f6', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#374151' }}>
                   👁 预览
                 </button>
@@ -1973,50 +2211,58 @@ function ContentReview({ session }: { session: AdminSession }) {
         </div>
       )}
 
-      {/* iframe 预览弹窗 */}
+      {/* 内容预览弹窗 */}
       {previewOpen && previewItem && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 9000,
-          background: 'rgba(0,0,0,0.7)',
-          display: 'flex', flexDirection: 'column',
-        }}>
-          {/* 弹窗头部 */}
+          background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }} onClick={() => setPreviewOpen(false)}>
           <div style={{
-            background: '#1f2937', color: '#fff', padding: '10px 20px',
-            display: 'flex', alignItems: 'center', gap: 12,
-          }}>
-            <ContentTypeBadge type={previewItem.contentType} />
-            <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{previewItem.title}</span>
-            <span style={{ fontSize: 12, color: '#9ca3af' }}>预览模式 — 真实前台渲染</span>
-            <button onClick={() => setPreviewOpen(false)}
-              style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 20, lineHeight: 1 }}>✕</button>
-          </div>
-          {/* iframe */}
-          <iframe
-            src={`${frontendBase}${previewItem.previewUrl}?preview=1`}
-            style={{ flex: 1, border: 'none', background: '#fff' }}
-            title="内容预览"
-          />
-          {/* 弹窗底部快捷操作 */}
-          {(previewItem.reviewStatus === 'pending' || previewItem.reviewStatus === 'suggested') && (
+            background: '#fff', borderRadius: 16, width: '90vw', maxWidth: 900, maxHeight: '90vh',
+            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+          }} onClick={e => e.stopPropagation()}>
+            {/* 弹窗头部 */}
             <div style={{
-              background: '#1f2937', padding: '12px 20px',
-              display: 'flex', gap: 10, justifyContent: 'flex-end',
+              background: '#1f2937', color: '#fff', padding: '12px 20px',
+              display: 'flex', alignItems: 'center', gap: 12, borderRadius: '16px 16px 0 0',
             }}>
-              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'approve') }}
-                style={{ padding: '7px 20px', background: '#10b981', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
-                ✅ 审核通过
-              </button>
-              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'suggest') }}
-                style={{ padding: '7px 20px', background: '#3b82f6', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
-                💡 发送建议
-              </button>
-              <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'reject') }}
-                style={{ padding: '7px 20px', background: '#ef4444', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
-                ❌ 不通过
-              </button>
+              <ContentTypeBadge type={previewItem.contentType} />
+              <span style={{ flex: 1, fontSize: 15, fontWeight: 600 }}>{previewItem.title}</span>
+              <span style={{ fontSize: 12, color: '#9ca3af' }}>审核预览</span>
+              <button onClick={() => setPreviewOpen(false)}
+                style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 20, lineHeight: 1 }}>✕</button>
             </div>
-          )}
+            {/* 内容区域 */}
+            <div style={{ flex: 1, overflow: 'auto', padding: '24px 28px' }}>
+              {previewLoading && <div style={{ textAlign: 'center', padding: 40, color: '#9ca3af' }}>加载中...</div>}
+              {previewDetail?._error && <div style={{ textAlign: 'center', padding: 40, color: '#ef4444' }}>加载失败: {previewDetail._error}</div>}
+              {previewDetail && !previewDetail._error && (
+                <ReviewPreviewContent detail={previewDetail} contentType={previewItem.contentType} />
+              )}
+            </div>
+            {/* 弹窗底部快捷操作 */}
+            {(previewItem.reviewStatus === 'pending' || previewItem.reviewStatus === 'suggested') && (
+              <div style={{
+                borderTop: '1px solid #e5e7eb', padding: '12px 20px',
+                display: 'flex', gap: 10, justifyContent: 'flex-end',
+              }}>
+                <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'approve') }}
+                  style={{ padding: '7px 20px', background: '#10b981', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                  ✅ 审核通过
+                </button>
+                <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'suggest') }}
+                  style={{ padding: '7px 20px', background: '#3b82f6', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                  💡 发送建议
+                </button>
+                <button onClick={() => { setPreviewOpen(false); openReview(previewItem, 'reject') }}
+                  style={{ padding: '7px 20px', background: '#ef4444', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontWeight: 600 }}>
+                  ❌ 不通过
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

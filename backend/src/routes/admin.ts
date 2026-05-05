@@ -3446,6 +3446,66 @@ export function registerAdminMarketRoutes(app: FastifyInstance) {
     }
   })
 
+  /** 审核预览 — 获取待审核内容的完整详情 */
+  app.get('/admin/review/preview/:contentType/:id', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user)
+    const { contentType, id } = req.params as { contentType: string; id: string }
+    switch (contentType) {
+      case 'post': {
+        const post = await app.prisma.post.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!post) throw app.httpErrors.notFound()
+        return { contentType, id, title: post.title, contentMarkdown: post.contentMarkdown, cover: post.cover, tags: post.tags, excerpt: post.excerpt, author: post.author, createdAt: post.createdAt, updatedAt: post.updatedAt }
+      }
+      case 'video': {
+        const video = await app.prisma.video.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!video) throw app.httpErrors.notFound()
+        return { contentType, id, title: video.title, description: video.description, cover: video.cover, playUrl: video.playUrl, duration: video.duration, tags: video.tags, author: video.author, createdAt: video.createdAt, updatedAt: video.updatedAt }
+      }
+      case 'column': {
+        const col = await app.prisma.column.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!col) throw app.httpErrors.notFound()
+        return { contentType, id, title: col.title, description: col.description, cover: col.cover, pricing: col.pricing, price: Number(col.price), frequency: col.frequency, author: col.author, createdAt: col.createdAt, updatedAt: col.updatedAt }
+      }
+      case 'service': {
+        const svc = await app.prisma.service.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!svc) throw app.httpErrors.notFound()
+        return { contentType, id, title: svc.title, description: svc.description, cover: svc.cover, category: svc.category, price: Number(svc.price), tags: svc.tags, author: svc.author, createdAt: svc.createdAt, updatedAt: svc.updatedAt }
+      }
+      case 'idea': {
+        const idea = await app.prisma.idea.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!idea) throw app.httpErrors.notFound()
+        return { contentType, id, title: idea.name, description: idea.description, cover: idea.cover, icon: idea.icon, tagline: idea.tagline, category: idea.category, tags: idea.tags, sdk: idea.sdk, embedUrl: idea.embedUrl, repoUrl: idea.repoUrl, introHeading: idea.introHeading, introParagraphs: idea.introParagraphs, features: idea.features, usageSections: idea.usageSections, author: idea.author, createdAt: idea.createdAt, updatedAt: idea.updatedAt }
+      }
+      case 'model': {
+        const model = await app.prisma.model.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!model) throw app.httpErrors.notFound()
+        return { contentType, id, title: model.displayName || model.name, name: model.name, description: model.description, parameters: model.parameters, context: model.context, license: model.license, modality: model.modality, repoUrl: model.repoUrl, tags: model.tags, files: model.files, benchmarks: model.benchmarks, author: model.author, createdAt: model.createdAt, updatedAt: model.updatedAt }
+      }
+      case 'dataset': {
+        const ds = await app.prisma.dataset.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!ds) throw app.httpErrors.notFound()
+        return { contentType, id, title: ds.name, description: ds.description, size: ds.size, rows: ds.rows, format: ds.format, license: ds.license, url: ds.url, tags: ds.tags, author: ds.author, createdAt: ds.createdAt, updatedAt: ds.updatedAt }
+      }
+      case 'skill': {
+        const skill = await app.prisma.skill.findUnique({ where: { id }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!skill) throw app.httpErrors.notFound()
+        return { contentType, id, title: skill.name, description: skill.description, category: skill.category, tags: skill.tags, prompt: skill.prompt, examples: skill.examples, author: skill.author, createdAt: skill.createdAt, updatedAt: skill.updatedAt }
+      }
+      case 'mcp': {
+        const mcp = await app.prisma.mcpServer.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!mcp) throw app.httpErrors.notFound()
+        return { contentType, id, title: mcp.name, slug: mcp.slug, description: mcp.description, url: mcp.url, capabilities: mcp.capabilities, tags: mcp.tags, author: mcp.author, createdAt: mcp.createdAt, updatedAt: mcp.updatedAt }
+      }
+      case 'tool': {
+        const tool = await app.prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] }, include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } } })
+        if (!tool) throw app.httpErrors.notFound()
+        return { contentType, id, title: tool.name, slug: tool.slug, tagline: tool.tagline, description: tool.description, category: tool.category, pricing: tool.pricing, url: tool.url, cover: tool.cover, icon: tool.icon, tags: tool.tags, introHeading: tool.introHeading, introParagraphs: tool.introParagraphs, features: tool.features, featureBullets: tool.featureBullets, usageSections: tool.usageSections, codeExample: tool.codeExample, faqItems: tool.faqItems, author: tool.author, createdAt: tool.createdAt, updatedAt: tool.updatedAt }
+      }
+      default:
+        throw app.httpErrors.badRequest(`不支持的内容类型: ${contentType}`)
+    }
+  })
+
   /** 审核操作（approve / suggest / reject） */
   app.post('/admin/review/:contentType/:id', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user)

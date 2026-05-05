@@ -1097,3 +1097,11 @@ export async function publishWithSuggestion(session: AdminSession, contentType: 
     method: 'POST',
   })
 }
+
+/** 审核预览 — 获取待审核内容的完整详情 */
+export async function getReviewPreview(session: AdminSession, contentType: string, id: string) {
+  return request<Record<string, any>>(`/admin/review/preview/${contentType}/${id}`, {
+    apiBase: session.apiBase,
+    accessToken: session.accessToken,
+  })
+}
