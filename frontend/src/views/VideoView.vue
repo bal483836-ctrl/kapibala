@@ -153,7 +153,10 @@ onMounted(async () => {
   try {
     const res = await SiteConfigApi.get('video_banner')
     if (Array.isArray(res?.value) && res.value.length) {
-      bannerSlides.value = res.value
+      bannerSlides.value = res.value.map((s: any) => ({
+        url: s.serverUrl || s.imageUrl || s.url || '',
+        link: s.link || '',
+      }))
       startBannerTimer()
     }
   } catch {
