@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ColumnApi, DatasetApi, McpApi, ModelApi, ServiceApi, SkillApi, UserApi, WalletApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
@@ -41,6 +41,14 @@ const ui = useUiStore()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const detailScrollEl = ref<HTMLElement | null>(null)
+const headerCollapsed = ref(false)
+
+function handleDetailScroll(event: Event) {
+  const target = event.target as HTMLElement
+  const collapseThreshold = window.innerWidth <= 760 ? 56 : 72
+  headerCollapsed.value = target.scrollTop > collapseThreshold
+}
 const detail = ref<DetailLike | null>(null)
 const detailUnavailable = ref(false)
 const detailUnavailableTitle = ref('该资源已下线或暂不可用')
@@ -763,6 +771,7 @@ async function loadDetail() {
   detailUnavailableTitle.value = '该资源已下线或暂不可用'
   detailUnavailableDesc.value = '该内容可能因审核暂停、作者主动下线或链接失效而暂时无法访问。'
   activeTab.value = 'overview'
+  headerCollapsed.value = false
   try {
     liked.value = false
     resetRewardState()
@@ -802,6 +811,8 @@ async function loadDetail() {
     if (kind.value === 'services') resetServicePanels()
     else activeTab.value = resourceTabs.value[0]?.key || 'overview'
     loading.value = false
+    await nextTick()
+    if (detailScrollEl.value) detailScrollEl.value.scrollTo({ top: 0 })
   }
 }
 
@@ -831,50 +842,74 @@ onMounted(() => {
       </div>
     </div>
     <div v-else-if="detail" class="dp-wrap" :class="{ 'service-detail': isService }">
-      <div class="dp-header">
-        <button class="dp-back" @click="backToPlaza()">← 返回广场</button>
-        <div class="dp-title-row">
-          <div class="dp-title-main">
-            <div class="dp-icon" :style="{ background: isService ? ((detail as any).cover ? `url(${(detail as any).cover}) center/cover no-repeat` : gradientFor(titleOf(detail))) : gradientFor(titleOf(detail)) }">{{ heroIcon(detail) }}</div>
-            <div class="dp-title-info">
-              <div class="dp-name-row">
-                <div class="dp-name">{{ titleOf(detail) }}</div>
-                <button v-if="!isService" class="copy-btn" title="复制标题" @click="copyText(titleOf(detail))">⎘</button>
-              </div>
-              <div v-if="headerTags.length" class="dp-tags">
-                <span v-for="tag in headerTags" :key="tag" class="tag">{{ tag }}</span>
-              </div>
-              <div class="dp-meta-line">
-                <template v-for="(meta, index) in headerMeta" :key="meta">
-                  <span>{{ meta }}</span>
-                  <span v-if="index < headerMeta.length - 1">·</span>
-                </template>
+      <div class="dp-header pd-dp-header" :class="{ collapsed: headerCollapsed }">
+        <!-- 完整头部 -->
+        <div class="pd-header-full">
+          <button class="dp-back" @click="backToPlaza()">← 返回广场</button>
+          <div class="dp-title-row">
+            <div class="dp-title-main">
+              <div class="dp-icon" :style="{ background: isService ? ((detail as any).cover ? `url(${(detail as any).cover}) center/cover no-repeat` : gradientFor(titleOf(detail))) : gradientFor(titleOf(detail)) }">{{ heroIcon(detail) }}</div>
+              <div class="dp-title-info">
+                <div class="dp-name-row">
+                  <div class="dp-name">{{ titleOf(detail) }}</div>
+                  <button v-if="!isService" class="copy-btn" title="复制标题" @click="copyText(titleOf(detail))">⎘</button>
+                </div>
+                <div v-if="headerTags.length" class="dp-tags">
+                  <span v-for="tag in headerTags" :key="tag" class="tag">{{ tag }}</span>
+                </div>
+                <div class="dp-meta-line">
+                  <template v-for="(meta, index) in headerMeta" :key="meta">
+                    <span>{{ meta }}</span>
+                    <span v-if="index < headerMeta.length - 1">·</span>
+                  </template>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div v-if="isService" class="dp-actions svc-top-actions">
-            <button class="svc-top-btn svc-top-btn-secondary" @click="openServiceChat()">💬 咨询卖家</button>
-            <button class="svc-top-btn svc-top-btn-secondary" @click="reportCurrentDetail()">🚩 举报</button>
-            <button class="svc-top-btn svc-top-btn-primary" @click="openServiceOrder()">立即购买 <span class="svc-top-price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></button>
+            <div v-if="isService" class="dp-actions svc-top-actions">
+              <button class="svc-top-btn svc-top-btn-secondary" @click="openServiceChat()">💬 咨询卖家</button>
+              <button class="svc-top-btn svc-top-btn-secondary" @click="reportCurrentDetail()">🚩 举报</button>
+              <button class="svc-top-btn svc-top-btn-primary" @click="openServiceOrder()">立即购买 <span class="svc-top-price">¥{{ Number((detail as any).price || 0).toLocaleString() }}</span></button>
+            </div>
+            <div v-else class="dp-actions">
+              <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
+              <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
+              <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
+              <BookmarkModal
+                v-if="detail"
+                :visible="showBookmarkModal"
+                @update:visible="showBookmarkModal = $event"
+                :target-type="bookmarkTargetType"
+                :target-id="detail.id"
+                :target-title="detail.name || detail.title"
+                :target-cover="detail.cover || detail.icon || undefined"
+                @done="onBookmarkDone"
+              />
+              <button class="btn btn-sm btn-g" @click="reportCurrentDetail()">🚩 举报</button>
+              <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ Follow' }}</button>
+            </div>
           </div>
-          <div v-else class="dp-actions">
-            <span class="dp-counter">⬇ {{ fmtCount((detail as any).downloads || 0) }}</span>
-            <button class="btn btn-g btn-sm" @click="toggleLike()">♡ {{ displayedLikes }}</button>
-            <button class="btn btn-sm coin-btn" :class="{ 'coin-btn-active': coined }" :disabled="rewarding" @click="openCoinModalPanel()">💰 {{ rewarding ? '处理中...' : coined ? `已投币 ${(detail as any).rewardPoints || 0}` : `投币 ${(detail as any).rewardPoints || 0}` }}</button>
-            <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★ 已收藏' : '☆ 收藏' }}</button>
-            <BookmarkModal
-              v-if="detail"
-              :visible="showBookmarkModal"
-              @update:visible="showBookmarkModal = $event"
-              :target-type="bookmarkTargetType"
-              :target-id="detail.id"
-              :target-title="detail.name || detail.title"
-              :target-cover="detail.cover || detail.icon || undefined"
-              @done="onBookmarkDone"
-            />
-            <button class="btn btn-sm btn-g" @click="reportCurrentDetail()">🚩 举报</button>
-            <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" :disabled="following" @click="toggleFollow()">{{ following ? '处理中...' : followed ? '已关注' : '+ Follow' }}</button>
+        </div>
+
+        <!-- 折叠后的 mini 头部 -->
+        <div class="pd-header-mini">
+          <button class="dp-back dp-back-mini" @click="backToPlaza()">←</button>
+          <div class="pd-mini-icon" :style="{ background: isService ? ((detail as any).cover ? `url(${(detail as any).cover}) center/cover no-repeat` : gradientFor(titleOf(detail))) : gradientFor(titleOf(detail)) }">{{ heroIcon(detail) }}</div>
+          <div class="pd-mini-copy">
+            <div class="pd-mini-name">{{ titleOf(detail) }}</div>
+            <div class="pd-mini-sub">{{ kindLabel }} · {{ isService ? authorName(detail) : (headerTags[0] || '') }}</div>
+          </div>
+          <div class="pd-mini-actions">
+            <template v-if="isService">
+              <button class="btn btn-p btn-sm" @click="openServiceOrder()">立即购买</button>
+              <button class="btn btn-g btn-sm" @click="openServiceChat()">咨询</button>
+            </template>
+            <template v-else>
+              <button class="btn btn-g btn-sm" :class="{ active: liked }" @click="toggleLike()">{{ liked ? '❤' : '♡' }}</button>
+              <button class="btn btn-g btn-sm" :class="{ active: bookmarked }" @click="toggleBookmark()">{{ bookmarked ? '★' : '☆' }}</button>
+              <button class="btn btn-sm" :class="followed ? 'btn-g' : 'btn-p'" @click="toggleFollow()">{{ followed ? '已关注' : 'Follow' }}</button>
+            </template>
           </div>
         </div>
       </div>
@@ -891,7 +926,7 @@ onMounted(() => {
       />
 
       <template v-if="isService">
-        <div class="dp-body service-body">
+        <div ref="detailScrollEl" class="dp-body service-body" @scroll="handleDetailScroll">
           <div class="svc-layout">
             <div class="svc-left">
               <div class="svc-seller-card">
@@ -1060,13 +1095,14 @@ onMounted(() => {
       </template>
 
       <template v-else>
-        <div class="dp-tabs">
-          <button v-for="tab in resourceTabs" :key="tab.key" class="dp-tab" :class="{ on: activeTab === tab.key }" @click="activeTab = tab.key">
-            {{ tab.label }}<span v-if="tab.count" class="tab-count">{{ tab.count }}</span>
-          </button>
-        </div>
+        <div ref="detailScrollEl" class="pd-scroll-area" @scroll="handleDetailScroll">
+          <div class="dp-tabs">
+            <button v-for="tab in resourceTabs" :key="tab.key" class="dp-tab" :class="{ on: activeTab === tab.key }" @click="activeTab = tab.key">
+              {{ tab.label }}<span v-if="tab.count" class="tab-count">{{ tab.count }}</span>
+            </button>
+          </div>
 
-        <div class="dp-body">
+          <div class="dp-body">
           <template v-if="activeTab === 'overview'">
             <div class="dp-overview-layout">
               <div class="dp-main">
@@ -1187,6 +1223,7 @@ onMounted(() => {
               </div>
             </div>
           </template>
+          </div>
         </div>
       </template>
     </div>
@@ -1205,9 +1242,23 @@ onMounted(() => {
 .pd-empty-btn.primary{background:linear-gradient(135deg,#7dd3fc,#a78bfa);color:#111827;font-weight:700}
 .pd-empty-btn:hover{transform:translateY(-1px);background:rgba(255,255,255,.1)}
 .pd-empty-btn.primary:hover{background:linear-gradient(135deg,#93c5fd,#c4b5fd)}
-.dp-wrap{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;width:100%;overflow-y:auto;background:var(--bg)}
+.dp-wrap{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--bg)}
 .dp-wrap.service-detail{overflow:hidden}
+/* ── 折叠头部 ── */
+.pd-dp-header{padding:20px 28px 0;flex-shrink:0;border-bottom:.5px solid var(--bd);transition:all .35s cubic-bezier(.4,0,.2,1)}
 .dp-header{padding:20px 28px 0;flex-shrink:0}
+.pd-header-full{transition:all .35s cubic-bezier(.4,0,.2,1);opacity:1;max-height:400px;overflow:hidden}
+.pd-header-mini{display:none;align-items:center;gap:10px;padding:6px 0;opacity:0;transition:all .35s}
+.pd-dp-header.collapsed .pd-header-full{opacity:0;max-height:0;pointer-events:none;overflow:hidden}
+.pd-dp-header.collapsed .pd-header-mini{display:flex;opacity:1}
+.pd-dp-header.collapsed{padding:6px 20px 0}
+.pd-mini-icon{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;overflow:hidden;color:#fff}
+.pd-mini-copy{flex:1;min-width:0}
+.pd-mini-name{font-size:13px;font-weight:600;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pd-mini-sub{font-size:10px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pd-mini-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+/* ── 内容滚动区 ── */
+.pd-scroll-area{flex:1;overflow-y:auto;overflow-x:hidden;min-height:0;display:flex;flex-direction:column}
 .dp-back{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--tx3);cursor:pointer;margin-bottom:12px;padding:4px 8px;border-radius:6px;border:none;background:none;transition:all .2s;font-family:var(--fn)}
 .dp-back:hover{color:var(--tx);background:var(--s2)}
 .dp-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:10px}
@@ -1231,13 +1282,13 @@ onMounted(() => {
 .btn-g:hover{border-color:var(--bd3);color:var(--tx)}
 .btn-p{background:var(--amber);color:#1a0e00;font-weight:500}
 .btn-p:hover{background:var(--al)}
-.dp-tabs{display:flex;gap:8px;padding:0 28px;border-bottom:.5px solid var(--bd);flex-shrink:0}
+.dp-tabs{display:flex;gap:8px;padding:0 28px;border-bottom:.5px solid var(--bd);flex-shrink:0;position:sticky;top:0;z-index:10;background:var(--bg)}
 .dp-tab{position:relative;padding:12px 4px 11px;border:none;background:none;color:var(--tx3);font-size:12px;cursor:pointer}
 .dp-tab.on{color:var(--tx)}
 .dp-tab.on::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:999px;background:var(--amber)}
 .tab-count{margin-left:4px;color:var(--tx3);font-size:10px}
-.dp-body{flex:1;padding:20px 28px;overflow-y:auto;min-height:0}
-.dp-body.service-body{padding:0;gap:0;overflow:hidden}
+.dp-body{flex:1;padding:20px 28px;min-height:0}
+.dp-body.service-body{padding:0;gap:0;overflow:hidden;flex:1}
 .dp-overview-layout{display:flex;gap:0;width:100%;align-items:flex-start;min-height:0}
 .dp-overview-layout>.dp-main{flex:1;min-width:0;padding-right:26px}
 .dp-main{min-width:0}
@@ -1429,7 +1480,8 @@ onMounted(() => {
   .dp-stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width: 768px){
-  .dp-header{padding-left:20px;padding-right:20px}
+  .dp-header,.pd-dp-header{padding-left:20px;padding-right:20px}
+  .pd-dp-header.collapsed{padding-left:14px;padding-right:14px}
   .dp-tabs{padding-left:20px;padding-right:20px}
   .dp-body{padding:16px 20px}
   .dp-overview-layout{flex-direction:column}
