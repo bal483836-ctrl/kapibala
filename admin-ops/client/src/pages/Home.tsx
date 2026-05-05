@@ -1903,7 +1903,7 @@ function ContentReview({ session }: { session: AdminSession }) {
             style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: page === 1 ? 'not-allowed' : 'pointer', color: page === 1 ? '#9ca3af' : '#374151' }}>
             上一页
           </button>
-          <span style={{ padding: '6px 12px', fontSize: 13, color: '#6b7280' }}>{第} {page} 页</span>
+          <span style={{ padding: '6px 12px', fontSize: 13, color: '#6b7280' }}>第 {page} 页</span>
           <button disabled={data.items.length < 20} onClick={() => setPage(p => p + 1)}
             style={{ padding: '6px 16px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff', cursor: data.items.length < 20 ? 'not-allowed' : 'pointer', color: data.items.length < 20 ? '#9ca3af' : '#374151' }}>
             下一页
