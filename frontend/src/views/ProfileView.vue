@@ -1216,12 +1216,12 @@ const apiModelUsageRows = computed(() => {
   const fallbackRows = [
     { provider: 'DeepSeek-V3', tokens: 198000, requests: 153, costCny: 3.96, indicator: '#63a8ff', remainText: '302K', sub: '主力模型' },
     { provider: 'GPT-4o', tokens: 98000, requests: 26, costCny: 68.6, indicator: '#59d084', remainText: '52K', sub: '推理问答' },
-    { provider: 'Claude 3.5 Sonnet', tokens: 60000, requests: 20, costCny: 16.8, indicator: '#f0b77f', remainText: '240K', sub: '代码审查' }
+    { provider: 'Kimi', tokens: 60000, requests: 20, costCny: 16.8, indicator: '#f0b77f', remainText: '240K', sub: '代码审查' }
   ]
   const totalTokens = providerStats.reduce((sum, item) => sum + Number(item.tokens || 0), 0) || fallbackRows.reduce((sum, item) => sum + item.tokens, 0)
   const rows = (providerStats.length ? providerStats.slice(0, 3).map((item, index) => {
     const palette = ['#63a8ff', '#59d084', '#f0b77f']
-    const names = ['DeepSeek-V3', 'GPT-4o', 'Claude 3.5 Sonnet']
+    const names = ['DeepSeek-V3', 'DeepSeek-R1', 'Kimi']
     return {
       provider: names[index] || String(item.provider || '模型').toUpperCase(),
       tokens: Number(item.tokens || 0),
@@ -1277,82 +1277,50 @@ const apiRouteCards = computed(() => {
     {
       id: 'scene-note-helper',
       sceneKey: 'note-helper',
-      title: '笔记编辑器·续写',
-      description: '实时补全、段落续写',
+      title: '笔记 AI 助手',
+      description: '续写、润色、翻译、总结',
       icon: '🖍️',
-      primaryModel: 'DeepSeek-V3 (推荐)',
-      backupModel: 'GPT-4o-mini',
+      primaryModel: 'DeepSeek-V3',
+      backupModel: 'Kimi',
       priority: '高',
       retryCount: 2,
       enabled: true,
-      requestsToday: 342,
+      requestsToday: 0,
       successRate: 99.7,
       avgLatencyMs: 800,
       costPerRequestCny: 0.002
     },
     {
-      id: 'scene-square-qa',
-      sceneKey: 'square-qa',
-      title: '广场问答助手',
-      description: '深度问答、技术解答',
-      icon: '💬',
-      primaryModel: 'GPT-4o',
-      backupModel: 'DeepSeek-V3',
+      id: 'scene-learn-tree',
+      sceneKey: 'learn-tree',
+      title: '学习树 AI',
+      description: '知识图谱生成、学习路径推荐',
+      icon: '🌳',
+      primaryModel: 'DeepSeek-V3',
+      backupModel: 'Kimi',
       priority: '均衡',
       retryCount: 1,
       enabled: true,
-      requestsToday: 188,
+      requestsToday: 0,
       successRate: 98.6,
-      avgLatencyMs: 1400,
-      costPerRequestCny: 0.014
+      avgLatencyMs: 1200,
+      costPerRequestCny: 0.005
     },
     {
-      id: 'scene-code-review',
-      sceneKey: 'code-review',
-      title: '代码生成/审查',
-      description: '代码补全、Bug 分析',
-      icon: '💻',
-      primaryModel: 'Claude 3.5',
-      backupModel: 'DeepSeek-V3',
-      priority: '高',
-      retryCount: 2,
-      enabled: true,
-      requestsToday: 96,
-      successRate: 98.9,
-      avgLatencyMs: 1100,
-      costPerRequestCny: 0.009
-    },
-    {
-      id: 'scene-summary-translate',
-      sceneKey: 'summary-translate',
-      title: 'AI 摘要/翻译',
-      description: '文档提炼、多语言翻译',
-      icon: '✦',
-      primaryModel: 'Qwen2.5-7B',
-      backupModel: 'DeepSeek-V3',
-      priority: '低成本',
-      retryCount: 1,
-      enabled: true,
-      requestsToday: 64,
-      successRate: 99.1,
-      avgLatencyMs: 920,
-      costPerRequestCny: 0.001
-    },
-    {
-      id: 'scene-latex',
-      sceneKey: 'latex',
-      title: '文章 LaTeX 公式',
-      description: '数学公式生成与渲染',
-      icon: '📄',
-      primaryModel: 'GPT-4o',
-      backupModel: 'Claude 3.5',
+      id: 'scene-ai-search',
+      sceneKey: 'ai-search',
+      title: 'AI 智能搜索',
+      description: '语义搜索、问答式检索',
+      icon: '🔍',
+      primaryModel: 'DeepSeek-V3',
+      backupModel: 'Kimi',
       priority: '均衡',
       retryCount: 1,
       enabled: true,
-      requestsToday: 28,
-      successRate: 99.4,
-      avgLatencyMs: 780,
-      costPerRequestCny: 0.008
+      requestsToday: 0,
+      successRate: 99.1,
+      avgLatencyMs: 900,
+      costPerRequestCny: 0.003
     }
   ]
   return (apiRoutes.value.length ? apiRoutes.value : presetMap).map((item) => ({
@@ -2515,7 +2483,7 @@ onUnmounted(() => {
           { id: 'history', icon: '🕐', label: '历史记录' },
           { id: 'follows', icon: '👥', label: '关注/粉丝' },
           { id: 'create', icon: '✏️', label: '创作中心' },
-          { id: 'api', icon: '🔑', label: 'API 管理' },
+          { id: 'api', icon: '✦', label: 'AI 服务' },
           { id: 'security', icon: '🔒', label: '账号安全' },
           { id: 'privacy', icon: '🛡️', label: '隐私设置' }
         ]"
@@ -3108,9 +3076,9 @@ onUnmounted(() => {
           <div class="seg-tabs api-tabs">
             <button class="btn btn-sm" :class="apiPanelTab === 'usage' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'usage'">用量总览</button>
             <button class="btn btn-sm" :class="apiPanelTab === 'quota' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'quota'">额度管理</button>
-            <button class="btn btn-sm" :class="apiPanelTab === 'keys' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'keys'">Keys</button>
+            <!-- [下一期] <button class="btn btn-sm" :class="apiPanelTab === 'keys' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'keys'">Keys</button> -->
             <button class="btn btn-sm" :class="apiPanelTab === 'routes' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'routes'">路由</button>
-            <button class="btn btn-sm" :class="apiPanelTab === 'market' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'market'">模型市场</button>
+            <!-- [下一期] <button class="btn btn-sm" :class="apiPanelTab === 'market' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'market'">模型市场</button> -->
           </div>
         </div>
 
@@ -3547,7 +3515,7 @@ onUnmounted(() => {
                       <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </div>
                     <div class="custom-select__dropdown">
-                      <div v-for="opt in ['DeepSeek-V3 (推荐)', 'GPT-4o-mini', 'Qwen2.5-7B', '智能自动路由']" :key="opt" class="custom-select__option" :class="{ active: item.primaryModel === opt }" @click.stop="selectDropdownOption(`rt-primary-${item.id}`, opt, v => updateRouteDraft(item.id, { primaryModel: v }))">{{ opt }}</div>
+                      <div v-for="opt in ['DeepSeek-V3', 'DeepSeek-R1', 'Kimi', 'Kimi-Thinking', '智能自动路由']" :key="opt" class="custom-select__option" :class="{ active: item.primaryModel === opt }" @click.stop="selectDropdownOption(`rt-primary-${item.id}`, opt, v => updateRouteDraft(item.id, { primaryModel: v }))">{{ opt }}</div>
                     </div>
                   </div>
                 </div>
@@ -3556,11 +3524,11 @@ onUnmounted(() => {
                   <label class="kv-field-label">备用模型</label>
                   <div class="custom-select" :class="{ open: openDropdownId === `rt-backup-${item.id}` }">
                     <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-backup-${item.id}`)">
-                      <span>{{ item.backupModel || 'GPT-4o-mini' }}</span>
+                      <span>{{ item.backupModel || 'Kimi' }}</span>
                       <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </div>
                     <div class="custom-select__dropdown">
-                      <div v-for="opt in ['GPT-4o-mini', 'Qwen2.5-7B', '无']" :key="opt" class="custom-select__option" :class="{ active: item.backupModel === opt }" @click.stop="selectDropdownOption(`rt-backup-${item.id}`, opt, v => updateRouteDraft(item.id, { backupModel: v }))">{{ opt }}</div>
+                      <div v-for="opt in ['Kimi', 'DeepSeek-V3', 'DeepSeek-R1', '无']" :key="opt" class="custom-select__option" :class="{ active: item.backupModel === opt }" @click.stop="selectDropdownOption(`rt-backup-${item.id}`, opt, v => updateRouteDraft(item.id, { backupModel: v }))">{{ opt }}</div>
                     </div>
                   </div>
                 </div>
