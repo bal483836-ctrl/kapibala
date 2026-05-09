@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PostApi, UserApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
@@ -502,6 +502,12 @@ const readingTime = computed(() => {
 const markdownSource = computed(() => post.value?.contentMarkdown || '')
 const { html } = useLazyMarkdown(markdownSource)
 
+// html 渲染完成后重新生成 TOC（useLazyMarkdown 是异步的，不能在 nextTick 里直接抓 DOM）
+watch(html, async () => {
+  await nextTick()
+  generateToc()
+})
+
 // 作者头像颜色
 function authorColor(name: string): string {
   const colors = [
@@ -541,12 +547,7 @@ function authorColor(name: string): string {
         >{{ item.text }}</div>
       </template>
       <template v-else>
-        <div class="toci on">1. 背景与动机</div>
-        <div class="toci">2. 核心原理</div>
-        <div class="toci toci-h2">2.1 数学推导</div>
-        <div class="toci toci-h2">2.2 代码实现</div>
-        <div class="toci">3. 实验结果</div>
-        <div class="toci">4. 总结</div>
+        <div style="font-size:11px;color:var(--tx3);padding:4px 0">暂无目录</div>
       </template>
     </div>
 
