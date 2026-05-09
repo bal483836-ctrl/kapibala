@@ -1272,6 +1272,20 @@ const normalizedApiKeys = computed(() => apiKeys.value.map((key, index) => {
   }
 }))
 
+
+/** 模型价格映射（含 5% 平台服务费） */
+const MODEL_PRICING: Record<string, { input: number; output: number }> = {
+  'DeepSeek-V3': { input: 2.10, output: 8.40 },       // 官方 ¥2/¥8 + 5%
+  'DeepSeek-R1': { input: 4.20, output: 16.80 },      // 官方 ¥4/¥16 + 5%
+  'Kimi': { input: 8.40, output: 8.40 },              // 官方 ¥8/¥8 + 5%
+  'Kimi-Thinking': { input: 12.60, output: 50.40 },   // 官方 ¥12/¥48 + 5%
+  '智能自动路由': { input: 2.10, output: 8.40 }        // 默认按最低价
+}
+function getModelPriceLabel(model?: string): string {
+  const pricing = MODEL_PRICING[model || 'DeepSeek-V3'] || MODEL_PRICING['DeepSeek-V3']
+  return `¥${pricing.input}/${pricing.output} 每百万Token`
+}
+
 const apiRouteCards = computed(() => {
   const presetMap: ApiRouteConfig[] = [
     {
@@ -1325,7 +1339,7 @@ const apiRouteCards = computed(() => {
   ]
   return (apiRoutes.value.length ? apiRoutes.value : presetMap).map((item) => ({
     ...item,
-    priceLabel: `¥${Number(item.costPerRequestCny || 0).toFixed(3)}/次`,
+    priceLabel: getModelPriceLabel(item.primaryModel),
     modelLabel: item.primaryModel,
     latencyLabel: `${(Number(item.avgLatencyMs || 0) / 1000).toFixed(1)}s`,
     successLabel: `${Number(item.successRate || 0).toFixed(1)}%`
