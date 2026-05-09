@@ -1337,7 +1337,7 @@ const apiRouteCards = computed(() => {
       costPerRequestCny: 0.003
     }
   ]
-  return (apiRoutes.value.length ? apiRoutes.value : presetMap).map((item) => ({
+  return presetMap.map((item) => ({
     ...item,
     priceLabel: getModelPriceLabel(item.primaryModel),
     modelLabel: item.primaryModel,
@@ -3525,7 +3525,7 @@ onUnmounted(() => {
                   <label class="kv-field-label">主模型</label>
                   <div class="custom-select" :class="{ open: openDropdownId === `rt-primary-${item.id}` }">
                     <div class="custom-select__trigger" @click.stop="toggleDropdown(`rt-primary-${item.id}`)">
-                      <span>{{ item.primaryModel || 'DeepSeek-V3 (推荐)' }}</span>
+                      <span>{{ item.primaryModel || 'DeepSeek-V3' }}</span>
                       <svg class="custom-select__arrow" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </div>
                     <div class="custom-select__dropdown">
