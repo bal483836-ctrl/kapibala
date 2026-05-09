@@ -936,7 +936,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       description: z.string().max(5000).optional(),
       cover: z.string().optional(),
       duration: z.number().int().min(0).default(0),
-      playUrl: z.string().url().optional(),
+      playUrl: z.string().optional(),
       tags: z.array(z.string()).default([]),
     }).parse(req.body)
     const video = await app.prisma.video.create({
