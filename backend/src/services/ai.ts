@@ -1,4 +1,5 @@
 import { env } from '../config/index.js'
+import { acquireKey, reportKeySuccess, reportKeyFailure, hasAvailableCapacity, type KeyPoolProviderId } from './ai-key-pool.js'
 
 export type ChatRole = 'user' | 'assistant' | 'system'
 export type ChatMessage = { role: ChatRole; content: string }
@@ -222,25 +223,42 @@ async function* iterateSseLines(body: NodeJS.ReadableStream | ReadableStream<Uin
 class DeepSeekProvider implements AiProvider {
   id: AiProviderId = 'deepseek'
 
-  constructor(private apiKey: string) {}
+  constructor(private fallbackKey?: string) {}
+
+  private getKey(): string {
+    const poolKey = acquireKey('deepseek')
+    if (poolKey) return poolKey
+    if (this.fallbackKey) return this.fallbackKey
+    throw new Error('DeepSeek 服务暂时不可用（所有 Key 已达到速率限制），请稍后重试。')
+  }
 
   async chat(messages: ChatMessage[], model = 'deepseek-chat'): Promise<string> {
     const baseUrl = env.AI_DEEPSEEK_BASE_URL.replace(/\/$/, '')
-    const data = await postJson(`${baseUrl}/chat/completions`, {
-      authorization: `Bearer ${this.apiKey}`
-    }, {
-      model,
-      messages,
-      temperature: 0.3,
-      stream: false
-    })
-    return data?.choices?.[0]?.message?.content ?? ''
+    const key = this.getKey()
+    try {
+      const data = await postJson(`${baseUrl}/chat/completions`, {
+        authorization: `Bearer ${key}`
+      }, {
+        model,
+        messages,
+        temperature: 0.3,
+        stream: false
+      })
+      reportKeySuccess('deepseek', key)
+      return data?.choices?.[0]?.message?.content ?? ''
+    } catch (err: any) {
+      reportKeyFailure('deepseek', key, err?.message)
+      throw err
+    }
   }
 
   async *stream(messages: ChatMessage[], model = 'deepseek-chat', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
     const baseUrl = env.AI_DEEPSEEK_BASE_URL.replace(/\/$/, '')
+    const key = this.getKey()
+    let streamSuccess = false
+    try {
     const body = await postStream(`${baseUrl}/chat/completions`, {
-      authorization: `Bearer ${this.apiKey}`
+      authorization: `Bearer ${key}`
     }, {
       model,
       messages,
@@ -266,6 +284,11 @@ class DeepSeekProvider implements AiProvider {
       }
     }
     yield { delta: '', done: true }
+    streamSuccess = true
+    } finally {
+      if (streamSuccess) { reportKeySuccess('deepseek', key) }
+      else { reportKeyFailure('deepseek', key, 'stream failed') }
+    }
   }
 }
 
@@ -373,25 +396,42 @@ class AnthropicProvider implements AiProvider {
 class KimiProvider implements AiProvider {
   id: AiProviderId = 'kimi'
 
-  constructor(private apiKey: string) {}
+  constructor(private fallbackKey?: string) {}
+
+  private getKey(): string {
+    const poolKey = acquireKey('kimi')
+    if (poolKey) return poolKey
+    if (this.fallbackKey) return this.fallbackKey
+    throw new Error('Kimi 服务暂时不可用（所有 Key 已达到速率限制），请稍后重试。')
+  }
 
   async chat(messages: ChatMessage[], model = 'kimi-k2.6'): Promise<string> {
     const baseUrl = env.AI_KIMI_BASE_URL.replace(/\/$/, '')
-    const data = await postJson(`${baseUrl}/chat/completions`, {
-      authorization: `Bearer ${this.apiKey}`
-    }, {
-      model,
-      messages,
-      temperature: 0.3,
-      stream: false
-    })
-    return data?.choices?.[0]?.message?.content ?? ''
+    const key = this.getKey()
+    try {
+      const data = await postJson(`${baseUrl}/chat/completions`, {
+        authorization: `Bearer ${key}`
+      }, {
+        model,
+        messages,
+        temperature: 0.3,
+        stream: false
+      })
+      reportKeySuccess('kimi', key)
+      return data?.choices?.[0]?.message?.content ?? ''
+    } catch (err: any) {
+      reportKeyFailure('kimi', key, err?.message)
+      throw err
+    }
   }
 
   async *stream(messages: ChatMessage[], model = 'kimi-k2.6', signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
     const baseUrl = env.AI_KIMI_BASE_URL.replace(/\/$/, '')
+    const key = this.getKey()
+    let streamSuccess = false
+    try {
     const body = await postStream(`${baseUrl}/chat/completions`, {
-      authorization: `Bearer ${this.apiKey}`
+      authorization: `Bearer ${key}`
     }, {
       model,
       messages,
@@ -417,6 +457,11 @@ class KimiProvider implements AiProvider {
       }
     }
     yield { delta: '', done: true }
+    streamSuccess = true
+    } finally {
+      if (streamSuccess) { reportKeySuccess('kimi', key) }
+      else { reportKeyFailure('kimi', key, 'stream failed') }
+    }
   }
 }
 
@@ -448,8 +493,13 @@ function buildMockReply(messages: ChatMessage[]): string {
 }
 
 const providers: Partial<Record<AiProviderId, AiProvider>> = {}
-if (env.AI_DEEPSEEK_KEY) providers.deepseek = new DeepSeekProvider(env.AI_DEEPSEEK_KEY)
-if (env.AI_KIMI_KEY) providers.kimi = new KimiProvider(env.AI_KIMI_KEY)
+// Key Pool 模式：支持多 Key 轮询，向下兼容单 Key
+if (hasAvailableCapacity('deepseek') || env.AI_DEEPSEEK_KEY) {
+  providers.deepseek = new DeepSeekProvider(env.AI_DEEPSEEK_KEY)
+}
+if (hasAvailableCapacity('kimi') || env.AI_KIMI_KEY) {
+  providers.kimi = new KimiProvider(env.AI_KIMI_KEY)
+}
 if (env.AI_OPENAI_KEY) providers.openai = new OpenAIProvider(env.AI_OPENAI_KEY)
 if (env.AI_ANTHROPIC_KEY) providers.anthropic = new AnthropicProvider(env.AI_ANTHROPIC_KEY)
 providers.mock = new MockProvider()
