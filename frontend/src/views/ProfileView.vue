@@ -3078,7 +3078,7 @@ onUnmounted(() => {
             <button class="btn btn-sm" :class="apiPanelTab === 'quota' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'quota'">额度管理</button>
             <!-- [下一期] <button class="btn btn-sm" :class="apiPanelTab === 'keys' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'keys'">Keys</button> -->
             <button class="btn btn-sm" :class="apiPanelTab === 'routes' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'routes'">路由</button>
-            <!-- [下一期] <button class="btn btn-sm" :class="apiPanelTab === 'market' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'market'">模型市场</button> -->
+            <button class="btn btn-sm" :class="apiPanelTab === 'market' ? 'btn-p' : 'btn-g'" @click="apiPanelTab = 'market'">模型市场</button>
           </div>
         </div>
 
