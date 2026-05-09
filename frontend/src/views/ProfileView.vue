@@ -1535,15 +1535,35 @@ const apiMarketFallbackItems = computed<ApiMarketModel[]>(() => [
   }
 ])
 
-const apiMarketItems = computed(() => apiCenter.value?.market?.items?.length ? apiCenter.value.market.items : apiMarketFallbackItems.value)
-const apiMarketTitle = computed(() => ({
-  all: '全部供应商',
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  google: 'Google',
-  deepseek: 'DeepSeek',
-  qwen: '通义千问'
-}[apiMarketProvider.value] || '全部供应商'))
+const apiMarketItems = computed(() => apiCenter.value?.market?.items || [])
+/** 动态提取厂商列表（从后端数据中） */
+const apiMarketProviders = computed(() => {
+  const providers = new Set<string>()
+  for (const item of apiMarketItems.value) {
+    if (item.provider) providers.add(String(item.provider).toLowerCase())
+  }
+  return Array.from(providers)
+})
+/** 动态提取模型类型列表（从后端数据中） */
+const apiMarketModelTypes = computed(() => {
+  const types = new Set<string>()
+  for (const item of apiMarketItems.value) {
+    if (item.modelType) types.add(String(item.modelType).toLowerCase())
+  }
+  return Array.from(types)
+})
+/** 动态提取能力标签列表（从后端数据中） */
+const apiMarketCapabilities = computed(() => {
+  const caps = new Set<string>()
+  for (const item of apiMarketItems.value) {
+    if (item.capabilityTags) {
+      for (const tag of item.capabilityTags) caps.add(tag)
+    }
+  }
+  return Array.from(caps)
+})
+
+const apiMarketTitle = computed(() => apiMarketProvider.value === 'all' ? '全部供应商' : apiMarketProvider.value)
 const filteredApiMarketItems = computed(() => apiMarketItems.value.filter((item) => {
   const keyword = apiMarketQuery.value.trim().toLowerCase()
   const providerMatch = apiMarketProvider.value === 'all' || String(item.provider || '').toLowerCase() === apiMarketProvider.value
@@ -3612,30 +3632,17 @@ onUnmounted(() => {
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">供应商</div>
                 <button class="api-filter-item" :class="{ on: apiMarketProvider === 'all' }" @click="apiMarketProvider = 'all'">全部供应商 <span>{{ apiMarketItems.length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'openai' }" @click="apiMarketProvider = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'openai').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'anthropic' }" @click="apiMarketProvider = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'anthropic').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'google' }" @click="apiMarketProvider = 'google'">Google <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'google').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'deepseek' }" @click="apiMarketProvider = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'deepseek').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'kimi' }" @click="apiMarketProvider = 'kimi'">Kimi <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'kimi' || String(item.provider || '').toLowerCase() === 'moonshot').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketProvider === 'qwen' }" @click="apiMarketProvider = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => String(item.provider || '').toLowerCase() === 'qwen' || item.provider === '通义千问').length }}</span></button>
+            <button v-for="p in apiMarketProviders" :key="p" class="api-filter-item" :class="{ on: apiMarketProvider === p }" @click="apiMarketProvider = p">{{ p }} <span class="api-filter-count">{{ apiMarketItems.filter(m => m.provider?.toLowerCase() === p).length }}</span></button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">模型类型</div>
                 <button class="api-filter-item" :class="{ on: apiMarketModelType === 'all' }" @click="apiMarketModelType = 'all'">全部类型 <span>{{ apiMarketItems.length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'deepseek' }" @click="apiMarketModelType = 'deepseek'">DeepSeek <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'deepseek').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'kimi' }" @click="apiMarketModelType = 'kimi'">Kimi <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'kimi').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'openai' }" @click="apiMarketModelType = 'openai'">OpenAI <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'openai').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'anthropic' }" @click="apiMarketModelType = 'anthropic'">Anthropic <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'anthropic').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'google' }" @click="apiMarketModelType = 'google'">Google <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'google').length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketModelType === 'qwen' }" @click="apiMarketModelType = 'qwen'">通义千问 <span>{{ apiMarketItems.filter(item => String(item.modelType || '').toLowerCase() === 'qwen').length }}</span></button>
+            <button v-for="t in apiMarketModelTypes" :key="t" class="api-filter-item" :class="{ on: apiMarketModelType === t }" @click="apiMarketModelType = t">{{ t }} <span class="api-filter-count">{{ apiMarketItems.filter(m => m.modelType?.toLowerCase() === t).length }}</span></button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">能力</div>
                 <button class="api-filter-item" :class="{ on: apiMarketCapability === 'all' }" @click="apiMarketCapability = 'all'">全部 <span>{{ apiMarketItems.length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '对话' }" @click="apiMarketCapability = '对话'">对话 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('对话'))).length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '代码' }" @click="apiMarketCapability = '代码'">代码 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('代码'))).length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '视觉' }" @click="apiMarketCapability = '视觉'">视觉 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('视觉'))).length }}</span></button>
-                <button class="api-filter-item" :class="{ on: apiMarketCapability === '推理' }" @click="apiMarketCapability = '推理'">推理 <span>{{ apiMarketItems.filter(item => (item.capabilityTags || []).some(t => t.includes('推理'))).length }}</span></button>
+            <button v-for="c in apiMarketCapabilities" :key="c" class="api-filter-item" :class="{ on: apiMarketCapability === c }" @click="apiMarketCapability = c">{{ c }}</button>
               </div>
               <div class="api-market-filter-group">
                 <div class="api-market-filter-title">计费类型</div>
