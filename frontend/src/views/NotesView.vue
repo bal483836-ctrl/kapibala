@@ -2025,8 +2025,21 @@ function openInlinePopup() {
   inlineErr.value = "";
   inlinePopupVisible.value = true;
   nextTick(() => {
-    inlineTextareaRef.value?.focus();
+    // 先 focus 弹窗 textarea，再立即恢复编辑器选区高亮
+    // （focus 到 textarea 会清除 contenteditable 的视觉选区，需手动恢复）
+    inlineTextareaRef.value?.focus({ preventScroll: true });
     autoResizeInline();
+    if (savedSelectionRange) {
+      try {
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(savedSelectionRange);
+        }
+      } catch {
+        // ignore
+      }
+    }
   });
 }
 
@@ -3143,12 +3156,9 @@ onBeforeUnmount(() => {
       :style="inlineStyle"
       @keydown="onInlinePopupKeydown"
       @click.stop
+      @mousedown.prevent
     >
-      <!-- Context preview (selection chip) -->
-      <div v-if="inlineIsSelectionMode && inlineSelection" class="iap-ctx">
-        <span class="iap-ctx-label">选区</span>
-        <span class="iap-ctx-text">{{ inlineSelection.length > 140 ? inlineSelection.slice(0, 140) + "…" : inlineSelection }}</span>
-      </div>
+      <!-- Context preview (selection chip) removed: 不在弹窗内显示选区文本，选区高亮保留在编辑器中 -->
 
       <!-- Stage: result preview -->
       <div v-if="inlineStage === 'result'" class="iap-result">
@@ -3169,6 +3179,7 @@ onBeforeUnmount(() => {
               : '告诉 AI 要在光标处插入什么内容...'
           "
           @input="autoResizeInline"
+          @mousedown.stop
         ></textarea>
         <button
           class="iap-send"
