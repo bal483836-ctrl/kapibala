@@ -26,3 +26,4 @@ kapibala-control-center/package-lock.json
 # Database volume mounts (if dev runs them as host-bind)
 pgdata/
 redisdata/
+backend/.env

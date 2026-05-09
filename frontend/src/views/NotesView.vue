@@ -17,6 +17,7 @@ import {
   aiGhostStream,
   aiChatStream,
   aiInline,
+  aiInlineStream,
   uploadFile,
   getAllModels,
   type ChatMessage,
@@ -151,6 +152,7 @@ const inlinePopupVisible = ref(false);
 const inlinePrompt = ref("");
 const inlineSelection = ref("");
 const inlineBusy = ref(false);
+let inlineAbortCtrl: AbortController | null = null;
 const inlineStyle = ref<Record<string, string>>({});
 let savedSelectionRange: Range | null = null;
 const inlineIsSelectionMode = ref(false);
@@ -1851,7 +1853,25 @@ function acceptGhost() {
 /* ═══════════════════════════════════════════════════════════
    Inline AI popup (selection isolation)
    ═══════════════════════════════════════════════════════════ */
+
+/** 重新计算弹窗位置（流式输出时内容增长自动下移） */
+function repositionInlinePopup() {
+  const popup = document.querySelector(".inline-ai-popup") as HTMLElement | null;
+  if (!popup) return;
+  const rect = popup.getBoundingClientRect();
+  const viewH = window.innerHeight;
+  // 如果弹窗底部超出视口，向上调整
+  if (rect.bottom > viewH - 12) {
+    const newTop = Math.max(12, viewH - rect.height - 12);
+    inlineStyle.value = { ...inlineStyle.value, top: `${newTop}px` };
+  }
+}
+
 function closeInlinePopup() {
+  if (inlineAbortCtrl) {
+    inlineAbortCtrl.abort();
+    inlineAbortCtrl = null;
+  }
   inlinePopupVisible.value = false;
   inlinePrompt.value = "";
   inlineSelection.value = "";
@@ -2054,6 +2074,8 @@ async function submitInlineAi() {
   if (!inlinePrompt.value.trim() || inlineBusy.value) return;
   inlineBusy.value = true;
   inlineErr.value = "";
+  inlineResult.value = "";
+  inlineStage.value = "result";
 
   const positionHint = computePositionHint();
   const articleSummary = buildArticleSummary(
@@ -2089,32 +2111,37 @@ async function submitInlineAi() {
     }
   }
 
-  try {
-    const result = await aiInline(
-      inlinePrompt.value,
-      {
-        selection: inlineIsSelectionMode.value ? inlineSelection.value : "",
-        articleSummary,
-        positionHint,
-        beforeCursor,
-        afterCursor,
-        noteTitle: active.value?.title || title.value,
-      },
-      selectedModel.value,
-    );
-    inlineResult.value = (result.text || "").trim();
-    if (!inlineResult.value) {
-      inlineErr.value = "AI 未返回内容";
-    }
-    inlineStage.value = "result";
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "AI 处理失败，请重试";
-    inlineErr.value = msg;
-    inlineStage.value = "result";
-    ui.toast(msg, "error");
-  } finally {
-    inlineBusy.value = false;
-  }
+  // 流式输出
+  inlineAbortCtrl = aiInlineStream(
+    inlinePrompt.value,
+    {
+      selection: inlineIsSelectionMode.value ? inlineSelection.value : "",
+      articleSummary,
+      positionHint,
+      beforeCursor,
+      afterCursor,
+      noteTitle: active.value?.title || title.value,
+    },
+    (delta) => {
+      inlineResult.value += delta;
+      // 自动下移弹窗：当内容增长时重新计算位置
+      repositionInlinePopup();
+    },
+    (fullText) => {
+      inlineResult.value = fullText.trim();
+      inlineBusy.value = false;
+      inlineAbortCtrl = null;
+      if (!inlineResult.value) {
+        inlineErr.value = "AI 未返回内容";
+      }
+    },
+    (errMsg) => {
+      inlineErr.value = errMsg || "AI 处理失败，请重试";
+      inlineBusy.value = false;
+      inlineAbortCtrl = null;
+    },
+    selectedModel.value,
+  );
 }
 
 /** Insert text at the tracked cursor snapshot location */
@@ -2478,8 +2505,9 @@ function bindOutsideClick() {
   outsideClickHandler = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
     if (!target.closest(".nai-inp-area")) aiOptionSection.value = null;
-    if (!target.closest(".inline-ai-popup") && !target.closest(".escr"))
-      closeInlinePopup();
+    // AI 内联框只通过 Esc 关闭，点击空白不关闭
+    // if (!target.closest(".inline-ai-popup") && !target.closest(".escr"))
+    //   closeInlinePopup();
     if (!target.closest(".nfs") && !target.closest(".tree-ctx-menu"))
       closeTreeMenu();
   };
@@ -3160,10 +3188,13 @@ onBeforeUnmount(() => {
     >
       <!-- Context preview (selection chip) removed: 不在弹窗内显示选区文本，选区高亮保留在编辑器中 -->
 
-      <!-- Stage: result preview -->
+      <!-- Stage: result preview (流式输出，绿色高亮) -->
       <div v-if="inlineStage === 'result'" class="iap-result">
         <div v-if="inlineErr" class="iap-err">{{ inlineErr }}</div>
-        <div v-else class="iap-result-text">{{ inlineResult }}</div>
+        <div v-else class="iap-result-text iap-streaming">
+          <span class="iap-generated">{{ inlineResult }}</span>
+          <span v-if="inlineBusy" class="iap-cursor-blink">|</span>
+        </div>
       </div>
 
       <!-- Stage: input -->
@@ -4023,17 +4054,18 @@ onBeforeUnmount(() => {
   z-index: 600;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--s1, #1e1e22);
-  border: 0.5px solid var(--bd2, rgba(255, 255, 255, 0.1));
-  border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(12px);
+  gap: 8px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition: opacity 0.18s ease, transform 0.18s ease;
   pointer-events: none;
+  max-width: 600px;
+  min-width: 420px;
 }
 .inline-ai-popup.show {
   opacity: 1;
@@ -4076,56 +4108,57 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 6px 8px;
-  background: var(--s2, rgba(255, 255, 255, 0.04));
-  border: 0.5px solid var(--bd, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
+  padding: 8px 12px;
+  background: #f8f9fa;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
   transition: border-color 0.16s, box-shadow 0.16s;
 }
 .iap-bar:focus-within {
-  border-color: var(--amber, #d4844a);
-  box-shadow: 0 0 0 2px rgba(212, 132, 74, 0.18);
+  border-color: #1a1a1a;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.06);
 }
 .iap-inp {
   flex: 1 1 auto;
-  min-height: 22px;
+  min-height: 24px;
   max-height: 120px;
-  padding: 3px 2px;
+  padding: 4px 2px;
   background: transparent;
   border: none;
   outline: none;
   resize: none;
   overflow-y: auto;
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--tx, rgba(255, 255, 255, 0.92));
+  font-size: 14px;
+  line-height: 1.6;
+  color: #1a1a1a;
 }
 .iap-inp::placeholder {
-  color: var(--tx3, rgba(255, 255, 255, 0.4));
+  color: rgba(0, 0, 0, 0.4);
 }
 .iap-send {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  background: var(--amber, #d4844a);
+  background: #1a1a1a;
   border: none;
   border-radius: 50%;
-  color: #1b1b1e;
-  font-size: 12px;
+  color: #ffffff;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.12s, opacity 0.12s, background 0.16s;
 }
 .iap-send:hover:not(:disabled) {
   transform: scale(1.05);
+  background: #333333;
 }
 .iap-send:disabled {
-  opacity: 0.45;
+  opacity: 0.3;
   cursor: not-allowed;
 }
 .iap-spin {
@@ -4137,32 +4170,54 @@ onBeforeUnmount(() => {
 }
 
 .iap-result {
-  max-height: 260px;
+  max-height: 300px;
   overflow-y: auto;
-  padding: 8px 10px;
-  background: var(--s2, rgba(255, 255, 255, 0.04));
-  border: 0.5px solid var(--bd, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--tx, rgba(255, 255, 255, 0.92));
+  padding: 10px 12px;
+  background: #f0faf2;
+  border: 1px solid rgba(74, 180, 100, 0.2);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #1a1a1a;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .iap-result-text {
-  color: var(--tx, rgba(255, 255, 255, 0.92));
+  color: #1a1a1a;
+}
+.iap-result-text.iap-streaming {
+  display: block;
+}
+.iap-generated {
+  color: #1a1a1a;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.iap-cursor-blink {
+  display: inline-block;
+  color: #4ab464;
+  font-weight: 700;
+  font-size: 16px;
+  animation: iap-blink 0.5s step-end infinite;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+}
+@keyframes iap-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 .iap-err {
-  color: #e85b4d;
+  color: #dc3545;
+  font-size: 13px;
 }
 
 .iap-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 2px;
-  font-size: 10.5px;
-  color: var(--tx3, rgba(255, 255, 255, 0.45));
+  padding: 2px 4px 0;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
 }
 .iap-mode {
   display: inline-flex;
@@ -4173,11 +4228,11 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--tx3, rgba(255, 255, 255, 0.4));
+  background: rgba(0, 0, 0, 0.25);
 }
 .iap-dot.on {
-  background: var(--amber, #d4844a);
-  box-shadow: 0 0 6px rgba(212, 132, 74, 0.6);
+  background: #4ab464;
+  box-shadow: 0 0 6px rgba(74, 180, 100, 0.5);
 }
 .iap-keys {
   display: inline-flex;
@@ -4189,19 +4244,20 @@ onBeforeUnmount(() => {
   padding: 1px 5px;
   margin-right: 3px;
   border-radius: 4px;
-  background: var(--s2, rgba(255, 255, 255, 0.08));
-  border: 0.5px solid var(--bd2, rgba(255, 255, 255, 0.12));
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.1);
   font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
-  font-size: 9.5px;
-  color: var(--tx2, rgba(255, 255, 255, 0.7));
+  font-size: 10px;
+  color: rgba(0, 0, 0, 0.55);
 }
 .iap-lnk {
   padding: 0;
   background: transparent;
   border: none;
-  color: var(--amber, #d4844a);
-  font-size: 10.5px;
+  color: #4ab464;
+  font-size: 11px;
   cursor: pointer;
+  font-weight: 500;
 }
 .iap-lnk:hover {
   text-decoration: underline;

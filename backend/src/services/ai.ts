@@ -79,6 +79,7 @@ const MODEL_ALIAS_MAP: Record<string, string> = {
   'deepseek v4 pro': 'deepseek-v4-pro',
   'deepseek-v4-flash': 'deepseek-v4-flash',
   'deepseek v4 flash': 'deepseek-v4-flash',
+  'kimi': 'kimi-k2.6',
   'kimi-k2.6': 'kimi-k2.6',
   'kimi k2.6': 'kimi-k2.6',
   'kimi-k2.5': 'kimi-k2.5',

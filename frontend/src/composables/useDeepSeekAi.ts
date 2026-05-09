@@ -287,3 +287,61 @@ export async function uploadFile(file: File): Promise<{ id: string; url: string;
 /** 获取模型列表 */
 export function getAllModels(): ModelConfig[] { return MODEL_PRESETS }
 export function getAvailableModels(): ModelConfig[] { return MODEL_PRESETS.filter((m) => m.enabled) }
+
+/** 内联 AI 流式处理 — 商业级体验 */
+export function aiInlineStream(
+  instruction: string,
+  context: InlineContext,
+  onDelta: (text: string) => void,
+  onDone: (fullText: string) => void,
+  onError: (err: string) => void,
+  modelId?: string
+): AbortController {
+  const hasSelection = Boolean(context.selection && context.selection.trim())
+  const systemPrompt = hasSelection
+    ? [
+        '你是一位专业的文字编辑助手，擅长改写、扩写、润色、翻译文本。',
+        '严格规则：',
+        '1. 【选中文本】是你唯一的操作目标，根据用户指令对其进行处理。',
+        '2. 直接输出最终结果，不要加引号、解释、前缀或"以下是..."之类的开头。',
+        '3. 保持与原文一致的语气和格式风格。',
+        '4. 如果指令要求翻译，只输出译文。',
+        '5. 输出的内容将直接替换选中文本，确保可以无缝嵌入原文。'
+      ].join('\n')
+    : [
+        '你是一位专业的写作助手，擅长根据上下文生成高质量内容。',
+        '严格规则：',
+        '1. 根据用户指令，在光标位置生成新内容。',
+        '2. 直接输出要插入的文本，不要加引号、解释、前缀或"以下是..."之类的开头。',
+        '3. 生成的内容要与上下文风格、语气、格式完全一致，确保无缝衔接。',
+        '4. 不要重复已有的内容。',
+        '5. 输出的内容将直接插入到光标位置。'
+      ].join('\n')
+
+  const userParts: string[] = []
+  if (context.noteTitle) userParts.push(`笔记标题：${context.noteTitle}`)
+  if (hasSelection) {
+    userParts.push(`【选中文本】：\n${context.selection}`)
+    if (context.beforeCursor) {
+      userParts.push(`【选区前文】（仅供参考风格）：\n${context.beforeCursor.slice(-300)}`)
+    }
+    if (context.afterCursor) {
+      userParts.push(`【选区后文】（仅供参考风格）：\n${context.afterCursor.slice(0, 200)}`)
+    }
+  } else {
+    if (context.beforeCursor) {
+      userParts.push(`【光标前文】：\n${context.beforeCursor.slice(-500)}`)
+    }
+    if (context.afterCursor) {
+      userParts.push(`【光标后文】：\n${context.afterCursor.slice(0, 300)}`)
+    }
+  }
+  userParts.push(`【操作指令】：${instruction}`)
+
+  const messages: ChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userParts.join('\n\n') }
+  ]
+
+  return aiChatStream(messages, onDelta, onDone, onError, modelId, 'inline')
+}
