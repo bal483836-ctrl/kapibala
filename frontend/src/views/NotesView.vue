@@ -927,6 +927,8 @@ function blurBlock(index: number) {
     clearTimeout(blockRenderTimer);
     blockRenderTimer = null;
   }
+  // 当 inline AI popup 打开时，不要 commit block（保持选中区域可见）
+  if (inlinePopupVisible.value) return;
   if (focusedBlockIndex.value === index) {
     commitBlockToRendered(index);
   }
@@ -1888,6 +1890,10 @@ function closeInlinePopup() {
   inlineStage.value = "input";
   inlineResult.value = "";
   inlineErr.value = "";
+  // 关闭 popup 后，将之前被暂停 commit 的 block 进行渲染切换
+  if (focusedBlockIndex.value !== null) {
+    commitBlockToRendered(focusedBlockIndex.value);
+  }
   inlineCursorSnap = { kind: "none" };
 }
 
@@ -2008,6 +2014,56 @@ function openInlinePopup() {
 
   captureCursorSnapshot();
 
+  // Case 3: 无选中区域时，自动选中光标所在行（富文本模式下选中当前 block）
+  if (!inlineIsSelectionMode.value) {
+    if (
+      inlineCursorSnap.kind === "rich" &&
+      typeof inlineCursorSnap.blockIndex === "number"
+    ) {
+      const blockIdx = inlineCursorSnap.blockIndex;
+      const block = editorBlocks.value[blockIdx];
+      if (block && block.raw.trim()) {
+        inlineIsSelectionMode.value = true;
+        inlineSelection.value = block.raw;
+        // 尝试选中对应 block 的 DOM 节点以显示高亮
+        const el = editorRef.value?.querySelector(
+          `[data-block-index="${blockIdx}"] .block-source`,
+        ) as HTMLElement | null;
+        if (el) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          savedSelectionRange = range.cloneRange();
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+        }
+      }
+    } else if (
+      inlineCursorSnap.kind === "source" &&
+      sourceEditorRef.value
+    ) {
+      // 源码模式下选中光标所在行
+      const ta = sourceEditorRef.value;
+      const pos = ta.selectionStart ?? 0;
+      const text = ta.value;
+      const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+      let lineEnd = text.indexOf("\n", pos);
+      if (lineEnd === -1) lineEnd = text.length;
+      const lineText = text.slice(lineStart, lineEnd);
+      if (lineText.trim()) {
+        inlineIsSelectionMode.value = true;
+        inlineSelection.value = lineText;
+        // 更新 cursorSnap 的选区范围
+        inlineCursorSnap = {
+          ...inlineCursorSnap,
+          selStart: lineStart,
+          selEnd: lineEnd,
+        };
+        ta.setSelectionRange(lineStart, lineEnd);
+      }
+    }
+  }
+
   // Position under selection or near cursor, centred horizontally when needed
   const editorEl = editorWrapRef.value || document.querySelector(".escr");
   const POPUP_WIDTH = 560;
@@ -2052,21 +2108,9 @@ function openInlinePopup() {
   inlineErr.value = "";
   inlinePopupVisible.value = true;
   nextTick(() => {
-    // 先 focus 弹窗 textarea，再立即恢复编辑器选区高亮
-    // （focus 到 textarea 会清除 contenteditable 的视觉选区，需手动恢复）
-    inlineTextareaRef.value?.focus({ preventScroll: true });
     autoResizeInline();
-    if (savedSelectionRange) {
-      try {
-        const sel = window.getSelection();
-        if (sel) {
-          sel.removeAllRanges();
-          sel.addRange(savedSelectionRange);
-        }
-      } catch {
-        // ignore
-      }
-    }
+    // 确保 textarea 获得焦点（光标直接出现在 AI 输入框中）
+    inlineTextareaRef.value?.focus({ preventScroll: true });
   });
 }
 
@@ -2252,6 +2296,19 @@ function backToInput() {
     inlineTextareaRef.value?.focus();
     autoResizeInline();
   });
+}
+
+/** Handle mousedown inside the popup: prevent default only for non-input areas to keep selection visible */
+function onInlinePopupMousedown(event: MouseEvent) {
+  const target = event.target as HTMLElement;
+  // 允许 textarea 和 button 的默认行为（获取焦点）
+  if (target.tagName === "TEXTAREA" || target.tagName === "BUTTON") {
+    event.stopPropagation();
+    return;
+  }
+  // 其他区域阻止默认行为，避免编辑器失去选区
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 /** Handle key events inside the popup (capture Tab/Esc/Enter) */
@@ -3192,7 +3249,7 @@ onBeforeUnmount(() => {
       :style="inlineStyle"
       @keydown="onInlinePopupKeydown"
       @click.stop
-      @mousedown.prevent
+      @mousedown="onInlinePopupMousedown"
     >
       <!-- Context preview (selection chip) removed: 不在弹窗内显示选区文本，选区高亮保留在编辑器中 -->
 
@@ -3218,7 +3275,6 @@ onBeforeUnmount(() => {
               : '告诉 AI 要在光标处插入什么内容...'
           "
           @input="autoResizeInline"
-          @mousedown.stop
         ></textarea>
         <button
           class="iap-send"
