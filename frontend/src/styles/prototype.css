@@ -1207,7 +1207,7 @@ textarea.fi{resize:none}
 
 /* AI输入框区域（大搜索框样式）/ AI input area (large search box style) */
 .nai-inp-area {
-  padding: 8px 10px 10px;
+  padding: 6px 10px 8px;
   flex-shrink: 0;
   position: relative;
 }
@@ -1225,8 +1225,8 @@ textarea.fi{resize:none}
 
 /* 文字输入区 / Text input area */
 .nai-composer-text {
-  padding: 10px 12px 6px;
-  min-height: 44px;
+  padding: 7px 12px 4px;
+  min-height: 32px;
 }
 .nai-composer-textarea {
   width: 100%;
@@ -1236,11 +1236,12 @@ textarea.fi{resize:none}
   font-size: 12px;
   color: var(--tx);
   resize: none;
-  min-height: 36px;
+  min-height: 22px;
   max-height: 120px;
   line-height: 1.55;
   font-family: inherit;
   display: block;
+  overflow: hidden;
 }
 .nai-composer-textarea::placeholder { color: var(--tx3); }
 
@@ -1256,7 +1257,7 @@ textarea.fi{resize:none}
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
+  padding: 4px 8px;
   flex-wrap: nowrap;
   overflow: hidden;
 }

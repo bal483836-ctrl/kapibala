@@ -914,6 +914,13 @@ function commitBlockToRendered(index: number) {
   rebuildBlocks();
 }
 
+/* Click on empty editor surface area → focus the last block */
+function onEditorSurfaceClick() {
+  if (editorBlocks.value.length > 0) {
+    focusBlock(editorBlocks.value.length - 1);
+  }
+}
+
 function blurBlock(index: number) {
   isEditorComposing.value = false;
   if (blockRenderTimer) {
@@ -2807,8 +2814,9 @@ onBeforeUnmount(() => {
               class="escr"
               @drop.prevent="handleEditorDrop"
               @dragover.prevent
+              @click.self="onEditorSurfaceClick"
             >
-              <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef">
+              <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef" @click.self="onEditorSurfaceClick">
                 <div
                   v-for="(block, index) in editorBlocks"
                   :key="`${index}-${block.type}-${block.raw}`"
