@@ -156,6 +156,8 @@ let inlineAbortCtrl: AbortController | null = null;
 const inlineStyle = ref<Record<string, string>>({});
 let savedSelectionRange: Range | null = null;
 const inlineIsSelectionMode = ref(false);
+/** Block index to highlight while inline AI popup is open (rich mode) */
+const inlineHighlightBlockIdx = ref<number | null>(null);
 const inlineStage = ref<"input" | "result">("input");
 const inlineResult = ref("");
 const inlineErr = ref("");
@@ -1962,6 +1964,7 @@ function closeInlinePopup() {
   inlineSelection.value = "";
   savedSelectionRange = null;
   inlineIsSelectionMode.value = false;
+  inlineHighlightBlockIdx.value = null;
   inlineBusy.value = false;
   inlineStage.value = "input";
   inlineResult.value = "";
@@ -2060,6 +2063,7 @@ function openInlinePopup() {
 
   savedSelectionRange = null;
   inlineIsSelectionMode.value = false;
+  inlineHighlightBlockIdx.value = null;
   inlineSelection.value = "";
 
   // Case 1: source textarea selection
@@ -2084,6 +2088,10 @@ function openInlinePopup() {
         savedSelectionRange = range.cloneRange();
         inlineIsSelectionMode.value = true;
         inlineSelection.value = selected;
+        // Mark the focused block for CSS highlight
+        if (focusedBlockIndex.value !== null) {
+          inlineHighlightBlockIdx.value = focusedBlockIndex.value;
+        }
       }
     }
   }
@@ -2101,6 +2109,7 @@ function openInlinePopup() {
       if (block && block.raw.trim()) {
         inlineIsSelectionMode.value = true;
         inlineSelection.value = block.raw;
+        inlineHighlightBlockIdx.value = blockIdx;
         // 尝试选中对应 block 的 DOM 节点以显示高亮
         const el = editorRef.value?.querySelector(
           `[data-block-index="${blockIdx}"] .block-source`,
@@ -2963,6 +2972,7 @@ onBeforeUnmount(() => {
                   class="editor-block"
                   :class="{
                     focused: focusedBlockIndex === index,
+                    'ai-highlight': inlineHighlightBlockIdx === index,
                     'editor-block--with-lines': showLineNumbers,
                   }"
                   :data-block-index="index"
@@ -3500,6 +3510,12 @@ onBeforeUnmount(() => {
 }
 .editor-block.focused {
   outline: none;
+}
+.editor-block.ai-highlight {
+  background: rgba(212, 132, 74, 0.12);
+  border-radius: 4px;
+  outline: 1.5px solid rgba(212, 132, 74, 0.35);
+  outline-offset: 1px;
 }
 
 /* Source editing mode (monospace) */
