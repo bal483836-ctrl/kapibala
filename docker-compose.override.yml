@@ -3,8 +3,6 @@
 # 使用方法：docker compose up（自动合并此文件）
 # 生产部署时：docker compose -f docker-compose.yml up
 # ============================================================
-version: "3.9"
-
 services:
   postgres:
     ports:
