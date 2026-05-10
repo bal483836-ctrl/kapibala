@@ -2088,10 +2088,7 @@ function openInlinePopup() {
         savedSelectionRange = range.cloneRange();
         inlineIsSelectionMode.value = true;
         inlineSelection.value = selected;
-        // Mark the focused block for CSS highlight
-        if (focusedBlockIndex.value !== null) {
-          inlineHighlightBlockIdx.value = focusedBlockIndex.value;
-        }
+        // 用户有精确选区时不设置 block 级高亮，保留浏览器原生 ::selection 样式
       }
     }
   }
