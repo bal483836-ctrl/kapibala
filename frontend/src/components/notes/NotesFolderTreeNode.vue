@@ -26,6 +26,8 @@ const props = withDefaults(defineProps<{
   folder: NoteFolder
   allFolders: NoteFolder[]
   allNotes: Note[]
+  folderChildrenMap?: Map<string, NoteFolder[]>
+  folderNotesMap?: Map<string, Note[]>
   activeNoteId?: string | null
   depth?: number
   pendingCreate?: TreeCreateDraft | null
@@ -53,13 +55,24 @@ function getNoteType(note: Note): 'markdown' | 'latex' {
   return (note.tags || []).includes('__type:latex') ? 'latex' : 'markdown'
 }
 
-const children = computed(() => props.allFolders
-  .filter(f => f.parentId === props.folder.id)
-  .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)))
+// Use pre-grouped maps if available (O(1) lookup), fallback to filter (O(n))
+const children = computed(() => {
+  if (props.folderChildrenMap) {
+    return props.folderChildrenMap.get(props.folder.id) || []
+  }
+  return props.allFolders
+    .filter(f => f.parentId === props.folder.id)
+    .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+})
 
-const ownNotes = computed(() => props.allNotes
-  .filter(n => n.folderId === props.folder.id)
-  .sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (b.updatedAt || '').localeCompare(a.updatedAt || '')))
+const ownNotes = computed(() => {
+  if (props.folderNotesMap) {
+    return props.folderNotesMap.get(props.folder.id) || []
+  }
+  return props.allNotes
+    .filter(n => n.folderId === props.folder.id)
+    .sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+})
 
 const expanded = ref(true)
 const isCreateTarget = computed(() => props.pendingCreate?.parentId === props.folder.id)
@@ -200,6 +213,7 @@ function handleNoteDrop(event: DragEvent, note: Note, index: number) {
     <NotesFolderTreeNode
       v-for="child in children" :key="child.id"
       :folder="child" :all-folders="allFolders" :all-notes="allNotes"
+      :folder-children-map="folderChildrenMap" :folder-notes-map="folderNotesMap"
       :depth="depth + 1" :active-note-id="activeNoteId"
       :pending-create="pendingCreate" :drag-over-key="dragOverKey"
       @select-note="emit('select-note', $event)"

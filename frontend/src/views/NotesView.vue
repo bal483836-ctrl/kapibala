@@ -298,11 +298,45 @@ const uncategorizedNotes = computed(() =>
 const folderMap = computed(
   () => new Map(folders.value.map((f) => [f.id, f] as const)),
 );
+// Pre-grouped maps for sidebar tree performance (avoids per-node filter)
+const folderChildrenMap = computed(() => {
+  const map = new Map<string, NoteFolder[]>();
+  for (const f of folders.value) {
+    if (f.parentId) {
+      const arr = map.get(f.parentId);
+      if (arr) arr.push(f);
+      else map.set(f.parentId, [f]);
+    }
+  }
+  // Sort each group
+  for (const arr of map.values()) {
+    arr.sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+  }
+  return map;
+});
+const folderNotesMap = computed(() => {
+  const map = new Map<string, Note[]>();
+  for (const n of notes.value) {
+    if (n.folderId) {
+      const arr = map.get(n.folderId);
+      if (arr) arr.push(n);
+      else map.set(n.folderId, [n]);
+    }
+  }
+  // Sort each group
+  for (const arr of map.values()) {
+    arr.sort((a, b) => ((a.orderIndex || 0) - (b.orderIndex || 0)) || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  }
+  return map;
+});
 const wordCount = computed(() =>
   content.value.trim() ? content.value.trim().replace(/\s+/g, "").length : 0,
 );
+const sourceLineCount = computed(() =>
+  Math.max(content.value.split("\n").length, 1),
+);
 const sourceLineNumbers = computed(() =>
-  Array.from({ length: Math.max(content.value.split("\n").length, 1) }, (_, i) => i + 1),
+  Array.from({ length: sourceLineCount.value }, (_, i) => i + 1),
 );
 const isRichSingleMode = computed(
   () => editorLayout.value === "single" && noteType.value === "markdown",
@@ -653,14 +687,14 @@ function renderLatexPreview(input: string) {
       : "请添加 `\\begin{document}` ... `\\end{document}` 并在其中编写内容";
     return `<p style="color:var(--tx3);font-style:italic">${hint}</p>`;
   }
-  return renderMarkdown(md);
+  return cachedRenderMarkdown(md);
 }
 
 const renderedPreview = computed(() => {
   if (!content.value) return "";
   return noteType.value === "latex"
     ? renderLatexPreview(content.value)
-    : renderMarkdown(content.value);
+    : cachedRenderMarkdown(content.value);
 });
 
 function getRenderedBlockClass(block: EditorBlock) {
@@ -684,6 +718,7 @@ function getSourceBlockClass(block: EditorBlock) {
    Block-level WYSIWYG (Typora-style)
    ═══════════════════════════════════════════════════════════ */
 interface EditorBlock {
+  id: string; // stable unique ID for v-for key
   type:
     | "heading"
     | "code"
@@ -699,6 +734,28 @@ interface EditorBlock {
   level?: number; // heading level
   lang?: string; // code language
   rendered?: string; // pre-rendered HTML
+}
+
+let blockIdCounter = 0;
+function nextBlockId(): string {
+  return `blk-${++blockIdCounter}`;
+}
+
+// Markdown render cache: avoid re-rendering identical content
+const renderCache = new Map<string, string>();
+const RENDER_CACHE_MAX = 200;
+function cachedRenderMarkdown(raw: string): string {
+  if (!raw.trim()) return "";
+  const cached = renderCache.get(raw);
+  if (cached) return cached;
+  const html = renderMarkdown(raw);
+  if (renderCache.size >= RENDER_CACHE_MAX) {
+    // Evict oldest entries (first 50)
+    const keys = [...renderCache.keys()].slice(0, 50);
+    keys.forEach((k) => renderCache.delete(k));
+  }
+  renderCache.set(raw, html);
+  return html;
 }
 
 const editorBlocks = ref<EditorBlock[]>([]);
@@ -737,7 +794,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
 
     // Empty line
     if (!line.trim()) {
-      blocks.push({ type: "empty", raw: "" });
+      blocks.push({ id: nextBlockId(), type: "empty", raw: "" });
       i++;
       continue;
     }
@@ -747,10 +804,11 @@ function parseContentToBlocks(md: string): EditorBlock[] {
     if (hMatch) {
       const level = hMatch[1].length;
       blocks.push({
+        id: nextBlockId(),
         type: "heading",
         raw: line,
         level,
-        rendered: renderMarkdown(line),
+        rendered: cachedRenderMarkdown(line),
       });
       i++;
       continue;
@@ -758,7 +816,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
 
     // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      blocks.push({ type: "hr", raw: line, rendered: "<hr/>" });
+      blocks.push({ id: nextBlockId(), type: "hr", raw: line, rendered: "<hr/>" });
       i++;
       continue;
     }
@@ -775,7 +833,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
       }
       if (i < lines.length) i++; // skip closing ```
       const raw = "```" + lang + "\n" + codeLines.join("\n") + "\n```";
-      blocks.push({ type: "code", raw, lang, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "code", raw, lang, rendered: cachedRenderMarkdown(raw) });
       continue;
     }
 
@@ -796,14 +854,14 @@ function parseContentToBlocks(md: string): EditorBlock[] {
         i++;
       }
       const raw = mathLines.join("\n");
-      blocks.push({ type: "math", raw, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "math", raw, rendered: cachedRenderMarkdown(raw) });
       continue;
     }
 
     // Image
     const imgMatch = line.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
     if (imgMatch) {
-      blocks.push({ type: "image", raw: line, rendered: renderMarkdown(line) });
+      blocks.push({ id: nextBlockId(), type: "image", raw: line, rendered: cachedRenderMarkdown(line) });
       i++;
       continue;
     }
@@ -816,7 +874,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
         i++;
       }
       const raw = tableLines.join("\n");
-      blocks.push({ type: "table", raw, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "table", raw, rendered: cachedRenderMarkdown(raw) });
       continue;
     }
 
@@ -836,7 +894,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
         i++;
       }
       const raw = bqLines.join("\n");
-      blocks.push({ type: "blockquote", raw, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "blockquote", raw, rendered: cachedRenderMarkdown(raw) });
       continue;
     }
 
@@ -852,7 +910,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
         i++;
       }
       const raw = listLines.join("\n");
-      blocks.push({ type: "list", raw, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "list", raw, rendered: cachedRenderMarkdown(raw) });
       continue;
     }
 
@@ -875,7 +933,7 @@ function parseContentToBlocks(md: string): EditorBlock[] {
     }
     if (paraLines.length) {
       const raw = paraLines.join("\n");
-      blocks.push({ type: "paragraph", raw, rendered: renderMarkdown(raw) });
+      blocks.push({ id: nextBlockId(), type: "paragraph", raw, rendered: cachedRenderMarkdown(raw) });
     }
   }
 
@@ -910,6 +968,8 @@ function focusBlock(index: number) {
 function commitBlockToRendered(index: number) {
   if (focusedBlockIndex.value !== index) return;
   syncBlockContent(index, false, true);
+  // Immediately flush content.value so autosave picks up the latest
+  flushBlocksToContent();
   focusedBlockIndex.value = null;
   rebuildBlocks();
 }
@@ -934,6 +994,16 @@ function blurBlock(index: number) {
   }
 }
 
+let contentSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushBlocksToContent() {
+  if (contentSyncTimer) {
+    clearTimeout(contentSyncTimer);
+    contentSyncTimer = null;
+  }
+  content.value = blocksToMarkdown(editorBlocks.value);
+}
+
 function syncBlockContent(
   index: number,
   shouldScheduleGhost = true,
@@ -945,17 +1015,16 @@ function syncBlockContent(
   ) as HTMLElement | null;
   if (el) {
     newRaw = el.innerText || "";
-    const nextBlocks = editorBlocks.value.map((block, blockIndex) =>
-      blockIndex === index ? { ...block, raw: newRaw } : block,
-    );
-    if (commitToBlocks && editorBlocks.value[index]) {
-      editorBlocks.value[index] = {
-        ...editorBlocks.value[index],
-        raw: newRaw,
-        rendered: renderMarkdown(newRaw),
-      };
+    // Update block in-place without creating new array
+    if (editorBlocks.value[index]) {
+      editorBlocks.value[index].raw = newRaw;
+      if (commitToBlocks) {
+        editorBlocks.value[index].rendered = cachedRenderMarkdown(newRaw);
+      }
     }
-    content.value = blocksToMarkdown(nextBlocks);
+    // Debounce content.value sync to reduce watch triggers during fast typing
+    if (contentSyncTimer) clearTimeout(contentSyncTimer);
+    contentSyncTimer = setTimeout(flushBlocksToContent, 300);
   }
   if (shouldScheduleGhost) scheduleGhost();
   return newRaw;
@@ -1078,7 +1147,8 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       editorBlocks.value.splice(index + 1, 0, {
         type: "paragraph",
         raw: after,
-        rendered: renderMarkdown(after),
+        id: nextBlockId(),
+        rendered: cachedRenderMarkdown(after),
       });
       content.value = blocksToMarkdown(editorBlocks.value);
       nextTick(() => focusBlock(index + 1));
@@ -1216,6 +1286,12 @@ async function loadNotes() {
 }
 
 async function openNote(note: Note) {
+  // Flush any pending content sync before switching notes
+  if (contentSyncTimer) {
+    clearTimeout(contentSyncTimer);
+    contentSyncTimer = null;
+    flushBlocksToContent();
+  }
   // Flush any pending debounced save for the outgoing note so typed changes aren't lost
   if (saveTimer) {
     clearTimeout(saveTimer);
@@ -2226,7 +2302,7 @@ function insertAtCursor(text: string) {
       editorBlocks.value[idx] = {
         ...block,
         raw: nextRaw,
-        rendered: renderMarkdown(nextRaw),
+        rendered: cachedRenderMarkdown(nextRaw),
       };
       content.value = blocksToMarkdown(editorBlocks.value);
       return;
@@ -2651,6 +2727,11 @@ onBeforeUnmount(() => {
       void autoSave();
     }
   }
+  if (contentSyncTimer) {
+    clearTimeout(contentSyncTimer);
+    contentSyncTimer = null;
+    flushBlocksToContent();
+  }
   if (ghostTimer) clearTimeout(ghostTimer);
   if (blockRenderTimer) clearTimeout(blockRenderTimer);
   if (ghostAbort) ghostAbort.abort();
@@ -2724,6 +2805,8 @@ onBeforeUnmount(() => {
           :folder="folder"
           :all-folders="folders"
           :all-notes="notes"
+          :folder-children-map="folderChildrenMap"
+          :folder-notes-map="folderNotesMap"
           :active-note-id="active?.id || ''"
           :pending-create="pendingTreeCreate"
           :drag-over-key="dragOverTreeKey"
@@ -2876,7 +2959,7 @@ onBeforeUnmount(() => {
               <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef" @click.self="onEditorSurfaceClick">
                 <div
                   v-for="(block, index) in editorBlocks"
-                  :key="`${index}-${block.type}-${block.raw}`"
+                  :key="block.id"
                   class="editor-block"
                   :class="{
                     focused: focusedBlockIndex === index,
@@ -3085,7 +3168,7 @@ onBeforeUnmount(() => {
               <div
                 v-if="msg.role === 'bot'"
                 v-html="
-                  renderMarkdown(msg.text || (msg.streaming ? '...' : ''))
+                  cachedRenderMarkdown(msg.text || (msg.streaming ? '...' : ''))
                 "
               ></div>
               <div v-else>{{ msg.text }}</div>
