@@ -987,6 +987,44 @@ function focusBlockAtStart(index: number) {
   });
 }
 
+/**
+ * Detect whether the caret is on the first line of a contenteditable element.
+ * Uses a temporary range at the start of the element to compare vertical positions.
+ */
+function isCaretOnFirstLine(el: HTMLElement, sel: Selection): boolean {
+  const range = sel.getRangeAt(0);
+  // Create a range at the very beginning of the element
+  const startRange = document.createRange();
+  startRange.selectNodeContents(el);
+  startRange.collapse(true); // collapse to start
+  const startRect = startRange.getBoundingClientRect();
+  const caretRect = range.getBoundingClientRect();
+  // If both rects have zero height (empty element), consider it first line
+  if (caretRect.height === 0 && startRect.height === 0) return true;
+  // The caret is on the first line if its top is within one line-height of the start
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
+  return Math.abs(caretRect.top - startRect.top) < lineHeight * 0.8;
+}
+
+/**
+ * Detect whether the caret is on the last line of a contenteditable element.
+ * Uses a temporary range at the end of the element to compare vertical positions.
+ */
+function isCaretOnLastLine(el: HTMLElement, sel: Selection): boolean {
+  const range = sel.getRangeAt(0);
+  // Create a range at the very end of the element
+  const endRange = document.createRange();
+  endRange.selectNodeContents(el);
+  endRange.collapse(false); // collapse to end
+  const endRect = endRange.getBoundingClientRect();
+  const caretRect = range.getBoundingClientRect();
+  // If both rects have zero height (empty element), consider it last line
+  if (caretRect.height === 0 && endRect.height === 0) return true;
+  // The caret is on the last line if its top is within one line-height of the end
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
+  return Math.abs(caretRect.top - endRect.top) < lineHeight * 0.8;
+}
+
 function commitBlockToRendered(index: number) {
   if (focusedBlockIndex.value !== index) return;
   syncBlockContent(index, false, true);
@@ -1152,15 +1190,15 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     const el = event.target as HTMLElement;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
-      const range = sel.getRangeAt(0);
-      const caretRect = range.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      // If caret is within the first line (top of caret close to top of element)
-      if (caretRect.top - elRect.top < 4) {
+      if (isCaretOnFirstLine(el, sel)) {
         event.preventDefault();
-        // Commit current block before leaving
         syncBlockContent(index, false);
-        focusBlock(index - 1); // places cursor at end of previous block
+        // Find previous non-empty block, or just go to index-1
+        let target = index - 1;
+        while (target > 0 && editorBlocks.value[target]?.type === "empty") {
+          target--;
+        }
+        focusBlock(target);
         return;
       }
     }
@@ -1170,15 +1208,15 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     const el = event.target as HTMLElement;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
-      const range = sel.getRangeAt(0);
-      const caretRect = range.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      // If caret is within the last line (bottom of caret close to bottom of element)
-      if (elRect.bottom - caretRect.bottom < 4) {
+      if (isCaretOnLastLine(el, sel)) {
         event.preventDefault();
-        // Commit current block before leaving
         syncBlockContent(index, false);
-        focusBlockAtStart(index + 1); // places cursor at start of next block
+        // Find next non-empty block, or just go to index+1
+        let target = index + 1;
+        while (target < editorBlocks.value.length - 1 && editorBlocks.value[target]?.type === "empty") {
+          target++;
+        }
+        focusBlockAtStart(target);
         return;
       }
     }
