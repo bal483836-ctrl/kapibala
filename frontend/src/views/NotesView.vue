@@ -967,6 +967,26 @@ function focusBlock(index: number) {
   });
 }
 
+/** Focus a block and place cursor at the start (used for ArrowDown navigation) */
+function focusBlockAtStart(index: number) {
+  focusedBlockIndex.value = index;
+  nextTick(() => {
+    const el = editorRef.value?.querySelector(
+      `[data-block-index="${index}"] .block-source`,
+    ) as HTMLElement | null;
+    if (el) {
+      el.innerText = editorBlocks.value[index]?.raw || "";
+      el.focus();
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.selectNodeContents(el);
+      range.collapse(true); // collapse to start
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  });
+}
+
 function commitBlockToRendered(index: number) {
   if (focusedBlockIndex.value !== index) return;
   syncBlockContent(index, false, true);
@@ -1126,6 +1146,42 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     event.preventDefault();
     openInlinePopup();
     return;
+  }
+  // ArrowUp: navigate to previous block when cursor is on the first line
+  if (event.key === "ArrowUp" && !event.shiftKey && index > 0) {
+    const el = event.target as HTMLElement;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const caretRect = range.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      // If caret is within the first line (top of caret close to top of element)
+      if (caretRect.top - elRect.top < 4) {
+        event.preventDefault();
+        // Commit current block before leaving
+        syncBlockContent(index, false);
+        focusBlock(index - 1); // places cursor at end of previous block
+        return;
+      }
+    }
+  }
+  // ArrowDown: navigate to next block when cursor is on the last line
+  if (event.key === "ArrowDown" && !event.shiftKey && index < editorBlocks.value.length - 1) {
+    const el = event.target as HTMLElement;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const caretRect = range.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      // If caret is within the last line (bottom of caret close to bottom of element)
+      if (elRect.bottom - caretRect.bottom < 4) {
+        event.preventDefault();
+        // Commit current block before leaving
+        syncBlockContent(index, false);
+        focusBlockAtStart(index + 1); // places cursor at start of next block
+        return;
+      }
+    }
   }
   // Enter: split block or create new
   if (event.key === "Enter" && !event.shiftKey) {
