@@ -1,8 +1,63 @@
 import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
-import { createServiceOrderHoldLedger, settleCompletedServiceOrder } from '../services/service-settlement.js'
+import {
+  createServiceOrderHoldLedger,
+  refundHeldServiceOrder,
+  settleCompletedServiceOrder
+} from '../services/service-settlement.js'
 import { publishGlobalRealtimeEvent } from './ws.js'
+import { requireAdmin } from '../lib/admin-guard.js'
+
+/** Audit + notify helper for order state transitions. */
+async function logOrderTransition(
+  app: FastifyInstance,
+  args: {
+    orderId: string
+    actorId: string
+    prevStatus: string
+    nextStatus: string
+    action: string
+    payload?: Record<string, unknown>
+  }
+) {
+  await app.prisma.auditLog.create({
+    data: {
+      actorId: args.actorId,
+      entityType: 'service-order',
+      entityId: args.orderId,
+      action: args.action,
+      visibility: 'admin',
+      payload: {
+        previousStatus: args.prevStatus,
+        nextStatus: args.nextStatus,
+        ...(args.payload ?? {})
+      }
+    }
+  }).catch(() => undefined)
+}
+
+function notifyOrderParty(
+  app: FastifyInstance,
+  args: {
+    userId: string
+    title: string
+    body: string
+    orderId: string
+    type?: 'ORDER' | 'SALE' | 'SYSTEM' | 'REVIEW'
+  }
+) {
+  return app.prisma.notification.create({
+    data: {
+      userId: args.userId,
+      type: args.type || 'ORDER',
+      title: args.title,
+      body: args.body,
+      refUrl: `/orders/${args.orderId}`,
+      metadata: { orderId: args.orderId }
+    }
+  }).catch(() => undefined)
+}
 
 const ServiceBody = z.object({
   title: z.string().min(1).max(100),
@@ -563,6 +618,263 @@ export function registerServiceRoutes(app: FastifyInstance) {
     ])
 
     return { ok: true }
+  })
+
+  // ── 卖家接单：PENDING → CONFIRMED ──────────────────────────────────────────
+  app.post('/services/orders/:orderId/accept', { preHandler: app.authenticate }, async (req) => {
+    const { orderId } = req.params as { orderId: string }
+    const sellerId = req.user!.sub
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: { id: orderId, sellerId, status: 'PENDING' }
+    })
+    if (!order) throw app.httpErrors.notFound('订单不存在或状态不允许操作')
+
+    const updated = await app.prisma.serviceOrder.update({
+      where: { id: orderId },
+      data: { status: 'CONFIRMED' }
+    })
+
+    await Promise.all([
+      logOrderTransition(app, {
+        orderId, actorId: sellerId, prevStatus: 'PENDING', nextStatus: 'CONFIRMED', action: 'order.accepted'
+      }),
+      notifyOrderParty(app, {
+        userId: order.buyerId,
+        orderId,
+        title: `订单 #${orderId.slice(-8)} 已确认`,
+        body: '服务商已确认你的订单，将开始处理。'
+      })
+    ])
+    return { ok: true, status: updated.status }
+  })
+
+  // ── 卖家开始交付：CONFIRMED → IN_PROGRESS ─────────────────────────────────
+  app.post('/services/orders/:orderId/start', { preHandler: app.authenticate }, async (req) => {
+    const { orderId } = req.params as { orderId: string }
+    const sellerId = req.user!.sub
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: { id: orderId, sellerId, status: 'CONFIRMED' }
+    })
+    if (!order) throw app.httpErrors.notFound('订单不存在或状态不允许操作')
+
+    const updated = await app.prisma.serviceOrder.update({
+      where: { id: orderId },
+      data: { status: 'IN_PROGRESS' }
+    })
+
+    await Promise.all([
+      logOrderTransition(app, {
+        orderId, actorId: sellerId, prevStatus: 'CONFIRMED', nextStatus: 'IN_PROGRESS', action: 'order.started'
+      }),
+      notifyOrderParty(app, {
+        userId: order.buyerId,
+        orderId,
+        title: `订单 #${orderId.slice(-8)} 进行中`,
+        body: '服务商已开始处理你的订单。'
+      })
+    ])
+    return { ok: true, status: updated.status }
+  })
+
+  // ── 卖家提交交付物（保持 IN_PROGRESS，仅更新 deliverable）────────────────
+  app.post('/services/orders/:orderId/deliver', { preHandler: app.authenticate }, async (req) => {
+    const { orderId } = req.params as { orderId: string }
+    const body = z.object({
+      deliverable: z.string().min(1).max(5000)
+    }).parse(req.body)
+    const sellerId = req.user!.sub
+
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: {
+        id: orderId,
+        sellerId,
+        status: { in: ['CONFIRMED', 'IN_PROGRESS'] as any }
+      }
+    })
+    if (!order) throw app.httpErrors.notFound('订单不存在或状态不允许操作')
+
+    const prevStatus = String(order.status)
+    const updated = await app.prisma.serviceOrder.update({
+      where: { id: orderId },
+      data: { status: 'IN_PROGRESS', deliverable: body.deliverable }
+    })
+
+    await Promise.all([
+      logOrderTransition(app, {
+        orderId, actorId: sellerId, prevStatus, nextStatus: 'IN_PROGRESS',
+        action: 'order.delivered', payload: { deliverableLength: body.deliverable.length }
+      }),
+      notifyOrderParty(app, {
+        userId: order.buyerId,
+        orderId,
+        title: `订单 #${orderId.slice(-8)} 已交付`,
+        body: '服务商已提交交付物，请前往订单详情验收。'
+      })
+    ])
+    return { ok: true, status: updated.status }
+  })
+
+  // ── 取消订单：PENDING/CONFIRMED 任一方可取消，自动退款 ───────────────────
+  app.post('/services/orders/:orderId/cancel', { preHandler: app.authenticate }, async (req) => {
+    const { orderId } = req.params as { orderId: string }
+    const body = z.object({
+      reason: z.string().min(1).max(500).default('用户主动取消')
+    }).parse(req.body)
+    const userId = req.user!.sub
+
+    const order = await app.prisma.serviceOrder.findFirst({
+      where: {
+        id: orderId,
+        OR: [{ buyerId: userId }, { sellerId: userId }],
+        status: { in: ['PENDING', 'CONFIRMED'] as any }
+      },
+      include: { service: { select: { id: true, title: true } } }
+    })
+    if (!order) throw app.httpErrors.notFound('订单不存在或当前状态不允许取消')
+
+    const prevStatus = String(order.status)
+    const cancellingParty = order.buyerId === userId ? 'buyer' : 'seller'
+
+    await app.prisma.$transaction(async (tx) => {
+      await refundHeldServiceOrder(tx, {
+        orderId,
+        serviceId: order.serviceId,
+        buyerId: order.buyerId,
+        sellerId: order.sellerId,
+        amount: order.amount,
+        reason: body.reason,
+        finalStatus: 'CANCELLED'
+      })
+    })
+
+    await Promise.all([
+      logOrderTransition(app, {
+        orderId, actorId: userId, prevStatus, nextStatus: 'CANCELLED',
+        action: `order.cancelled.by_${cancellingParty}`,
+        payload: { reason: body.reason }
+      }),
+      notifyOrderParty(app, {
+        userId: order.buyerId,
+        orderId,
+        type: 'SYSTEM',
+        title: `订单 #${orderId.slice(-8)} 已取消`,
+        body: `订单已取消：${body.reason}。冻结金额已退回。`
+      }),
+      notifyOrderParty(app, {
+        userId: order.sellerId,
+        orderId,
+        type: 'SYSTEM',
+        title: `订单 #${orderId.slice(-8)} 已取消`,
+        body: `${cancellingParty === 'buyer' ? '买家' : '你'}取消了该订单：${body.reason}`
+      })
+    ])
+
+    return { ok: true, status: 'CANCELLED', cancellingParty }
+  })
+
+  // ===== Admin: service review =====
+
+  app.get('/admin/services', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user as any)
+    const q = z.object({
+      page: z.coerce.number().min(1).default(1),
+      pageSize: z.coerce.number().min(1).max(50).default(20),
+      reviewStatus: z.enum(['pending', 'approved', 'rejected', 'suggested']).optional(),
+      status: z.enum(['DRAFT', 'PENDING', 'ACTIVE', 'PAUSED', 'REJECTED']).optional()
+    }).parse(req.query)
+
+    const where: any = {}
+    if (q.reviewStatus) where.reviewStatus = q.reviewStatus
+    if (q.status) where.status = q.status
+
+    const [total, items] = await Promise.all([
+      app.prisma.service.count({ where }),
+      app.prisma.service.findMany({
+        where,
+        orderBy: [{ reviewStatus: 'asc' }, { createdAt: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+        include: { author: { select: { id: true, nickname: true, username: true, avatar: true } } }
+      })
+    ])
+
+    return { total, page: q.page, pageSize: q.pageSize, items }
+  })
+
+  app.post('/admin/services/:id/approve', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user as any)
+    const { id } = req.params as { id: string }
+    const body = z.object({ note: z.string().max(500).optional() }).parse(req.body ?? {})
+
+    const service = await app.prisma.service.findUnique({ where: { id } })
+    if (!service) throw app.httpErrors.notFound('服务不存在')
+
+    const updated = await app.prisma.service.update({
+      where: { id },
+      data: { reviewStatus: 'approved', reviewNote: body.note ?? null, status: 'ACTIVE' }
+    })
+
+    await app.prisma.auditLog.create({
+      data: {
+        actorId: req.user!.sub,
+        entityType: 'service',
+        entityId: id,
+        action: 'service.approved',
+        visibility: 'admin',
+        payload: { previousStatus: service.status, note: body.note ?? null }
+      }
+    }).catch(() => undefined)
+
+    await app.prisma.notification.create({
+      data: {
+        userId: service.authorId,
+        type: 'SYSTEM',
+        title: '服务已通过审核',
+        body: body.note || `《${service.title}》已通过审核并上架。`,
+        refUrl: `/services/${id}`,
+        metadata: { serviceId: id }
+      }
+    }).catch(() => undefined)
+
+    return { ok: true, status: updated.status, reviewStatus: updated.reviewStatus }
+  })
+
+  app.post('/admin/services/:id/reject', { preHandler: app.authenticate }, async (req) => {
+    requireAdmin(app, req.user as any)
+    const { id } = req.params as { id: string }
+    const body = z.object({ note: z.string().min(1).max(500) }).parse(req.body)
+
+    const service = await app.prisma.service.findUnique({ where: { id } })
+    if (!service) throw app.httpErrors.notFound('服务不存在')
+
+    const updated = await app.prisma.service.update({
+      where: { id },
+      data: { reviewStatus: 'rejected', reviewNote: body.note, status: 'REJECTED' }
+    })
+
+    await app.prisma.auditLog.create({
+      data: {
+        actorId: req.user!.sub,
+        entityType: 'service',
+        entityId: id,
+        action: 'service.rejected',
+        visibility: 'admin',
+        payload: { previousStatus: service.status, note: body.note }
+      }
+    }).catch(() => undefined)
+
+    await app.prisma.notification.create({
+      data: {
+        userId: service.authorId,
+        type: 'SYSTEM',
+        title: '服务未通过审核',
+        body: body.note,
+        refUrl: `/services/${id}`,
+        metadata: { serviceId: id }
+      }
+    }).catch(() => undefined)
+
+    return { ok: true, status: updated.status, reviewStatus: updated.reviewStatus }
   })
 
   // ── 服务分类列表 ──────────────────────────────────────────────────────────

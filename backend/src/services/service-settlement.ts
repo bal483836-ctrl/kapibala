@@ -169,3 +169,74 @@ export async function settleCompletedServiceOrder(prisma: DbClient, input: Servi
     sellerTransactionId: sellerTx.id,
   }
 }
+
+/**
+ * Refund a held service order: unfreeze buyer's funds, mark the BUY transaction
+ * as CANCELLED, and append matching settlement ledger entries.
+ *
+ * Used by both cancel-before-delivery and dispute-resolved-in-buyer-favor paths.
+ */
+export async function refundHeldServiceOrder(
+  prisma: DbClient,
+  input: {
+    orderId: string
+    serviceId: string
+    buyerId: string
+    sellerId: string
+    amount: Prisma.Decimal | number
+    reason: string
+    finalStatus: 'CANCELLED' | 'REFUNDED'
+  }
+) {
+  const amount = Math.round(toNumber(input.amount) * 100) / 100
+
+  // Unfreeze: clamp by current frozen balance to avoid going negative on legacy rows
+  const wallet = await prisma.wallet.upsert({
+    where: { userId: input.buyerId },
+    create: { userId: input.buyerId },
+    update: {}
+  })
+  const releasable = Math.min(Math.max(Number(wallet.frozenCny || 0), 0), amount)
+
+  await prisma.wallet.update({
+    where: { userId: input.buyerId },
+    data: { frozenCny: { decrement: releasable } }
+  })
+
+  await prisma.serviceOrder.update({
+    where: { id: input.orderId },
+    data: { status: input.finalStatus }
+  })
+
+  await prisma.transaction.updateMany({
+    where: {
+      userId: input.buyerId,
+      kind: 'BUY',
+      reference: input.orderId,
+      status: 'PENDING'
+    },
+    data: {
+      status: 'CANCELLED',
+      description: `订单取消退款：${input.reason}`
+    }
+  })
+
+  await prisma.settlementLedger.create({
+    data: {
+      userId: input.buyerId,
+      serviceOrderId: input.orderId,
+      kind: 'SERVICE_RELEASE',
+      amount,
+      direction: 'RELEASE',
+      balanceDelta: 0,
+      description: `服务订单 ${input.orderId.slice(-8)} ${input.finalStatus === 'REFUNDED' ? '已退款' : '已取消'}：${input.reason}`,
+      metadata: {
+        serviceId: input.serviceId,
+        sellerId: input.sellerId,
+        finalStatus: input.finalStatus
+      }
+    }
+  })
+
+  return { releasedAmount: releasable }
+}
