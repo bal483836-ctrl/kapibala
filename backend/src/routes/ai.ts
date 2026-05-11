@@ -23,6 +23,12 @@ import {
   reportProviderFailure,
   getConcurrencyStatus
 } from '../services/ai-concurrency.js'
+import {
+  enforceAiRateLimit,
+  getAiRateLimitUsage,
+  AiRateLimitError,
+  type AiRateLimitScene
+} from '../services/ai-rate-limit.js'
 
 const ChatBody = z.object({
   messages: z.array(z.object({
@@ -71,13 +77,37 @@ export function registerAiRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/ai/chat', { preHandler: app.optionalAuth }, async (req) => {
+  app.get('/ai/rate-limit', { preHandler: app.optionalAuth }, async (req) => {
+    const [chat, ghost, inline] = await Promise.all([
+      getAiRateLimitUsage('chat',   req.user?.sub, req.ip),
+      getAiRateLimitUsage('ghost',  req.user?.sub, req.ip),
+      getAiRateLimitUsage('inline', req.user?.sub, req.ip)
+    ])
+    return {
+      authenticated: Boolean(req.user?.sub),
+      scenes: { chat, ghost, inline }
+    }
+  })
+
+  app.post('/ai/chat', { preHandler: app.optionalAuth }, async (req, reply) => {
     const body = ChatBody.parse(req.body)
     const scene = body.scene || 'chat'
     const taskInput = body.messages.map((message) => message.content).join('\n')
     const expectedRoute = resolveModelRoute({ scene, modelHint: body.model, taskInput })
     const estimatedInputTokens = estimateMessagesTokens(body.messages)
     const startedAt = Date.now()
+
+    try {
+      const rlScene: AiRateLimitScene = scene === 'router' ? 'chat' : (scene as AiRateLimitScene)
+      await enforceAiRateLimit(rlScene, req.user?.sub, req.ip)
+    } catch (err) {
+      if (err instanceof AiRateLimitError) {
+        reply.code(err.statusCode)
+        reply.header('Retry-After', String(err.retryAfterSeconds))
+        return { code: err.code, message: err.message, scene: err.scene, limit: err.limit }
+      }
+      throw err
+    }
 
     await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
 
@@ -138,13 +168,24 @@ export function registerAiRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/ai/ghost', { preHandler: app.optionalAuth }, async (req) => {
+  app.post('/ai/ghost', { preHandler: app.optionalAuth }, async (req, reply) => {
     const body = GhostBody.parse(req.body)
     const messages = buildGhostMessages(body.prefix, body.suffix)
     const taskInput = `${body.prefix}\n${body.suffix}`
     const expectedRoute = resolveModelRoute({ scene: 'ghost', taskInput })
     const estimatedInputTokens = estimateMessagesTokens(messages)
     const startedAt = Date.now()
+
+    try {
+      await enforceAiRateLimit('ghost', req.user?.sub, req.ip)
+    } catch (err) {
+      if (err instanceof AiRateLimitError) {
+        reply.code(err.statusCode)
+        reply.header('Retry-After', String(err.retryAfterSeconds))
+        return { code: err.code, message: err.message, scene: err.scene, limit: err.limit }
+      }
+      throw err
+    }
 
     await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
 
@@ -225,6 +266,17 @@ export function registerAiRoutes(app: FastifyInstance) {
     const userId = req.user?.sub || 'anonymous'
 
     try {
+      const rlScene: AiRateLimitScene = scene === 'router' ? 'chat' : (scene as AiRateLimitScene)
+      try {
+        await enforceAiRateLimit(rlScene, req.user?.sub, req.ip)
+      } catch (err) {
+        if (err instanceof AiRateLimitError) {
+          send({ error: err.message, code: err.code, retryAfterSeconds: err.retryAfterSeconds })
+          reply.raw.end()
+          return
+        }
+        throw err
+      }
       await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
       await acquireConcurrencySlot(userId, expectedRoute.providerId)
 

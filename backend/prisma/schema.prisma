@@ -138,6 +138,7 @@ model User {
   posts        Post[]
   comments     Comment[]
   notes        Note[]
+  noteRevisions NoteRevision[]
   noteFolders  NoteFolder[]
   noteAttachments NoteAttachment[]
   notePublishLinks NotePublishLink[]
@@ -500,10 +501,30 @@ model Note {
   folder       NoteFolder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
   attachments  NoteAttachment[]
   publishLinks NotePublishLink[]
+  revisions    NoteRevision[]
 
   @@index([ownerId, updatedAt])
   @@index([folderId])
   @@index([ownerId, folderId, orderIndex])
+}
+
+model NoteRevision {
+  id              String   @id @default(cuid())
+  noteId          String
+  ownerId         String
+  title           String
+  contentMarkdown String
+  tags            String[] @default([])
+  wordCount       Int      @default(0)
+  reason          String?  // 'manual' | 'autosave' | 'restore' | 'ai-inline' | 'ai-ghost'
+  diffSize        Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  note  Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([noteId, createdAt(sort: Desc)])
+  @@index([ownerId, createdAt(sort: Desc)])
 }
 
 model NoteAttachment {

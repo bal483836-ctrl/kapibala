@@ -10,8 +10,18 @@ const NoteBody = z.object({
   isPublic: z.boolean().default(false),
   pinned: z.boolean().default(false),
   folderId: z.string().nullable().optional(),
-  orderIndex: z.number().int().min(0).max(100000).optional()
+  orderIndex: z.number().int().min(0).max(100000).optional(),
+  // Optimistic concurrency control: client passes the updatedAt it last saw.
+  // If the server's current value differs, we return 409 to surface the conflict.
+  expectedUpdatedAt: z.string().datetime().optional(),
+  // Optional metadata for revision attribution
+  revisionReason: z.enum(['manual', 'autosave', 'ai-inline', 'ai-ghost']).optional()
 })
+
+// Snapshot heuristics
+const REVISION_MIN_DIFF = 32           // chars: ignore typo-level edits
+const REVISION_MIN_INTERVAL_MS = 60_000 // throttle: at most 1 autosave snapshot/min
+const REVISION_KEEP_PER_NOTE = 50      // hard cap on history depth
 
 const FolderBody = z.object({
   name: z.string().min(1).max(80),
@@ -280,17 +290,85 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return created
   })
 
-  app.put('/notes/:id', { preHandler: app.authenticate }, async (req) => {
+  app.put('/notes/:id', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = NoteBody.partial().parse(req.body)
     const existing = await assertNoteOwnership(app, req.user!.sub, id)
     if (body.folderId !== undefined) await assertFolderOwnership(app, req.user!.sub, body.folderId)
 
+    // Optimistic concurrency: detect cross-tab / multi-device conflicts before clobbering.
+    if (body.expectedUpdatedAt) {
+      const expected = new Date(body.expectedUpdatedAt).getTime()
+      const current = existing.updatedAt.getTime()
+      // Allow 500ms slack to absorb clock skew & nanosecond rounding.
+      if (Math.abs(current - expected) > 500) {
+        reply.code(409)
+        return {
+          code: 'CONFLICT',
+          message: '笔记已在其他位置被修改，请刷新后重试',
+          serverUpdatedAt: existing.updatedAt.toISOString(),
+          serverContentMarkdown: existing.contentMarkdown,
+          serverTitle: existing.title
+        }
+      }
+    }
+
+    // Snapshot current version BEFORE applying changes, if the edit is substantial.
+    const nextContent = body.contentMarkdown
+    const shouldSnapshot = await (async () => {
+      if (nextContent === undefined) return false
+      const diff = Math.abs(nextContent.length - existing.contentMarkdown.length)
+      if (diff < REVISION_MIN_DIFF) return false
+      // Throttle: skip if we already snapshotted recently for autosave
+      if (body.revisionReason === 'autosave' || !body.revisionReason) {
+        const lastRev = await app.prisma.noteRevision.findFirst({
+          where: { noteId: id },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true }
+        })
+        if (lastRev && Date.now() - lastRev.createdAt.getTime() < REVISION_MIN_INTERVAL_MS) {
+          return false
+        }
+      }
+      return true
+    })()
+
+    if (shouldSnapshot) {
+      await app.prisma.noteRevision.create({
+        data: {
+          noteId: id,
+          ownerId: existing.ownerId,
+          title: existing.title,
+          contentMarkdown: existing.contentMarkdown,
+          tags: existing.tags,
+          wordCount: existing.wordCount,
+          reason: body.revisionReason ?? 'autosave',
+          diffSize: Math.abs((nextContent ?? '').length - existing.contentMarkdown.length)
+        }
+      })
+
+      // Trim history to keep latest N
+      const overflow = await app.prisma.noteRevision.findMany({
+        where: { noteId: id },
+        orderBy: { createdAt: 'desc' },
+        skip: REVISION_KEEP_PER_NOTE,
+        select: { id: true }
+      })
+      if (overflow.length) {
+        await app.prisma.noteRevision.deleteMany({
+          where: { id: { in: overflow.map((r) => r.id) } }
+        })
+      }
+    }
+
+    // Strip control-only fields before applying the write
+    const { expectedUpdatedAt: _eu, revisionReason: _rr, ...writable } = body
+
     const updated = await app.prisma.note.update({
       where: { id },
       data: {
-        ...body,
-        wordCount: body.contentMarkdown === undefined ? undefined : getWordCount(body.contentMarkdown)
+        ...writable,
+        wordCount: writable.contentMarkdown === undefined ? undefined : getWordCount(writable.contentMarkdown)
       },
       include: {
         folder: true,
@@ -563,6 +641,87 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
 
     return { ok: true }
+  })
+
+  // -------- Note revisions (version history) --------
+  app.get('/notes/:id/revisions', { preHandler: app.authenticate }, async (req) => {
+    const id = (req.params as { id: string }).id
+    await assertNoteOwnership(app, req.user!.sub, id)
+    const items = await app.prisma.noteRevision.findMany({
+      where: { noteId: id },
+      orderBy: { createdAt: 'desc' },
+      take: REVISION_KEEP_PER_NOTE,
+      select: {
+        id: true,
+        title: true,
+        wordCount: true,
+        diffSize: true,
+        reason: true,
+        createdAt: true
+      }
+    })
+    return { items }
+  })
+
+  app.get('/notes/:id/revisions/:revId', { preHandler: app.authenticate }, async (req) => {
+    const { id, revId } = req.params as { id: string; revId: string }
+    await assertNoteOwnership(app, req.user!.sub, id)
+    const revision = await app.prisma.noteRevision.findUnique({ where: { id: revId } })
+    if (!revision || revision.noteId !== id) throw app.httpErrors.notFound('版本不存在')
+    return revision
+  })
+
+  app.post('/notes/:id/revisions/:revId/restore', { preHandler: app.authenticate }, async (req) => {
+    const { id, revId } = req.params as { id: string; revId: string }
+    const existing = await assertNoteOwnership(app, req.user!.sub, id)
+    const revision = await app.prisma.noteRevision.findUnique({ where: { id: revId } })
+    if (!revision || revision.noteId !== id) throw app.httpErrors.notFound('版本不存在')
+
+    // Snapshot the current state as a 'restore' marker before overwriting
+    await app.prisma.noteRevision.create({
+      data: {
+        noteId: id,
+        ownerId: existing.ownerId,
+        title: existing.title,
+        contentMarkdown: existing.contentMarkdown,
+        tags: existing.tags,
+        wordCount: existing.wordCount,
+        reason: 'restore',
+        diffSize: Math.abs(revision.contentMarkdown.length - existing.contentMarkdown.length)
+      }
+    })
+
+    const restored = await app.prisma.note.update({
+      where: { id },
+      data: {
+        title: revision.title,
+        contentMarkdown: revision.contentMarkdown,
+        tags: revision.tags,
+        wordCount: revision.wordCount
+      },
+      include: {
+        folder: true,
+        attachments: {
+          include: { upload: true },
+          orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }]
+        }
+      }
+    })
+
+    await publishNoteEvent({
+      type: 'note.updated',
+      userId: req.user!.sub,
+      noteId: restored.id,
+      title: restored.title,
+      visibility: restored.isPublic ? 'public' : 'private',
+      wordCount: restored.wordCount,
+      tags: restored.tags,
+      triggeredAt: Date.now(),
+      source: 'notes-route',
+      meta: { restoredFromRevision: revId }
+    })
+
+    return restored
   })
 
   app.delete('/notes/:id', { preHandler: app.authenticate }, async (req) => {
