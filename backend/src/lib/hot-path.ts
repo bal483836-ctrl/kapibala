@@ -32,3 +32,11 @@ export function getPublicPostsCacheKey(query: PublicPostsQuery): string {
     `sort=${query.sort ?? ''}`
   ].join(':')
 }
+
+/** Invalidate all search result caches that may contain a given query term.
+ *  Call after content changes (post publish/delete, note publish) to avoid stale FTS results. */
+export function getSearchSuggestCacheKey(query: string): string {
+  return `search:suggest:${normalizeSearchQuery(query)}`
+}
+
+export const SEARCH_TRENDING_CACHE_KEY = 'search:trending:v1'

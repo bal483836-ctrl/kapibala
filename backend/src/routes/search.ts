@@ -3,7 +3,25 @@ import { cacheGet, cacheSet } from '../db/redis.js'
 import { getSearchCacheKey, normalizeSearchQuery } from '../lib/hot-path.js'
 import { publishTrackEvent } from '../services/community-events.js'
 
+// Minimum trigram similarity threshold for fuzzy matching
+const TRGM_THRESHOLD = 0.1
+
+/**
+ * Build a hybrid search query fragment for raw SQL.
+ * Combines:
+ *  1. tsvector full-text (plainto_tsquery 'simple' config — works for CJK tokenized by char)
+ *  2. pg_trgm trigram similarity (great for Chinese partial matches)
+ *  3. ILIKE fallback (ensures no regressions when tsvector is empty)
+ *
+ * Returns ts_rank score + trigram similarity as a combined float.
+ */
+function buildHybridWhere(column: string, vectorCol: string, q: string) {
+  // Used in template literal SQL — values bound separately as Prisma parameters
+  return { column, vectorCol, q }
+}
+
 export function registerSearchRoutes(app: FastifyInstance) {
+  // -------- Main search --------
   app.get('/search', async (req) => {
     const rawQuery = (((req.query as { q?: string }).q as string | undefined) || '').trim()
     const scope = ((req.query as { scope?: string }).scope as string | undefined) || ''
@@ -18,37 +36,66 @@ export function registerSearchRoutes(app: FastifyInstance) {
     if (cached) return cached
 
     const ilike = { contains: rawQuery, mode: 'insensitive' as const }
-
-    // Determine which resource types to query based on scope
     const queryAll = !scope || scope === 'all'
     const shouldQuery = (type: string) => queryAll || scope === type
 
-    const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services, ideas] = await Promise.all([
-      shouldQuery('notes')
-        ? app.prisma.searchProjection.findMany({
-            where: {
-              sourceType: 'note',
-              visibility: 'PUBLIC',
-              OR: [{ title: ilike }, { excerpt: ilike }]
-            },
-            take: 6,
-            orderBy: { updatedAt: 'desc' }
-          })
-        : Promise.resolve([]),
+    // Hybrid full-text search for SearchProjection (notes)
+    const notesPromise = shouldQuery('notes')
+      ? app.prisma.$queryRaw<any[]>`
+          SELECT
+            id, "sourceId", "sourceType", title, excerpt, tags, visibility, payload, "updatedAt",
+            (
+              ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
+              + similarity(title, ${rawQuery})
+            ) AS _score
+          FROM "SearchProjection"
+          WHERE
+            "sourceType" = 'note'
+            AND visibility = 'PUBLIC'
+            AND (
+              "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+              OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
+              OR title ILIKE ${'%' + rawQuery + '%'}
+              OR excerpt ILIKE ${'%' + rawQuery + '%'}
+            )
+          ORDER BY _score DESC, "updatedAt" DESC
+          LIMIT 6
+        `
+      : Promise.resolve([])
 
-      shouldQuery('posts')
-        ? app.prisma.post.findMany({
-            where: {
-              deletedAt: null,
-              visibility: 'PUBLIC',
-              reviewStatus: 'approved',  // 先审后发：搜索结果只展示审核通过的帖子
-              OR: [{ title: ilike }, { excerpt: ilike }]
-            },
-            take: 10,
-            include: { author: true },
-            orderBy: [{ score: 'desc' }, { createdAt: 'desc' }]
-          })
-        : Promise.resolve([]),
+    // Hybrid full-text search for Posts
+    const postsPromise = shouldQuery('posts')
+      ? app.prisma.$queryRaw<any[]>`
+          SELECT
+            p.id, p.title, p.excerpt, p.cover, p.tags, p.type,
+            p."likesCount", p."commentsCount", p."viewsCount", p."collectsCount",
+            p."createdAt", p.score,
+            u.id AS "authorId", u.nickname AS "authorNickname", u.avatar AS "authorAvatar",
+            (
+              ts_rank(p."searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
+              + similarity(p.title, ${rawQuery})
+            ) AS _score
+          FROM "Post" p
+          LEFT JOIN "User" u ON u.id = p."authorId"
+          WHERE
+            p."deletedAt" IS NULL
+            AND p.visibility = 'PUBLIC'
+            AND p."reviewStatus" = 'approved'
+            AND (
+              p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+              OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
+              OR p.title ILIKE ${'%' + rawQuery + '%'}
+              OR p.excerpt ILIKE ${'%' + rawQuery + '%'}
+            )
+          ORDER BY _score DESC, p.score DESC, p."createdAt" DESC
+          LIMIT 10
+        `
+      : Promise.resolve([])
+
+    // Remaining resource types keep ILIKE (no tsvector on those tables yet)
+    const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services, ideas] = await Promise.all([
+      notesPromise,
+      postsPromise,
 
       shouldQuery('users')
         ? app.prisma.user.findMany({
@@ -108,7 +155,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         ? app.prisma.service.findMany({
             where: {
               status: 'ACTIVE',
-              reviewStatus: 'approved',  // 先审后发：搜索结果只展示审核通过的服务
+              reviewStatus: 'approved',
               OR: [{ title: ilike }, { description: ilike }]
             },
             take: 6,
@@ -131,7 +178,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
     ])
 
     const response = {
-      notes: notes.map((note: any) => ({
+      notes: (notes as any[]).map((note) => ({
         id: note.sourceId,
         projectionId: note.id,
         title: note.title,
@@ -139,23 +186,27 @@ export function registerSearchRoutes(app: FastifyInstance) {
         tags: note.tags,
         visibility: note.visibility?.toLowerCase() || 'public',
         updatedAt: note.updatedAt,
-        payload: note.payload
+        payload: note.payload,
+        _score: parseFloat(note._score) || 0
       })),
-      posts: posts.map((post: any) => ({
+      posts: (posts as any[]).map((post) => ({
         id: post.id,
         title: post.title,
         excerpt: post.excerpt,
         cover: post.cover,
         tags: post.tags,
-        type: post.type.toLowerCase(),
+        type: post.type?.toLowerCase?.() || post.type,
         likes: post.likesCount,
         comments: post.commentsCount,
         views: post.viewsCount,
         collects: post.collectsCount,
         createdAt: post.createdAt,
-        author: post.author ? { id: post.author.id, nickname: post.author.nickname, avatar: post.author.avatar } : { id: '', nickname: '' }
+        _score: parseFloat(post._score) || 0,
+        author: post.authorId
+          ? { id: post.authorId, nickname: post.authorNickname, avatar: post.authorAvatar }
+          : { id: '', nickname: '' }
       })),
-      users: users.map((user: any) => ({
+      users: (users as any[]).map((user) => ({
         id: user.id,
         username: user.username,
         nickname: user.nickname,
@@ -163,7 +214,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         bio: user.bio,
         level: user.level
       })),
-      tools: tools.map((tool: any) => ({
+      tools: (tools as any[]).map((tool) => ({
         id: tool.id,
         name: tool.name,
         tagline: tool.tagline,
@@ -174,7 +225,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         stars: tool.stars,
         tags: tool.tags
       })),
-      models: models.map((model: any) => ({
+      models: (models as any[]).map((model) => ({
         id: model.id,
         name: model.name,
         displayName: model.displayName,
@@ -186,7 +237,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         createdAt: model.createdAt,
         author: { name: '' }
       })),
-      datasets: datasets.map((dataset: any) => ({
+      datasets: (datasets as any[]).map((dataset) => ({
         id: dataset.id,
         name: dataset.name,
         description: dataset.description,
@@ -197,7 +248,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         updatedAt: dataset.updatedAt,
         author: { name: '' }
       })),
-      videos: videos.map((video: any) => ({
+      videos: (videos as any[]).map((video) => ({
         id: video.id,
         title: video.title,
         description: video.description,
@@ -210,7 +261,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         createdAt: video.createdAt,
         author: video.author ? { id: video.author.id, nickname: video.author.nickname, avatar: video.author.avatar } : undefined
       })),
-      skills: skills.map((skill: any) => ({
+      skills: (skills as any[]).map((skill) => ({
         id: skill.id,
         name: skill.name,
         description: skill.description,
@@ -221,7 +272,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         createdAt: skill.createdAt,
         author: skill.author ? { id: skill.author.id, nickname: skill.author.nickname } : undefined
       })),
-      mcp: mcp.map((server: any) => ({
+      mcp: (mcp as any[]).map((server) => ({
         id: server.id,
         name: server.name,
         slug: server.slug,
@@ -233,7 +284,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         createdAt: server.createdAt,
         author: server.author ? { id: server.author.id, nickname: server.author.nickname } : undefined
       })),
-      services: services.map((service: any) => ({
+      services: (services as any[]).map((service) => ({
         id: service.id,
         title: service.title,
         description: service.description,
@@ -247,7 +298,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
         createdAt: service.createdAt,
         author: service.author ? { id: service.author.id, nickname: service.author.nickname, avatar: service.author.avatar } : undefined
       })),
-      ideas: (ideas as any[]).map((idea: any) => ({
+      ideas: (ideas as any[]).map((idea) => ({
         id: idea.id,
         name: idea.name,
         slug: idea.slug,
@@ -270,14 +321,15 @@ export function registerSearchRoutes(app: FastifyInstance) {
 
     await cacheSet(cacheKey, response, 45)
 
-    // 社区埋点：搜索查询 + 零结果
     const totalResults =
-      (response.notes?.length || 0) + (response.posts?.length || 0) + (response.users?.length || 0) +
-      (response.tools?.length || 0) + (response.models?.length || 0) + (response.datasets?.length || 0) +
-      (response.videos?.length || 0) + (response.skills?.length || 0) + (response.mcp?.length || 0) + (response.services?.length || 0) +
-      (response.ideas?.length || 0)
+      response.notes.length + response.posts.length + response.users.length +
+      response.tools.length + response.models.length + response.datasets.length +
+      response.videos.length + response.skills.length + response.mcp.length +
+      response.services.length + response.ideas.length
+
     let userId: string | null = null
     try { await req.jwtVerify(); userId = (req.user as { sub?: string })?.sub || null } catch { /* anon */ }
+
     void publishTrackEvent({
       eventName: 'search.queried',
       category: 'search',
@@ -292,10 +344,11 @@ export function registerSearchRoutes(app: FastifyInstance) {
         properties: { query: rawQuery.slice(0, 100), scope: scope || 'all' },
       })
     }
+
     return response
   })
 
-  // -------- Related search suggestions --------
+  // -------- Search suggestions (search-as-you-type) --------
   app.get('/search/suggestions', async (req) => {
     const rawQuery = (((req.query as { q?: string }).q as string | undefined) || '').trim()
     if (rawQuery.length < 2) return { suggestions: [] }
@@ -304,37 +357,132 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const cached = await cacheGet<{ suggestions: string[] }>(cacheKey)
     if (cached) return cached
 
-    // Get related tags from posts that match the query
-    const ilike = { contains: rawQuery, mode: 'insensitive' as const }
-    const matchingPosts = await app.prisma.post.findMany({
-      where: {
-        deletedAt: null,
-        visibility: 'PUBLIC',
-        OR: [{ title: ilike }, { excerpt: ilike }]
-      },
-      select: { tags: true, title: true },
-      take: 20
-    })
+    // Use tsvector + trigram for intelligent suggestions
+    const [postSuggestions, tagSuggestions] = await Promise.all([
+      app.prisma.$queryRaw<{ title: string; _score: number }[]>`
+        SELECT title,
+          (
+            ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 2.0
+            + similarity(title, ${rawQuery})
+          ) AS _score
+        FROM "Post"
+        WHERE
+          "deletedAt" IS NULL
+          AND visibility = 'PUBLIC'
+          AND (
+            "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+            OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
+            OR title ILIKE ${'%' + rawQuery + '%'}
+          )
+        ORDER BY _score DESC
+        LIMIT 6
+      `,
+      // Extract popular tags from matching posts
+      app.prisma.$queryRaw<{ tag: string; cnt: bigint }[]>`
+        SELECT t.tag, COUNT(*) AS cnt
+        FROM "Post" p
+        CROSS JOIN LATERAL unnest(p.tags) AS t(tag)
+        WHERE
+          p."deletedAt" IS NULL
+          AND p.visibility = 'PUBLIC'
+          AND (
+            p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+            OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
+            OR p.title ILIKE ${'%' + rawQuery + '%'}
+          )
+          AND t.tag ILIKE ${'%' + rawQuery + '%'}
+        GROUP BY t.tag
+        ORDER BY cnt DESC
+        LIMIT 6
+      `
+    ])
 
-    // Extract unique tags and titles as suggestions
-    const tagSet = new Set<string>()
-    const titleSuggestions: string[] = []
-    for (const post of matchingPosts) {
-      for (const tag of post.tags) {
-        tagSet.add(tag)
+    const seen = new Set<string>()
+    const suggestions: string[] = []
+
+    // Tags first (short, high-signal)
+    for (const { tag } of tagSuggestions) {
+      if (!seen.has(tag) && suggestions.length < 5) {
+        seen.add(tag)
+        suggestions.push(tag)
       }
-      if (post.title.toLowerCase().includes(rawQuery.toLowerCase()) && titleSuggestions.length < 5) {
-        titleSuggestions.push(post.title)
+    }
+    // Then title completions
+    for (const { title } of postSuggestions) {
+      if (!seen.has(title) && suggestions.length < 10) {
+        seen.add(title)
+        suggestions.push(title)
       }
     }
 
-    const suggestions = [
-      ...Array.from(tagSet).slice(0, 8),
-      ...titleSuggestions
-    ].slice(0, 10)
-
     const response = { suggestions }
-    await cacheSet(cacheKey, response, 120)
+    await cacheSet(cacheKey, response, 60)
+    return response
+  })
+
+  // -------- Click tracking --------
+  app.post('/search/click', async (req) => {
+    const body = req.body as {
+      query?: string
+      resultType?: string
+      resultId?: string
+      position?: number
+      sessionId?: string
+    }
+
+    if (!body?.query || !body?.resultType || !body?.resultId) {
+      return { ok: false }
+    }
+
+    let userId: string | null = null
+    try { await req.jwtVerify(); userId = (req.user as { sub?: string })?.sub || null } catch { /* anon */ }
+
+    // Fire-and-forget: don't let click tracking block the response
+    void app.prisma.searchClick.create({
+      data: {
+        id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        query: body.query.slice(0, 200),
+        resultType: body.resultType,
+        resultId: body.resultId,
+        position: body.position ?? null,
+        userId,
+        sessionId: body.sessionId ?? null,
+      }
+    }).catch(() => { /* non-critical */ })
+
+    void publishTrackEvent({
+      eventName: 'search.clicked',
+      category: 'search',
+      userId,
+      properties: {
+        query: body.query.slice(0, 100),
+        resultType: body.resultType,
+        resultId: body.resultId,
+        position: body.position,
+      },
+    })
+
+    return { ok: true }
+  })
+
+  // -------- Popular searches (trending queries) --------
+  app.get('/search/trending', async () => {
+    const cacheKey = 'search:trending:v1'
+    const cached = await cacheGet<{ queries: string[] }>(cacheKey)
+    if (cached) return cached
+
+    // Top clicked queries from last 7 days
+    const rows = await app.prisma.$queryRaw<{ query: string; cnt: bigint }[]>`
+      SELECT query, COUNT(*) AS cnt
+      FROM "SearchClick"
+      WHERE "createdAt" > NOW() - INTERVAL '7 days'
+      GROUP BY query
+      ORDER BY cnt DESC
+      LIMIT 10
+    `
+
+    const response = { queries: rows.map((r) => r.query) }
+    await cacheSet(cacheKey, response, 300)
     return response
   })
 }

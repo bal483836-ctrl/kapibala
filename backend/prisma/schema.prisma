@@ -367,6 +367,7 @@ model Post {
   reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
   reviewNote      String?                           // 审核建议内容
   publishedWithSuggestion Boolean @default(false)  // 用户忽略建议直接发布
+  searchVector    Unsupported("tsvector")?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   publishedAt     DateTime?
@@ -1110,17 +1111,18 @@ model AbuseReport {
 }
 
 model SearchProjection {
-  id         String   @id @default(cuid())
-  sourceType String
-  sourceId    String
-  ownerId     String?
-  title       String
-  excerpt     String?
-  tags        String[] @default([])
-  visibility  String?
-  payload     Json?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String                  @id @default(cuid())
+  sourceType   String
+  sourceId     String
+  ownerId      String?
+  title        String
+  excerpt      String?
+  tags         String[]                @default([])
+  visibility   String?
+  payload      Json?
+  searchVector Unsupported("tsvector")?
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
 
   @@unique([sourceType, sourceId])
   @@index([sourceType, updatedAt])
@@ -1128,6 +1130,24 @@ model SearchProjection {
   @@index([visibility, updatedAt])
   @@index([sourceType, visibility, updatedAt])
   @@index([tags], type: Gin)
+}
+
+// ===== Search click-through tracking =====
+
+model SearchClick {
+  id         String   @id @default(cuid())
+  query      String
+  resultType String
+  resultId   String
+  position   Int?
+  userId     String?
+  sessionId  String?
+  createdAt  DateTime @default(now())
+
+  @@index([query])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([resultType, resultId])
 }
 
 // ===== AI usage tracking =====
