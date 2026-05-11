@@ -7,6 +7,7 @@ import {
   estimateMessagesTokens,
   recordAiUsageLog
 } from '../services/ai-metering.js'
+import { nextSRSState, scoreToQuality } from '../services/learn-spaced-repetition.js'
 
 const generateTrackBody = z.object({
   prompt: z.string().trim().min(2).max(300)
@@ -19,6 +20,24 @@ const nodeContentBody = z.object({
 const generateBranchBody = z.object({
   prompt: z.string().trim().max(300).optional()
 })
+
+const quizQuestionSchema = z.object({
+  id: z.string().min(1).max(40),
+  prompt: z.string().min(1).max(500),
+  choices: z.array(z.string().min(1).max(200)).min(2).max(6),
+  correctIndex: z.number().int().min(0).max(5),
+  explanation: z.string().max(500).optional()
+})
+
+const quizAttemptBody = z.object({
+  answers: z.array(z.object({
+    questionId: z.string().min(1).max(40),
+    selectedIndex: z.number().int().min(0).max(5)
+  })).min(1).max(20),
+  durationMs: z.number().int().min(0).max(3600_000).optional()
+})
+
+type QuizQuestion = z.infer<typeof quizQuestionSchema>
 
 const chatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -392,6 +411,93 @@ async function buildBranchPlan(app: FastifyInstance, userId: string, trackTitle:
   }
 }
 
+async function buildQuizQuestions(
+  app: FastifyInstance,
+  userId: string,
+  nodeTitle: string,
+  nodeDescription: string | null,
+  trackTitle: string
+): Promise<{ questions: QuizQuestion[]; model: string }> {
+  const messages = [
+    {
+      role: 'system' as const,
+      content: '你是 Kapibala 学习评估出题专家。请基于给定的学习节点生成 4 道中文单项选择题。' +
+        '只输出 JSON，不要输出解释文字。JSON 格式必须为 ' +
+        '{"questions":[{"id":"q1","prompt":"...","choices":["A","B","C","D"],"correctIndex":0,"explanation":"..."}]}。' +
+        '难度递进：第 1 题考概念辨析，第 2 题考核心原理，第 3 题考实战判断，第 4 题考边界与陷阱。' +
+        '每题必须有 4 个长度不超过 60 字的选项，correctIndex 为正确选项索引，explanation 简要说明为什么。'
+    },
+    {
+      role: 'user' as const,
+      content: `学习路线：${trackTitle}\n当前节点：${nodeTitle}\n节点描述：${nodeDescription || '（无）'}\n请生成评估测验。`
+    }
+  ]
+  const expectedRoute = resolveModelRoute({
+    scene: 'chat',
+    taskInput: messages.map((m) => m.content).join('\n')
+  })
+  const estimatedInputTokens = estimateMessagesTokens(messages)
+  const startedAt = Date.now()
+
+  await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
+
+  try {
+    const result = await routeChatResult(messages, undefined, 'chat')
+    const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
+    await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: result.route.providerId,
+      model: result.route.model,
+      messages,
+      responseText: result.text,
+      scene: 'chat',
+      source: 'learn.quiz.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'success',
+      metadata: { nodeTitle }
+    }).catch(() => undefined)
+
+    const parsed = parseJsonBlock<{ questions: unknown }>(result.text)
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : []
+
+    const questions: QuizQuestion[] = []
+    for (let i = 0; i < rawQuestions.length && questions.length < 6; i++) {
+      const raw: any = rawQuestions[i]
+      const candidate = {
+        id: typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 40) : `q${i + 1}`,
+        prompt: typeof raw?.prompt === 'string' ? raw.prompt.trim() : '',
+        choices: Array.isArray(raw?.choices) ? raw.choices.map((c: any) => String(c).trim()).filter(Boolean) : [],
+        correctIndex: Number.isInteger(raw?.correctIndex) ? raw.correctIndex : 0,
+        explanation: typeof raw?.explanation === 'string' ? raw.explanation.trim().slice(0, 500) : undefined
+      }
+      const validated = quizQuestionSchema.safeParse(candidate)
+      if (validated.success && validated.data.correctIndex < validated.data.choices.length) {
+        questions.push(validated.data)
+      }
+    }
+
+    if (questions.length < 2) throw new Error('quiz_invalid_response')
+    return { questions, model: result.route.model }
+  } catch (error) {
+    await recordAiUsageLog({
+      prisma: app.prisma,
+      userId,
+      provider: expectedRoute.providerId,
+      model: expectedRoute.model,
+      messages,
+      scene: 'chat',
+      source: 'learn.quiz.generate',
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      errorMessage: (error as Error).message,
+      metadata: { nodeTitle }
+    }).catch(() => undefined)
+    throw error
+  }
+}
+
 function mapTrackWithProgress(track: any, progressMap: Map<string, { done: boolean }>) {
   const nodes = track.nodes.map((node: any) => ({
     ...node,
@@ -600,10 +706,33 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req) => {
+  app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
+    const userId = req.user!.sub
+
+    // Quiz gating: if a quiz exists, user must have a passing attempt
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({
+      where: { nodeId: id },
+      select: { id: true, passScore: true }
+    })
+    if (quiz) {
+      const passedAttempt = await app.prisma.learnQuizAttempt.findFirst({
+        where: { userId, quizId: quiz.id, passed: true },
+        orderBy: { createdAt: 'desc' },
+        select: { score: true, createdAt: true }
+      })
+      if (!passedAttempt) {
+        reply.code(403)
+        return {
+          code: 'QUIZ_REQUIRED',
+          message: '需要先通过本节点的测验才能标记完成',
+          passScore: quiz.passScore
+        }
+      }
+    }
+
     const existing = await app.prisma.learnProgress.findUnique({
-      where: { userId_nodeId: { userId: req.user!.sub, nodeId: id } }
+      where: { userId_nodeId: { userId, nodeId: id } }
     })
 
     if (existing) {
@@ -613,12 +742,12 @@ export function registerLearnRoutes(app: FastifyInstance) {
       })
     } else {
       await app.prisma.learnProgress.create({
-        data: { userId: req.user!.sub, nodeId: id, done: true, doneAt: new Date() }
+        data: { userId, nodeId: id, done: true, doneAt: new Date() }
       })
     }
 
     await app.prisma.user.update({
-      where: { id: req.user!.sub },
+      where: { id: userId },
       data: { points: { increment: 10 } }
     })
 
@@ -628,11 +757,214 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const [total, done] = await Promise.all([
       app.prisma.learnNode.count({ where: { trackId: node.trackId } }),
       app.prisma.learnProgress.count({
-        where: { userId: req.user!.sub, done: true, node: { trackId: node.trackId } }
+        where: { userId, done: true, node: { trackId: node.trackId } }
       })
     ])
 
     return { progress: total ? done / total : 0 }
+  })
+
+  // -------- Quiz: generation + attempt + review queue --------
+
+  app.get('/learn/nodes/:id/quiz', { preHandler: app.optionalAuth }, async (req) => {
+    const id = (req.params as { id: string }).id
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) return { quiz: null }
+
+    // Strip correctIndex/explanation when serving to the test-taker
+    const userId = req.user?.sub
+    const questions = Array.isArray(quiz.questions) ? (quiz.questions as any[]) : []
+    return {
+      quiz: {
+        id: quiz.id,
+        nodeId: quiz.nodeId,
+        passScore: quiz.passScore,
+        generatedBy: quiz.generatedBy,
+        createdAt: quiz.createdAt,
+        questions: questions.map((q) => ({
+          id: q.id,
+          prompt: q.prompt,
+          choices: q.choices
+        }))
+      },
+      myLastAttempt: userId
+        ? await app.prisma.learnQuizAttempt.findFirst({
+            where: { userId, quizId: quiz.id },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, score: true, passed: true, createdAt: true }
+          })
+        : null
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/generate', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const userId = req.user!.sub
+
+    const node = await app.prisma.learnNode.findUnique({
+      where: { id },
+      include: { track: { select: { title: true } } }
+    })
+    if (!node) throw app.httpErrors.notFound('节点不存在')
+
+    try {
+      const { questions, model } = await buildQuizQuestions(
+        app,
+        userId,
+        node.title,
+        node.description,
+        node.track.title
+      )
+
+      const quiz = await app.prisma.learnNodeQuiz.upsert({
+        where: { nodeId: id },
+        create: {
+          nodeId: id,
+          questions: questions as any,
+          generatedBy: 'ai',
+          model
+        },
+        update: {
+          questions: questions as any,
+          generatedBy: 'ai',
+          model
+        }
+      })
+
+      return {
+        id: quiz.id,
+        nodeId: quiz.nodeId,
+        passScore: quiz.passScore,
+        questionCount: questions.length,
+        questions: questions.map((q) => ({ id: q.id, prompt: q.prompt, choices: q.choices }))
+      }
+    } catch (err) {
+      reply.code(502)
+      return { code: 'QUIZ_GENERATION_FAILED', message: '测验生成失败，请稍后重试' }
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/attempt', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = quizAttemptBody.parse(req.body)
+    const userId = req.user!.sub
+
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) throw app.httpErrors.notFound('该节点尚未生成测验')
+
+    const questions = (quiz.questions as any[]) || []
+    const questionMap = new Map<string, any>(questions.map((q: any) => [q.id, q]))
+
+    let correct = 0
+    const gradedAnswers = body.answers.map((ans) => {
+      const q = questionMap.get(ans.questionId)
+      const isCorrect = q && q.correctIndex === ans.selectedIndex
+      if (isCorrect) correct++
+      return {
+        questionId: ans.questionId,
+        selectedIndex: ans.selectedIndex,
+        correct: Boolean(isCorrect),
+        explanation: q?.explanation ?? null
+      }
+    })
+
+    const score = questions.length ? Math.round((correct / questions.length) * 100) : 0
+    const passed = score >= quiz.passScore
+
+    const attempt = await app.prisma.learnQuizAttempt.create({
+      data: {
+        userId,
+        quizId: quiz.id,
+        nodeId: id,
+        answers: gradedAnswers as any,
+        score,
+        passed,
+        durationMs: body.durationMs ?? null
+      }
+    })
+
+    // On pass: update SM-2 spaced repetition state for this node
+    if (passed) {
+      const quality = scoreToQuality(score)
+      const prev = await app.prisma.learnProgress.findUnique({
+        where: { userId_nodeId: { userId, nodeId: id } }
+      })
+      const srs = nextSRSState(
+        {
+          easeFactor:   prev?.easeFactor   ?? 2.5,
+          intervalDays: prev?.intervalDays ?? 0,
+          repetitions:  prev?.repetitions  ?? 0
+        },
+        quality
+      )
+      await app.prisma.learnProgress.upsert({
+        where: { userId_nodeId: { userId, nodeId: id } },
+        create: {
+          userId,
+          nodeId: id,
+          done: false, // user still needs to call /complete to mark done; but SRS is tracked
+          easeFactor: srs.easeFactor,
+          intervalDays: srs.intervalDays,
+          repetitions: srs.repetitions,
+          nextReviewAt: srs.nextReviewAt,
+          lastQuizScore: score
+        },
+        update: {
+          easeFactor: srs.easeFactor,
+          intervalDays: srs.intervalDays,
+          repetitions: srs.repetitions,
+          nextReviewAt: srs.nextReviewAt,
+          lastQuizScore: score
+        }
+      })
+    }
+
+    return {
+      attemptId: attempt.id,
+      score,
+      passed,
+      passScore: quiz.passScore,
+      total: questions.length,
+      correct,
+      results: gradedAnswers
+    }
+  })
+
+  app.get('/learn/review/due', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const now = new Date()
+    const items = await app.prisma.learnProgress.findMany({
+      where: {
+        userId,
+        nextReviewAt: { not: null, lte: now }
+      },
+      orderBy: { nextReviewAt: 'asc' },
+      take: 50,
+      include: {
+        node: {
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            trackId: true,
+            track: { select: { id: true, title: true } }
+          }
+        }
+      }
+    })
+    return {
+      items: items.map((p) => ({
+        nodeId: p.nodeId,
+        title: p.node.title,
+        description: p.node.description,
+        track: p.node.track,
+        nextReviewAt: p.nextReviewAt,
+        intervalDays: p.intervalDays,
+        repetitions: p.repetitions,
+        easeFactor: p.easeFactor,
+        lastQuizScore: p.lastQuizScore
+      }))
+    }
   })
 
   // ── 节点内容 AI 生成（SSE 流式，携带对话摘要作为上下文）──

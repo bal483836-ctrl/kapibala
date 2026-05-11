@@ -173,6 +173,7 @@ model User {
   apiKeys      ApiKey[]
   apiConfig    ApiConfig?
   learnProgress LearnProgress[]
+  learnQuizAttempts LearnQuizAttempt[]
   todos        Todo[]
   services     Service[]          @relation("ServiceAuthor")
   buyerOrders  ServiceOrder[]     @relation("OrderBuyer")
@@ -793,15 +794,56 @@ model LearnNode {
   parent   LearnNode? @relation("LearnChildren", fields: [parentId], references: [id])
   children LearnNode[] @relation("LearnChildren")
   progress LearnProgress[]
+  quiz     LearnNodeQuiz?
+  quizAttempts LearnQuizAttempt[]
   @@index([trackId, orderIndex])
 }
 
+model LearnNodeQuiz {
+  id          String   @id @default(cuid())
+  nodeId      String   @unique
+  questions   Json     // [{ id, prompt, choices: string[], correctIndex, explanation? }]
+  passScore   Int      @default(70)
+  generatedBy String?  // 'ai' | 'manual'
+  model       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  node     LearnNode          @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  attempts LearnQuizAttempt[]
+}
+
+model LearnQuizAttempt {
+  id         String   @id @default(cuid())
+  userId     String
+  quizId     String
+  nodeId     String
+  answers    Json     // [{ questionId, selectedIndex }]
+  score      Int      // 0-100
+  passed     Boolean  @default(false)
+  durationMs Int?
+  createdAt  DateTime @default(now())
+
+  user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quiz LearnNodeQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  node LearnNode     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@index([userId, nodeId])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
 model LearnProgress {
-  id       String   @id @default(cuid())
-  userId   String
-  nodeId   String
-  done     Boolean  @default(false)
-  doneAt   DateTime?
+  id            String   @id @default(cuid())
+  userId        String
+  nodeId        String
+  done          Boolean  @default(false)
+  doneAt        DateTime?
+  // Spaced repetition (SM-2)
+  easeFactor    Float    @default(2.5)
+  intervalDays  Int      @default(0)
+  repetitions   Int      @default(0)
+  nextReviewAt  DateTime?
+  lastQuizScore Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -810,6 +852,7 @@ model LearnProgress {
 
   @@unique([userId, nodeId])
   @@index([userId, done])
+  @@index([userId, nextReviewAt])
 }
 
 // ===== Wallet / Payment =====
