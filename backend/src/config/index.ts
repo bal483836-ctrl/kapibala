@@ -57,7 +57,7 @@ const EnvSchema = z.object({
   S3_PUBLIC_BASE: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: Boolish.default(false),
 
-  SMS_PROVIDER: z.enum(['aliyun', 'tencent']).default('aliyun'),
+  SMS_PROVIDER: z.enum(['aliyun', 'tencent', 'mock']).default('aliyun'),
   SMS_ACCESS_KEY: z.string().optional(),
   SMS_SECRET_KEY: z.string().optional(),
   SMS_SIGN_NAME: z.string().optional(),
