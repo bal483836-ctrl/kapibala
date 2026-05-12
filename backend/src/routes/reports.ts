@@ -15,13 +15,6 @@ const ReportQuery = z.object({
   pageSize: z.coerce.number().min(1).max(50).default(20),
 })
 
-const AdminReportQuery = z.object({
-  page: z.coerce.number().min(1).default(1),
-  pageSize: z.coerce.number().min(1).max(50).default(20),
-  status: z.enum(['pending', 'in_review', 'action_taken', 'rejected']).optional(),
-  targetType: z.enum(['post', 'model', 'dataset', 'tool', 'skill', 'mcp', 'video', 'service', 'idea']).optional()
-})
-
 const AdminActionBody = z.object({
   status: z.enum(['in_review', 'action_taken', 'rejected']),
   resolutionNote: z.string().max(1000).optional(),
@@ -165,40 +158,6 @@ export function registerReportRoutes(app: FastifyInstance) {
   })
 
   // ===== Admin / Moderator endpoints =====
-
-  app.get('/admin/reports', { preHandler: app.authenticate }, async (req) => {
-    requireAdmin(app, req.user as any)
-    const q = AdminReportQuery.parse(req.query)
-    const where: any = {}
-    if (q.status) where.status = q.status.toUpperCase()
-    if (q.targetType) where.targetType = q.targetType.toUpperCase()
-
-    const [total, items] = await Promise.all([
-      app.prisma.abuseReport.count({ where }),
-      app.prisma.abuseReport.findMany({
-        where,
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-        skip: (q.page - 1) * q.pageSize,
-        take: q.pageSize,
-        include: {
-          reporter: { select: { id: true, nickname: true, username: true, avatar: true } },
-          reviewer: { select: { id: true, nickname: true, username: true, avatar: true } }
-        }
-      })
-    ])
-
-    return {
-      total,
-      page: q.page,
-      pageSize: q.pageSize,
-      hasMore: q.page * q.pageSize < total,
-      items: items.map((item: any) => ({
-        ...reportToDto(item),
-        reporter: item.reporter,
-        reviewer: item.reviewer
-      }))
-    }
-  })
 
   app.get('/admin/reports/:id', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
