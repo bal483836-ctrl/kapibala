@@ -3,6 +3,54 @@ import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import crypto from 'node:crypto'
 import { rateLimitCheck, redis } from '../db/redis.js'
+import type { PaymentNotification } from '../services/payment-gateway.js'
+
+/**
+ * 统一支付通知处理：更新订单状态、充值钱包、赠送积分
+ */
+async function processPaymentNotification(app: FastifyInstance, notification: PaymentNotification): Promise<void> {
+  const tx = await app.prisma.transaction.findUnique({ where: { id: notification.orderId } })
+  if (!tx || tx.status !== 'PENDING') return
+
+  if (notification.status === 'success') {
+    await app.prisma.$transaction(async (prismaTx) => {
+      await prismaTx.transaction.update({
+        where: { id: notification.orderId },
+        data: {
+          status: 'SUCCESS',
+          metadata: {
+            ...(tx.metadata as any || {}),
+            tradeNo: notification.tradeNo,
+            channel: notification.channel,
+            paidAt: new Date().toISOString(),
+          }
+        }
+      })
+      await prismaTx.wallet.upsert({
+        where: { userId: tx.userId },
+        create: { userId: tx.userId, cashCny: tx.amount },
+        update: { cashCny: { increment: tx.amount } }
+      })
+      // 赠送积分：充值 ¥1 = 10 积分
+      const pointsBonus = Math.floor(Number(tx.amount) * 10)
+      if (pointsBonus > 0) {
+        await prismaTx.user.update({
+          where: { id: tx.userId },
+          data: { points: { increment: pointsBonus } }
+        })
+        await prismaTx.wallet.update({
+          where: { userId: tx.userId },
+          data: { points: { increment: pointsBonus } }
+        })
+      }
+    })
+  } else {
+    await app.prisma.transaction.update({
+      where: { id: notification.orderId },
+      data: { status: 'FAILED' }
+    })
+  }
+}
 
 function hashKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex')
@@ -455,57 +503,67 @@ export function registerWalletRoutes(app: FastifyInstance) {
         reference,
       }
     })
-    // TODO: 接入真实支付网关（支付宝/微信/Stripe）后替换此 URL
+    // 调用真实支付网关创建支付订单
+    const { createPayment } = await import('../services/payment-gateway.js')
+    const paymentResult = await createPayment(
+      body.channel,
+      transaction.id,
+      body.amount,
+      `Kapibala 充值 ¥${body.amount}`
+    )
+
     return {
       orderId: transaction.id,
       reference,
-      payUrl: `https://pay.kapibala.example/${body.channel}?order=${transaction.id}&amount=${body.amount}`,
-      expireAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      payUrl: paymentResult.payUrl,
+      expireAt: paymentResult.expireAt,
     }
   })
 
-  // ── 支付回调（内部 webhook，生产环境需验签）─────────────────────────────
-  app.post('/wallet/topup/callback', async (req) => {
-    const body = z.object({
-      orderId: z.string(),
-      status: z.enum(['success', 'failed']),
-      channel: z.string().optional(),
-    }).parse(req.body)
+  // ── 支付宝异步通知回调 ─────────────────────────────────────────────────────
+  app.post('/wallet/topup/notify/alipay', async (req) => {
+    const { parseAlipayNotification } = await import('../services/payment-gateway.js')
+    const notification = parseAlipayNotification(req.body as Record<string, string>)
+    if (!notification) return 'fail'
+    await processPaymentNotification(app, notification)
+    return 'success'
+  })
 
-    const tx = await app.prisma.transaction.findUnique({ where: { id: body.orderId } })
-    if (!tx || tx.status !== 'PENDING') return { ok: false }
-
-    if (body.status === 'success') {
-      await app.prisma.$transaction(async (prismaTx) => {
-        await prismaTx.transaction.update({
-          where: { id: body.orderId },
-          data: { status: 'SUCCESS' }
-        })
-        await prismaTx.wallet.upsert({
-          where: { userId: tx.userId },
-          create: { userId: tx.userId, cashCny: tx.amount },
-          update: { cashCny: { increment: tx.amount } }
-        })
-        // 赠送积分：充值 ¥1 = 10 积分
-        const pointsBonus = Math.floor(Number(tx.amount) * 10)
-        if (pointsBonus > 0) {
-          await prismaTx.user.update({
-            where: { id: tx.userId },
-            data: { points: { increment: pointsBonus } }
-          })
-          await prismaTx.wallet.update({
-            where: { userId: tx.userId },
-            data: { points: { increment: pointsBonus } }
-          })
-        }
-      })
-    } else {
-      await app.prisma.transaction.update({
-        where: { id: body.orderId },
-        data: { status: 'FAILED' }
-      })
+  // ── 微信支付异步通知回调 ───────────────────────────────────────────────────
+  app.post('/wallet/topup/notify/wechat', {
+    config: { rawBody: true }
+  } as any, async (req, reply) => {
+    const { parseWechatPayNotification } = await import('../services/payment-gateway.js')
+    const rawBody = (req as any).rawBody || JSON.stringify(req.body)
+    const headers = req.headers as Record<string, string>
+    const wechatPayCert = process.env.WECHAT_PAY_PLATFORM_CERT || ''
+    if (!wechatPayCert) {
+      reply.code(500).send({ code: 'FAIL', message: '微信支付平台证书未配置' })
+      return
     }
-    return { ok: true }
+    const notification = parseWechatPayNotification(headers, rawBody, wechatPayCert)
+    if (!notification) {
+      reply.code(400).send({ code: 'FAIL', message: '验签失败' })
+      return
+    }
+    await processPaymentNotification(app, notification)
+    reply.code(200).send({ code: 'SUCCESS', message: '' })
+  })
+
+  // ── Stripe Webhook 回调 ────────────────────────────────────────────────────
+  app.post('/wallet/topup/notify/stripe', {
+    config: { rawBody: true }
+  } as any, async (req, reply) => {
+    const { parseStripeWebhook } = await import('../services/payment-gateway.js')
+    const rawBody = (req as any).rawBody || JSON.stringify(req.body)
+    const signature = req.headers['stripe-signature'] as string || ''
+    const notification = parseStripeWebhook(rawBody, signature)
+    if (!notification) {
+      reply.code(400).send({ error: 'Invalid signature' })
+      return
+    }
+    await processPaymentNotification(app, notification)
+    reply.code(200).send({ received: true })
   })
 
   // ── 统一投币 ───────────────────────────────────────────────────────────────
