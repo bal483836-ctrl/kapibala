@@ -1969,7 +1969,7 @@ export function registerAdminRoutes(app: FastifyInstance) {
       keyword: z.string().trim().min(1).optional(),
       amount: z.coerce.number().positive().max(50000),
       note: z.string().max(300).optional(),
-      channel: z.enum(['mock', 'alipay', 'wechat', 'stripe']).default('mock'),
+      channel: z.enum(['admin_credit', 'alipay', 'wechat', 'stripe']).default('admin_credit'),
     }).parse(req.body)
 
     const user = body.userId

@@ -40,7 +40,6 @@ describe('estimateAiCostCny', () => {
   it('returns 0 for non-deepseek providers', () => {
     expect(estimateAiCostCny('openai', 'gpt-4o-mini', 1000, 1000)).toBe(0)
     expect(estimateAiCostCny('anthropic', 'claude-sonnet-4-6', 1000, 1000)).toBe(0)
-    expect(estimateAiCostCny('mock', 'mock-default', 1000, 1000)).toBe(0)
   })
 
   it('returns 0 when pricing env is unset', () => {
