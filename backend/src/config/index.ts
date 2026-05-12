@@ -57,11 +57,20 @@ const EnvSchema = z.object({
   S3_PUBLIC_BASE: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: Boolish.default(false),
 
-  SMS_PROVIDER: z.enum(['mock', 'aliyun', 'tencent']).default('mock'),
+  SMS_PROVIDER: z.enum(['aliyun', 'tencent']).default('aliyun'),
   SMS_ACCESS_KEY: z.string().optional(),
   SMS_SECRET_KEY: z.string().optional(),
   SMS_SIGN_NAME: z.string().optional(),
   SMS_TEMPLATE: z.string().optional(),
+  SMS_REGION: z.string().optional(),
+  SMS_SDK_APP_ID: z.string().optional(),
+
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_SECURE: z.preprocess((v) => v !== 'false', z.boolean()).default(true),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
 
   OAUTH_WECHAT_APPID: z.string().optional(),
   OAUTH_WECHAT_SECRET: z.string().optional(),
