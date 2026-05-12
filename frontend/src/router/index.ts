@@ -22,6 +22,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/profile/:tab?', name: 'profile', component: () => import('@/views/ProfileView.vue'), meta: { title: '个人中心', requireAuth: true } },
   { path: '/settings/:tab?', name: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '设置', requireAuth: true } },
   { path: '/oauth/callback', name: 'oauth-callback', component: () => import('@/views/OAuthCallbackView.vue'), meta: { title: '登录中' } },
+  { path: '/admin/:tab?', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { title: '后台管理', requireAuth: true, requireAdmin: true } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue'), meta: { title: '404' } }
 ]
 
@@ -45,6 +46,12 @@ router.beforeEach(async (to, _from, next) => {
       const { useUiStore } = await import('@/stores/ui')
       useUiStore().openLogin()
       return next(false)
+    }
+    if (to.meta.requireAdmin) {
+      const role = String(auth.user?.role || '').toUpperCase()
+      if (role !== 'ADMIN' && role !== 'MODERATOR') {
+        return next('/')
+      }
     }
   }
   next()

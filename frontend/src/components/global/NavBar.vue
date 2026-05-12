@@ -53,6 +53,11 @@ function initials(text?: string) {
   if (!text) return 'K'
   return text.trim().slice(0, 1).toUpperCase()
 }
+
+const isAdminUser = computed(() => {
+  const role = String(auth.user?.role || '').toUpperCase()
+  return role === 'ADMIN' || role === 'MODERATOR'
+})
 </script>
 
 <template>
@@ -107,6 +112,9 @@ function initials(text?: string) {
 
       <!-- 发布按钮（直接打开类型选择界面） -->
       <button class="pub-btn" @click="openPublish">＋ 发布</button>
+
+      <!-- 管理员入口 -->
+      <button v-if="isAdminUser" class="admin-btn" @click="router.push({ name: 'admin' })" title="后台管理">⚙</button>
 
       <!-- 通知铃铛 -->
       <div class="ibt" @click="openInbox('notification')">

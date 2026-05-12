@@ -388,3 +388,66 @@ export const BookmarkApi = {
 export const SiteConfigApi = {
   get: (key: string) => apiGet<{ key: string; value: any; updatedAt: string | null }>(`/site-config/${key}`),
 }
+
+// -------- Admin Panel --------
+export interface AdminReportItem {
+  id: string
+  targetType: string
+  targetId: string
+  reason: string
+  detail?: string
+  status: string
+  resolutionNote?: string
+  handledAt?: string
+  createdAt: string
+  reporter?: { id: string; nickname: string; username?: string; avatar?: string | null }
+  reviewer?: { id: string; nickname: string; username?: string; avatar?: string | null }
+}
+
+export interface AdminServiceItem {
+  id: string
+  title: string
+  description: string
+  category?: string
+  price: number
+  status: string
+  reviewStatus?: string
+  reviewNote?: string
+  cover?: string | null
+  tags?: string[]
+  createdAt: string
+  updatedAt: string
+  author?: { id: string; nickname: string; username?: string; avatar?: string | null }
+}
+
+export interface AdminOrderItem {
+  id: string
+  status: string
+  statusLabel: string
+  amount: number
+  requirement?: string
+  deliverable?: string
+  createdAt: string
+  updatedAt: string
+  service: { id: string; title: string }
+  buyer: { id: string; name: string }
+  seller: { id: string; name: string }
+}
+
+export const AdminApi = {
+  // Reports
+  reports: (q: { page?: number; pageSize?: number; status?: string; targetType?: string } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: AdminReportItem[] }>('/admin/reports', q),
+  reportDetail: (id: string) =>
+    apiGet<AdminReportItem & { targetPreview?: any }>(`/admin/reports/${id}`),
+  reportAction: (id: string, body: { status: 'in_review' | 'action_taken' | 'rejected'; resolutionNote?: string; action?: 'none' | 'unpublish' | 'soft_delete' | 'warn_author' }) =>
+    apiPost<{ ok: boolean; report: AdminReportItem; appliedAction: string | null }>(`/admin/reports/${id}/action`, body),
+
+  // Services review
+  services: (q: { page?: number; pageSize?: number; reviewStatus?: string; status?: string } = {}) =>
+    apiGet<{ total: number; page: number; pageSize: number; hasMore: boolean; items: AdminServiceItem[] }>('/admin/services', q),
+  approveService: (id: string, note?: string) =>
+    apiPost<{ ok: boolean }>(`/admin/services/${id}/approve`, { note }),
+  rejectService: (id: string, note: string) =>
+    apiPost<{ ok: boolean }>(`/admin/services/${id}/reject`, { note }),
+}
