@@ -81,7 +81,7 @@ async function backendChat(messages: ChatMessage[], model?: string, scene: AiSce
   const result = await AiApi.chat(aiMessages, model || 'deepseek-chat', scene)
   return {
     text: result.text,
-    model: result.route?.model || model || 'deepseek-chat',
+    model: result.route?.model || model || 'deepseek-reasoner',
     provider: result.route?.providerId || 'deepseek'
   }
 }
@@ -231,7 +231,7 @@ export function aiChatStream(
     method: 'POST',
     headers,
     credentials: 'include',
-    body: JSON.stringify({ messages: aiMessages, model: model || 'deepseek-chat', scene }),
+    body: JSON.stringify({ messages: aiMessages, model: model || 'deepseek-reasoner', scene }),
     signal: controller.signal
   }).then(async (response) => {
     if (!response.ok || !response.body) {

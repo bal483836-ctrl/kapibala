@@ -165,6 +165,7 @@ const inlineResult = ref("");
 const inlinePreviewText = ref("");
 const inlinePreviewBlockIdx = ref<number | null>(null);
 const inlinePreviewOffset = ref(0);
+const inlinePreviewDisplayMode = ref<"inline" | "line">("inline");
 const inlineAccepted = ref(false);
 const inlineUploadedFiles = ref<UploadedFile[]>([]);
 const inlineHistory = ref<{ role: "user" | "assistant"; content: string }[]>([]);
@@ -185,6 +186,7 @@ interface InlinePreviewAnchor {
   blockIndex?: number;
   originalText: string;
   originalBlockRaw?: string;
+  fromRenderedSelection?: boolean;
 }
 interface InlineAcceptedRange {
   kind: "source" | "rich";
@@ -2135,6 +2137,15 @@ function restoreInlineSourceDom() {
   placeCaretInSourceEl(el, inlinePreviewAnchor.start);
 }
 
+function shouldUseLinePreview(before: string, after: string, preview: string) {
+  if (inlineIsSelectionMode.value) return false;
+  if (!preview) return false;
+  const previewLooksStandalone = /\n|^\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/.test(preview);
+  const cursorAtEmptyBlock = !before.trim() && !after.trim();
+  const cursorAtParagraphEnd = Boolean(before.trim()) && !after.trim();
+  return cursorAtEmptyBlock || (cursorAtParagraphEnd && previewLooksStandalone);
+}
+
 function renderRichInlinePreview() {
   if (inlinePreviewAnchor.kind !== "rich") return;
   const blockIdx = inlinePreviewAnchor.blockIndex;
@@ -2147,14 +2158,16 @@ function renderRichInlinePreview() {
   const selected = raw.slice(start, end);
   const after = raw.slice(end);
   const preview = inlinePreviewText.value;
-  const isLinePreview = !inlineIsSelectionMode.value && !before.trim() && !after.trim();
+  const isLinePreview = shouldUseLinePreview(before, after, preview);
+  inlinePreviewDisplayMode.value = isLinePreview ? "line" : "inline";
   const selectedHtml = inlineIsSelectionMode.value && selected
     ? `<span class="inline-selection-lock">${escapeInlineHtml(selected)}</span>`
     : escapeInlineHtml(selected);
   const previewHtml = preview
-    ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : ""}">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
+    ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
     : "";
-  setSourceElHtml(el, `${escapeInlineHtml(before)}${selectedHtml}${previewHtml}${escapeInlineHtml(after)}`);
+  const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
+  setSourceElHtml(el, `${escapeInlineHtml(before)}${selectedHtml}${spacer}${previewHtml}${escapeInlineHtml(after)}`);
 }
 
 function renderSourceInlinePreview() {
@@ -2178,6 +2191,7 @@ function clearInlinePreview(restoreOriginal = true) {
   inlinePreviewText.value = "";
   inlinePreviewBlockIdx.value = null;
   inlinePreviewOffset.value = 0;
+  inlinePreviewDisplayMode.value = "inline";
   if (!restoreOriginal) return;
   if (inlinePreviewAnchor.kind === "rich") {
     restoreInlineSourceDom();
@@ -2359,24 +2373,54 @@ function captureRichSelectionAnchor(sel: Selection) {
   )?.closest("[data-block-index]") as HTMLElement | null;
   if (!blockEl) return false;
   const blockIdx = Number(blockEl.dataset.blockIndex);
+  if (Number.isNaN(blockIdx)) return false;
   const sourceEl = blockEl.querySelector(".block-source") as HTMLElement | null;
-  if (!sourceEl || Number.isNaN(blockIdx)) return false;
-  const preStart = document.createRange();
-  preStart.selectNodeContents(sourceEl);
-  preStart.setEnd(range.startContainer, range.startOffset);
-  const preEnd = document.createRange();
-  preEnd.selectNodeContents(sourceEl);
-  preEnd.setEnd(range.endContainer, range.endOffset);
-  const start = Math.min(preStart.toString().length, preEnd.toString().length);
-  const end = Math.max(preStart.toString().length, preEnd.toString().length);
+  const selectedText = sel.toString();
+
+  if (sourceEl) {
+    const preStart = document.createRange();
+    preStart.selectNodeContents(sourceEl);
+    preStart.setEnd(range.startContainer, range.startOffset);
+    const preEnd = document.createRange();
+    preEnd.selectNodeContents(sourceEl);
+    preEnd.setEnd(range.endContainer, range.endOffset);
+    const start = Math.min(preStart.toString().length, preEnd.toString().length);
+    const end = Math.max(preStart.toString().length, preEnd.toString().length);
+    if (end <= start) return false;
+    inlinePreviewAnchor = {
+      kind: "rich",
+      blockIndex: blockIdx,
+      start,
+      end,
+      originalText: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
+      originalBlockRaw: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
+    };
+    inlineCursorSnap = { kind: "rich", blockIndex: blockIdx, blockOffset: end };
+    inlinePreviewBlockIdx.value = blockIdx;
+    inlinePreviewOffset.value = end;
+    return true;
+  }
+
+  // If the user selects text while the block is in rendered mode, map the visible
+  // sentence back to the raw block where possible, then switch that block into
+  // source mode so the locked selection and blue preview can be rendered for real.
+  const raw = editorBlocks.value[blockIdx]?.raw || "";
+  const normalizedSelection = selectedText.replace(/\s+/g, " ").trim();
+  const start = raw.indexOf(selectedText) >= 0
+    ? raw.indexOf(selectedText)
+    : raw.replace(/\s+/g, " ").indexOf(normalizedSelection);
+  if (start < 0 || !normalizedSelection) return false;
+  const end = Math.min(raw.length, start + (raw.indexOf(selectedText) >= 0 ? selectedText.length : normalizedSelection.length));
   if (end <= start) return false;
+  focusedBlockIndex.value = blockIdx;
   inlinePreviewAnchor = {
     kind: "rich",
     blockIndex: blockIdx,
     start,
     end,
-    originalText: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
-    originalBlockRaw: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
+    originalText: raw,
+    originalBlockRaw: raw,
+    fromRenderedSelection: true,
   };
   inlineCursorSnap = { kind: "rich", blockIndex: blockIdx, blockOffset: end };
   inlinePreviewBlockIdx.value = blockIdx;
@@ -2418,8 +2462,8 @@ function captureNoSelectionAnchor() {
 
 function positionInlinePopup(anchorRect?: DOMRect | null) {
   const editorEl = editorWrapRef.value || document.querySelector(".escr");
-  const POPUP_WIDTH = 560;
-  const POPUP_EST_HEIGHT = 118;
+  const POPUP_WIDTH = 438;
+  const POPUP_EST_HEIGHT = 72;
   let top = 160;
   let left = 120;
   if (editorEl) {
@@ -2427,7 +2471,7 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
     top = rect.top + 80;
     left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
     if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
-      top = anchorRect.bottom + 10;
+      top = anchorRect.bottom + 8;
       left = anchorRect.left;
     } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
       const taRect = sourceEditorRef.value.getBoundingClientRect();
@@ -2440,12 +2484,12 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
       if (el) {
         const blockRect = el.getBoundingClientRect();
         top = blockRect.bottom + 8;
-        left = Math.max(blockRect.left, rect.left + 16);
+        left = Math.max(blockRect.left, rect.left + 8);
       }
     }
-    const minLeft = rect.left + 12;
-    const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH - 12);
-    const minTop = rect.top + 12;
+    const minLeft = rect.left + 4;
+    const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH - 4);
+    const minTop = rect.top + 4;
     const maxTop = Math.max(minTop, Math.min(window.innerHeight - POPUP_EST_HEIGHT - 12, rect.bottom - POPUP_EST_HEIGHT - 12));
     top = Math.max(minTop, Math.min(maxTop, top));
     left = Math.max(minLeft, Math.min(maxLeft, left));
@@ -2461,6 +2505,7 @@ function openInlinePopup() {
   inlineHighlightBlockIdx.value = null;
   inlineSelection.value = "";
   inlinePreviewText.value = "";
+  inlinePreviewDisplayMode.value = "inline";
   inlineResult.value = "";
   inlineErr.value = "";
   inlineUploadedFiles.value = [];
@@ -2492,7 +2537,11 @@ function openInlinePopup() {
       inlineSelection.value = selected;
       inlineHighlightBlockIdx.value = inlinePreviewAnchor.blockIndex ?? null;
       anchorRect = savedSelectionRange.getBoundingClientRect();
-      renderRichInlinePreview();
+      if (inlinePreviewAnchor.fromRenderedSelection) {
+        nextTick(renderRichInlinePreview);
+      } else {
+        renderRichInlinePreview();
+      }
     }
   }
 
@@ -2602,7 +2651,7 @@ async function submitInlineAi() {
       inlineAbortCtrl = null;
       renderInlinePreview();
     },
-    selectedModel.value,
+    selectedModel.value === "deepseek-chat" ? "deepseek-reasoner" : selectedModel.value,
   );
 }
 
@@ -2660,6 +2709,7 @@ function acceptInlineResult() {
     sourceEditorRef.value.value = content.value;
   }
   inlinePreviewText.value = "";
+  inlinePreviewDisplayMode.value = "inline";
   inlineResult.value = "";
   inlinePopupVisible.value = false;
   inlinePrompt.value = "";
@@ -3008,16 +3058,6 @@ function bindGlobalHotkeys() {
         return;
       }
       if (event.key === "Tab" && (inlinePreviewText.value || inlineResult.value)) {
-        event.preventDefault();
-        acceptInlineResult();
-        return;
-      }
-      if (
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !event.isComposing &&
-        (inlinePreviewText.value || inlineResult.value)
-      ) {
         event.preventDefault();
         acceptInlineResult();
         return;
@@ -4558,45 +4598,52 @@ onBeforeUnmount(() => {
 
 /* ═══ AI auto-resize ═══ */
 
-/* ═══ Inline AI Popup (Alt+I) ═══ */
+/* ═══ Inline AI Popup (Alt+I) — screenshot-aligned community style ═══ */
 .inline-ai-popup {
   position: fixed;
   z-index: 600;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(15, 23, 42, 0.10);
-  border-radius: 18px;
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08);
-  backdrop-filter: blur(18px);
+  gap: 5px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
   pointer-events: none;
-  max-width: min(600px, calc(100vw - 32px));
-  min-width: min(420px, calc(100vw - 32px));
+  max-width: min(438px, calc(100vw - 16px));
+  min-width: min(318px, calc(100vw - 16px));
 }
 .inline-ai-popup.show {
   opacity: 1;
-  transform: translateY(0) scale(1);
+  transform: translateY(0);
   pointer-events: auto;
 }
 .iap-bar {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 7px 8px;
-  background: #f8fafc;
-  border: 1px solid rgba(15, 23, 42, 0.10);
-  border-radius: 999px;
-  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
+  align-items: center;
+  gap: 5px;
+  height: 39px;
+  padding: 5px 7px;
+  background: #fbfbfa;
+  border: 1px solid rgba(63, 64, 64, 0.72);
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.92) inset,
+    0 1px 2px rgba(35, 31, 27, 0.08),
+    0 7px 20px rgba(35, 31, 27, 0.10);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
 }
 .iap-bar:focus-within {
   background: #ffffff;
-  border-color: rgba(37, 99, 235, 0.42);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.11);
+  border-color: rgba(48, 49, 49, 0.86);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 1) inset,
+    0 0 0 2px rgba(31, 33, 36, 0.08),
+    0 8px 22px rgba(35, 31, 27, 0.12);
 }
 .iap-plus,
 .iap-send {
@@ -4604,74 +4651,90 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: none;
   border-radius: 999px;
-  font-size: 16px;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-weight: 700;
+  line-height: 1;
   cursor: pointer;
-  transition: transform 0.12s, opacity 0.12s, background 0.16s;
+  transition: transform 0.1s ease, opacity 0.1s ease, background 0.12s ease, border-color 0.12s ease;
 }
 .iap-plus {
-  background: #eef2ff;
-  color: #2563eb;
-  border: 1px solid rgba(37, 99, 235, 0.14);
+  background: #ffffff;
+  color: #202124;
+  border: 1px solid rgba(31, 33, 36, 0.92);
+  font-size: 18px;
 }
 .iap-plus:hover:not(:disabled) {
-  transform: scale(1.05);
-  background: #dbeafe;
+  transform: scale(1.04);
+  background: #f3f0ea;
 }
 .iap-send {
-  background: #2563eb;
+  margin-left: 5px;
+  background: #b6b8bb;
   color: #ffffff;
-  font-size: 13px;
+  border: 1px solid #abadb0;
+  font-size: 0;
+  position: relative;
+}
+.iap-send::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 6px solid #ffffff;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  transform: translateX(1px);
 }
 .iap-send:hover:not(:disabled) {
-  transform: scale(1.05);
-  background: #1d4ed8;
+  transform: scale(1.04);
+  background: #9ca0a4;
 }
 .iap-plus:disabled,
 .iap-send:disabled {
-  opacity: 0.45;
+  opacity: 0.62;
   cursor: not-allowed;
 }
 .iap-inp {
   flex: 1 1 auto;
-  min-height: 28px;
-  max-height: 120px;
-  padding: 4px 2px 3px;
+  min-width: 0;
+  min-height: 22px;
+  max-height: 82px;
+  padding: 2px 0 1px;
   background: transparent;
   border: none;
+  border-right: 1px solid rgba(194, 194, 194, 0.88);
   outline: none;
   resize: none;
   overflow-y: auto;
   font-family: inherit;
-  font-size: 14px;
-  line-height: 1.55;
-  color: #0f172a;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #3f3f3d;
 }
 .iap-inp::placeholder {
-  color: rgba(15, 23, 42, 0.42);
+  color: rgba(97, 101, 105, 0.52);
 }
 .iap-files {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 4px;
+  gap: 5px;
+  padding: 1px 2px 0;
 }
 .iap-file-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: 220px;
-  padding: 4px 7px;
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(37, 99, 235, 0.14);
+  padding: 3px 6px;
+  background: rgba(255, 251, 246, 0.94);
+  border: 1px solid rgba(203, 184, 167, 0.70);
   border-radius: 999px;
-  color: #1d4ed8;
+  color: #6f6258;
   font-size: 11px;
+  box-shadow: 0 1px 2px rgba(82, 70, 60, 0.06);
 }
 .iap-file-name {
   overflow: hidden;
@@ -4679,31 +4742,28 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .iap-file-size {
-  color: rgba(30, 64, 175, 0.62);
+  color: rgba(111, 98, 88, 0.60);
 }
 .iap-file-chip button {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: rgba(37, 99, 235, 0.12);
-  color: #1d4ed8;
+  background: rgba(119, 98, 83, 0.12);
+  color: #6b5b50;
   cursor: pointer;
 }
 .iap-err {
-  padding: 2px 6px;
-  color: #dc2626;
-  font-size: 12px;
+  padding: 3px 7px;
+  color: #b42318;
+  background: rgba(254, 242, 242, 0.92);
+  border: 1px solid rgba(252, 165, 165, 0.48);
+  border-radius: 7px;
+  font-size: 11px;
 }
 .iap-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 6px 1px;
-  font-size: 11px;
-  color: rgba(15, 23, 42, 0.46);
+  display: none;
 }
 .iap-mode,
 .iap-keys {
@@ -4718,8 +4778,8 @@ onBeforeUnmount(() => {
   background: rgba(15, 23, 42, 0.25);
 }
 .iap-dot.on {
-  background: #2563eb;
-  box-shadow: 0 0 8px rgba(37, 99, 235, 0.45);
+  background: #75cbd7;
+  box-shadow: 0 0 8px rgba(117, 203, 215, 0.45);
 }
 .iap-kbd {
   display: inline-block;
@@ -4733,8 +4793,16 @@ onBeforeUnmount(() => {
   color: rgba(15, 23, 42, 0.62);
 }
 .iap-spin {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   animation: iap-spin 0.9s linear infinite;
+}
+.iap-send .iap-spin {
+  font-size: 12px;
+}
+.iap-send:has(.iap-spin)::before {
+  display: none;
 }
 @keyframes iap-spin {
   to { transform: rotate(360deg); }
@@ -4742,39 +4810,49 @@ onBeforeUnmount(() => {
 .inline-preview,
 .inline-accepted,
 .inline-selection-lock {
-  border-radius: 5px;
-  padding: 1px 3px;
+  border-radius: 0;
+  padding: 0 4px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
 .inline-preview {
-  background: rgba(59, 130, 246, 0.15);
-  color: #1d4ed8;
-  outline: 1px solid rgba(59, 130, 246, 0.18);
+  background: #9fdce5;
+  color: inherit;
+  outline: none;
+  min-height: 1.35em;
+}
+.inline-preview--inline {
+  display: inline;
 }
 .inline-preview--line {
   display: inline-block;
-  min-width: min(36ch, 100%);
+  min-width: min(56ch, 100%);
+  max-width: 100%;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  white-space: pre-wrap;
+  vertical-align: baseline;
 }
 .inline-preview-caret {
   display: inline-block;
-  margin-left: 1px;
-  color: #2563eb;
+  width: 2px;
+  margin-left: 2px;
+  color: rgba(42, 77, 83, 0.70);
   font-weight: 700;
   animation: iap-blink 0.7s step-end infinite;
 }
 .inline-accepted {
-  background: rgba(59, 130, 246, 0.18);
-  color: #1d4ed8;
-  outline: 1px solid rgba(59, 130, 246, 0.22);
+  background: #9fdce5;
+  color: inherit;
+  outline: none;
 }
 .inline-selection-lock {
-  background: rgba(37, 99, 235, 0.20);
+  background: #ead7cf;
   color: inherit;
-  outline: 1px solid rgba(37, 99, 235, 0.24);
+  outline: none;
 }
 .editor-block.ai-highlight .block-source {
-  caret-color: #2563eb;
+  caret-color: #2f6d76;
 }
 @keyframes iap-blink {
   0%, 100% { opacity: 1; }
