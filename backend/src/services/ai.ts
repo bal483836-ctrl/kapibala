@@ -3,7 +3,7 @@ import { acquireKey, reportKeySuccess, reportKeyFailure, hasAvailableCapacity, t
 
 export type ChatRole = 'user' | 'assistant' | 'system'
 export type ChatMessage = { role: ChatRole; content: string }
-export type AiProviderId = 'deepseek' | 'kimi' | 'openai' | 'anthropic'
+export type AiProviderId = 'deepseek' | 'kimi' | 'openai' | 'anthropic' | 'mock'
 export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
 export type TaskComplexity = 'simple' | 'complex'
 
@@ -12,7 +12,7 @@ export interface AvailableModel {
   label: string
   provider: AiProviderId
   enabled: boolean
-  kind: 'chat' | 'reasoning' | 'small'
+  kind: 'chat' | 'reasoning' | 'small' | 'fallback'
   recommendedFor: AiScene[]
   description: string
 }
@@ -466,6 +466,33 @@ class KimiProvider implements AiProvider {
   }
 }
 
+class MockProvider implements AiProvider {
+  id: AiProviderId = 'mock'
+
+  async chat(messages: ChatMessage[]): Promise<string> {
+    return buildMockReply(messages)
+  }
+
+  async *stream(messages: ChatMessage[], _model: string, signal?: AbortSignal): AsyncIterable<ChatStreamChunk> {
+    const text = buildMockReply(messages)
+    const chunkSize = 8
+    for (let index = 0; index < text.length; index += chunkSize) {
+      if (signal?.aborted) return
+      yield { delta: text.slice(index, index + chunkSize), done: false }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    yield { delta: '', done: true }
+  }
+}
+
+function buildMockReply(messages: ChatMessage[]): string {
+  const last = messages[messages.length - 1]?.content || ''
+  if (/续写|补全|继续|整理|改写/.test(last)) {
+    return '（模拟回复）这是一个占位续写结果，用于本地开发与兜底。'
+  }
+  return '（模拟回复）当前未命中真实提供方，已返回安全占位内容：' + last.slice(0, 60)
+}
+
 const providers: Partial<Record<AiProviderId, AiProvider>> = {}
 // Key Pool 模式：支持多 Key 轮询，向下兼容单 Key
 if (hasAvailableCapacity('deepseek') || env.AI_DEEPSEEK_KEY) {
@@ -476,21 +503,10 @@ if (hasAvailableCapacity('kimi') || env.AI_KIMI_KEY) {
 }
 if (env.AI_OPENAI_KEY) providers.openai = new OpenAIProvider(env.AI_OPENAI_KEY)
 if (env.AI_ANTHROPIC_KEY) providers.anthropic = new AnthropicProvider(env.AI_ANTHROPIC_KEY)
+providers.mock = new MockProvider()
+
 function enabledProviderIds(): AiProviderId[] {
-  return (['deepseek', 'kimi', 'openai', 'anthropic'] as AiProviderId[]).filter((id) => Boolean(providers[id]))
-}
-
-/** 检查是否至少有一个 AI 提供商可用 */
-export function hasAnyProvider(): boolean {
-  return enabledProviderIds().length > 0
-}
-
-/** 当无可用提供商时抛出的错误 */
-function throwNoProviderError(): never {
-  throw Object.assign(
-    new Error('当前未配置任何可用的 AI 服务提供商。请在环境变量中配置 AI_DEEPSEEK_KEY、AI_KIMI_KEY、AI_OPENAI_KEY 或 AI_ANTHROPIC_KEY。'),
-    { statusCode: 503 }
-  )
+  return (['deepseek', 'kimi', 'openai', 'anthropic', 'mock'] as AiProviderId[]).filter((id) => Boolean(providers[id]))
 }
 
 export function listAvailableModels(): AvailableModel[] {
@@ -616,6 +632,16 @@ export function listAvailableModels(): AvailableModel[] {
     })
   }
 
+  items.push({
+    id: 'mock-default',
+    label: 'Mock Fallback',
+    provider: 'mock',
+    enabled: true,
+    kind: 'fallback',
+    recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+    description: '当未配置真实模型时启用的占位回退。'
+  })
+
   return items
 }
 
@@ -627,13 +653,12 @@ function chooseSceneDefault(config: RoutingConfigSummary, scene: AiScene, comple
 }
 
 function firstEnabledRealProvider(enabled: AiProviderId[]): AiProviderId | null {
-  return enabled[0] || null
+  return enabled.find((id) => id !== 'mock') || null
 }
 
 function firstEnabledModelForProvider(providerId: AiProviderId): string {
   const model = listAvailableModels().find((item) => item.provider === providerId && item.enabled)
-  if (!model) throwNoProviderError()
-  return model.id
+  return model?.id || 'mock-default'
 }
 
 export function resolveModelRoute(input: ResolveRouteInput = {}): RouteResolution {
@@ -676,14 +701,11 @@ export function resolveModelRoute(input: ResolveRouteInput = {}): RouteResolutio
     }
   }
 
-  const preferredProvider = firstEnabledRealProvider(enabled)
-  if (!preferredProvider) {
-    throwNoProviderError()
-  }
+  const preferredProvider = firstEnabledRealProvider(enabled) || 'mock'
   return {
     providerId: preferredProvider,
-    model: firstEnabledModelForProvider(preferredProvider),
-    label: firstEnabledModelForProvider(preferredProvider),
+    model: preferredProvider === 'mock' ? 'mock-default' : firstEnabledModelForProvider(preferredProvider),
+    label: preferredProvider === 'mock' ? 'mock-default' : firstEnabledModelForProvider(preferredProvider),
     scene,
     complexity,
     source: 'fallback',

@@ -57,20 +57,11 @@ const EnvSchema = z.object({
   S3_PUBLIC_BASE: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: Boolish.default(false),
 
-  SMS_PROVIDER: z.enum(['aliyun', 'tencent', 'mock']).default('aliyun'),
+  SMS_PROVIDER: z.enum(['mock', 'aliyun', 'tencent']).default('mock'),
   SMS_ACCESS_KEY: z.string().optional(),
   SMS_SECRET_KEY: z.string().optional(),
   SMS_SIGN_NAME: z.string().optional(),
   SMS_TEMPLATE: z.string().optional(),
-  SMS_REGION: z.string().optional(),
-  SMS_SDK_APP_ID: z.string().optional(),
-
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.coerce.number().int().positive().default(465),
-  SMTP_SECURE: z.preprocess((v) => v !== 'false', z.boolean()).default(true),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.string().optional(),
 
   OAUTH_WECHAT_APPID: z.string().optional(),
   OAUTH_WECHAT_SECRET: z.string().optional(),
@@ -107,20 +98,12 @@ const EnvSchema = z.object({
   AI_INLINE_MODEL: z.string().optional(),
   AI_FALLBACK_MODEL: z.string().optional(),
 
-  // ── 支付网关配置 ──────────────────────────────────────────────────────────────────────────────────
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   ALIPAY_APP_ID: z.string().optional(),
   ALIPAY_PRIVATE_KEY: z.string().optional(),
-  ALIPAY_PUBLIC_KEY: z.string().optional(),
-  ALIPAY_NOTIFY_URL: z.string().url().optional(),
-  ALIPAY_GATEWAY: z.string().url().default('https://openapi.alipay.com/gateway.do'),
-  WECHAT_PAY_APPID: z.string().optional(),
   WECHAT_PAY_MCHID: z.string().optional(),
   WECHAT_PAY_PRIVATE_KEY: z.string().optional(),
-  WECHAT_PAY_SERIAL_NO: z.string().optional(),
-  WECHAT_PAY_API_V3_KEY: z.string().optional(),
-  WECHAT_PAY_NOTIFY_URL: z.string().url().optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info')
 }).superRefine((value, ctx) => {
