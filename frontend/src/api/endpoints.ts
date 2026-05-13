@@ -321,6 +321,11 @@ export const ReportApi = {
 }
 
 // -------- AI proxy --------
+const getApiBase = () => {
+  const base = import.meta.env.VITE_API_BASE || '/api'
+  return base.endsWith('/api') ? base : `${base}/api`
+}
+
 export const AiApi = {
   chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
     apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),
@@ -329,7 +334,7 @@ export const AiApi = {
   models: () => apiGet<{ items: AiAvailableModel[] }>('/ai/models'),
   recommendRoute: (prompt: string, scene: AiScene = 'chat') =>
     apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),
-  streamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/ai/chat/stream`
+  streamUrl: () => `${getApiBase()}/ai/chat/stream`
 }
 
 // -------- User Feedback（社区共建） --------
