@@ -29,6 +29,7 @@ import {
   AiRateLimitError,
   type AiRateLimitScene
 } from '../services/ai-rate-limit.js'
+import { env } from '../config/index.js'
 
 const ChatBody = z.object({
   messages: z.array(z.object({
@@ -49,6 +50,29 @@ const RecommendQuery = z.object({
   prompt: z.string().default(''),
   scene: z.enum(['chat', 'ghost', 'inline', 'router']).default('chat')
 })
+
+function isCorsOriginAllowed(origin: string): boolean {
+  const allowedOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  const manusPreviewOrigin = /^https:\/\/(\d+)-[a-z0-9-]+\.us1\.manus\.computer$/i
+  return allowedOrigins.includes(origin) || manusPreviewOrigin.test(origin)
+}
+
+function buildSseHeaders(origin?: string) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  }
+
+  if (origin && isCorsOriginAllowed(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin
+    headers['Access-Control-Allow-Credentials'] = 'true'
+    headers.Vary = 'Origin'
+  }
+
+  return headers
+}
 
 function buildGhostMessages(prefix: string, suffix: string): ChatMessage[] {
   return [
@@ -251,12 +275,7 @@ export function registerAiRoutes(app: FastifyInstance) {
     const abortController = new AbortController()
     req.raw.on('close', () => abortController.abort())
 
-    reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no'
-    })
+    reply.raw.writeHead(200, buildSseHeaders(req.headers.origin))
 
     const send = (event: Record<string, unknown>) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
