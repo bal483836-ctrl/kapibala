@@ -121,6 +121,17 @@ export async function aiGhost(prefix: string, suffix: string, noteTitle?: string
   }
 }
 
+export interface InlineHistoryItem {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface InlineUploadedAttachment {
+  name: string
+  url: string
+  size?: number
+}
+
 export interface InlineContext {
   selection?: string
   articleSummary?: string
@@ -128,6 +139,12 @@ export interface InlineContext {
   beforeCursor?: string
   afterCursor?: string
   noteTitle?: string
+  articleHeadings?: string[]
+  currentSectionHeading?: string
+  nearCursorText?: string
+  currentParagraph?: string
+  history?: InlineHistoryItem[]
+  uploadedFiles?: InlineUploadedAttachment[]
 }
 
 /** 内联 AI 处理（默认仅走后端） */
@@ -300,41 +317,45 @@ export function aiInlineStream(
   const hasSelection = Boolean(context.selection && context.selection.trim())
   const systemPrompt = hasSelection
     ? [
-        '你是一位专业的文字编辑助手，擅长改写、扩写、润色、翻译文本。',
+        '你是一位专业的内联文字编辑助手，擅长改写、扩写、润色、翻译和纠错。',
         '严格规则：',
-        '1. 【选中文本】是你唯一的操作目标，根据用户指令对其进行处理。',
-        '2. 直接输出最终结果，不要加引号、解释、前缀或"以下是..."之类的开头。',
-        '3. 保持与原文一致的语气和格式风格。',
-        '4. 如果指令要求翻译，只输出译文。',
-        '5. 输出的内容将直接替换选中文本，确保可以无缝嵌入原文。'
+        '1. 本次处于【选中模式】，【选中文本】是唯一高权重操作目标。',
+        '2. 【选区前后文】和【历史对话】只用于理解语境、语气和术语，不要复述。',
+        '3. 直接输出最终要替换选中文本的内容，不要加引号、解释、标题、前缀或列表说明。',
+        '4. 保持原文 Markdown/LaTeX/普通文本格式风格，确保结果可无缝替换原选区。'
       ].join('\n')
     : [
-        '你是一位专业的写作助手，擅长根据上下文生成高质量内容。',
+        '你是一位专业的内联写作助手，擅长根据光标上下文生成可直接插入的内容。',
         '严格规则：',
-        '1. 根据用户指令，在光标位置生成新内容。',
-        '2. 直接输出要插入的文本，不要加引号、解释、前缀或"以下是..."之类的开头。',
-        '3. 生成的内容要与上下文风格、语气、格式完全一致，确保无缝衔接。',
-        '4. 不要重复已有的内容。',
-        '5. 输出的内容将直接插入到光标位置。'
+        '1. 本次处于【非选中模式】，请在光标位置生成新内容。',
+        '2. 文章标题、各级标题、当前段落标题、光标上下文和当前段落全文用于保持结构与风格一致。',
+        '3. 直接输出要插入的文本，不要加引号、解释、标题、前缀或“以下是”。',
+        '4. 不要重复已有段落；如果用户要求续写，应从光标处自然接续。'
       ].join('\n')
 
   const userParts: string[] = []
-  if (context.noteTitle) userParts.push(`笔记标题：${context.noteTitle}`)
+  if (context.noteTitle) userParts.push(`【文章标题】：${context.noteTitle}`)
   if (hasSelection) {
-    userParts.push(`【选中文本】：\n${context.selection}`)
-    if (context.beforeCursor) {
-      userParts.push(`【选区前文】（仅供参考风格）：\n${context.beforeCursor.slice(-300)}`)
-    }
-    if (context.afterCursor) {
-      userParts.push(`【选区后文】（仅供参考风格）：\n${context.afterCursor.slice(0, 200)}`)
-    }
+    userParts.push(`【选中文本】（最高权重）：\n${context.selection}`)
+    if (context.beforeCursor) userParts.push(`【选区前 100 字】：\n${context.beforeCursor.slice(-100)}`)
+    if (context.afterCursor) userParts.push(`【选区后 100 字】：\n${context.afterCursor.slice(0, 100)}`)
   } else {
-    if (context.beforeCursor) {
-      userParts.push(`【光标前文】：\n${context.beforeCursor.slice(-500)}`)
-    }
-    if (context.afterCursor) {
-      userParts.push(`【光标后文】：\n${context.afterCursor.slice(0, 300)}`)
-    }
+    if (context.articleHeadings?.length) userParts.push(`【文章各段落标题】：\n${context.articleHeadings.join('\n')}`)
+    if (context.currentSectionHeading) userParts.push(`【光标所在段落标题】：${context.currentSectionHeading}`)
+    if (context.nearCursorText) userParts.push(`【光标上下 50 字】：\n${context.nearCursorText}`)
+    if (context.currentParagraph) userParts.push(`【光标所在段落全文】：\n${context.currentParagraph.slice(0, 1200)}`)
+    if (context.positionHint) userParts.push(`【光标位置】：${context.positionHint}`)
+    if (context.beforeCursor) userParts.push(`【光标前文补充】：\n${context.beforeCursor.slice(-200)}`)
+    if (context.afterCursor) userParts.push(`【光标后文补充】：\n${context.afterCursor.slice(0, 200)}`)
+  }
+  if (context.uploadedFiles?.length) {
+    userParts.push(`【用户上传的参考文件】：\n${context.uploadedFiles.map((file) => `- ${file.name}: ${file.url}`).join('\n')}`)
+  }
+  if (context.history?.length) {
+    userParts.push(`【历史对话】（仅供参考）：\n${context.history.slice(-6).map((item) => `${item.role === 'user' ? '用户' : 'AI'}：${item.content}`).join('\n')}`)
+  }
+  if (context.articleSummary && !hasSelection) {
+    userParts.push(`【文章摘要】（低权重）：\n${context.articleSummary.slice(0, 800)}`)
   }
   userParts.push(`【操作指令】：${instruction}`)
 

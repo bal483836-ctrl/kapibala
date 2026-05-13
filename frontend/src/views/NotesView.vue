@@ -109,6 +109,7 @@ const isEditorComposing = ref(false);
 const aiMessagesWrap = ref<HTMLElement | null>(null);
 const aiFileInput = ref<HTMLInputElement | null>(null);
 const inlineTextareaRef = ref<HTMLTextAreaElement | null>(null);
+const inlineFileInputRef = ref<HTMLInputElement | null>(null);
 
 /* AI state */
 const aiInput = ref("");
@@ -152,6 +153,7 @@ const inlinePopupVisible = ref(false);
 const inlinePrompt = ref("");
 const inlineSelection = ref("");
 const inlineBusy = ref(false);
+const inlineUploading = ref(false);
 let inlineAbortCtrl: AbortController | null = null;
 const inlineStyle = ref<Record<string, string>>({});
 let savedSelectionRange: Range | null = null;
@@ -160,6 +162,12 @@ const inlineIsSelectionMode = ref(false);
 const inlineHighlightBlockIdx = ref<number | null>(null);
 const inlineStage = ref<"input" | "result">("input");
 const inlineResult = ref("");
+const inlinePreviewText = ref("");
+const inlinePreviewBlockIdx = ref<number | null>(null);
+const inlinePreviewOffset = ref(0);
+const inlineAccepted = ref(false);
+const inlineUploadedFiles = ref<UploadedFile[]>([]);
+const inlineHistory = ref<{ role: "user" | "assistant"; content: string }[]>([]);
 const inlineErr = ref("");
 /** Cursor position snapshot for no-selection mode */
 interface InlineCursorSnapshot {
@@ -170,7 +178,24 @@ interface InlineCursorSnapshot {
   blockOffset?: number;
   lineNumber?: number;
 }
+interface InlinePreviewAnchor {
+  kind: "source" | "rich" | "none";
+  start: number;
+  end: number;
+  blockIndex?: number;
+  originalText: string;
+  originalBlockRaw?: string;
+}
+interface InlineAcceptedRange {
+  kind: "source" | "rich";
+  start: number;
+  end: number;
+  blockIndex?: number;
+  text: string;
+}
 let inlineCursorSnap: InlineCursorSnapshot = { kind: "none" };
+let inlinePreviewAnchor: InlinePreviewAnchor = { kind: "none", start: 0, end: 0, originalText: "" };
+let inlineAcceptedRange: InlineAcceptedRange | null = null;
 
 /* Focused block (Typora-style: focused block shows source) */
 const focusedBlockIndex = ref<number | null>(null);
@@ -1160,6 +1185,7 @@ function onBlockCompositionEnd(index: number) {
 
 function onBlockKeydown(event: KeyboardEvent, index: number) {
   if (event.isComposing || isEditorComposing.value) return;
+  if (inlineAccepted.value) clearInlineAcceptedHighlight();
   // Tab: accept ghost
   if (event.key === "Tab" && ghostVisible.value && ghostText.value) {
     event.preventDefault();
@@ -2035,16 +2061,171 @@ function acceptGhost() {
    Inline AI popup (selection isolation)
    ═══════════════════════════════════════════════════════════ */
 
-/** 重新计算弹窗位置（流式输出时内容增长自动下移） */
+/** 重新计算弹窗位置，保证浮层不超出编辑区与视口边界 */
 function repositionInlinePopup() {
   const popup = document.querySelector(".inline-ai-popup") as HTMLElement | null;
   if (!popup) return;
   const rect = popup.getBoundingClientRect();
-  const viewH = window.innerHeight;
-  // 如果弹窗底部超出视口，向上调整
-  if (rect.bottom > viewH - 12) {
-    const newTop = Math.max(12, viewH - rect.height - 12);
-    inlineStyle.value = { ...inlineStyle.value, top: `${newTop}px` };
+  const host = editorWrapRef.value || document.querySelector(".escr");
+  const hostRect = host?.getBoundingClientRect();
+  const minLeft = (hostRect?.left ?? 12) + 12;
+  const maxLeft = Math.max(minLeft, (hostRect?.right ?? window.innerWidth) - rect.width - 12);
+  const minTop = (hostRect?.top ?? 12) + 12;
+  const maxTop = Math.max(minTop, Math.min(window.innerHeight - rect.height - 12, (hostRect?.bottom ?? window.innerHeight) - rect.height - 12));
+  const currentLeft = parseFloat(inlineStyle.value.left || `${rect.left}`);
+  const currentTop = parseFloat(inlineStyle.value.top || `${rect.top}`);
+  inlineStyle.value = {
+    ...inlineStyle.value,
+    left: `${Math.min(maxLeft, Math.max(minLeft, currentLeft))}px`,
+    top: `${Math.min(maxTop, Math.max(minTop, currentTop))}px`,
+  };
+}
+
+function escapeInlineHtml(text: string) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\n/g, "<br>");
+}
+
+function getFocusedBlockSourceEl(blockIndex?: number) {
+  if (typeof blockIndex !== "number") return null;
+  return editorRef.value?.querySelector(
+    `[data-block-index="${blockIndex}"] .block-source`,
+  ) as HTMLElement | null;
+}
+
+function setSourceElHtml(el: HTMLElement, html: string) {
+  el.innerHTML = html || "<br>";
+}
+
+function placeCaretInSourceEl(el: HTMLElement, offset: number) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, offset);
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    if (remaining <= node.data.length) {
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.setStart(node, remaining);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      return;
+    }
+    remaining -= node.data.length;
+    node = walker.nextNode() as Text | null;
+  }
+  const range = document.createRange();
+  const sel = window.getSelection();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+function restoreInlineSourceDom() {
+  if (inlinePreviewAnchor.kind !== "rich") return;
+  const blockIdx = inlinePreviewAnchor.blockIndex;
+  const el = getFocusedBlockSourceEl(blockIdx);
+  if (!el) return;
+  const raw = inlinePreviewAnchor.originalBlockRaw ?? editorBlocks.value[blockIdx ?? -1]?.raw ?? "";
+  el.innerText = raw;
+  placeCaretInSourceEl(el, inlinePreviewAnchor.start);
+}
+
+function renderRichInlinePreview() {
+  if (inlinePreviewAnchor.kind !== "rich") return;
+  const blockIdx = inlinePreviewAnchor.blockIndex;
+  const el = getFocusedBlockSourceEl(blockIdx);
+  if (!el) return;
+  const raw = inlinePreviewAnchor.originalBlockRaw ?? editorBlocks.value[blockIdx ?? -1]?.raw ?? "";
+  const start = inlinePreviewAnchor.start;
+  const end = inlinePreviewAnchor.end;
+  const before = raw.slice(0, start);
+  const selected = raw.slice(start, end);
+  const after = raw.slice(end);
+  const preview = inlinePreviewText.value;
+  const isLinePreview = !inlineIsSelectionMode.value && !before.trim() && !after.trim();
+  const selectedHtml = inlineIsSelectionMode.value && selected
+    ? `<span class="inline-selection-lock">${escapeInlineHtml(selected)}</span>`
+    : escapeInlineHtml(selected);
+  const previewHtml = preview
+    ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : ""}">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
+    : "";
+  setSourceElHtml(el, `${escapeInlineHtml(before)}${selectedHtml}${previewHtml}${escapeInlineHtml(after)}`);
+}
+
+function renderSourceInlinePreview() {
+  if (inlinePreviewAnchor.kind !== "source" || !sourceEditorRef.value) return;
+  const text = inlinePreviewAnchor.originalText;
+  const start = inlinePreviewAnchor.start;
+  const end = inlinePreviewAnchor.end;
+  const insertAt = inlineIsSelectionMode.value ? end : start;
+  sourceEditorRef.value.value = text.slice(0, insertAt) + inlinePreviewText.value + text.slice(insertAt);
+  sourceEditorRef.value.setSelectionRange(insertAt, insertAt + inlinePreviewText.value.length);
+}
+
+function renderInlinePreview() {
+  inlinePreviewBlockIdx.value = inlinePreviewAnchor.blockIndex ?? null;
+  inlinePreviewOffset.value = inlineIsSelectionMode.value ? inlinePreviewAnchor.end : inlinePreviewAnchor.start;
+  if (inlinePreviewAnchor.kind === "rich") renderRichInlinePreview();
+  if (inlinePreviewAnchor.kind === "source") renderSourceInlinePreview();
+}
+
+function clearInlinePreview(restoreOriginal = true) {
+  inlinePreviewText.value = "";
+  inlinePreviewBlockIdx.value = null;
+  inlinePreviewOffset.value = 0;
+  if (!restoreOriginal) return;
+  if (inlinePreviewAnchor.kind === "rich") {
+    restoreInlineSourceDom();
+  } else if (inlinePreviewAnchor.kind === "source" && sourceEditorRef.value) {
+    sourceEditorRef.value.value = inlinePreviewAnchor.originalText;
+    content.value = inlinePreviewAnchor.originalText;
+    sourceEditorRef.value.setSelectionRange(inlinePreviewAnchor.start, inlinePreviewAnchor.end);
+  }
+}
+
+function clearInlineAcceptedHighlight() {
+  if (!inlineAccepted.value) return;
+  inlineAccepted.value = false;
+  if (!inlineAcceptedRange) return;
+  if (inlineAcceptedRange.kind === "rich") {
+    const blockIdx = inlineAcceptedRange.blockIndex;
+    const el = getFocusedBlockSourceEl(blockIdx);
+    const raw = typeof blockIdx === "number" ? editorBlocks.value[blockIdx]?.raw || "" : "";
+    if (el) {
+      el.innerText = raw;
+      placeCaretInSourceEl(el, inlineAcceptedRange.end);
+    }
+  } else if (sourceEditorRef.value) {
+    sourceEditorRef.value.value = content.value;
+    sourceEditorRef.value.setSelectionRange(inlineAcceptedRange.end, inlineAcceptedRange.end);
+  }
+  inlineAcceptedRange = null;
+}
+
+function renderInlineAcceptedHighlight() {
+  if (!inlineAcceptedRange) return;
+  inlineAccepted.value = true;
+  if (inlineAcceptedRange.kind === "rich") {
+    const blockIdx = inlineAcceptedRange.blockIndex;
+    const raw = typeof blockIdx === "number" ? editorBlocks.value[blockIdx]?.raw || "" : "";
+    const el = getFocusedBlockSourceEl(blockIdx);
+    if (!el) return;
+    const before = raw.slice(0, inlineAcceptedRange.start);
+    const accepted = raw.slice(inlineAcceptedRange.start, inlineAcceptedRange.end);
+    const after = raw.slice(inlineAcceptedRange.end);
+    setSourceElHtml(
+      el,
+      `${escapeInlineHtml(before)}<span class="inline-accepted">${escapeInlineHtml(accepted)}</span>${escapeInlineHtml(after)}`,
+    );
+    placeCaretInSourceEl(el, inlineAcceptedRange.end);
+  } else if (sourceEditorRef.value) {
+    sourceEditorRef.value.value = content.value;
+    sourceEditorRef.value.setSelectionRange(inlineAcceptedRange.start, inlineAcceptedRange.end);
   }
 }
 
@@ -2053,6 +2234,7 @@ function closeInlinePopup() {
     inlineAbortCtrl.abort();
     inlineAbortCtrl = null;
   }
+  clearInlinePreview(true);
   inlinePopupVisible.value = false;
   inlinePrompt.value = "";
   inlineSelection.value = "";
@@ -2060,11 +2242,13 @@ function closeInlinePopup() {
   inlineIsSelectionMode.value = false;
   inlineHighlightBlockIdx.value = null;
   inlineBusy.value = false;
+  inlineUploading.value = false;
   inlineStage.value = "input";
   inlineResult.value = "";
   inlineErr.value = "";
-  // 关闭 popup 后，将之前被暂停 commit 的 block 进行渲染切换
-  if (focusedBlockIndex.value !== null) {
+  inlineUploadedFiles.value = [];
+  inlinePreviewAnchor = { kind: "none", start: 0, end: 0, originalText: "" };
+  if (focusedBlockIndex.value !== null && !inlineAccepted.value) {
     commitBlockToRendered(focusedBlockIndex.value);
   }
   inlineCursorSnap = { kind: "none" };
@@ -2084,6 +2268,22 @@ function buildArticleSummary(exclude?: string) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 1500);
+}
+
+function extractArticleHeadings() {
+  return editorBlocks.value
+    .map((block) => block.raw.trim())
+    .filter((raw) => /^#{1,6}\s+/.test(raw))
+    .map((raw) => raw.replace(/^(#{1,6})\s+/, (_m, hashes: string) => `${"  ".repeat(Math.max(0, hashes.length - 1))}- ${raw.replace(/^#{1,6}\s+/, "")}`));
+}
+
+function currentSectionHeading(blockIndex?: number) {
+  if (typeof blockIndex !== "number") return "";
+  for (let i = blockIndex; i >= 0; i--) {
+    const raw = editorBlocks.value[i]?.raw.trim() || "";
+    if (/^#{1,6}\s+/.test(raw)) return raw.replace(/^#{1,6}\s+/, "");
+  }
+  return active.value?.title || title.value || "";
 }
 
 function computePositionHint(): string {
@@ -2109,7 +2309,6 @@ function computePositionHint(): string {
 }
 
 function captureCursorSnapshot() {
-  // Prefer source-textarea cursor if it has focus
   const ta = sourceEditorRef.value;
   if (ta && document.activeElement === ta) {
     const selStart = ta.selectionStart ?? 0;
@@ -2125,9 +2324,7 @@ function captureCursorSnapshot() {
   }
   if (focusedBlockIndex.value !== null) {
     const blockIdx = focusedBlockIndex.value;
-    const el = editorRef.value?.querySelector(
-      `[data-block-index="${blockIdx}"] .block-source`,
-    ) as HTMLElement | null;
+    const el = getFocusedBlockSourceEl(blockIdx);
     let offset = 0;
     if (el) {
       const sel = window.getSelection();
@@ -2151,114 +2348,90 @@ function captureCursorSnapshot() {
   inlineCursorSnap = { kind: "none" };
 }
 
-function openInlinePopup() {
-  // Close any already-open popup first (defensive)
-  if (inlinePopupVisible.value) return;
+function captureRichSelectionAnchor(sel: Selection) {
+  if (!sel.rangeCount) return false;
+  const range = sel.getRangeAt(0);
+  const editorRoot = editorWrapRef.value;
+  if (!editorRoot || !editorRoot.contains(range.commonAncestorContainer)) return false;
+  const blockEl = (range.commonAncestorContainer instanceof HTMLElement
+    ? range.commonAncestorContainer
+    : range.commonAncestorContainer.parentElement
+  )?.closest("[data-block-index]") as HTMLElement | null;
+  if (!blockEl) return false;
+  const blockIdx = Number(blockEl.dataset.blockIndex);
+  const sourceEl = blockEl.querySelector(".block-source") as HTMLElement | null;
+  if (!sourceEl || Number.isNaN(blockIdx)) return false;
+  const preStart = document.createRange();
+  preStart.selectNodeContents(sourceEl);
+  preStart.setEnd(range.startContainer, range.startOffset);
+  const preEnd = document.createRange();
+  preEnd.selectNodeContents(sourceEl);
+  preEnd.setEnd(range.endContainer, range.endOffset);
+  const start = Math.min(preStart.toString().length, preEnd.toString().length);
+  const end = Math.max(preStart.toString().length, preEnd.toString().length);
+  if (end <= start) return false;
+  inlinePreviewAnchor = {
+    kind: "rich",
+    blockIndex: blockIdx,
+    start,
+    end,
+    originalText: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
+    originalBlockRaw: editorBlocks.value[blockIdx]?.raw || sourceEl.innerText || "",
+  };
+  inlineCursorSnap = { kind: "rich", blockIndex: blockIdx, blockOffset: end };
+  inlinePreviewBlockIdx.value = blockIdx;
+  inlinePreviewOffset.value = end;
+  return true;
+}
 
-  savedSelectionRange = null;
-  inlineIsSelectionMode.value = false;
-  inlineHighlightBlockIdx.value = null;
-  inlineSelection.value = "";
-
-  // Case 1: source textarea selection
-  const ta = sourceEditorRef.value;
-  if (ta && document.activeElement === ta) {
-    const start = ta.selectionStart ?? 0;
-    const end = ta.selectionEnd ?? start;
-    if (end > start) {
-      inlineIsSelectionMode.value = true;
-      inlineSelection.value = ta.value.slice(start, end);
-    }
-  }
-
-  // Case 2: contenteditable (rich) selection
-  if (!inlineIsSelectionMode.value) {
-    const sel = window.getSelection();
-    const selected = sel?.toString() || "";
-    if (sel && sel.rangeCount > 0 && selected.trim()) {
-      const range = sel.getRangeAt(0);
-      const editorRoot = editorWrapRef.value;
-      if (editorRoot && editorRoot.contains(range.commonAncestorContainer)) {
-        savedSelectionRange = range.cloneRange();
-        inlineIsSelectionMode.value = true;
-        inlineSelection.value = selected;
-        // 用户有精确选区时不设置 block 级高亮，保留浏览器原生 ::selection 样式
-      }
-    }
-  }
-
+function captureNoSelectionAnchor() {
   captureCursorSnapshot();
-
-  // Case 3: 无选中区域时，自动选中光标所在行（富文本模式下选中当前 block）
-  if (!inlineIsSelectionMode.value) {
-    if (
-      inlineCursorSnap.kind === "rich" &&
-      typeof inlineCursorSnap.blockIndex === "number"
-    ) {
-      const blockIdx = inlineCursorSnap.blockIndex;
-      const block = editorBlocks.value[blockIdx];
-      if (block && block.raw.trim()) {
-        inlineIsSelectionMode.value = true;
-        inlineSelection.value = block.raw;
-        inlineHighlightBlockIdx.value = blockIdx;
-        // 尝试选中对应 block 的 DOM 节点以显示高亮
-        const el = editorRef.value?.querySelector(
-          `[data-block-index="${blockIdx}"] .block-source`,
-        ) as HTMLElement | null;
-        if (el) {
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          savedSelectionRange = range.cloneRange();
-          const sel = window.getSelection();
-          sel?.removeAllRanges();
-          sel?.addRange(range);
-        }
-      }
-    } else if (
-      inlineCursorSnap.kind === "source" &&
-      sourceEditorRef.value
-    ) {
-      // 源码模式下选中光标所在行
-      const ta = sourceEditorRef.value;
-      const pos = ta.selectionStart ?? 0;
-      const text = ta.value;
-      const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
-      let lineEnd = text.indexOf("\n", pos);
-      if (lineEnd === -1) lineEnd = text.length;
-      const lineText = text.slice(lineStart, lineEnd);
-      if (lineText.trim()) {
-        inlineIsSelectionMode.value = true;
-        inlineSelection.value = lineText;
-        // 更新 cursorSnap 的选区范围
-        inlineCursorSnap = {
-          ...inlineCursorSnap,
-          selStart: lineStart,
-          selEnd: lineEnd,
-        };
-        ta.setSelectionRange(lineStart, lineEnd);
-      }
-    }
+  if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
+    const pos = inlineCursorSnap.selStart ?? 0;
+    inlinePreviewAnchor = {
+      kind: "source",
+      start: pos,
+      end: pos,
+      originalText: sourceEditorRef.value.value,
+    };
+    return;
   }
+  if (inlineCursorSnap.kind === "rich" && typeof inlineCursorSnap.blockIndex === "number") {
+    const blockIdx = inlineCursorSnap.blockIndex;
+    const raw = editorBlocks.value[blockIdx]?.raw || "";
+    const pos = Math.min(raw.length, Math.max(0, inlineCursorSnap.blockOffset ?? raw.length));
+    inlinePreviewAnchor = {
+      kind: "rich",
+      blockIndex: blockIdx,
+      start: pos,
+      end: pos,
+      originalText: raw,
+      originalBlockRaw: raw,
+    };
+    inlinePreviewBlockIdx.value = blockIdx;
+    inlinePreviewOffset.value = pos;
+    return;
+  }
+  const fallback = content.value.length;
+  inlinePreviewAnchor = { kind: "source", start: fallback, end: fallback, originalText: content.value };
+}
 
-  // Position under selection or near cursor, centred horizontally when needed
+function positionInlinePopup(anchorRect?: DOMRect | null) {
   const editorEl = editorWrapRef.value || document.querySelector(".escr");
   const POPUP_WIDTH = 560;
-  const POPUP_EST_HEIGHT = 120;
+  const POPUP_EST_HEIGHT = 118;
   let top = 160;
   let left = 120;
   if (editorEl) {
     const rect = editorEl.getBoundingClientRect();
     top = rect.top + 80;
     left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
-    const anchorRect = savedSelectionRange
-      ? savedSelectionRange.getBoundingClientRect()
-      : null;
-    if (anchorRect && anchorRect.width > 0) {
+    if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
       top = anchorRect.bottom + 10;
       left = anchorRect.left;
     } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
       const taRect = sourceEditorRef.value.getBoundingClientRect();
-      top = taRect.top + 32;
+      top = taRect.top + 36;
       left = taRect.left + 40;
     } else if (inlineCursorSnap.kind === "rich") {
       const el = editorRef.value?.querySelector(
@@ -2267,25 +2440,71 @@ function openInlinePopup() {
       if (el) {
         const blockRect = el.getBoundingClientRect();
         top = blockRect.bottom + 8;
-        left = blockRect.left;
+        left = Math.max(blockRect.left, rect.left + 16);
       }
     }
+    const minLeft = rect.left + 12;
+    const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH - 12);
+    const minTop = rect.top + 12;
+    const maxTop = Math.max(minTop, Math.min(window.innerHeight - POPUP_EST_HEIGHT - 12, rect.bottom - POPUP_EST_HEIGHT - 12));
+    top = Math.max(minTop, Math.min(maxTop, top));
+    left = Math.max(minLeft, Math.min(maxLeft, left));
   }
-  top = Math.max(12, Math.min(window.innerHeight - POPUP_EST_HEIGHT - 12, top));
-  left = Math.max(12, Math.min(window.innerWidth - POPUP_WIDTH - 12, left));
-  inlineStyle.value = {
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${POPUP_WIDTH}px`,
-  };
+  inlineStyle.value = { top: `${top}px`, left: `${left}px`, width: `${POPUP_WIDTH}px` };
+}
 
-  inlineStage.value = "input";
+function openInlinePopup() {
+  if (inlinePopupVisible.value) return;
+  clearInlineAcceptedHighlight();
+  savedSelectionRange = null;
+  inlineIsSelectionMode.value = false;
+  inlineHighlightBlockIdx.value = null;
+  inlineSelection.value = "";
+  inlinePreviewText.value = "";
   inlineResult.value = "";
   inlineErr.value = "";
+  inlineUploadedFiles.value = [];
+  inlinePreviewAnchor = { kind: "none", start: 0, end: 0, originalText: "" };
+
+  const ta = sourceEditorRef.value;
+  let anchorRect: DOMRect | null = null;
+  if (ta && document.activeElement === ta) {
+    const start = ta.selectionStart ?? 0;
+    const end = ta.selectionEnd ?? start;
+    inlineCursorSnap = {
+      kind: "source",
+      selStart: start,
+      selEnd: end,
+      lineNumber: ta.value.slice(0, start).split("\n").length,
+    };
+    if (end > start) {
+      inlineIsSelectionMode.value = true;
+      inlineSelection.value = ta.value.slice(start, end);
+    }
+    inlinePreviewAnchor = { kind: "source", start, end, originalText: ta.value };
+    anchorRect = ta.getBoundingClientRect();
+  } else {
+    const sel = window.getSelection();
+    const selected = sel?.toString() || "";
+    if (sel && selected.trim() && captureRichSelectionAnchor(sel)) {
+      savedSelectionRange = sel.getRangeAt(0).cloneRange();
+      inlineIsSelectionMode.value = true;
+      inlineSelection.value = selected;
+      inlineHighlightBlockIdx.value = inlinePreviewAnchor.blockIndex ?? null;
+      anchorRect = savedSelectionRange.getBoundingClientRect();
+      renderRichInlinePreview();
+    }
+  }
+
+  if (!inlineIsSelectionMode.value) {
+    captureNoSelectionAnchor();
+  }
+
+  positionInlinePopup(anchorRect);
+  inlineStage.value = "input";
   inlinePopupVisible.value = true;
   nextTick(() => {
     autoResizeInline();
-    // 确保 textarea 获得焦点（光标直接出现在 AI 输入框中）
     inlineTextareaRef.value?.focus({ preventScroll: true });
   });
 }
@@ -2297,67 +2516,82 @@ function autoResizeInline() {
   el.style.height = Math.min(el.scrollHeight, 120) + "px";
 }
 
+function getInlineFullContextBounds() {
+  if (inlinePreviewAnchor.kind === "source") {
+    return {
+      fullText: inlinePreviewAnchor.originalText,
+      start: inlinePreviewAnchor.start,
+      end: inlinePreviewAnchor.end,
+      currentParagraph: inlinePreviewAnchor.originalText.slice(
+        inlinePreviewAnchor.originalText.lastIndexOf("\n", inlinePreviewAnchor.start - 1) + 1,
+        (() => {
+          const end = inlinePreviewAnchor.originalText.indexOf("\n", inlinePreviewAnchor.start);
+          return end === -1 ? inlinePreviewAnchor.originalText.length : end;
+        })(),
+      ),
+    };
+  }
+  if (inlinePreviewAnchor.kind === "rich" && typeof inlinePreviewAnchor.blockIndex === "number") {
+    const beforeBlocks = editorBlocks.value.slice(0, inlinePreviewAnchor.blockIndex).map((b) => b.raw).join("\n");
+    const blockRaw = inlinePreviewAnchor.originalBlockRaw || editorBlocks.value[inlinePreviewAnchor.blockIndex]?.raw || "";
+    const prefixLen = beforeBlocks ? beforeBlocks.length + 1 : 0;
+    return {
+      fullText: blocksToMarkdown(editorBlocks.value),
+      start: prefixLen + inlinePreviewAnchor.start,
+      end: prefixLen + inlinePreviewAnchor.end,
+      currentParagraph: blockRaw,
+    };
+  }
+  return { fullText: content.value, start: content.value.length, end: content.value.length, currentParagraph: "" };
+}
+
 async function submitInlineAi() {
   if (!inlinePrompt.value.trim() || inlineBusy.value) return;
   inlineBusy.value = true;
   inlineErr.value = "";
   inlineResult.value = "";
+  inlinePreviewText.value = "";
   inlineStage.value = "result";
+  renderInlinePreview();
 
   const positionHint = computePositionHint();
   const articleSummary = buildArticleSummary(
     inlineIsSelectionMode.value ? inlineSelection.value : undefined,
   );
+  const bounds = getInlineFullContextBounds();
+  const beforeCursor = bounds.fullText.slice(0, bounds.start);
+  const afterCursor = bounds.fullText.slice(bounds.end);
+  const nearCursorText = `${bounds.fullText.slice(Math.max(0, bounds.start - 50), bounds.start)}▌${bounds.fullText.slice(bounds.end, bounds.end + 50)}`;
+  const blockIndex = inlinePreviewAnchor.kind === "rich" ? inlinePreviewAnchor.blockIndex : inlineCursorSnap.blockIndex;
 
-  let beforeCursor = "";
-  let afterCursor = "";
-  if (!inlineIsSelectionMode.value) {
-    if (inlineCursorSnap.kind === "source") {
-      beforeCursor = content.value.slice(0, inlineCursorSnap.selStart || 0);
-      afterCursor = content.value.slice(inlineCursorSnap.selStart || 0);
-    } else if (
-      inlineCursorSnap.kind === "rich" &&
-      typeof inlineCursorSnap.blockIndex === "number"
-    ) {
-      const before = editorBlocks.value
-        .slice(0, inlineCursorSnap.blockIndex)
-        .map((b) => b.raw)
-        .join("\n");
-      const current = editorBlocks.value[inlineCursorSnap.blockIndex]?.raw || "";
-      const off = inlineCursorSnap.blockOffset || 0;
-      beforeCursor = before + (before ? "\n" : "") + current.slice(0, off);
-      afterCursor =
-        current.slice(off) +
-        "\n" +
-        editorBlocks.value
-          .slice(inlineCursorSnap.blockIndex + 1)
-          .map((b) => b.raw)
-          .join("\n");
-    } else {
-      beforeCursor = content.value;
-    }
-  }
-
-  // 流式输出
   inlineAbortCtrl = aiInlineStream(
     inlinePrompt.value,
     {
       selection: inlineIsSelectionMode.value ? inlineSelection.value : "",
       articleSummary,
       positionHint,
-      beforeCursor,
-      afterCursor,
+      beforeCursor: inlineIsSelectionMode.value ? beforeCursor.slice(-100) : beforeCursor,
+      afterCursor: inlineIsSelectionMode.value ? afterCursor.slice(0, 100) : afterCursor,
       noteTitle: active.value?.title || title.value,
+      articleHeadings: extractArticleHeadings(),
+      currentSectionHeading: currentSectionHeading(blockIndex),
+      nearCursorText,
+      currentParagraph: bounds.currentParagraph,
+      history: inlineHistory.value,
+      uploadedFiles: inlineUploadedFiles.value.map((file) => ({ name: file.name, url: file.url, size: file.size })),
     },
     (delta) => {
       inlineResult.value += delta;
-      // 自动下移弹窗：当内容增长时重新计算位置
-      repositionInlinePopup();
+      inlinePreviewText.value += delta;
+      renderInlinePreview();
+      nextTick(repositionInlinePopup);
     },
     (fullText) => {
       inlineResult.value = fullText.trim();
+      inlinePreviewText.value = inlineResult.value;
       inlineBusy.value = false;
       inlineAbortCtrl = null;
+      renderInlinePreview();
       if (!inlineResult.value) {
         inlineErr.value = "AI 未返回内容";
       }
@@ -2366,123 +2600,140 @@ async function submitInlineAi() {
       inlineErr.value = errMsg || "AI 处理失败，请重试";
       inlineBusy.value = false;
       inlineAbortCtrl = null;
+      renderInlinePreview();
     },
     selectedModel.value,
   );
 }
 
-/** Insert text at the tracked cursor snapshot location */
 function insertAtCursor(text: string) {
-  if (inlineCursorSnap.kind === "source") {
-    const start = inlineCursorSnap.selStart ?? content.value.length;
-    const end = inlineCursorSnap.selEnd ?? start;
-    const next =
-      content.value.slice(0, start) + text + content.value.slice(end);
-    content.value = next;
-    nextTick(() => {
-      const ta = sourceEditorRef.value;
-      if (ta) {
-        ta.value = next;
-        const caret = start + text.length;
-        ta.focus();
-        ta.setSelectionRange(caret, caret);
-      }
-    });
-    return;
-  }
-  if (
-    inlineCursorSnap.kind === "rich" &&
-    typeof inlineCursorSnap.blockIndex === "number"
-  ) {
-    const idx = inlineCursorSnap.blockIndex;
-    const block = editorBlocks.value[idx];
-    if (block) {
-      const off = inlineCursorSnap.blockOffset || block.raw.length;
-      const nextRaw = block.raw.slice(0, off) + text + block.raw.slice(off);
-      editorBlocks.value[idx] = {
-        ...block,
-        raw: nextRaw,
-        rendered: cachedRenderMarkdown(nextRaw),
-      };
-      content.value = blocksToMarkdown(editorBlocks.value);
-      return;
-    }
-  }
-  // Fallback: append
-  const sep = content.value.endsWith("\n") || !content.value ? "" : "\n\n";
-  content.value = content.value + sep + text;
+  inlinePreviewText.value = text;
+  acceptInlineResult();
 }
 
 function replaceSelection(text: string) {
-  if (!inlineSelection.value) return;
-  // Prefer textarea's exact range when the snapshot recorded one
-  if (
-    inlineCursorSnap.kind === "source" &&
-    typeof inlineCursorSnap.selStart === "number" &&
-    typeof inlineCursorSnap.selEnd === "number" &&
-    inlineCursorSnap.selEnd > inlineCursorSnap.selStart
-  ) {
-    const start = inlineCursorSnap.selStart;
-    const end = inlineCursorSnap.selEnd;
-    content.value =
-      content.value.slice(0, start) + text + content.value.slice(end);
-    nextTick(() => {
-      const ta = sourceEditorRef.value;
-      if (ta) {
-        ta.value = content.value;
-        const caret = start + text.length;
-        ta.focus();
-        ta.setSelectionRange(caret, caret);
-      }
-    });
-    return;
-  }
-  const idx = content.value.indexOf(inlineSelection.value);
-  if (idx >= 0) {
-    content.value =
-      content.value.slice(0, idx) +
-      text +
-      content.value.slice(idx + inlineSelection.value.length);
-  } else {
-    insertAtCursor(text);
-  }
+  inlinePreviewText.value = text;
+  acceptInlineResult();
 }
 
 function acceptInlineResult() {
-  if (!inlineResult.value) {
+  const text = (inlinePreviewText.value || inlineResult.value).trimEnd();
+  if (!text) {
     closeInlinePopup();
     return;
   }
-  if (inlineIsSelectionMode.value) {
-    replaceSelection(inlineResult.value);
+  inlineHistory.value.push({ role: "user", content: inlinePrompt.value.trim() });
+  inlineHistory.value.push({ role: "assistant", content: text });
+  inlineHistory.value = inlineHistory.value.slice(-8);
+
+  if (inlinePreviewAnchor.kind === "source") {
+    const start = inlinePreviewAnchor.start;
+    const end = inlinePreviewAnchor.end;
+    const replaceStart = inlineIsSelectionMode.value ? start : start;
+    const replaceEnd = inlineIsSelectionMode.value ? end : start;
+    content.value = inlinePreviewAnchor.originalText.slice(0, replaceStart) + text + inlinePreviewAnchor.originalText.slice(replaceEnd);
+    inlineAcceptedRange = { kind: "source", start: replaceStart, end: replaceStart + text.length, text };
+    nextTick(() => {
+      if (sourceEditorRef.value) sourceEditorRef.value.value = content.value;
+      renderInlineAcceptedHighlight();
+    });
+  } else if (inlinePreviewAnchor.kind === "rich" && typeof inlinePreviewAnchor.blockIndex === "number") {
+    const idx = inlinePreviewAnchor.blockIndex;
+    const block = editorBlocks.value[idx];
+    const raw = inlinePreviewAnchor.originalBlockRaw ?? block?.raw ?? "";
+    const replaceStart = inlineIsSelectionMode.value ? inlinePreviewAnchor.start : inlinePreviewAnchor.start;
+    const replaceEnd = inlineIsSelectionMode.value ? inlinePreviewAnchor.end : inlinePreviewAnchor.start;
+    const nextRaw = raw.slice(0, replaceStart) + text + raw.slice(replaceEnd);
+    if (block) {
+      editorBlocks.value[idx] = { ...block, raw: nextRaw, rendered: cachedRenderMarkdown(nextRaw) };
+    }
+    content.value = blocksToMarkdown(editorBlocks.value);
+    inlineAcceptedRange = { kind: "rich", blockIndex: idx, start: replaceStart, end: replaceStart + text.length, text };
+    nextTick(renderInlineAcceptedHighlight);
   } else {
-    insertAtCursor(inlineResult.value);
+    const sep = content.value.endsWith("\n") || !content.value ? "" : "\n\n";
+    const start = content.value.length + sep.length;
+    content.value = content.value + sep + text;
+    inlineAcceptedRange = { kind: "source", start, end: start + text.length, text };
   }
   if (editorLayout.value === "dual" && sourceEditorRef.value) {
     sourceEditorRef.value.value = content.value;
   }
-  ui.toast("已插入 AI 结果", "success", 1200);
-  closeInlinePopup();
+  inlinePreviewText.value = "";
+  inlineResult.value = "";
+  inlinePopupVisible.value = false;
+  inlinePrompt.value = "";
+  inlineBusy.value = false;
+  inlineStage.value = "input";
+  inlineUploadedFiles.value = [];
+  savedSelectionRange = null;
+  inlineIsSelectionMode.value = false;
+  inlineHighlightBlockIdx.value = null;
+  inlinePreviewAnchor = { kind: "none", start: 0, end: 0, originalText: "" };
+  inlineCursorSnap = { kind: "none" };
+  ui.toast("已采用 AI 结果，按任意键或点击空白可清除蓝色标记", "success", 1600);
 }
 
 function backToInput() {
+  if (inlineBusy.value && inlineAbortCtrl) {
+    inlineAbortCtrl.abort();
+    inlineAbortCtrl = null;
+  }
+  inlineBusy.value = false;
   inlineStage.value = "input";
   inlineErr.value = "";
+  clearInlinePreview(true);
   nextTick(() => {
     inlineTextareaRef.value?.focus();
     autoResizeInline();
   });
 }
 
+function triggerInlineFileUpload() {
+  inlineFileInputRef.value?.click();
+}
+
+async function handleInlineFileUpload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = input.files;
+  if (!files || !files.length) return;
+  inlineUploading.value = true;
+  for (const file of files) {
+    try {
+      const result = await NoteApi.uploadAttachmentFile(file);
+      inlineUploadedFiles.value.push({
+        id: result.id,
+        url: result.url,
+        name: file.name,
+        size: result.size || file.size,
+      });
+      ui.toast(`已上传：${file.name}`, "success", 1400);
+    } catch {
+      ui.toast(`上传失败：${file.name}`, "error");
+    }
+  }
+  inlineUploading.value = false;
+  input.value = "";
+}
+
+function removeInlineUploadedFile(fileId: string) {
+  inlineUploadedFiles.value = inlineUploadedFiles.value.filter((file) => file.id !== fileId);
+}
+
+function formatInlineFileSize(size: number) {
+  if (!Number.isFinite(size)) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /** Handle mousedown inside the popup: prevent default only for non-input areas to keep selection visible */
 function onInlinePopupMousedown(event: MouseEvent) {
   const target = event.target as HTMLElement;
-  // 允许 textarea 和 button 的默认行为（获取焦点）
-  if (target.tagName === "TEXTAREA" || target.tagName === "BUTTON") {
+  if (target.tagName === "TEXTAREA" || target.tagName === "BUTTON" || target.closest(".iap-file-chip")) {
     event.stopPropagation();
     return;
   }
-  // 其他区域阻止默认行为，避免编辑器失去选区
   event.preventDefault();
   event.stopPropagation();
 }
@@ -2495,22 +2746,15 @@ function onInlinePopupKeydown(event: KeyboardEvent) {
     closeInlinePopup();
     return;
   }
-  if (inlineStage.value === "input") {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      submitInlineAi();
-    }
-    return;
-  }
-  // Result stage
-  if (event.key === "Tab") {
+  if (event.key === "Tab" && (inlinePreviewText.value || inlineResult.value)) {
     event.preventDefault();
+    event.stopPropagation();
     acceptInlineResult();
     return;
   }
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    acceptInlineResult();
+    if (inlineStage.value === "input" || inlineErr.value) submitInlineAi();
   }
 }
 
@@ -2745,9 +2989,9 @@ function bindOutsideClick() {
   outsideClickHandler = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
     if (!target.closest(".nai-inp-area")) aiOptionSection.value = null;
-    // AI 内联框只通过 Esc 关闭，点击空白不关闭
-    // if (!target.closest(".inline-ai-popup") && !target.closest(".escr"))
-    //   closeInlinePopup();
+    if (inlineAccepted.value && !target.closest(".inline-ai-popup")) {
+      clearInlineAcceptedHighlight();
+    }
     if (!target.closest(".nfs") && !target.closest(".tree-ctx-menu"))
       closeTreeMenu();
   };
@@ -2763,7 +3007,7 @@ function bindGlobalHotkeys() {
         closeInlinePopup();
         return;
       }
-      if (event.key === "Tab" && inlineStage.value === "result" && inlineResult.value) {
+      if (event.key === "Tab" && (inlinePreviewText.value || inlineResult.value)) {
         event.preventDefault();
         acceptInlineResult();
         return;
@@ -2772,13 +3016,14 @@ function bindGlobalHotkeys() {
         event.key === "Enter" &&
         !event.shiftKey &&
         !event.isComposing &&
-        inlineStage.value === "result" &&
-        inlineResult.value
+        (inlinePreviewText.value || inlineResult.value)
       ) {
         event.preventDefault();
         acceptInlineResult();
         return;
       }
+    } else if (inlineAccepted.value && event.key.length === 1) {
+      clearInlineAcceptedHighlight();
     }
     // Ctrl+Esc: toggle focus between editor and AI input
     if ((event.ctrlKey || event.metaKey) && event.key === "Escape") {
@@ -3429,25 +3674,30 @@ onBeforeUnmount(() => {
     <div
       v-show="inlinePopupVisible"
       class="inline-ai-popup"
-      :class="{ show: inlinePopupVisible, 'stage-result': inlineStage === 'result' }"
+      :class="{ show: inlinePopupVisible, 'is-streaming': inlineBusy }"
       :style="inlineStyle"
       @keydown="onInlinePopupKeydown"
       @click.stop
       @mousedown="onInlinePopupMousedown"
     >
-      <!-- Context preview (selection chip) removed: 不在弹窗内显示选区文本，选区高亮保留在编辑器中 -->
-
-      <!-- Stage: result preview (流式输出，绿色高亮) -->
-      <div v-if="inlineStage === 'result'" class="iap-result">
-        <div v-if="inlineErr" class="iap-err">{{ inlineErr }}</div>
-        <div v-else class="iap-result-text iap-streaming">
-          <span class="iap-generated">{{ inlineResult }}</span>
-          <span v-if="inlineBusy" class="iap-cursor-blink">|</span>
-        </div>
-      </div>
-
-      <!-- Stage: input -->
-      <div v-else class="iap-bar">
+      <input
+        ref="inlineFileInputRef"
+        type="file"
+        multiple
+        hidden
+        @change="handleInlineFileUpload"
+      />
+      <div class="iap-bar">
+        <button
+          type="button"
+          class="iap-plus"
+          :disabled="inlineUploading || inlineBusy"
+          :title="inlineUploading ? '上传中' : '上传参考文件'"
+          @click="triggerInlineFileUpload"
+        >
+          <span v-if="inlineUploading" class="iap-spin">◐</span>
+          <span v-else>+</span>
+        </button>
         <textarea
           ref="inlineTextareaRef"
           class="iap-inp"
@@ -3455,40 +3705,46 @@ onBeforeUnmount(() => {
           v-model="inlinePrompt"
           :placeholder="
             inlineIsSelectionMode
-              ? '告诉 AI 如何处理选中的文本（例如：将这段话进行扩写）'
-              : '告诉 AI 要在光标处插入什么内容...'
+              ? '描述如何处理选中文字，如：润色、翻译、扩写...'
+              : '描述要在光标处生成的内容...'
           "
           @input="autoResizeInline"
         ></textarea>
         <button
+          type="button"
           class="iap-send"
           :disabled="inlineBusy || !inlinePrompt.trim()"
-          @click="submitInlineAi"
-          :title="inlineBusy ? '处理中' : '发送 (Enter)'"
+          @click="inlineStage === 'result' && inlineErr ? backToInput() : submitInlineAi()"
+          :title="inlineBusy ? '生成中' : '发送 (Enter)'"
         >
           <span v-if="inlineBusy" class="iap-spin">◐</span>
-          <span v-else>▲</span>
+          <span v-else>➤</span>
         </button>
       </div>
 
-      <!-- Footer hints -->
+      <div v-if="inlineUploadedFiles.length" class="iap-files">
+        <span
+          v-for="file in inlineUploadedFiles"
+          :key="file.id"
+          class="iap-file-chip"
+          :title="file.name"
+        >
+          <span class="iap-file-name">{{ file.name }}</span>
+          <span class="iap-file-size">{{ formatInlineFileSize(file.size) }}</span>
+          <button type="button" @click="removeInlineUploadedFile(file.id)">×</button>
+        </span>
+      </div>
+
+      <div v-if="inlineErr" class="iap-err">{{ inlineErr }}</div>
       <div class="iap-foot">
         <span class="iap-mode">
           <span class="iap-dot" :class="{ on: inlineIsSelectionMode }"></span>
-          {{ inlineIsSelectionMode ? "选区模式" : "全文模式" }}
+          {{ inlineIsSelectionMode ? "选中模式" : "非选中模式" }}
         </span>
-        <div class="iap-keys" v-if="inlineStage === 'input'">
+        <div class="iap-keys">
           <span><span class="iap-kbd">Enter</span> 发送</span>
+          <span><span class="iap-kbd">Tab</span> 接受</span>
           <span><span class="iap-kbd">Esc</span> 取消</span>
-        </div>
-        <div class="iap-keys" v-else-if="inlineErr">
-          <button class="iap-lnk" @click="backToInput">重新编辑</button>
-          <span><span class="iap-kbd">Esc</span> 关闭</span>
-        </div>
-        <div class="iap-keys" v-else>
-          <span><span class="iap-kbd">Tab</span> 采用</span>
-          <span><span class="iap-kbd">Esc</span> 放弃</span>
-          <button class="iap-lnk" @click="backToInput">再问</button>
         </div>
       </div>
     </div>
@@ -4309,87 +4565,40 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 12px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 18px;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(18px);
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
   transition: opacity 0.18s ease, transform 0.18s ease;
   pointer-events: none;
-  max-width: 600px;
-  min-width: 420px;
+  max-width: min(600px, calc(100vw - 32px));
+  min-width: min(420px, calc(100vw - 32px));
 }
 .inline-ai-popup.show {
   opacity: 1;
   transform: translateY(0) scale(1);
   pointer-events: auto;
 }
-
-.iap-ctx {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 10px;
-  background: rgba(212, 132, 74, 0.08);
-  border-left: 2px solid var(--amber, #d4844a);
-  border-radius: 4px 6px 6px 4px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--tx2, rgba(255, 255, 255, 0.72));
-  max-height: 72px;
-  overflow: hidden;
-}
-.iap-ctx-label {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--amber, #d4844a);
-  color: #1b1b1e;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-}
-.iap-ctx-text {
-  flex: 1 1 auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--tx2, rgba(255, 255, 255, 0.75));
-}
-
 .iap-bar {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 8px 12px;
-  background: #f8f9fa;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 10px;
-  transition: border-color 0.16s, box-shadow 0.16s;
+  padding: 7px 8px;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 999px;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 .iap-bar:focus-within {
-  border-color: #1a1a1a;
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.06);
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.42);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.11);
 }
-.iap-inp {
-  flex: 1 1 auto;
-  min-height: 24px;
-  max-height: 120px;
-  padding: 4px 2px;
-  background: transparent;
-  border: none;
-  outline: none;
-  resize: none;
-  overflow-y: auto;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.6;
-  color: #1a1a1a;
-}
-.iap-inp::placeholder {
-  color: rgba(0, 0, 0, 0.4);
-}
+.iap-plus,
 .iap-send {
   flex: 0 0 auto;
   display: inline-flex;
@@ -4398,22 +4607,130 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   padding: 0;
-  background: #1a1a1a;
   border: none;
-  border-radius: 50%;
-  color: #ffffff;
-  font-size: 13px;
+  border-radius: 999px;
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.12s, opacity 0.12s, background 0.16s;
 }
+.iap-plus {
+  background: #eef2ff;
+  color: #2563eb;
+  border: 1px solid rgba(37, 99, 235, 0.14);
+}
+.iap-plus:hover:not(:disabled) {
+  transform: scale(1.05);
+  background: #dbeafe;
+}
+.iap-send {
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+}
 .iap-send:hover:not(:disabled) {
   transform: scale(1.05);
-  background: #333333;
+  background: #1d4ed8;
 }
+.iap-plus:disabled,
 .iap-send:disabled {
-  opacity: 0.3;
+  opacity: 0.45;
   cursor: not-allowed;
+}
+.iap-inp {
+  flex: 1 1 auto;
+  min-height: 28px;
+  max-height: 120px;
+  padding: 4px 2px 3px;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #0f172a;
+}
+.iap-inp::placeholder {
+  color: rgba(15, 23, 42, 0.42);
+}
+.iap-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 4px;
+}
+.iap-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 7px;
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.14);
+  border-radius: 999px;
+  color: #1d4ed8;
+  font-size: 11px;
+}
+.iap-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.iap-file-size {
+  color: rgba(30, 64, 175, 0.62);
+}
+.iap-file-chip button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  cursor: pointer;
+}
+.iap-err {
+  padding: 2px 6px;
+  color: #dc2626;
+  font-size: 12px;
+}
+.iap-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 1px;
+  font-size: 11px;
+  color: rgba(15, 23, 42, 0.46);
+}
+.iap-mode,
+.iap-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.iap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.25);
+}
+.iap-dot.on {
+  background: #2563eb;
+  box-shadow: 0 0 8px rgba(37, 99, 235, 0.45);
+}
+.iap-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 2px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: rgba(15, 23, 42, 0.62);
 }
 .iap-spin {
   display: inline-block;
@@ -4422,98 +4739,45 @@ onBeforeUnmount(() => {
 @keyframes iap-spin {
   to { transform: rotate(360deg); }
 }
-
-.iap-result {
-  max-height: 300px;
-  overflow-y: auto;
-  padding: 10px 12px;
-  background: #f0faf2;
-  border: 1px solid rgba(74, 180, 100, 0.2);
-  border-radius: 10px;
-  font-size: 14px;
-  line-height: 1.7;
-  color: #1a1a1a;
-  white-space: pre-wrap;
-  word-break: break-word;
+.inline-preview,
+.inline-accepted,
+.inline-selection-lock {
+  border-radius: 5px;
+  padding: 1px 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
-.iap-result-text {
-  color: #1a1a1a;
+.inline-preview {
+  background: rgba(59, 130, 246, 0.15);
+  color: #1d4ed8;
+  outline: 1px solid rgba(59, 130, 246, 0.18);
 }
-.iap-result-text.iap-streaming {
-  display: block;
-}
-.iap-generated {
-  color: #1a1a1a;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.iap-cursor-blink {
+.inline-preview--line {
   display: inline-block;
-  color: #4ab464;
-  font-weight: 700;
-  font-size: 16px;
-  animation: iap-blink 0.5s step-end infinite;
+  min-width: min(36ch, 100%);
+}
+.inline-preview-caret {
+  display: inline-block;
   margin-left: 1px;
-  vertical-align: text-bottom;
+  color: #2563eb;
+  font-weight: 700;
+  animation: iap-blink 0.7s step-end infinite;
+}
+.inline-accepted {
+  background: rgba(59, 130, 246, 0.18);
+  color: #1d4ed8;
+  outline: 1px solid rgba(59, 130, 246, 0.22);
+}
+.inline-selection-lock {
+  background: rgba(37, 99, 235, 0.20);
+  color: inherit;
+  outline: 1px solid rgba(37, 99, 235, 0.24);
+}
+.editor-block.ai-highlight .block-source {
+  caret-color: #2563eb;
 }
 @keyframes iap-blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
-}
-.iap-err {
-  color: #dc3545;
-  font-size: 13px;
-}
-
-.iap-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 4px 0;
-  font-size: 11px;
-  color: rgba(0, 0, 0, 0.4);
-}
-.iap-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.iap-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.25);
-}
-.iap-dot.on {
-  background: #4ab464;
-  box-shadow: 0 0 6px rgba(74, 180, 100, 0.5);
-}
-.iap-keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-.iap-kbd {
-  display: inline-block;
-  padding: 1px 5px;
-  margin-right: 3px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
-  font-size: 10px;
-  color: rgba(0, 0, 0, 0.55);
-}
-.iap-lnk {
-  padding: 0;
-  background: transparent;
-  border: none;
-  color: #4ab464;
-  font-size: 11px;
-  cursor: pointer;
-  font-weight: 500;
-}
-.iap-lnk:hover {
-  text-decoration: underline;
 }
 </style>

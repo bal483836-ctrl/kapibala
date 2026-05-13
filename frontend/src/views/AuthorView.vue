@@ -48,6 +48,10 @@ function formatJoinDate(iso: string) {
   return `加入于 ${d.getFullYear()}年${d.getMonth() + 1}月`
 }
 
+function tagTone(idx: string | number) {
+  return `tag-tone-${Number(idx) % 3}`
+}
+
 function formatDuration(seconds: number) {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
@@ -234,7 +238,7 @@ watch(() => route.params.id, async () => {
         </div>
 
         <div v-if="user.tags && user.tags.length" class="profile-tags">
-          <span v-for="(tag, idx) in user.tags" :key="tag" class="tag-pill" :class="'tag-tone-' + (idx % 3)">
+          <span v-for="(tag, idx) in user.tags" :key="tag" class="tag-pill" :class="tagTone(idx)">
             {{ tag }}
           </span>
         </div>
