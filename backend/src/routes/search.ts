@@ -6,18 +6,38 @@ import { publishTrackEvent } from '../services/community-events.js'
 // Minimum trigram similarity threshold for fuzzy matching
 const TRGM_THRESHOLD = 0.1
 
-/**
- * Build a hybrid search query fragment for raw SQL.
- * Combines:
- *  1. tsvector full-text (plainto_tsquery 'simple' config — works for CJK tokenized by char)
- *  2. pg_trgm trigram similarity (great for Chinese partial matches)
- *  3. ILIKE fallback (ensures no regressions when tsvector is empty)
- *
- * Returns ts_rank score + trigram similarity as a combined float.
- */
-function buildHybridWhere(column: string, vectorCol: string, q: string) {
-  // Used in template literal SQL — values bound separately as Prisma parameters
-  return { column, vectorCol, q }
+type SearchLogger = { warn: (payload: unknown, message?: string) => void }
+
+function keywordScore(query: string, title?: string | null, excerpt?: string | null, tags?: string[] | null) {
+  const q = query.trim().toLowerCase()
+  if (!q) return 0
+
+  const normalizedTitle = String(title || '').toLowerCase()
+  const normalizedExcerpt = String(excerpt || '').toLowerCase()
+  const normalizedTags = (tags || []).map((tag) => String(tag).toLowerCase())
+
+  let score = 0
+  if (normalizedTitle === q) score += 8
+  if (normalizedTitle.startsWith(q)) score += 5
+  if (normalizedTitle.includes(q)) score += 3
+  if (normalizedExcerpt.includes(q)) score += 1
+  if (normalizedTags.some((tag) => tag === q)) score += 3
+  if (normalizedTags.some((tag) => tag.includes(q))) score += 1
+  return score
+}
+
+async function withSearchFallback<T>(
+  promise: Promise<T>,
+  fallback: () => Promise<T>,
+  log: SearchLogger,
+  context: string
+): Promise<T> {
+  try {
+    return await promise
+  } catch (error) {
+    log.warn({ err: error, context }, 'hybrid search failed, falling back to Prisma search')
+    return fallback()
+  }
 }
 
 export function registerSearchRoutes(app: FastifyInstance) {
@@ -39,57 +59,131 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const queryAll = !scope || scope === 'all'
     const shouldQuery = (type: string) => queryAll || scope === type
 
-    // Hybrid full-text search for SearchProjection (notes)
+    const fallbackNotes = async () => {
+      const rows = await app.prisma.searchProjection.findMany({
+        where: {
+          sourceType: 'note',
+          visibility: 'PUBLIC',
+          OR: [
+            { title: ilike },
+            { excerpt: ilike },
+            { tags: { has: rawQuery } }
+          ]
+        },
+        take: 6,
+        orderBy: { updatedAt: 'desc' }
+      })
+
+      return rows
+        .map((note) => ({
+          ...note,
+          _score: keywordScore(rawQuery, note.title, note.excerpt, note.tags)
+        }))
+        .sort((a, b) => b._score - a._score || +b.updatedAt - +a.updatedAt)
+    }
+
+    const fallbackPosts = async () => {
+      const rows = await app.prisma.post.findMany({
+        where: {
+          deletedAt: null,
+          visibility: 'PUBLIC',
+          reviewStatus: 'approved',
+          OR: [
+            { title: ilike },
+            { excerpt: ilike },
+            { tags: { has: rawQuery } }
+          ]
+        },
+        take: 10,
+        include: {
+          author: { select: { id: true, nickname: true, avatar: true } }
+        },
+        orderBy: [{ score: 'desc' }, { createdAt: 'desc' }]
+      })
+
+      return rows
+        .map((post) => ({
+          id: post.id,
+          title: post.title,
+          excerpt: post.excerpt,
+          cover: post.cover,
+          tags: post.tags,
+          type: post.type,
+          likesCount: post.likesCount,
+          commentsCount: post.commentsCount,
+          viewsCount: post.viewsCount,
+          collectsCount: post.collectsCount,
+          createdAt: post.createdAt,
+          score: post.score,
+          authorId: post.author?.id,
+          authorNickname: post.author?.nickname,
+          authorAvatar: post.author?.avatar,
+          _score: keywordScore(rawQuery, post.title, post.excerpt, post.tags)
+        }))
+        .sort((a, b) => b._score - a._score || b.score - a.score || +b.createdAt - +a.createdAt)
+    }
+
+    // Hybrid full-text search for SearchProjection (notes) with safe Prisma fallback.
     const notesPromise = shouldQuery('notes')
-      ? app.prisma.$queryRaw<any[]>`
-          SELECT
-            id, "sourceId", "sourceType", title, excerpt, tags, visibility, payload, "updatedAt",
-            (
-              ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
-              + similarity(title, ${rawQuery})
-            ) AS _score
-          FROM "SearchProjection"
-          WHERE
-            "sourceType" = 'note'
-            AND visibility = 'PUBLIC'
-            AND (
-              "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-              OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
-              OR title ILIKE ${'%' + rawQuery + '%'}
-              OR excerpt ILIKE ${'%' + rawQuery + '%'}
-            )
-          ORDER BY _score DESC, "updatedAt" DESC
-          LIMIT 6
-        `
+      ? withSearchFallback(
+          app.prisma.$queryRaw<any[]>`
+            SELECT
+              id, "sourceId", "sourceType", title, excerpt, tags, visibility, payload, "updatedAt",
+              (
+                ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
+                + similarity(title, ${rawQuery})
+              ) AS _score
+            FROM "SearchProjection"
+            WHERE
+              "sourceType" = 'note'
+              AND visibility = 'PUBLIC'
+              AND (
+                "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+                OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
+                OR title ILIKE ${'%' + rawQuery + '%'}
+                OR excerpt ILIKE ${'%' + rawQuery + '%'}
+              )
+            ORDER BY _score DESC, "updatedAt" DESC
+            LIMIT 6
+          `,
+          fallbackNotes,
+          app.log,
+          'search.notes'
+        )
       : Promise.resolve([])
 
-    // Hybrid full-text search for Posts
+    // Hybrid full-text search for Posts with safe Prisma fallback.
     const postsPromise = shouldQuery('posts')
-      ? app.prisma.$queryRaw<any[]>`
-          SELECT
-            p.id, p.title, p.excerpt, p.cover, p.tags, p.type,
-            p."likesCount", p."commentsCount", p."viewsCount", p."collectsCount",
-            p."createdAt", p.score,
-            u.id AS "authorId", u.nickname AS "authorNickname", u.avatar AS "authorAvatar",
-            (
-              ts_rank(p."searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
-              + similarity(p.title, ${rawQuery})
-            ) AS _score
-          FROM "Post" p
-          LEFT JOIN "User" u ON u.id = p."authorId"
-          WHERE
-            p."deletedAt" IS NULL
-            AND p.visibility = 'PUBLIC'
-            AND p."reviewStatus" = 'approved'
-            AND (
-              p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-              OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
-              OR p.title ILIKE ${'%' + rawQuery + '%'}
-              OR p.excerpt ILIKE ${'%' + rawQuery + '%'}
-            )
-          ORDER BY _score DESC, p.score DESC, p."createdAt" DESC
-          LIMIT 10
-        `
+      ? withSearchFallback(
+          app.prisma.$queryRaw<any[]>`
+            SELECT
+              p.id, p.title, p.excerpt, p.cover, p.tags, p.type,
+              p."likesCount", p."commentsCount", p."viewsCount", p."collectsCount",
+              p."createdAt", p.score,
+              u.id AS "authorId", u.nickname AS "authorNickname", u.avatar AS "authorAvatar",
+              (
+                ts_rank(p."searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
+                + similarity(p.title, ${rawQuery})
+              ) AS _score
+            FROM "Post" p
+            LEFT JOIN "User" u ON u.id = p."authorId"
+            WHERE
+              p."deletedAt" IS NULL
+              AND p.visibility = 'PUBLIC'
+              AND p."reviewStatus" = 'approved'
+              AND (
+                p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+                OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
+                OR p.title ILIKE ${'%' + rawQuery + '%'}
+                OR p.excerpt ILIKE ${'%' + rawQuery + '%'}
+              )
+            ORDER BY _score DESC, p.score DESC, p."createdAt" DESC
+            LIMIT 10
+          `,
+          fallbackPosts,
+          app.log,
+          'search.posts'
+        )
       : Promise.resolve([])
 
     // Remaining resource types keep ILIKE (no tsvector on those tables yet)
@@ -357,44 +451,105 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const cached = await cacheGet<{ suggestions: string[] }>(cacheKey)
     if (cached) return cached
 
-    // Use tsvector + trigram for intelligent suggestions
+    const ilike = { contains: rawQuery, mode: 'insensitive' as const }
+
+    const fallbackSuggestionPosts = async () => {
+      const rows = await app.prisma.post.findMany({
+        where: {
+          deletedAt: null,
+          visibility: 'PUBLIC',
+          OR: [
+            { title: ilike },
+            { excerpt: ilike },
+            { tags: { has: rawQuery } }
+          ]
+        },
+        select: { title: true, tags: true },
+        orderBy: { createdAt: 'desc' },
+        take: 20
+      })
+
+      return rows
+        .map((row) => ({ title: row.title, _score: keywordScore(rawQuery, row.title, null, row.tags) }))
+        .sort((a, b) => b._score - a._score)
+        .slice(0, 6)
+    }
+
+    const fallbackSuggestionTags = async () => {
+      const rows = await app.prisma.post.findMany({
+        where: {
+          deletedAt: null,
+          visibility: 'PUBLIC',
+          tags: { has: rawQuery }
+        },
+        select: { tags: true },
+        orderBy: { createdAt: 'desc' },
+        take: 50
+      })
+
+      const counts = new Map<string, number>()
+      for (const row of rows) {
+        for (const tag of row.tags || []) {
+          if (tag.toLowerCase().includes(rawQuery.toLowerCase())) {
+            counts.set(tag, (counts.get(tag) || 0) + 1)
+          }
+        }
+      }
+
+      return [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([tag, cnt]) => ({ tag, cnt: BigInt(cnt) }))
+    }
+
+    // Use tsvector + trigram for intelligent suggestions, with safe Prisma fallback.
     const [postSuggestions, tagSuggestions] = await Promise.all([
-      app.prisma.$queryRaw<{ title: string; _score: number }[]>`
-        SELECT title,
-          (
-            ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 2.0
-            + similarity(title, ${rawQuery})
-          ) AS _score
-        FROM "Post"
-        WHERE
-          "deletedAt" IS NULL
-          AND visibility = 'PUBLIC'
-          AND (
-            "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-            OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
-            OR title ILIKE ${'%' + rawQuery + '%'}
-          )
-        ORDER BY _score DESC
-        LIMIT 6
-      `,
+      withSearchFallback(
+        app.prisma.$queryRaw<{ title: string; _score: number }[]>`
+          SELECT title,
+            (
+              ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 2.0
+              + similarity(title, ${rawQuery})
+            ) AS _score
+          FROM "Post"
+          WHERE
+            "deletedAt" IS NULL
+            AND visibility = 'PUBLIC'
+            AND (
+              "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+              OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
+              OR title ILIKE ${'%' + rawQuery + '%'}
+            )
+          ORDER BY _score DESC
+          LIMIT 6
+        `,
+        fallbackSuggestionPosts,
+        app.log,
+        'search.suggestions.posts'
+      ),
       // Extract popular tags from matching posts
-      app.prisma.$queryRaw<{ tag: string; cnt: bigint }[]>`
-        SELECT t.tag, COUNT(*) AS cnt
-        FROM "Post" p
-        CROSS JOIN LATERAL unnest(p.tags) AS t(tag)
-        WHERE
-          p."deletedAt" IS NULL
-          AND p.visibility = 'PUBLIC'
-          AND (
-            p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-            OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
-            OR p.title ILIKE ${'%' + rawQuery + '%'}
-          )
-          AND t.tag ILIKE ${'%' + rawQuery + '%'}
-        GROUP BY t.tag
-        ORDER BY cnt DESC
-        LIMIT 6
-      `
+      withSearchFallback(
+        app.prisma.$queryRaw<{ tag: string; cnt: bigint }[]>`
+          SELECT t.tag, COUNT(*) AS cnt
+          FROM "Post" p
+          CROSS JOIN LATERAL unnest(p.tags) AS t(tag)
+          WHERE
+            p."deletedAt" IS NULL
+            AND p.visibility = 'PUBLIC'
+            AND (
+              p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
+              OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
+              OR p.title ILIKE ${'%' + rawQuery + '%'}
+            )
+            AND t.tag ILIKE ${'%' + rawQuery + '%'}
+          GROUP BY t.tag
+          ORDER BY cnt DESC
+          LIMIT 6
+        `,
+        fallbackSuggestionTags,
+        app.log,
+        'search.suggestions.tags'
+      )
     ])
 
     const seen = new Set<string>()
@@ -471,15 +626,21 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const cached = await cacheGet<{ queries: string[] }>(cacheKey)
     if (cached) return cached
 
-    // Top clicked queries from last 7 days
-    const rows = await app.prisma.$queryRaw<{ query: string; cnt: bigint }[]>`
-      SELECT query, COUNT(*) AS cnt
-      FROM "SearchClick"
-      WHERE "createdAt" > NOW() - INTERVAL '7 days'
-      GROUP BY query
-      ORDER BY cnt DESC
-      LIMIT 10
-    `
+    // Top clicked queries from last 7 days. If the tracking table is temporarily unavailable,
+    // degrade to an empty trending list instead of failing the search UI.
+    const rows = await withSearchFallback(
+      app.prisma.$queryRaw<{ query: string; cnt: bigint }[]>`
+        SELECT query, COUNT(*) AS cnt
+        FROM "SearchClick"
+        WHERE "createdAt" > NOW() - INTERVAL '7 days'
+        GROUP BY query
+        ORDER BY cnt DESC
+        LIMIT 10
+      `,
+      async () => [],
+      app.log,
+      'search.trending'
+    )
 
     const response = { queries: rows.map((r) => r.query) }
     await cacheSet(cacheKey, response, 300)

@@ -532,7 +532,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
   // ── 微信支付异步通知回调 ───────────────────────────────────────────────────
   app.post('/wallet/topup/notify/wechat', {
     config: { rawBody: true }
-  } as any, async (req, reply) => {
+  } as any, async (req, reply: any) => {
     const { parseWechatPayNotification } = await import('../services/payment-gateway.js')
     const rawBody = (req as any).rawBody || JSON.stringify(req.body)
     const headers = req.headers as Record<string, string>
@@ -553,7 +553,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
   // ── Stripe Webhook 回调 ────────────────────────────────────────────────────
   app.post('/wallet/topup/notify/stripe', {
     config: { rawBody: true }
-  } as any, async (req, reply) => {
+  } as any, async (req, reply: any) => {
     const { parseStripeWebhook } = await import('../services/payment-gateway.js')
     const rawBody = (req as any).rawBody || JSON.stringify(req.body)
     const signature = req.headers['stripe-signature'] as string || ''

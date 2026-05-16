@@ -318,7 +318,6 @@ async function downloadAndExtract(url: string, destDir: string): Promise<void> {
 
   const archivePath = join(destDir, 'archive.tar.gz')
   const ws = createWriteStream(archivePath)
-  // @ts-expect-error ReadableStream to Node stream
   await pipeline(response.body, ws)
 
   // 解压
