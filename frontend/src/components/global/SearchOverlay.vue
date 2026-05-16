@@ -144,8 +144,7 @@ watch(kw, () => {
 
 async function doSearch() {
   try {
-    const scope = searchMode.value === 'ai' ? 'ai' as any : 'community'
-    const data = await SearchApi.global(kw.value.trim(), scope)
+    const data = await SearchApi.global(kw.value.trim(), searchMode.value === 'ai' ? undefined : 'community')
     const out: SearchAction[] = []
     for (const n of data.notes) {
       const folderLabel = n.payload?.folder?.name ? `目录：${n.payload.folder.name}` : '未归档'

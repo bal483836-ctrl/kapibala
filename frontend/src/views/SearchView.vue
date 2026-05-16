@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { SearchApi, PostApi } from '@/api/endpoints'
+import { SearchApi } from '@/api/endpoints'
 import type { SearchResponse } from '@/types'
+import { aiChatStream, type ChatMessage } from '@/composables/useDeepSeekAi'
+import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +22,7 @@ const sort = ref<SortType>('综合')
 const loading = ref(false)
 const aiLoading = ref(false)
 const aiDone = ref(false)
+const aiError = ref('')
 
 // ─── AI 流式输出 ─────────────────────────────────────────────
 const aiAnswer = ref('')
@@ -222,126 +225,110 @@ function mapSearchResponse(data: SearchResponse): SearchResult[] {
   }
   return results
 }
-// ─── AI 回答内容容 ────────────────────────────────────────────
-interface AiSection {
-  icon?: string
-  heading?: string
-  paragraphs: string[]
+// ─── AI 真实后端回答 ────────────────────────────────────────────
+const aiSourceResults = computed(() => allResults.value.slice(0, 8))
+let aiAbort: AbortController | null = null
+let aiStreamSeq = 0
+
+function buildSourceContext() {
+  if (!aiSourceResults.value.length) return '本次社区检索没有返回匹配内容。'
+  return aiSourceResults.value.map((item, idx) => {
+    const tags = item.tags?.length ? `标签：${item.tags.slice(0, 5).join('、')}` : '标签：无'
+    return [
+      `[${idx + 1}] ${typeLabel(item.type)}：${item.title}`,
+      `作者：${item.author || '匿名'}；热度：${item.views || 0} 浏览、${item.likes || 0} 赞；时间：${item.date || '未知'}`,
+      `摘要：${item.excerpt || '暂无摘要'}`,
+      tags
+    ].join('\n')
+  }).join('\n\n')
 }
 
-const aiSections = computed((): AiSection[] => {
-  const kw = query.value || 'AI'
+function buildAiSearchMessages(): ChatMessage[] {
+  const hasSources = aiSourceResults.value.length > 0
   return [
     {
-      paragraphs: [
-        `**${kw}** 是指通过大规模预训练获得通用语言理解与生成能力的深度学习模型，是当前人工智能领域的核心技术之一，在自然语言处理、代码生成和多模态理解等方向均有广泛应用。[1]`,
-        `它不同于传统的规则驱动系统，而是通过海量文本数据学习统计规律，从而具备上下文理解、推理和创作能力。[2]`
-      ]
+      role: 'system',
+      content: [
+        '你是 kapibala 社区的 AI 搜索助手。',
+        '你需要基于后端检索召回的社区内容，给用户生成准确、克制、可核查的综合回答。',
+        '如果检索结果不足以回答问题，必须明确说明“当前社区内容不足”，并给出可继续搜索的方向。',
+        '引用检索结果时必须使用 [1]、[2] 这样的编号，编号只能来自用户提供的检索结果。',
+        '不要编造平台不存在的数据、作者、链接或结论。',
+        '输出使用 Markdown，结构清晰，尽量包含“核心结论”“相关资源”“下一步建议”。'
+      ].join('\n')
     },
-    { icon: '💡', heading: '主要特点与能力', paragraphs: [] },
     {
-      paragraphs: [
-        `- **架构创新**：采用 Transformer 注意力机制，能够高效捕捉长距离依赖关系[1]`,
-        `- **规模效应**：随着参数量增加，模型在多项基准测试上展现出涌现能力[3]`,
-        `- **工程落地**：支持 LoRA、QLoRA 等高效微调方法，大幅降低了部署门槛[2]`,
-        `- **生态完善**：拥有丰富的开源社区资源，包括预训练权重、数据集和工具链[4]`
-      ]
-    },
-    { icon: '🛠', heading: '推荐学习路径', paragraphs: [] },
-    {
-      paragraphs: [
-        `1. 理解基础原理（Attention、Transformer 架构）[1]`,
-        `2. 动手实现核心组件（参考社区帖子和视频教程）[2]`,
-        `3. 选择合适的预训练模型进行微调[3]`,
-        `4. 结合业务场景进行工程优化与评估[4]`
-      ]
+      role: 'user',
+      content: [
+        `用户问题：${query.value}`,
+        '',
+        `检索结果是否为空：${hasSources ? '否' : '是'}`,
+        '检索结果：',
+        buildSourceContext(),
+        '',
+        '请基于以上真实检索结果回答用户问题。若使用具体资料，请在对应句子后标注来源编号。'
+      ].join('\n')
     }
   ]
-})
-
-function renderInlineCite(text: string): string {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/\[(\d+)\]/g, '<sup class="ai-cite" data-n="$1">$1</sup>')
 }
 
-// ─── AI 流式输出 ────────────────────────────────────────────
+function stopAiStream() {
+  if (aiAbort) {
+    aiAbort.abort()
+    aiAbort = null
+  }
+  aiLoading.value = false
+}
+
 function startAiStream() {
+  if (!query.value.trim()) return
+  stopAiStream()
+  const seq = ++aiStreamSeq
+  aiAnswer.value = ''
+  aiError.value = ''
   aiLoading.value = true
   aiDone.value = false
 
-  const sections = aiSections.value
-  const fullText = sections.flatMap(s => {
-    const lines: string[] = []
-    if (s.heading) lines.push(`${s.icon || ''} ${s.heading}`)
-    lines.push(...s.paragraphs)
-    return lines
-  }).join('\n')
-
-  aiAnswer.value = ''
-  let idx = 0
-  const timer = setInterval(() => {
-    if (idx < fullText.length) {
-      aiAnswer.value = fullText.slice(0, idx + 1)
-      idx++
-    } else {
-      clearInterval(timer)
+  aiAbort = aiChatStream(
+    buildAiSearchMessages(),
+    (delta) => {
+      if (seq !== aiStreamSeq) return
+      aiAnswer.value += delta
+    },
+    (fullText) => {
+      if (seq !== aiStreamSeq) return
+      if (fullText) aiAnswer.value = fullText
       aiLoading.value = false
       aiDone.value = true
-    }
-  }, 10)
+      aiAbort = null
+    },
+    (err) => {
+      if (seq !== aiStreamSeq) return
+      aiLoading.value = false
+      aiDone.value = Boolean(aiAnswer.value)
+      aiError.value = err || 'AI 搜索服务暂时不可用，请稍后重试。'
+      aiAbort = null
+    },
+    'deepseek-chat',
+    'chat'
+  )
 }
 
 function renderAiMd(text: string): string {
-  const lines = text.split('\n')
-  let html = ''
-  let inUl = false
-  let inOl = false
-
-  for (const raw of lines) {
-    const line = raw.trim()
-    if (!line) {
-      if (inUl) { html += '</ul>'; inUl = false }
-      if (inOl) { html += '</ol>'; inOl = false }
-      continue
-    }
-    const headMatch = line.match(/^([^\w\s])\s+(.+)$/)
-    if (headMatch && !line.startsWith('-') && !line.match(/^\d+\./)) {
-      if (inUl) { html += '</ul>'; inUl = false }
-      if (inOl) { html += '</ol>'; inOl = false }
-      html += `<div class="ai-section-head"><span class="ai-sec-icon">${headMatch[1]}</span><span>${renderInlineCite(headMatch[2])}</span></div>`
-      continue
-    }
-    const ulMatch = line.match(/^[-•]\s+(.+)/)
-    if (ulMatch) {
-      if (inOl) { html += '</ol>'; inOl = false }
-      if (!inUl) { html += '<ul>'; inUl = true }
-      html += `<li>${renderInlineCite(ulMatch[1])}</li>`
-      continue
-    }
-    const olMatch = line.match(/^\d+\.\s+(.+)/)
-    if (olMatch) {
-      if (inUl) { html += '</ul>'; inUl = false }
-      if (!inOl) { html += '<ol>'; inOl = true }
-      html += `<li>${renderInlineCite(olMatch[1])}</li>`
-      continue
-    }
-    if (inUl) { html += '</ul>'; inUl = false }
-    if (inOl) { html += '</ol>'; inOl = false }
-    html += `<p>${renderInlineCite(line)}</p>`
-  }
-  if (inUl) html += '</ul>'
-  if (inOl) html += '</ol>'
-  return html
+  if (!text) return ''
+  const withCitations = text.replace(/\[(\d+)\]/g, '<sup class="ai-cite">$1</sup>')
+  return renderMarkdown(withCitations)
 }
+
 
 // ─── 执行搜索（真实 API 调用）─────────────────────────────────
 async function doSearch() {
   if (!query.value.trim()) return
   loading.value = true
+  stopAiStream()
   aiAnswer.value = ''
   aiDone.value = false
+  aiError.value = ''
 
   router.replace({ name: 'search', query: { q: query.value, mode: mode.value, tab: contentTab.value } })
 
@@ -378,6 +365,7 @@ function onKeydown(e: KeyboardEvent) {
 
 function switchMode(m: SearchMode) {
   mode.value = m
+  if (m === 'kw') stopAiStream()
   if (query.value) doSearch()
 }
 
@@ -417,7 +405,26 @@ function typeIcon(t: ContentTab) {
   return m[t]
 }
 
+function openResult(item: SearchResult) {
+  if (item.type === 'post') router.push({ name: 'post', params: { id: item.id } })
+  else if (item.type === 'video') router.push({ name: 'videoDetail', params: { id: item.id } })
+  else if (item.type === 'idea') router.push({ name: 'idea-detail', params: { id: item.id } })
+  else if (item.type === 'tool') router.push({ name: 'tools', query: { q: item.title } })
+  else {
+    const kindMap: Partial<Record<ContentTab, string>> = {
+      model: 'models',
+      dataset: 'datasets',
+      skill: 'skills',
+      mcp: 'mcp',
+      service: 'services'
+    }
+    const kind = kindMap[item.type]
+    if (kind) router.push({ name: 'plaza-detail', params: { kind, id: item.id } })
+  }
+}
+
 onMounted(() => { if (query.value) doSearch() })
+onBeforeUnmount(() => stopAiStream())
 
 watch(() => route.query.q, (newQ) => {
   if (newQ && newQ !== query.value) {
@@ -571,14 +578,18 @@ watch(() => route.query.q, (newQ) => {
           </div>
 
           <!-- AI 回答正文 -->
+          <div v-if="aiError" class="sr-ai-error">
+            <span>{{ aiError }}</span>
+            <button @click="startAiStream">重试</button>
+          </div>
           <div class="sr-ai-answer-wrap">
             <div class="sr-ai-body" v-html="renderAiMd(aiAnswer)"></div>
             <span v-if="aiLoading && aiAnswer" class="sr-ai-cursor"></span>
           </div>
 
           <!-- 来源角标说明 -->
-          <div v-if="aiDone && allResults.length" class="sr-ai-cites">
-            <div v-for="(item, idx) in allResults.slice(0, 4)" :key="item.id" class="sr-ai-cite-row">
+          <div v-if="aiDone && aiSourceResults.length" class="sr-ai-cites">
+            <div v-for="(item, idx) in aiSourceResults.slice(0, 4)" :key="item.id" class="sr-ai-cite-row" @click="openResult(item)">
               <span class="sr-ai-cite-n">{{ idx + 1 }}</span>
               <div class="sr-ai-cite-ico" :style="`background:${item.srcColor}`">{{ item.srcIcon }}</div>
               <div class="sr-ai-cite-info">
@@ -598,7 +609,7 @@ watch(() => route.query.q, (newQ) => {
               <svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M12 8H10V2h2v6zm-2 1.5A1.5 1.5 0 018.5 11h-4A1.5 1.5 0 013 9.5v-5A1.5 1.5 0 014.5 3h4A1.5 1.5 0 0110 4.5v5z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
               不准确
             </button>
-            <button class="sr-ai-fb-btn">
+            <button class="sr-ai-fb-btn" @click="startAiStream">
               <svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M2 7a5 5 0 1110 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M12 7l-1.5-2M12 7l-1.5 2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
               重新生成
             </button>
@@ -630,17 +641,17 @@ watch(() => route.query.q, (newQ) => {
         <div class="sr-ai-side">
           <div class="sr-ai-side-header">
             <div class="sr-ai-side-ico-row">
-              <div v-for="(item, i) in allResults.slice(0, 4)" :key="item.id"
+              <div v-for="(item, i) in aiSourceResults.slice(0, 4)" :key="item.id"
                 class="sr-ai-side-ico" :style="`background:${item.srcColor};z-index:${4-i};margin-left:${i > 0 ? '-6px' : '0'}`">
                 {{ item.srcIcon }}
               </div>
             </div>
-            <span class="sr-ai-side-cnt">{{ allResults.length }} 个资源</span>
+            <span class="sr-ai-side-cnt">{{ aiSourceResults.length }} 个资源</span>
             <button class="sr-ai-side-more">⋯</button>
           </div>
 
           <div class="sr-ai-side-list">
-            <div v-for="item in allResults.slice(0, 8)" :key="item.id" class="sr-ai-side-item">
+            <div v-for="item in aiSourceResults" :key="item.id" class="sr-ai-side-item" @click="openResult(item)">
               <div class="sr-ai-side-cover" :style="`background:${item.cover || item.srcColor}`">
                 <span class="sr-ai-side-cover-icon">{{ item.icon || typeIcon(item.type) }}</span>
                 <span class="sr-ai-side-cover-type">{{ typeLabel(item.type) }}</span>
@@ -889,6 +900,7 @@ watch(() => route.query.q, (newQ) => {
   border-radius: 10px;
 }
 .sr-ai-cite-row {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1080,6 +1092,7 @@ watch(() => route.query.q, (newQ) => {
 .sr-ai-side-list { display: flex; flex-direction: column; }
 
 .sr-ai-side-item {
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   border-radius: 10px;
