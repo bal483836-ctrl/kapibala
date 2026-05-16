@@ -197,8 +197,26 @@ export function registerSearchRoutes(app: FastifyInstance) {
               OR: [{ name: ilike }, { description: ilike }, { tagline: ilike }]
             },
             take: 8,
-            include: { author: true },
-            orderBy: [{ score: 'desc' }, { likesCount: 'desc' }]
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              tagline: true,
+              description: true,
+              category: true,
+              tags: true,
+              status: true,
+              sdk: true,
+              cover: true,
+              icon: true,
+              likesCount: true,
+              viewsCount: true,
+              forksCount: true,
+              commentsCount: true,
+              createdAt: true,
+              author: { select: { id: true, nickname: true, avatar: true } }
+            },
+            orderBy: [{ likesCount: 'desc' }, { viewsCount: 'desc' }, { createdAt: 'desc' }]
           }))
         : Promise.resolve([])
     ])
