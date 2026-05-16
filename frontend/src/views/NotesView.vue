@@ -973,6 +973,36 @@ function blocksToMarkdown(blocks: EditorBlock[]): string {
   return blocks.map((b) => b.raw).join("\n");
 }
 
+/**
+ * Scroll the target block into the visible area of the editor scroll container
+ * only when it is outside the viewport (i.e. not always scrolling on every arrow key).
+ */
+function scrollBlockIntoView(index: number) {
+  nextTick(() => {
+    const blockEl = editorRef.value?.querySelector(
+      `[data-block-index="${index}"]`,
+    ) as HTMLElement | null;
+    if (!blockEl) return;
+    // Find the scrollable container (.escr)
+    const scrollContainer = blockEl.closest(".escr") as HTMLElement | null;
+    if (!scrollContainer) {
+      // Fallback: use native scrollIntoView with minimal movement
+      blockEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const blockRect = blockEl.getBoundingClientRect();
+    // Only scroll if the block is outside the visible area of the container
+    if (blockRect.bottom > containerRect.bottom) {
+      // Block is below the visible area — scroll down just enough
+      scrollContainer.scrollTop += blockRect.bottom - containerRect.bottom + 8;
+    } else if (blockRect.top < containerRect.top) {
+      // Block is above the visible area — scroll up just enough
+      scrollContainer.scrollTop -= containerRect.top - blockRect.top + 8;
+    }
+  });
+}
+
 /* Focus a block → show source; blur → re-render */
 function focusBlock(index: number) {
   focusedBlockIndex.value = index;
@@ -1230,12 +1260,9 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       if (isCaretOnFirstLine(el, sel)) {
         event.preventDefault();
         syncBlockContent(index, false);
-        // Find previous non-empty block, or just go to index-1
-        let target = index - 1;
-        while (target > 0 && editorBlocks.value[target]?.type === "empty") {
-          target--;
-        }
+        const target = index - 1;
         focusBlock(target);
+        scrollBlockIntoView(target);
         return;
       }
     }
@@ -1248,12 +1275,9 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       if (isCaretOnLastLine(el, sel)) {
         event.preventDefault();
         syncBlockContent(index, false);
-        // Find next non-empty block, or just go to index+1
-        let target = index + 1;
-        while (target < editorBlocks.value.length - 1 && editorBlocks.value[target]?.type === "empty") {
-          target++;
-        }
+        const target = index + 1;
         focusBlockAtStart(target);
+        scrollBlockIntoView(target);
         return;
       }
     }
