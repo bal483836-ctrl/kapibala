@@ -2138,6 +2138,11 @@ function placeCaretInSourceEl(el: HTMLElement, offset: number) {
 
 function restoreInlineSourceDom() {
   if (inlinePreviewAnchor.kind !== "rich") return;
+  if (inlinePreviewAnchor.fromRenderedSelection) {
+    // Block is in rendered mode; just remove injected highlight spans
+    unwrapSelectionHighlight();
+    return;
+  }
   const blockIdx = inlinePreviewAnchor.blockIndex;
   const el = getFocusedBlockSourceEl(blockIdx);
   if (!el) return;
@@ -2155,11 +2160,47 @@ function shouldUseLinePreview(before: string, after: string, preview: string) {
   return cursorAtEmptyBlock || (cursorAtParagraphEnd && previewLooksStandalone);
 }
 
+/**
+ * Wrap the browser selection range with a highlight span directly in the rendered DOM.
+ * This avoids switching to source mode and losing the visual selection.
+ */
+function wrapSelectionWithHighlight(range: Range) {
+  try {
+    // Use surroundContents for simple single-node selections
+    const span = document.createElement("span");
+    span.className = "inline-selection-lock inline-selection-lock--injected";
+    // For complex selections spanning multiple nodes, use extractContents + appendChild
+    const contents = range.extractContents();
+    span.appendChild(contents);
+    range.insertNode(span);
+    // Clear browser selection so it doesn't interfere visually
+    window.getSelection()?.removeAllRanges();
+  } catch {
+    // Fallback: if wrapping fails, just clear selection (highlight won't persist)
+    window.getSelection()?.removeAllRanges();
+  }
+}
+
+/**
+ * Remove injected highlight spans from rendered DOM, restoring original structure.
+ */
+function unwrapSelectionHighlight() {
+  const injected = editorRef.value?.querySelectorAll(".inline-selection-lock--injected");
+  if (!injected) return;
+  injected.forEach((span) => {
+    const parent = span.parentNode;
+    if (!parent) return;
+    while (span.firstChild) {
+      parent.insertBefore(span.firstChild, span);
+    }
+    parent.removeChild(span);
+    parent.normalize(); // merge adjacent text nodes
+  });
+}
+
 function renderRichInlinePreview() {
   if (inlinePreviewAnchor.kind !== "rich") return;
   const blockIdx = inlinePreviewAnchor.blockIndex;
-  const el = getFocusedBlockSourceEl(blockIdx);
-  if (!el) return;
   const raw = inlinePreviewAnchor.originalBlockRaw ?? editorBlocks.value[blockIdx ?? -1]?.raw ?? "";
   const start = inlinePreviewAnchor.start;
   const end = inlinePreviewAnchor.end;
@@ -2169,6 +2210,21 @@ function renderRichInlinePreview() {
   const preview = inlinePreviewText.value;
   const isLinePreview = shouldUseLinePreview(before, after, preview);
   inlinePreviewDisplayMode.value = isLinePreview ? "line" : "inline";
+
+  if (inlinePreviewAnchor.fromRenderedSelection) {
+    // For rendered-mode selections, update the injected highlight span in-place
+    const injectedSpan = editorRef.value?.querySelector(".inline-selection-lock--injected") as HTMLElement | null;
+    if (!injectedSpan) return;
+    const previewHtml = preview
+      ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
+      : "";
+    const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
+    injectedSpan.innerHTML = `${escapeInlineHtml(selected)}${spacer}${previewHtml}`;
+    return;
+  }
+
+  const el = getFocusedBlockSourceEl(blockIdx);
+  if (!el) return;
   const selectedHtml = inlineIsSelectionMode.value && selected
     ? `<span class="inline-selection-lock">${escapeInlineHtml(selected)}</span>`
     : escapeInlineHtml(selected);
@@ -2258,6 +2314,7 @@ function closeInlinePopup() {
     inlineAbortCtrl = null;
   }
   clearInlinePreview(true);
+  unwrapSelectionHighlight();
   inlinePopupVisible.value = false;
   inlinePrompt.value = "";
   inlineSelection.value = "";
@@ -2421,7 +2478,8 @@ function captureRichSelectionAnchor(sel: Selection) {
   if (start < 0 || !normalizedSelection) return false;
   const end = Math.min(raw.length, start + (raw.indexOf(selectedText) >= 0 ? selectedText.length : normalizedSelection.length));
   if (end <= start) return false;
-  focusedBlockIndex.value = blockIdx;
+  // Keep block in rendered mode — don't set focusedBlockIndex.
+  // Highlight is injected directly into the rendered DOM.
   inlinePreviewAnchor = {
     kind: "rich",
     blockIndex: blockIdx,
@@ -2623,7 +2681,8 @@ function openInlinePopup() {
       inlineHighlightBlockIdx.value = inlinePreviewAnchor.blockIndex ?? null;
       anchorRect = savedSelectionRange.getBoundingClientRect();
       if (inlinePreviewAnchor.fromRenderedSelection) {
-        nextTick(renderRichInlinePreview);
+        // Block stays in rendered mode. Inject highlight span directly into rendered DOM.
+        wrapSelectionWithHighlight(savedSelectionRange);
       } else {
         renderRichInlinePreview();
       }
@@ -2772,6 +2831,8 @@ function acceptInlineResult() {
       renderInlineAcceptedHighlight();
     });
   } else if (inlinePreviewAnchor.kind === "rich" && typeof inlinePreviewAnchor.blockIndex === "number") {
+    // Remove injected highlight spans before modifying block content
+    unwrapSelectionHighlight();
     const idx = inlinePreviewAnchor.blockIndex;
     const block = editorBlocks.value[idx];
     const raw = inlinePreviewAnchor.originalBlockRaw ?? block?.raw ?? "";
