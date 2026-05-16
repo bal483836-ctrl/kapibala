@@ -2474,17 +2474,35 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
       top = anchorRect.bottom + 2;
       left = anchorRect.left;
     } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
+      /* Source mode: try to get caret coordinates via a temporary range */
       const taRect = sourceEditorRef.value.getBoundingClientRect();
       top = taRect.top + 36;
       left = taRect.left + 40;
     } else if (inlineCursorSnap.kind === "rich") {
-      const el = editorRef.value?.querySelector(
-        `[data-block-index="${inlineCursorSnap.blockIndex}"]`,
-      ) as HTMLElement | null;
-      if (el) {
-        const blockRect = el.getBoundingClientRect();
-        top = blockRect.bottom + 2;
-        left = blockRect.left;
+      /* Rich mode: get cursor caret rect for precise horizontal positioning */
+      const sel = window.getSelection();
+      let caretRect: DOMRect | null = null;
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const rects = range.getClientRects();
+        if (rects.length > 0) {
+          caretRect = rects[rects.length - 1];
+        } else {
+          caretRect = range.getBoundingClientRect();
+        }
+      }
+      if (caretRect && caretRect.height > 0) {
+        top = caretRect.bottom + 2;
+        left = caretRect.left;
+      } else {
+        const el = editorRef.value?.querySelector(
+          `[data-block-index="${inlineCursorSnap.blockIndex}"]`,
+        ) as HTMLElement | null;
+        if (el) {
+          const blockRect = el.getBoundingClientRect();
+          top = blockRect.bottom + 2;
+          left = blockRect.left;
+        }
       }
     }
     /* Clamp: ensure popup stays fully within editor bounds, no clipping */
