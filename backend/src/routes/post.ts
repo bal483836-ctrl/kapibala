@@ -180,6 +180,19 @@ export function registerPostRoutes(app: FastifyInstance) {
     app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
 
     const dto = postToDto(post) as any
+    if (dto.author) {
+      const [authorLikes, publicPostsCount, followersCount, followingRel] = await Promise.all([
+        app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: post.authorId, deletedAt: null, type: { not: 'ANNOUNCEMENT' }, visibility: 'PUBLIC', reviewStatus: 'approved' } }),
+        app.prisma.post.count({ where: { authorId: post.authorId, deletedAt: null, type: { not: 'ANNOUNCEMENT' }, visibility: 'PUBLIC', reviewStatus: 'approved' } }),
+        app.prisma.follow.count({ where: { toUserId: post.authorId } }),
+        req.user?.sub ? app.prisma.follow.findUnique({ where: { fromUserId_toUserId: { fromUserId: req.user.sub, toUserId: post.authorId } } }) : Promise.resolve(null)
+      ])
+      dto.author.likesCount = authorLikes._sum.likesCount || 0
+      dto.author.postsCount = publicPostsCount
+      dto.author.followersCount = followersCount
+      dto.author.followers = followersCount
+      dto.author.isFollowing = Boolean(followingRel)
+    }
     // 为作者本人附加审核状态和原因
     if (isOwner) {
       dto.reviewStatus = post.reviewStatus || 'pending'

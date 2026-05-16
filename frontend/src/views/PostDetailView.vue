@@ -5,7 +5,7 @@ import { PostApi, UserApi } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
-import type { Post, Comment } from '@/types'
+import type { Post, Comment, UserProfile } from '@/types'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useLazyMarkdown } from '@/composables/useLazyMarkdown'
@@ -40,16 +40,12 @@ interface TocItem { id: string; text: string; level: number; active: boolean }
 const toc = ref<TocItem[]>([])
 const activeTocId = ref('')
 
-// 作者其他文章
-const authorOtherPosts = ref<{ id: string; title: string }[]>([])
+type SidebarPost = Pick<Post, 'id' | 'title' | 'excerpt' | 'likes' | 'views' | 'createdAt'>
 
-// 相关推荐（fallback）
-const relatedPosts = [
-  { id: 'r1', title: 'Flash Attention v3 全面解析' },
-  { id: 'r2', title: '从 MHA 到 MQA：推理效率演进' },
-  { id: 'r3', title: 'LLaMA3 完整架构解读' },
-  { id: 'r4', title: '从零实现 Transformer' },
-]
+// 右侧栏内容全部来自真实接口，不再使用静态推荐数据
+const authorOtherPosts = ref<SidebarPost[]>([])
+const relatedPosts = ref<SidebarPost[]>([])
+const authorContentLoading = ref(false)
 
 // fallback 帖子数据（API 未接入时展示）
 const fallbackPost: Post = {
@@ -216,16 +212,7 @@ async function load() {
         title: postData.title,
       })
     }
-    // 获取作者其他文章
-    if (postData.author?.id) {
-      try {
-        const authorPosts = await PostApi.list({ author: postData.author.id, pageSize: 4 })
-        authorOtherPosts.value = (authorPosts.items || [])
-          .filter((p: any) => p.id !== postData.id)
-          .slice(0, 3)
-          .map((p: any) => ({ id: p.id, title: p.title }))
-      } catch { /* ignore */ }
-    }
+    await loadSidebarData(postData)
   } catch {
     // API 未接入时使用 fallback 数据
     post.value = fallbackPost
@@ -363,12 +350,23 @@ async function confirmRewardPost(payload: { points: number; amount: number; mess
 
 async function toggleAuthorFollow() {
   if (!post.value?.author?.id || followSubmitting.value) return
+  if (isSelfAuthor.value) {
+    router.push({ name: 'author', params: { id: post.value.author.id } })
+    return
+  }
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   try {
     followSubmitting.value = true
     const result = await UserApi.follow(post.value.author.id)
+    const before = authorFollowed.value
     authorFollowed.value = result.following
-    ui.toast(result.following ? `已关注 ${post.value.author.nickname}` : `已取消关注 ${post.value.author.nickname}`, result.following ? 'success' : 'info')
+    if (before !== result.following) {
+      const currentFollowers = Number(post.value.author.followersCount ?? post.value.author.followers ?? 0)
+      const nextFollowers = Math.max(0, currentFollowers + (result.following ? 1 : -1))
+      post.value.author.followersCount = nextFollowers
+      post.value.author.followers = nextFollowers
+    }
+    ui.toast(result.following ? `已关注 ${authorDisplayName(post.value.author)}` : `已取消关注 ${authorDisplayName(post.value.author)}`, result.following ? 'success' : 'info')
   } catch (error: any) {
     ui.toast(error?.message || '关注状态更新失败', 'warning')
   } finally {
@@ -497,6 +495,106 @@ const readingTime = computed(() => {
   const minutes = Math.ceil(words / 400)
   return `预计 ${minutes} 分钟`
 })
+
+const isSelfAuthor = computed(() => Boolean(auth.user?.id && post.value?.author?.id && auth.user.id === post.value.author.id))
+
+function toSidebarPost(item: Post): SidebarPost {
+  return {
+    id: item.id,
+    title: item.title,
+    excerpt: item.excerpt,
+    likes: Number(item.likes || 0),
+    views: Number(item.views || 0),
+    createdAt: item.createdAt,
+  }
+}
+
+function normalizeAuthorProfile(profile: UserProfile, fallback: UserProfile): UserProfile {
+  return {
+    ...fallback,
+    ...profile,
+    followersCount: Number(profile.followersCount ?? profile.followers ?? fallback.followersCount ?? fallback.followers ?? 0),
+    followers: Number(profile.followers ?? profile.followersCount ?? fallback.followers ?? fallback.followersCount ?? 0),
+    postsCount: Number(profile.postsCount ?? fallback.postsCount ?? 0),
+    likesCount: Number(profile.likesCount ?? fallback.likesCount ?? 0),
+  }
+}
+
+async function loadSidebarData(postData: Post) {
+  authorOtherPosts.value = []
+  relatedPosts.value = []
+  authorContentLoading.value = true
+
+  const authorId = postData.author?.id
+  if (!authorId) {
+    authorContentLoading.value = false
+    return
+  }
+
+  const relatedQuery = postData.tags?.[0]
+    ? { tag: postData.tags[0], pageSize: 8, sort: 'hot' as const }
+    : { pageSize: 8, sort: 'hot' as const }
+
+  try {
+    const [profileResult, authorPostsResult, relatedPostsResult] = await Promise.allSettled([
+      UserApi.profile(authorId),
+      PostApi.list({ author: authorId, pageSize: 6, sort: 'latest' }),
+      PostApi.list(relatedQuery),
+    ])
+
+    if (profileResult.status === 'fulfilled' && post.value?.author?.id === authorId) {
+      post.value.author = normalizeAuthorProfile(profileResult.value, post.value.author)
+      authorFollowed.value = Boolean(profileResult.value.isFollowing)
+    } else {
+      authorFollowed.value = Boolean(postData.author?.isFollowing)
+    }
+
+    if (authorPostsResult.status === 'fulfilled') {
+      authorOtherPosts.value = (authorPostsResult.value.items || [])
+        .filter((item) => item.id !== postData.id)
+        .slice(0, 3)
+        .map(toSidebarPost)
+    }
+
+    if (relatedPostsResult.status === 'fulfilled') {
+      relatedPosts.value = (relatedPostsResult.value.items || [])
+        .filter((item) => item.id !== postData.id)
+        .slice(0, 4)
+        .map(toSidebarPost)
+    }
+  } finally {
+    authorContentLoading.value = false
+  }
+}
+
+function authorDisplayName(author?: UserProfile): string {
+  return author?.nickname || author?.username || '用户'
+}
+
+function authorInitial(author?: UserProfile): string {
+  return authorDisplayName(author).charAt(0).toUpperCase() || '用'
+}
+
+function authorSubtitle(author?: UserProfile): string {
+  return author?.headline || author?.bio || authorRoleLabel(author?.role)
+}
+
+function authorRoleLabel(role?: UserProfile['role']): string {
+  const map: Record<string, string> = {
+    admin: '管理员',
+    moderator: '版主',
+    creator: '创作者',
+    user: '社区成员',
+  }
+  return role ? map[role] || '社区成员' : '社区成员'
+}
+
+function formatCompactCount(value?: number): string {
+  const n = Number(value || 0)
+  if (n >= 10000) return `${(n / 10000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '')}w`
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return `${n}`
+}
 
 // Markdown 渲染
 const markdownSource = computed(() => post.value?.contentMarkdown || '')
@@ -705,57 +803,65 @@ function authorColor(name: string): string {
 
     <!-- 右侧作者栏 -->
     <div class="pdright scr">
-      <template v-if="post">
+      <template v-if="post && post.id !== 'demo'">
         <!-- 作者卡片 -->
         <div class="authprof">
           <div class="authprof-top">
             <div
-              class="ava a36"
-              :style="{ background: authorColor(post.author.nickname) }"
-              style="cursor:pointer"
+              class="ava author-avatar"
+              :style="{ background: authorColor(authorDisplayName(post.author)) }"
               @click="router.push({ name: 'author', params: { id: post.author.id } })"
-            >{{ post.author.nickname[0].toUpperCase() }}</div>
-            <div>
-              <div style="font-size:12.5px;font-weight:500;color:var(--tx)">{{ post.author.nickname }}</div>
-              <div style="font-size:10.5px;color:var(--tx3)">{{ (post.author.followersCount || 0).toLocaleString() }} 粉丝</div>
+            >
+              <img v-if="post.author.avatar" :src="post.author.avatar" :alt="authorDisplayName(post.author)" />
+              <span v-else>{{ authorInitial(post.author) }}</span>
+            </div>
+            <div class="authprof-id">
+              <button class="auth-name" @click="router.push({ name: 'author', params: { id: post.author.id } })">{{ authorDisplayName(post.author) }}</button>
+              <div class="auth-fans">{{ formatCompactCount(post.author.followersCount || post.author.followers || 0) }} 粉丝</div>
             </div>
           </div>
-          <div style="font-size:11px;color:var(--tx2);margin-bottom:9px">{{ post.author.bio || '这个人很神秘，还没有简介' }}</div>
-          <div style="display:flex;gap:10px;margin-bottom:12px">
-            <div style="text-align:center">
-              <div style="font-size:13.5px;font-weight:500;color:var(--tx)">{{ post.author.postsCount || 0 }}</div>
-              <div style="font-size:9.5px;color:var(--tx3)">文章</div>
+          <div class="auth-bio">{{ authorSubtitle(post.author) }}</div>
+          <div class="auth-stats">
+            <div class="auth-stat">
+              <div class="auth-stat-num">{{ formatCompactCount(post.author.postsCount || 0) }}</div>
+              <div class="auth-stat-label">文章</div>
             </div>
-            <div style="text-align:center">
-              <div style="font-size:13.5px;font-weight:500;color:var(--tx)">{{ ((post.author.likesCount || 0) / 1000).toFixed(1) }}k</div>
-              <div style="font-size:9.5px;color:var(--tx3)">获赞</div>
+            <div class="auth-stat">
+              <div class="auth-stat-num">{{ formatCompactCount(post.author.likesCount || 0) }}</div>
+              <div class="auth-stat-label">获赞</div>
             </div>
-            <div style="text-align:center">
-              <div style="font-size:13.5px;font-weight:500;color:var(--tx)">{{ ((post.author.followersCount || 0) / 1000).toFixed(1) }}k</div>
-              <div style="font-size:9.5px;color:var(--tx3)">粉丝</div>
+            <div class="auth-stat">
+              <div class="auth-stat-num">{{ formatCompactCount(post.author.followersCount || post.author.followers || 0) }}</div>
+              <div class="auth-stat-label">粉丝</div>
             </div>
           </div>
-          <button class="btn btn-p btn-sm" :class="{ 'btn-g': authorFollowed }" style="width:100%;justify-content:center;margin-bottom:0" :disabled="followSubmitting" @click="toggleAuthorFollow()">{{ followSubmitting ? '处理中...' : authorFollowed ? '已关注' : '关注' }}</button>
+          <button class="btn btn-p btn-sm auth-follow" :class="{ 'btn-g': authorFollowed || isSelfAuthor }" :disabled="followSubmitting" @click="toggleAuthorFollow()">{{ followSubmitting ? '处理中...' : isSelfAuthor ? '个人主页' : authorFollowed ? '已关注' : '关注' }}</button>
 
           <!-- TA 的其他文章 -->
           <div class="acmore">
             <div class="acmore-t">TA 的其他文章</div>
             <template v-if="authorOtherPosts.length">
-              <div v-for="ap in authorOtherPosts" :key="ap.id" class="acmi" @click="router.push({ name: 'post', params: { id: ap.id } })">{{ ap.title }} →</div>
+              <button v-for="ap in authorOtherPosts" :key="ap.id" class="acmi" @click="router.push({ name: 'post', params: { id: ap.id } })">
+                <span class="acmi-title">{{ ap.title }}</span>
+                <span class="acmi-meta">{{ formatCompactCount(ap.views) }} 浏览 · {{ formatCompactCount(ap.likes) }} 赞</span>
+              </button>
             </template>
             <template v-else>
-              <div class="acmi" style="color:var(--tx3);cursor:default">暂无其他文章</div>
+              <div class="acmi-empty">{{ authorContentLoading ? '正在加载...' : '暂无其他文章' }}</div>
             </template>
           </div>
         </div>
 
         <!-- 相关推荐 -->
-        <div style="margin-bottom:12px">
+        <div class="related-card">
           <div class="sec-lbl">相关推荐</div>
-          <div v-for="r in relatedPosts" :key="r.id" class="hot-row" style="cursor:pointer" @click="router.push({ name: 'post', params: { id: r.id } })">
-            <span class="hot-n">→</span>
-            <span class="hot-t">{{ r.title }}</span>
-          </div>
+          <template v-if="relatedPosts.length">
+            <button v-for="r in relatedPosts" :key="r.id" class="hot-row related-row" @click="router.push({ name: 'post', params: { id: r.id } })">
+              <span class="hot-n">→</span>
+              <span class="hot-t">{{ r.title }}</span>
+            </button>
+          </template>
+          <div v-else class="acmi-empty">{{ authorContentLoading ? '正在加载...' : '暂无相关推荐' }}</div>
         </div>
       </template>
     </div>
@@ -1168,46 +1274,183 @@ function authorColor(name: string): string {
   flex-shrink: 0;
 }
 
-.authprof {
+.authprof,
+.related-card {
   background: var(--s1);
   border: .5px solid var(--bd);
-  border-radius: 10px;
-  padding: 14px;
+  border-radius: 14px;
+  padding: 16px;
   margin-bottom: 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .035);
 }
 
 .authprof-top {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.author-avatar {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  cursor: pointer;
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.author-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.authprof-id { min-width: 0; }
+
+.auth-name {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  max-width: 130px;
+  color: var(--tx);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-name:hover { color: var(--al); }
+
+.auth-fans {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--tx3);
+}
+
+.auth-bio {
+  min-height: 18px;
+  color: var(--tx2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin-bottom: 14px;
+  word-break: break-word;
+}
+
+.auth-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.auth-stat { text-align: center; }
+
+.auth-stat-num {
+  color: var(--tx);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.auth-stat-label {
+  margin-top: 4px;
+  color: var(--tx3);
+  font-size: 11px;
+}
+
+.auth-follow {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 0;
 }
 
 .acmore {
-  margin-top: 12px;
-  padding-top: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
   border-top: .5px solid var(--bd);
 }
 
 .acmore-t {
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--tx3);
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  margin-bottom: 6px;
+  letter-spacing: .02em;
+  margin-bottom: 8px;
 }
 
 .acmi {
-  font-size: 11.5px;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
   color: var(--tx2);
-  padding: 4px 0;
+  padding: 7px 0;
   cursor: pointer;
   transition: color .12s;
   display: block;
 }
 
-.acmi:hover { color: var(--al); }
+.acmi:hover,
+.related-row:hover { color: var(--al); }
+
+.acmi-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.acmi-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--tx3);
+}
+
+.acmi-empty {
+  color: var(--tx3);
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.related-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--tx2);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.hot-n {
+  flex-shrink: 0;
+  color: var(--tx3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.hot-t {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 
 /* ── 底部操作栏 ── */
 .pdbar-wrapper {

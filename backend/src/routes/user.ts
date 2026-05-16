@@ -459,13 +459,14 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, _t
 export function registerUserRoutes(app: FastifyInstance) {
   app.get('/users/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
-    const [user, postsCount] = await Promise.all([
+    const [user, postsCount, likesAggregate] = await Promise.all([
       app.prisma.user.findUnique({
         where: { id },
         include: { _count: { select: { followers: true, follows: true } } }
       }),
-      // 公告由管理员独立管理，不计入社区用户的帖子数
-      app.prisma.post.count({ where: { authorId: id, deletedAt: null, type: { not: 'ANNOUNCEMENT' } } })
+      // 公告由管理员独立管理，不计入社区用户的公开文章数
+      app.prisma.post.count({ where: { authorId: id, deletedAt: null, visibility: 'PUBLIC', reviewStatus: 'approved', type: { not: 'ANNOUNCEMENT' } } }),
+      app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: id, deletedAt: null, visibility: 'PUBLIC', reviewStatus: 'approved', type: { not: 'ANNOUNCEMENT' } } })
     ])
     if (!user) throw app.httpErrors.notFound('用户不存在')
     let isFollowing = false
@@ -476,8 +477,11 @@ export function registerUserRoutes(app: FastifyInstance) {
     return {
       ...publicUser(user),
       followers: user._count.followers,
+      followersCount: user._count.followers,
       following: user._count.follows,
+      followingCount: user._count.follows,
       postsCount,
+      likesCount: likesAggregate._sum.likesCount || 0,
       isFollowing
     }
   })
