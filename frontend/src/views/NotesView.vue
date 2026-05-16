@@ -2218,6 +2218,8 @@ function wrapSelectionWithHighlight(range: Range) {
     try {
       const span = document.createElement("span");
       span.className = "inline-selection-lock inline-selection-lock--injected";
+      span.style.background = "var(--ad2, rgba(201,120,82,0.22))";
+      span.style.color = "inherit";
       const contents = range.extractContents();
       span.appendChild(contents);
       range.insertNode(span);
@@ -2229,7 +2231,7 @@ function wrapSelectionWithHighlight(range: Range) {
       if (selectedText && savedRenderedHtml.includes(escapeInlineHtml(selectedText))) {
         block.rendered = savedRenderedHtml.replace(
           escapeInlineHtml(selectedText),
-          `<span class="inline-selection-lock inline-selection-lock--injected">${escapeInlineHtml(selectedText)}</span>`,
+          `<span class="inline-selection-lock inline-selection-lock--injected" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapeInlineHtml(selectedText)}</span>`,
         );
       }
     }
@@ -2240,7 +2242,7 @@ function wrapSelectionWithHighlight(range: Range) {
     if (selectedText && savedRenderedHtml.includes(escapedSelected)) {
       block.rendered = savedRenderedHtml.replace(
         escapedSelected,
-        `<span class="inline-selection-lock inline-selection-lock--injected">${escapedSelected}</span>`,
+        `<span class="inline-selection-lock inline-selection-lock--injected" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapedSelected}</span>`,
       );
     }
   }
@@ -2284,7 +2286,7 @@ function renderRichInlinePreview() {
       ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
       : "";
     const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
-    const highlightHtml = `<span class="inline-selection-lock inline-selection-lock--injected">${escapeInlineHtml(selected)}${spacer}${previewHtml}</span>`;
+    const highlightHtml = `<span class="inline-selection-lock inline-selection-lock--injected" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapeInlineHtml(selected)}${spacer}${previewHtml}</span>`;
     // Replace the selected text in the original rendered HTML with highlighted version
     const selectedText = inlineSelection.value;
     const escapedSelected = escapeInlineHtml(selectedText);
@@ -2300,7 +2302,7 @@ function renderRichInlinePreview() {
   const el = getFocusedBlockSourceEl(blockIdx);
   if (!el) return;
   const selectedHtml = inlineIsSelectionMode.value && selected
-    ? `<span class="inline-selection-lock">${escapeInlineHtml(selected)}</span>`
+    ? `<span class="inline-selection-lock" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapeInlineHtml(selected)}</span>`
     : escapeInlineHtml(selected);
   const previewHtml = preview
     ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
@@ -2716,6 +2718,12 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
 
 function openInlinePopup() {
   if (inlinePopupVisible.value) return;
+  // Immediately cancel any pending auto-render timer to prevent the block from
+  // being committed to rendered mode while the inline popup is open.
+  if (blockRenderTimer) {
+    clearTimeout(blockRenderTimer);
+    blockRenderTimer = null;
+  }
   clearInlineAcceptedHighlight();
   savedSelectionRange = null;
   inlineIsSelectionMode.value = false;
