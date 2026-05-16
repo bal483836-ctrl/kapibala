@@ -2160,42 +2160,75 @@ function shouldUseLinePreview(before: string, after: string, preview: string) {
   return cursorAtEmptyBlock || (cursorAtParagraphEnd && previewLooksStandalone);
 }
 
+let savedRenderedHtml: string | null = null;
+let savedRenderedBlockIdx: number | null = null;
+
 /**
- * Wrap the browser selection range with a highlight span directly in the rendered DOM.
- * This avoids switching to source mode and losing the visual selection.
+ * Inject highlight into block.rendered via Vue reactive data.
+ * This ensures the highlight survives Vue's v-html patching.
  */
 function wrapSelectionWithHighlight(range: Range) {
-  try {
-    // Use surroundContents for simple single-node selections
-    const span = document.createElement("span");
-    span.className = "inline-selection-lock inline-selection-lock--injected";
-    // For complex selections spanning multiple nodes, use extractContents + appendChild
-    const contents = range.extractContents();
-    span.appendChild(contents);
-    range.insertNode(span);
-    // Clear browser selection so it doesn't interfere visually
-    window.getSelection()?.removeAllRanges();
-  } catch {
-    // Fallback: if wrapping fails, just clear selection (highlight won't persist)
-    window.getSelection()?.removeAllRanges();
+  const blockIdx = inlinePreviewAnchor.blockIndex;
+  if (typeof blockIdx !== "number") return;
+  const block = editorBlocks.value[blockIdx];
+  if (!block) return;
+
+  // Save original rendered HTML for restoration
+  savedRenderedHtml = block.rendered || "";
+  savedRenderedBlockIdx = blockIdx;
+
+  // Get the rendered block element and find the selected text within it
+  const blockEl = editorRef.value?.querySelector(
+    `[data-block-index="${blockIdx}"] .block-rendered, [data-block-index="${blockIdx}"] .block-heading`,
+  ) as HTMLElement | null;
+
+  if (blockEl && blockEl.contains(range.commonAncestorContainer)) {
+    // Use the live DOM to wrap selection, then read back the innerHTML
+    try {
+      const span = document.createElement("span");
+      span.className = "inline-selection-lock inline-selection-lock--injected";
+      const contents = range.extractContents();
+      span.appendChild(contents);
+      range.insertNode(span);
+      // Update block.rendered with the modified HTML so Vue keeps it
+      block.rendered = blockEl.innerHTML;
+    } catch {
+      // Fallback: try string-based injection
+      const selectedText = inlineSelection.value;
+      if (selectedText && savedRenderedHtml.includes(escapeInlineHtml(selectedText))) {
+        block.rendered = savedRenderedHtml.replace(
+          escapeInlineHtml(selectedText),
+          `<span class="inline-selection-lock inline-selection-lock--injected">${escapeInlineHtml(selectedText)}</span>`,
+        );
+      }
+    }
+  } else {
+    // Fallback: string-based injection into rendered HTML
+    const selectedText = inlineSelection.value;
+    const escapedSelected = escapeInlineHtml(selectedText);
+    if (selectedText && savedRenderedHtml.includes(escapedSelected)) {
+      block.rendered = savedRenderedHtml.replace(
+        escapedSelected,
+        `<span class="inline-selection-lock inline-selection-lock--injected">${escapedSelected}</span>`,
+      );
+    }
   }
+  // Clear browser native selection
+  window.getSelection()?.removeAllRanges();
 }
 
 /**
- * Remove injected highlight spans from rendered DOM, restoring original structure.
+ * Restore original rendered HTML, removing injected highlight.
  */
 function unwrapSelectionHighlight() {
-  const injected = editorRef.value?.querySelectorAll(".inline-selection-lock--injected");
-  if (!injected) return;
-  injected.forEach((span) => {
-    const parent = span.parentNode;
-    if (!parent) return;
-    while (span.firstChild) {
-      parent.insertBefore(span.firstChild, span);
+  if (savedRenderedBlockIdx !== null && savedRenderedHtml !== null) {
+    const block = editorBlocks.value[savedRenderedBlockIdx];
+    if (block) {
+      block.rendered = savedRenderedHtml;
     }
-    parent.removeChild(span);
-    parent.normalize(); // merge adjacent text nodes
-  });
+    savedRenderedHtml = null;
+    savedRenderedBlockIdx = null;
+  }
 }
 
 function renderRichInlinePreview() {
@@ -2212,14 +2245,24 @@ function renderRichInlinePreview() {
   inlinePreviewDisplayMode.value = isLinePreview ? "line" : "inline";
 
   if (inlinePreviewAnchor.fromRenderedSelection) {
-    // For rendered-mode selections, update the injected highlight span in-place
-    const injectedSpan = editorRef.value?.querySelector(".inline-selection-lock--injected") as HTMLElement | null;
-    if (!injectedSpan) return;
+    // For rendered-mode selections, update block.rendered reactively
+    if (typeof blockIdx !== "number" || savedRenderedHtml === null) return;
+    const block = editorBlocks.value[blockIdx];
+    if (!block) return;
     const previewHtml = preview
       ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
       : "";
     const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
-    injectedSpan.innerHTML = `${escapeInlineHtml(selected)}${spacer}${previewHtml}`;
+    const highlightHtml = `<span class="inline-selection-lock inline-selection-lock--injected">${escapeInlineHtml(selected)}${spacer}${previewHtml}</span>`;
+    // Replace the selected text in the original rendered HTML with highlighted version
+    const selectedText = inlineSelection.value;
+    const escapedSelected = escapeInlineHtml(selectedText);
+    if (savedRenderedHtml.includes(escapedSelected)) {
+      block.rendered = savedRenderedHtml.replace(escapedSelected, highlightHtml);
+    } else {
+      // Fallback: try to find in the rendered HTML as-is (for markdown-rendered content)
+      block.rendered = savedRenderedHtml.replace(selectedText, highlightHtml);
+    }
     return;
   }
 
@@ -4060,7 +4103,7 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   color: var(--tx2);
   line-height: 1.8;
-  padding: 0;
+  padding: 2px 0;
   outline: none;
   white-space: pre-wrap;
   word-break: break-word;
@@ -4090,7 +4133,6 @@ onBeforeUnmount(() => {
 
 /* Rendered blocks */
 .block-rendered {
-  transition: color 0.12s;
   border-radius: 0;
   padding: 2px 0;
 }
@@ -4117,8 +4159,10 @@ onBeforeUnmount(() => {
   color: var(--tx2);
 }
 .block-empty {
-  height: 1.5em;
+  height: calc(13.5px * 1.8);
+  padding: 2px 0;
   cursor: text;
+  box-sizing: content-box;
 }
 .block-list {
   margin: 4px 0;
@@ -4438,7 +4482,7 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   color: var(--tx2);
   line-height: 1.8;
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
 .block-rendered :deep(strong) {
   color: var(--al);
