@@ -104,72 +104,81 @@ export function registerSearchRoutes(app: FastifyInstance) {
         .sort((a, b) => b._score - a._score || b.score - a.score || +b.createdAt - +a.createdAt)
     }
 
+    const safePart = async <T>(context: string, run: () => Promise<T[]>): Promise<T[]> => {
+      try {
+        return await run()
+      } catch (error) {
+        app.log.warn({ err: error, context }, 'search part failed, returning empty result set')
+        return []
+      }
+    }
+
     // Use Prisma-only search by default. The previous PostgreSQL tsvector/trigram SQL can leave
     // TiDB/PostgreSQL-compatible connections in an aborted transaction state and surface as 503.
-    const notesPromise = shouldQuery('notes') ? fallbackNotes() : Promise.resolve([])
-    const postsPromise = shouldQuery('posts') ? fallbackPosts() : Promise.resolve([])
+    const notesPromise = shouldQuery('notes') ? safePart('search.notes', fallbackNotes) : Promise.resolve([])
+    const postsPromise = shouldQuery('posts') ? safePart('search.posts', fallbackPosts) : Promise.resolve([])
 
-    // Remaining resource types also use Prisma contains filters.
+    // Each resource partition is isolated so a stale optional table/column cannot fail the whole search UI.
     const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services, ideas] = await Promise.all([
       notesPromise,
       postsPromise,
 
       shouldQuery('users')
-        ? app.prisma.user.findMany({
+        ? safePart('search.users', () => app.prisma.user.findMany({
             where: { OR: [{ nickname: ilike }, { username: ilike }, { bio: ilike }] },
             take: 5
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('tools')
-        ? app.prisma.tool.findMany({
+        ? safePart('search.tools', () => app.prisma.tool.findMany({
             where: { OR: [{ name: ilike }, { description: ilike }, { tagline: ilike }] },
             take: 6
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('models')
-        ? app.prisma.model.findMany({
+        ? safePart('search.models', () => app.prisma.model.findMany({
             where: { OR: [{ displayName: ilike }, { description: ilike }] },
             take: 5
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('datasets')
-        ? app.prisma.dataset.findMany({
+        ? safePart('search.datasets', () => app.prisma.dataset.findMany({
             where: { OR: [{ name: ilike }, { description: ilike }] },
             take: 5
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('videos')
-        ? app.prisma.video.findMany({
+        ? safePart('search.videos', () => app.prisma.video.findMany({
             where: { OR: [{ title: ilike }, { description: ilike }] },
             take: 6,
             include: { author: true },
             orderBy: { viewsCount: 'desc' }
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('skills')
-        ? app.prisma.skill.findMany({
+        ? safePart('search.skills', () => app.prisma.skill.findMany({
             where: { OR: [{ name: ilike }, { description: ilike }] },
             take: 6,
             include: { author: true },
             orderBy: { downloadsCount: 'desc' }
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('mcp')
-        ? app.prisma.mcpServer.findMany({
+        ? safePart('search.mcp', () => app.prisma.mcpServer.findMany({
             where: { OR: [{ name: ilike }, { description: ilike }] },
             take: 6,
             include: { author: true }
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('services')
-        ? app.prisma.service.findMany({
+        ? safePart('search.services', () => app.prisma.service.findMany({
             where: {
               status: 'ACTIVE',
               reviewStatus: 'approved',
@@ -178,11 +187,11 @@ export function registerSearchRoutes(app: FastifyInstance) {
             take: 6,
             include: { author: true },
             orderBy: { ordersCount: 'desc' }
-          })
+          }))
         : Promise.resolve([]),
 
       shouldQuery('ideas')
-        ? app.prisma.idea.findMany({
+        ? safePart('search.ideas', () => app.prisma.idea.findMany({
             where: {
               publishedAt: { not: null },
               OR: [{ name: ilike }, { description: ilike }, { tagline: ilike }]
@@ -190,7 +199,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
             take: 8,
             include: { author: true },
             orderBy: [{ score: 'desc' }, { likesCount: 'desc' }]
-          })
+          }))
         : Promise.resolve([])
     ])
 
