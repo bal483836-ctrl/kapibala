@@ -982,7 +982,7 @@ function focusBlock(index: number) {
     ) as HTMLElement | null;
     if (el) {
       el.innerText = editorBlocks.value[index]?.raw || "";
-      el.focus();
+      el.focus({ preventScroll: true });
       // Place cursor at end
       const range = document.createRange();
       const sel = window.getSelection();
@@ -1003,7 +1003,7 @@ function focusBlockAtStart(index: number) {
     ) as HTMLElement | null;
     if (el) {
       el.innerText = editorBlocks.value[index]?.raw || "";
-      el.focus();
+      el.focus({ preventScroll: true });
       const range = document.createRange();
       const sel = window.getSelection();
       range.selectNodeContents(el);
@@ -1061,10 +1061,19 @@ function commitBlockToRendered(index: number) {
   rebuildBlocks();
 }
 
-/* Click on empty editor surface area → focus the last block */
-function onEditorSurfaceClick() {
-  if (editorBlocks.value.length > 0) {
-    focusBlock(editorBlocks.value.length - 1);
+/* Click on empty editor surface area → focus the last block only if click is below all blocks */
+function onEditorSurfaceClick(e: MouseEvent) {
+  if (editorBlocks.value.length === 0) return;
+  const lastIdx = editorBlocks.value.length - 1;
+  const lastBlockEl = editorRef.value?.querySelector(
+    `[data-block-index="${lastIdx}"]`,
+  ) as HTMLElement | null;
+  if (lastBlockEl) {
+    const lastRect = lastBlockEl.getBoundingClientRect();
+    // Only focus last block if click is below the last block's bottom edge
+    if (e.clientY > lastRect.bottom) {
+      focusBlock(lastIdx);
+    }
   }
 }
 
@@ -2810,7 +2819,7 @@ function backToInput() {
   inlineErr.value = "";
   clearInlinePreview(true);
   nextTick(() => {
-    inlineTextareaRef.value?.focus();
+    inlineTextareaRef.value?.focus({ preventScroll: true });
     autoResizeInline();
   });
 }
@@ -3415,9 +3424,9 @@ onBeforeUnmount(() => {
               class="escr"
               @drop.prevent="handleEditorDrop"
               @dragover.prevent
-              @click.self="onEditorSurfaceClick"
+              @click.self="onEditorSurfaceClick($event)"
             >
-              <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef" @click.self="onEditorSurfaceClick">
+              <div class="ein block-editor-surface block-editor-surface--single" ref="editorRef" @click.self="onEditorSurfaceClick($event)">
                 <div
                   v-for="(block, index) in editorBlocks"
                   :key="block.id"
