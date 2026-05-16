@@ -270,6 +270,123 @@ let cleanupResize: (() => void) | null = null;
 let suppressAutoSave = false;
 
 /* ═══════════════════════════════════════════════════════════
+   Undo / Redo (content-level snapshots)
+   ═══════════════════════════════════════════════════════════ */
+interface UndoSnapshot {
+  title: string;
+  content: string;
+}
+
+const UNDO_MAX = 200;
+const undoStack: UndoSnapshot[] = [];
+const redoStack: UndoSnapshot[] = [];
+let undoLastPushedContent = "";
+let undoLastPushedTitle = "";
+let isUndoRedoApplying = false;
+let undoDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Reset undo/redo stacks (called when switching notes) */
+function resetUndoHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  undoLastPushedContent = content.value;
+  undoLastPushedTitle = title.value;
+  if (undoDebounceTimer) {
+    clearTimeout(undoDebounceTimer);
+    undoDebounceTimer = null;
+  }
+}
+
+/** Push a snapshot onto the undo stack (debounced to avoid flooding during fast typing) */
+function pushUndoSnapshot(immediate = false) {
+  if (isUndoRedoApplying) return;
+  const currentContent = content.value;
+  const currentTitle = title.value;
+  // Skip if nothing changed since last push
+  if (currentContent === undoLastPushedContent && currentTitle === undoLastPushedTitle) return;
+
+  const doPush = () => {
+    // Double-check after debounce
+    if (content.value === undoLastPushedContent && title.value === undoLastPushedTitle) return;
+    undoStack.push({ title: undoLastPushedTitle, content: undoLastPushedContent });
+    if (undoStack.length > UNDO_MAX) undoStack.shift();
+    redoStack.length = 0; // clear redo on new edit
+    undoLastPushedContent = content.value;
+    undoLastPushedTitle = title.value;
+  };
+
+  if (immediate) {
+    if (undoDebounceTimer) {
+      clearTimeout(undoDebounceTimer);
+      undoDebounceTimer = null;
+    }
+    doPush();
+  } else {
+    if (undoDebounceTimer) clearTimeout(undoDebounceTimer);
+    undoDebounceTimer = setTimeout(doPush, 400);
+  }
+}
+
+/** Apply undo: restore previous snapshot */
+function applyUndo() {
+  // Flush any pending debounced snapshot first
+  if (undoDebounceTimer) {
+    clearTimeout(undoDebounceTimer);
+    undoDebounceTimer = null;
+  }
+  // If current state differs from last pushed, push it before undo
+  if (content.value !== undoLastPushedContent || title.value !== undoLastPushedTitle) {
+    undoStack.push({ title: undoLastPushedTitle, content: undoLastPushedContent });
+    if (undoStack.length > UNDO_MAX) undoStack.shift();
+    undoLastPushedContent = content.value;
+    undoLastPushedTitle = title.value;
+  }
+  if (undoStack.length === 0) return;
+  const snapshot = undoStack.pop()!;
+  redoStack.push({ title: title.value, content: content.value });
+  isUndoRedoApplying = true;
+  title.value = snapshot.title;
+  content.value = snapshot.content;
+  undoLastPushedContent = snapshot.content;
+  undoLastPushedTitle = snapshot.title;
+  // In rich mode, rebuild blocks from restored content
+  if (isRichSingleMode.value) {
+    focusedBlockIndex.value = null;
+    rebuildBlocks();
+  }
+  nextTick(() => {
+    isUndoRedoApplying = false;
+    // Sync source textarea if in source mode
+    if (!isRichSingleMode.value && sourceEditorRef.value) {
+      sourceEditorRef.value.value = content.value;
+    }
+  });
+}
+
+/** Apply redo: restore next snapshot */
+function applyRedo() {
+  if (redoStack.length === 0) return;
+  const snapshot = redoStack.pop()!;
+  undoStack.push({ title: title.value, content: content.value });
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+  isUndoRedoApplying = true;
+  title.value = snapshot.title;
+  content.value = snapshot.content;
+  undoLastPushedContent = snapshot.content;
+  undoLastPushedTitle = snapshot.title;
+  if (isRichSingleMode.value) {
+    focusedBlockIndex.value = null;
+    rebuildBlocks();
+  }
+  nextTick(() => {
+    isUndoRedoApplying = false;
+    if (!isRichSingleMode.value && sourceEditorRef.value) {
+      sourceEditorRef.value.value = content.value;
+    }
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════
    Helpers
    ═══════════════════════════════════════════════════════════ */
 function sortFoldersByTree(items: NoteFolder[]) {
@@ -1300,6 +1417,10 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     const block = editorBlocks.value[index];
     if (block?.type === "code") return;
     event.preventDefault();
+    // Snapshot before structural change so Ctrl+Z can restore
+    syncBlockContent(index, false);
+    flushBlocksToContent();
+    pushUndoSnapshot(true);
     // Get cursor position and split
     const el = event.target as HTMLElement;
     const sel = window.getSelection();
@@ -1331,6 +1452,10 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       const range = sel.getRangeAt(0);
       if (range.startOffset === 0 && range.collapsed && index > 0) {
         event.preventDefault();
+        // Snapshot before structural change so Ctrl+Z can restore
+        syncBlockContent(index, false);
+        flushBlocksToContent();
+        pushUndoSnapshot(true);
         focusedBlockIndex.value = null;
         const prevRaw = editorBlocks.value[index - 1].raw;
         const currentRaw = el.innerText || editorBlocks.value[index].raw;
@@ -1486,6 +1611,7 @@ async function openNote(note: Note) {
     saveTimer = null;
   }
   suppressAutoSave = false;
+  resetUndoHistory();
   // Do NOT use router.replace here — it causes component remount and state loss
   // URL is only updated on initial load via loadNotes
   nextTick(() => {
@@ -2032,6 +2158,7 @@ async function autoSave() {
 watch([title, content], () => {
   if (!active.value) return;
   if (suppressAutoSave) return;
+  pushUndoSnapshot();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(autoSave, 900);
 });
@@ -2094,6 +2221,7 @@ function runGhostStream() {
 
 function acceptGhost() {
   if (!ghostEnabled || !ghostText.value) return;
+  pushUndoSnapshot(true);
   content.value = content.value + ghostText.value;
   ghostText.value = "";
   ghostVisible.value = false;
@@ -2902,6 +3030,8 @@ function acceptInlineResult() {
     closeInlinePopup();
     return;
   }
+  // Snapshot before AI result is applied so Ctrl+Z can revert
+  pushUndoSnapshot(true);
   inlineHistory.value.push({ role: "user", content: inlinePrompt.value.trim() });
   inlineHistory.value.push({ role: "assistant", content: text });
   inlineHistory.value = inlineHistory.value.slice(-8);
@@ -3306,6 +3436,25 @@ function bindGlobalHotkeys() {
       ) as HTMLTextAreaElement | null;
       if (document.activeElement === textarea) editorRef.value?.focus();
       else textarea?.focus();
+    }
+    // Ctrl+Z / Cmd+Z: Undo
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && (event.key === "z" || event.key === "Z") && !event.altKey) {
+      event.preventDefault();
+      // In rich mode, flush current block content before undo
+      if (isRichSingleMode.value && focusedBlockIndex.value !== null) {
+        flushBlocksToContent();
+      }
+      applyUndo();
+      return;
+    }
+    // Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y / Cmd+Y: Redo
+    if (
+      ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === "z" || event.key === "Z")) ||
+      ((event.ctrlKey || event.metaKey) && !event.shiftKey && (event.key === "y" || event.key === "Y"))
+    ) {
+      event.preventDefault();
+      applyRedo();
+      return;
     }
     // Alt+I global
     if (
