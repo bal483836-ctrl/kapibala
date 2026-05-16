@@ -2070,10 +2070,10 @@ function repositionInlinePopup() {
   const rect = popup.getBoundingClientRect();
   const host = editorWrapRef.value || document.querySelector(".escr");
   const hostRect = host?.getBoundingClientRect();
-  const minLeft = (hostRect?.left ?? 12) + 12;
-  const maxLeft = Math.max(minLeft, (hostRect?.right ?? window.innerWidth) - rect.width - 12);
-  const minTop = (hostRect?.top ?? 12) + 12;
-  const maxTop = Math.max(minTop, Math.min(window.innerHeight - rect.height - 12, (hostRect?.bottom ?? window.innerHeight) - rect.height - 12));
+  const minLeft = hostRect?.left ?? 0;
+  const maxLeft = Math.max(minLeft, (hostRect?.right ?? window.innerWidth) - rect.width);
+  const minTop = hostRect?.top ?? 0;
+  const maxTop = Math.max(minTop, Math.min(window.innerHeight - rect.height, (hostRect?.bottom ?? window.innerHeight) - rect.height));
   const currentLeft = parseFloat(inlineStyle.value.left || `${rect.left}`);
   const currentTop = parseFloat(inlineStyle.value.top || `${rect.top}`);
   inlineStyle.value = {
@@ -2463,7 +2463,7 @@ function captureNoSelectionAnchor() {
 function positionInlinePopup(anchorRect?: DOMRect | null) {
   const editorEl = editorWrapRef.value || document.querySelector(".escr");
   const POPUP_WIDTH = 438;
-  const POPUP_EST_HEIGHT = 72;
+  const POPUP_EST_HEIGHT = 44;
   let top = 160;
   let left = 120;
   if (editorEl) {
@@ -2471,7 +2471,7 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
     top = rect.top + 80;
     left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
     if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
-      top = anchorRect.bottom + 8;
+      top = anchorRect.bottom + 2;
       left = anchorRect.left;
     } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
       const taRect = sourceEditorRef.value.getBoundingClientRect();
@@ -2483,14 +2483,15 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
       ) as HTMLElement | null;
       if (el) {
         const blockRect = el.getBoundingClientRect();
-        top = blockRect.bottom + 8;
-        left = Math.max(blockRect.left, rect.left + 8);
+        top = blockRect.bottom + 2;
+        left = blockRect.left;
       }
     }
-    const minLeft = rect.left + 4;
-    const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH - 4);
-    const minTop = rect.top + 4;
-    const maxTop = Math.max(minTop, Math.min(window.innerHeight - POPUP_EST_HEIGHT - 12, rect.bottom - POPUP_EST_HEIGHT - 12));
+    /* Clamp: ensure popup stays fully within editor bounds, no clipping */
+    const minLeft = rect.left;
+    const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH);
+    const minTop = rect.top;
+    const maxTop = Math.max(minTop, Math.min(window.innerHeight - POPUP_EST_HEIGHT, rect.bottom - POPUP_EST_HEIGHT));
     top = Math.max(minTop, Math.min(maxTop, top));
     left = Math.max(minLeft, Math.min(maxLeft, left));
   }
@@ -3745,8 +3746,8 @@ onBeforeUnmount(() => {
           v-model="inlinePrompt"
           :placeholder="
             inlineIsSelectionMode
-              ? '描述如何处理选中文字，如：润色、翻译、扩写...'
-              : '描述要在光标处生成的内容...'
+              ? '告诉 AI 如何处理选中文字...'
+              : '告诉 AI 要在光标处插入什么内容...'
           "
           @input="autoResizeInline"
         ></textarea>
@@ -4604,7 +4605,7 @@ onBeforeUnmount(() => {
   z-index: 600;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   padding: 0;
   background: transparent;
   border: none;
@@ -4625,25 +4626,19 @@ onBeforeUnmount(() => {
 .iap-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 39px;
-  padding: 5px 7px;
-  background: #fbfbfa;
-  border: 1px solid rgba(63, 64, 64, 0.72);
-  border-radius: 8px;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.92) inset,
-    0 1px 2px rgba(35, 31, 27, 0.08),
-    0 7px 20px rgba(35, 31, 27, 0.10);
-  transition: border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+  gap: 8px;
+  height: 42px;
+  padding: 6px 10px;
+  background: #faf9f7;
+  border: 1px solid rgba(180, 175, 168, 0.6);
+  border-radius: 14px;
+  box-shadow: none;
+  transition: border-color 0.12s ease, background 0.12s ease;
 }
 .iap-bar:focus-within {
   background: #ffffff;
-  border-color: rgba(48, 49, 49, 0.86);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 1) inset,
-    0 0 0 2px rgba(31, 33, 36, 0.08),
-    0 8px 22px rgba(35, 31, 27, 0.12);
+  border-color: rgba(140, 136, 130, 0.7);
+  box-shadow: none;
 }
 .iap-plus,
 .iap-send {
@@ -4651,31 +4646,30 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: 999px;
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   transition: transform 0.1s ease, opacity 0.1s ease, background 0.12s ease, border-color 0.12s ease;
 }
 .iap-plus {
-  background: #ffffff;
-  color: #202124;
-  border: 1px solid rgba(31, 33, 36, 0.92);
-  font-size: 18px;
+  background: transparent;
+  color: #5a5650;
+  border: 1.5px solid rgba(140, 136, 130, 0.6);
+  font-size: 16px;
 }
 .iap-plus:hover:not(:disabled) {
-  transform: scale(1.04);
-  background: #f3f0ea;
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(100, 96, 90, 0.7);
 }
 .iap-send {
-  margin-left: 5px;
-  background: #b6b8bb;
+  background: #c8c5c0;
   color: #ffffff;
-  border: 1px solid #abadb0;
+  border: none;
   font-size: 0;
   position: relative;
 }
@@ -4689,12 +4683,11 @@ onBeforeUnmount(() => {
   transform: translateX(1px);
 }
 .iap-send:hover:not(:disabled) {
-  transform: scale(1.04);
-  background: #9ca0a4;
+  background: #a8a5a0;
 }
 .iap-plus:disabled,
 .iap-send:disabled {
-  opacity: 0.62;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 .iap-inp {
@@ -4705,17 +4698,16 @@ onBeforeUnmount(() => {
   padding: 2px 0 1px;
   background: transparent;
   border: none;
-  border-right: 1px solid rgba(194, 194, 194, 0.88);
   outline: none;
   resize: none;
   overflow-y: auto;
   font-family: inherit;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 1.5;
   color: #3f3f3d;
 }
 .iap-inp::placeholder {
-  color: rgba(97, 101, 105, 0.52);
+  color: rgba(120, 115, 108, 0.55);
 }
 .iap-files {
   display: flex;
@@ -4734,7 +4726,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   color: #6f6258;
   font-size: 11px;
-  box-shadow: 0 1px 2px rgba(82, 70, 60, 0.06);
+  box-shadow: none;
 }
 .iap-file-name {
   overflow: hidden;
