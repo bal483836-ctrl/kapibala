@@ -2468,44 +2468,101 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
   let left = 120;
   if (editorEl) {
     const rect = editorEl.getBoundingClientRect();
-    top = rect.top + 80;
-    left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
+
+    /* ── Step 1: Try to get a precise caret/selection rect ── */
+    let resolved = false;
+
+    // Case A: anchorRect provided (selection mode — from savedSelectionRange or textarea rect)
     if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
       top = anchorRect.bottom + 2;
       left = anchorRect.left;
-    } else if (inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
-      /* Source mode: try to get caret coordinates via a temporary range */
-      const taRect = sourceEditorRef.value.getBoundingClientRect();
-      top = taRect.top + 36;
-      left = taRect.left + 40;
-    } else if (inlineCursorSnap.kind === "rich") {
-      /* Rich mode: get cursor caret rect for precise horizontal positioning */
-      const sel = window.getSelection();
-      let caretRect: DOMRect | null = null;
-      if (sel && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        const rects = range.getClientRects();
-        if (rects.length > 0) {
-          caretRect = rects[rects.length - 1];
+      resolved = true;
+    }
+
+    // Case B: Rich mode — use the focused block's .block-source element to get caret position
+    if (!resolved && inlineCursorSnap.kind === "rich" && typeof inlineCursorSnap.blockIndex === "number") {
+      const blockEl = editorRef.value?.querySelector(
+        `[data-block-index="${inlineCursorSnap.blockIndex}"]`,
+      ) as HTMLElement | null;
+      const sourceEl = blockEl?.querySelector(".block-source") as HTMLElement | null;
+
+      if (sourceEl) {
+        // Try to place a zero-width range at the known offset to get precise caret coordinates
+        const offset = inlineCursorSnap.blockOffset ?? 0;
+        let caretRect: DOMRect | null = null;
+
+        try {
+          const walker = document.createTreeWalker(sourceEl, NodeFilter.SHOW_TEXT);
+          let remaining = offset;
+          let node = walker.nextNode() as Text | null;
+          while (node) {
+            if (remaining <= node.data.length) {
+              const tempRange = document.createRange();
+              tempRange.setStart(node, remaining);
+              tempRange.collapse(true);
+              const rects = tempRange.getClientRects();
+              if (rects.length > 0) {
+                caretRect = rects[0];
+              }
+              break;
+            }
+            remaining -= node.data.length;
+            node = walker.nextNode() as Text | null;
+          }
+          // If offset is beyond all text nodes, use end of last text node
+          if (!caretRect && sourceEl.childNodes.length > 0) {
+            const lastRange = document.createRange();
+            lastRange.selectNodeContents(sourceEl);
+            lastRange.collapse(false);
+            const lastRects = lastRange.getClientRects();
+            if (lastRects.length > 0) caretRect = lastRects[lastRects.length - 1];
+          }
+        } catch (_) { /* ignore */ }
+
+        if (caretRect && caretRect.height > 0 && caretRect.top > 0) {
+          top = caretRect.bottom + 2;
+          left = caretRect.left;
+          resolved = true;
         } else {
-          caretRect = range.getBoundingClientRect();
+          // Fallback: use block element bottom
+          const blockRect = (blockEl as HTMLElement).getBoundingClientRect();
+          if (blockRect.height > 0) {
+            top = blockRect.bottom + 2;
+            left = blockRect.left;
+            resolved = true;
+          }
         }
-      }
-      if (caretRect && caretRect.height > 0) {
-        top = caretRect.bottom + 2;
-        left = caretRect.left;
-      } else {
-        const el = editorRef.value?.querySelector(
-          `[data-block-index="${inlineCursorSnap.blockIndex}"]`,
-        ) as HTMLElement | null;
-        if (el) {
-          const blockRect = el.getBoundingClientRect();
+      } else if (blockEl) {
+        const blockRect = blockEl.getBoundingClientRect();
+        if (blockRect.height > 0) {
           top = blockRect.bottom + 2;
           left = blockRect.left;
+          resolved = true;
         }
       }
     }
-    /* Clamp: ensure popup stays fully within editor bounds, no clipping */
+
+    // Case C: Source mode (textarea)
+    if (!resolved && inlineCursorSnap.kind === "source" && sourceEditorRef.value) {
+      const ta = sourceEditorRef.value;
+      const taRect = ta.getBoundingClientRect();
+      // Estimate caret vertical position from line number
+      const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+      const lineNum = inlineCursorSnap.lineNumber ?? 1;
+      const scrollTop = ta.scrollTop;
+      const paddingTop = parseFloat(getComputedStyle(ta).paddingTop) || 0;
+      top = taRect.top + paddingTop + (lineNum * lineHeight) - scrollTop + 2;
+      left = taRect.left + 16;
+      resolved = true;
+    }
+
+    // Case D: Fallback — center horizontally in editor
+    if (!resolved) {
+      top = rect.top + 80;
+      left = rect.left + Math.max(16, (rect.width - POPUP_WIDTH) / 2);
+    }
+
+    /* ── Step 2: Clamp to editor bounds — no clipping ── */
     const minLeft = rect.left;
     const maxLeft = Math.max(minLeft, rect.right - POPUP_WIDTH);
     const minTop = rect.top;
