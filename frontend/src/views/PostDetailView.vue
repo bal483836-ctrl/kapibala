@@ -349,11 +349,7 @@ async function confirmRewardPost(payload: { points: number; amount: number; mess
 }
 
 async function toggleAuthorFollow() {
-  if (!post.value?.author?.id || followSubmitting.value) return
-  if (isSelfAuthor.value) {
-    router.push({ name: 'author', params: { id: post.value.author.id } })
-    return
-  }
+  if (!post.value?.author?.id || followSubmitting.value || isSelfAuthor.value) return
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   try {
     followSubmitting.value = true
@@ -835,7 +831,7 @@ function authorColor(name: string): string {
               <div class="auth-stat-label">粉丝</div>
             </div>
           </div>
-          <button class="btn btn-p btn-sm auth-follow" :class="{ 'btn-g': authorFollowed || isSelfAuthor }" :disabled="followSubmitting" @click="toggleAuthorFollow()">{{ followSubmitting ? '处理中...' : isSelfAuthor ? '个人主页' : authorFollowed ? '已关注' : '关注' }}</button>
+          <button v-if="!isSelfAuthor" class="btn btn-p btn-sm auth-follow" :class="{ 'btn-g': authorFollowed }" :disabled="followSubmitting" @click="toggleAuthorFollow()">{{ followSubmitting ? '处理中...' : authorFollowed ? '已关注' : '关注' }}</button>
 
           <!-- TA 的其他文章 -->
           <div class="acmore">
