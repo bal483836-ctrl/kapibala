@@ -1012,6 +1012,8 @@ function scrollBlockIntoView(index: number) {
 
 /* Focus a block → show source; blur → re-render */
 function focusBlock(index: number) {
+  // When inline AI popup is open, prevent switching blocks to preserve selection highlight
+  if (inlinePopupVisible.value) return;
   focusedBlockIndex.value = index;
   nextTick(() => {
     const el = editorRef.value?.querySelector(
@@ -1033,6 +1035,8 @@ function focusBlock(index: number) {
 
 /** Focus a block and place cursor at the start (used for ArrowDown navigation) */
 function focusBlockAtStart(index: number) {
+  // When inline AI popup is open, prevent switching blocks to preserve selection highlight
+  if (inlinePopupVisible.value) return;
   focusedBlockIndex.value = index;
   nextTick(() => {
     const el = editorRef.value?.querySelector(
@@ -1100,6 +1104,7 @@ function commitBlockToRendered(index: number) {
 
 /* Click on empty editor surface area → focus the last block only if click is below all blocks */
 function onEditorSurfaceClick(e: MouseEvent) {
+  if (inlinePopupVisible.value) return;
   if (editorBlocks.value.length === 0) return;
   const lastIdx = editorBlocks.value.length - 1;
   const lastBlockEl = editorRef.value?.querySelector(
