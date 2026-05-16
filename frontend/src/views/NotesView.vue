@@ -976,30 +976,37 @@ function blocksToMarkdown(blocks: EditorBlock[]): string {
 /**
  * Scroll the target block into the visible area of the editor scroll container
  * only when it is outside the viewport (i.e. not always scrolling on every arrow key).
+ * Uses double-nextTick to ensure the DOM has fully updated after focusBlock/focusBlockAtStart.
  */
 function scrollBlockIntoView(index: number) {
+  // Double nextTick: first tick lets Vue patch the DOM (v-if switch from rendered to source),
+  // second tick ensures layout has been recalculated with the new element dimensions.
   nextTick(() => {
-    const blockEl = editorRef.value?.querySelector(
-      `[data-block-index="${index}"]`,
-    ) as HTMLElement | null;
-    if (!blockEl) return;
-    // Find the scrollable container (.escr)
-    const scrollContainer = blockEl.closest(".escr") as HTMLElement | null;
-    if (!scrollContainer) {
-      // Fallback: use native scrollIntoView with minimal movement
-      blockEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      return;
-    }
-    const containerRect = scrollContainer.getBoundingClientRect();
-    const blockRect = blockEl.getBoundingClientRect();
-    // Only scroll if the block is outside the visible area of the container
-    if (blockRect.bottom > containerRect.bottom) {
-      // Block is below the visible area — scroll down just enough
-      scrollContainer.scrollTop += blockRect.bottom - containerRect.bottom + 8;
-    } else if (blockRect.top < containerRect.top) {
-      // Block is above the visible area — scroll up just enough
-      scrollContainer.scrollTop -= containerRect.top - blockRect.top + 8;
-    }
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        const blockEl = editorRef.value?.querySelector(
+          `[data-block-index="${index}"]`,
+        ) as HTMLElement | null;
+        if (!blockEl) return;
+        // Find the scrollable container (.escr)
+        const scrollContainer = blockEl.closest(".escr") as HTMLElement | null;
+        if (!scrollContainer) {
+          blockEl.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        const containerRect = scrollContainer.getBoundingClientRect();
+        const blockRect = blockEl.getBoundingClientRect();
+        const margin = 16; // extra breathing room in px
+        // Only scroll if the block is outside the visible area of the container
+        if (blockRect.bottom > containerRect.bottom - margin) {
+          // Block is below the visible area — scroll down just enough
+          scrollContainer.scrollTop += blockRect.bottom - containerRect.bottom + margin;
+        } else if (blockRect.top < containerRect.top + margin) {
+          // Block is above the visible area — scroll up just enough
+          scrollContainer.scrollTop -= containerRect.top - blockRect.top + margin;
+        }
+      });
+    });
   });
 }
 
