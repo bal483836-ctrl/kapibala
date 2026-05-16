@@ -74,6 +74,63 @@ function buildSseHeaders(origin?: string) {
   return headers
 }
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return ''
+}
+
+const internalAiErrorPatterns = [
+  /EXECABORT/i,
+  /Transaction discarded/i,
+  /Prisma/i,
+  /\bP\d{4}\b/i,
+  /database/i,
+  /sql/i,
+  /mysql/i,
+  /tidb/i,
+  /unknown column/i,
+  /table .* doesn't exist/i,
+  /query.*failed/i,
+  /connection.*(refused|reset|closed)/i
+]
+
+function isInternalAiInfrastructureError(error: unknown): boolean {
+  const message = getErrorMessage(error).trim()
+  return Boolean(message) && internalAiErrorPatterns.some((pattern) => pattern.test(message))
+}
+
+function normalizeAiStreamError(error: unknown): string {
+  const message = getErrorMessage(error).trim()
+  if (!message) return 'AI 服务暂时不可用，请稍后重试。'
+
+  const userVisiblePatterns = [
+    /请先登录/,
+    /每日额度已用尽/,
+    /免费额度已用完/,
+    /钱包余额不足/,
+    /请前往「钱包」充值/
+  ]
+  if (userVisiblePatterns.some((pattern) => pattern.test(message))) {
+    return message.slice(0, 240)
+  }
+
+  if (isInternalAiInfrastructureError(error)) {
+    return 'AI 服务暂时不可用，请稍后重试。'
+  }
+
+  const providerPatterns = [/timeout/i, /network/i, /fetch/i, /api key/i, /unauthorized/i, /\b(401|403|429|500|502|503|504)\b/]
+  if (providerPatterns.some((pattern) => pattern.test(message))) {
+    return 'AI 服务暂时繁忙，请稍后重试。'
+  }
+
+  return message.length > 240 ? 'AI 服务暂时不可用，请稍后重试。' : message
+}
+
 function buildGhostMessages(prefix: string, suffix: string): ChatMessage[] {
   return [
     {
@@ -296,7 +353,12 @@ export function registerAiRoutes(app: FastifyInstance) {
         }
         throw err
       }
-      await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
+      try {
+        await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
+      } catch (error) {
+        if (!isInternalAiInfrastructureError(error)) throw error
+        app.log.warn({ err: error }, '[ai.chat.stream] metering precheck failed; continuing without quota precheck')
+      }
       await acquireConcurrencySlot(userId, expectedRoute.providerId)
 
       const { route, iterator, getText } = routeChatStream(body.messages, body.model, scene, abortController.signal)
@@ -312,7 +374,9 @@ export function registerAiRoutes(app: FastifyInstance) {
       const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
 
       reportProviderSuccess(route.providerId)
-      await commitUserAiQuotaUsage(app.prisma, req.user?.sub, route.providerId, totalTokens)
+      await commitUserAiQuotaUsage(app.prisma, req.user?.sub, route.providerId, totalTokens).catch((error) => {
+        app.log.warn({ err: error }, '[ai.chat.stream] quota commit failed; continuing stream completion')
+      })
       await recordAiUsageLog({
         prisma: app.prisma,
         userId: req.user?.sub,
@@ -351,7 +415,7 @@ export function registerAiRoutes(app: FastifyInstance) {
           complexity: expectedRoute.complexity
         }
       }).catch(() => undefined)
-      send({ error: (error as Error).message })
+      send({ error: normalizeAiStreamError(error) })
     } finally {
       releaseConcurrencySlot(userId)
       try { reply.raw.end() } catch { /* ignore */ }

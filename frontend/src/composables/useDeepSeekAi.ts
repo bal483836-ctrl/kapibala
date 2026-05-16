@@ -48,9 +48,65 @@ function canUseDirectFallback() {
   return DEEPSEEK_DIRECT_FALLBACK_ENABLED && Boolean(DEEPSEEK_DIRECT_KEY)
 }
 
+function extractAiErrorMessage(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message
+  if (error && typeof error === 'object') {
+    const object = error as Record<string, unknown>
+    const response = object.response as { data?: unknown } | undefined
+    if (response?.data && typeof response.data === 'object') {
+      const data = response.data as Record<string, unknown>
+      if (typeof data.message === 'string') return data.message
+      if (typeof data.error === 'string') return data.error
+    }
+    if (typeof object.message === 'string') return object.message
+  }
+  return ''
+}
+
+function normalizeAiClientError(error: unknown): string {
+  const message = extractAiErrorMessage(error).trim()
+  if (!message) return 'AI 搜索服务暂时不可用，请稍后重试。'
+
+  const userVisiblePatterns = [
+    /请先登录/,
+    /每日额度已用尽/,
+    /免费额度已用完/,
+    /钱包余额不足/,
+    /请前往「钱包」充值/
+  ]
+  if (userVisiblePatterns.some((pattern) => pattern.test(message))) {
+    return message.slice(0, 240)
+  }
+
+  const technicalPatterns = [
+    /EXECABORT/i,
+    /Transaction discarded/i,
+    /Prisma/i,
+    /\bP\d{4}\b/i,
+    /database/i,
+    /sql/i,
+    /mysql/i,
+    /tidb/i,
+    /unknown column/i,
+    /table .* doesn't exist/i,
+    /query.*failed/i,
+    /Stream error:/i,
+    /connection.*(refused|reset|closed)/i,
+    /network/i,
+    /fetch/i,
+    /timeout/i,
+    /\b(500|502|503|504)\b/
+  ]
+  if (technicalPatterns.some((pattern) => pattern.test(message))) {
+    return 'AI 搜索服务暂时不可用，请稍后重试。'
+  }
+
+  return message.length > 240 ? 'AI 搜索服务暂时不可用，请稍后重试。' : message
+}
+
 function throwBackendUnavailable(error: unknown): never {
-  const reason = error instanceof Error ? error.message : 'unknown error'
-  throw new Error(`AI 服务暂时不可用，请检查后端 DeepSeek 配置。原始错误：${reason}`)
+  throw new Error(normalizeAiClientError(error))
 }
 
 /* ── DeepSeek 浏览器端直连 fallback（仅显式启用时可用） ── */
@@ -235,7 +291,7 @@ export function aiChatStream(
     signal: controller.signal
   }).then(async (response) => {
     if (!response.ok || !response.body) {
-      onError(`Stream error: ${response.status}`)
+      onError(normalizeAiClientError(`Stream error: ${response.status}`))
       return
     }
     const reader = response.body.getReader()
@@ -264,7 +320,7 @@ export function aiChatStream(
             onDelta(parsed.delta)
           }
           if (parsed.error) {
-            onError(parsed.error)
+            onError(normalizeAiClientError(parsed.error))
             return
           }
         } catch {
@@ -274,7 +330,7 @@ export function aiChatStream(
     }
     if (fullText) onDone(fullText)
   }).catch((err) => {
-    if (err.name !== 'AbortError') onError(err.message || 'Stream failed')
+    if (err.name !== 'AbortError') onError(normalizeAiClientError(err))
   })
 
   return controller
