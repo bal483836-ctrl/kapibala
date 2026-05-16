@@ -3,11 +3,6 @@ import { cacheGet, cacheSet } from '../db/redis.js'
 import { getSearchCacheKey, normalizeSearchQuery } from '../lib/hot-path.js'
 import { publishTrackEvent } from '../services/community-events.js'
 
-// Minimum trigram similarity threshold for fuzzy matching
-const TRGM_THRESHOLD = 0.1
-
-type SearchLogger = { warn: (payload: unknown, message?: string) => void }
-
 function keywordScore(query: string, title?: string | null, excerpt?: string | null, tags?: string[] | null) {
   const q = query.trim().toLowerCase()
   if (!q) return 0
@@ -24,20 +19,6 @@ function keywordScore(query: string, title?: string | null, excerpt?: string | n
   if (normalizedTags.some((tag) => tag === q)) score += 3
   if (normalizedTags.some((tag) => tag.includes(q))) score += 1
   return score
-}
-
-async function withSearchFallback<T>(
-  promise: Promise<T>,
-  fallback: () => Promise<T>,
-  log: SearchLogger,
-  context: string
-): Promise<T> {
-  try {
-    return await promise
-  } catch (error) {
-    log.warn({ err: error, context }, 'hybrid search failed, falling back to Prisma search')
-    return fallback()
-  }
 }
 
 export function registerSearchRoutes(app: FastifyInstance) {
@@ -123,70 +104,12 @@ export function registerSearchRoutes(app: FastifyInstance) {
         .sort((a, b) => b._score - a._score || b.score - a.score || +b.createdAt - +a.createdAt)
     }
 
-    // Hybrid full-text search for SearchProjection (notes) with safe Prisma fallback.
-    const notesPromise = shouldQuery('notes')
-      ? withSearchFallback(
-          app.prisma.$queryRaw<any[]>`
-            SELECT
-              id, "sourceId", "sourceType", title, excerpt, tags, visibility, payload, "updatedAt",
-              (
-                ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
-                + similarity(title, ${rawQuery})
-              ) AS _score
-            FROM "SearchProjection"
-            WHERE
-              "sourceType" = 'note'
-              AND visibility = 'PUBLIC'
-              AND (
-                "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-                OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
-                OR title ILIKE ${'%' + rawQuery + '%'}
-                OR excerpt ILIKE ${'%' + rawQuery + '%'}
-              )
-            ORDER BY _score DESC, "updatedAt" DESC
-            LIMIT 6
-          `,
-          fallbackNotes,
-          app.log,
-          'search.notes'
-        )
-      : Promise.resolve([])
+    // Use Prisma-only search by default. The previous PostgreSQL tsvector/trigram SQL can leave
+    // TiDB/PostgreSQL-compatible connections in an aborted transaction state and surface as 503.
+    const notesPromise = shouldQuery('notes') ? fallbackNotes() : Promise.resolve([])
+    const postsPromise = shouldQuery('posts') ? fallbackPosts() : Promise.resolve([])
 
-    // Hybrid full-text search for Posts with safe Prisma fallback.
-    const postsPromise = shouldQuery('posts')
-      ? withSearchFallback(
-          app.prisma.$queryRaw<any[]>`
-            SELECT
-              p.id, p.title, p.excerpt, p.cover, p.tags, p.type,
-              p."likesCount", p."commentsCount", p."viewsCount", p."collectsCount",
-              p."createdAt", p.score,
-              u.id AS "authorId", u.nickname AS "authorNickname", u.avatar AS "authorAvatar",
-              (
-                ts_rank(p."searchVector", plainto_tsquery('simple', ${rawQuery})) * 3.0
-                + similarity(p.title, ${rawQuery})
-              ) AS _score
-            FROM "Post" p
-            LEFT JOIN "User" u ON u.id = p."authorId"
-            WHERE
-              p."deletedAt" IS NULL
-              AND p.visibility = 'PUBLIC'
-              AND p."reviewStatus" = 'approved'
-              AND (
-                p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-                OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
-                OR p.title ILIKE ${'%' + rawQuery + '%'}
-                OR p.excerpt ILIKE ${'%' + rawQuery + '%'}
-              )
-            ORDER BY _score DESC, p.score DESC, p."createdAt" DESC
-            LIMIT 10
-          `,
-          fallbackPosts,
-          app.log,
-          'search.posts'
-        )
-      : Promise.resolve([])
-
-    // Remaining resource types keep ILIKE (no tsvector on those tables yet)
+    // Remaining resource types also use Prisma contains filters.
     const [notes, posts, users, tools, models, datasets, videos, skills, mcp, services, ideas] = await Promise.all([
       notesPromise,
       postsPromise,
@@ -502,54 +425,10 @@ export function registerSearchRoutes(app: FastifyInstance) {
         .map(([tag, cnt]) => ({ tag, cnt: BigInt(cnt) }))
     }
 
-    // Use tsvector + trigram for intelligent suggestions, with safe Prisma fallback.
+    // Use Prisma-only suggestions to avoid PostgreSQL-specific SQL on TiDB-compatible deployments.
     const [postSuggestions, tagSuggestions] = await Promise.all([
-      withSearchFallback(
-        app.prisma.$queryRaw<{ title: string; _score: number }[]>`
-          SELECT title,
-            (
-              ts_rank("searchVector", plainto_tsquery('simple', ${rawQuery})) * 2.0
-              + similarity(title, ${rawQuery})
-            ) AS _score
-          FROM "Post"
-          WHERE
-            "deletedAt" IS NULL
-            AND visibility = 'PUBLIC'
-            AND (
-              "searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-              OR similarity(title, ${rawQuery}) > ${TRGM_THRESHOLD}
-              OR title ILIKE ${'%' + rawQuery + '%'}
-            )
-          ORDER BY _score DESC
-          LIMIT 6
-        `,
-        fallbackSuggestionPosts,
-        app.log,
-        'search.suggestions.posts'
-      ),
-      // Extract popular tags from matching posts
-      withSearchFallback(
-        app.prisma.$queryRaw<{ tag: string; cnt: bigint }[]>`
-          SELECT t.tag, COUNT(*) AS cnt
-          FROM "Post" p
-          CROSS JOIN LATERAL unnest(p.tags) AS t(tag)
-          WHERE
-            p."deletedAt" IS NULL
-            AND p.visibility = 'PUBLIC'
-            AND (
-              p."searchVector" @@ plainto_tsquery('simple', ${rawQuery})
-              OR similarity(p.title, ${rawQuery}) > ${TRGM_THRESHOLD}
-              OR p.title ILIKE ${'%' + rawQuery + '%'}
-            )
-            AND t.tag ILIKE ${'%' + rawQuery + '%'}
-          GROUP BY t.tag
-          ORDER BY cnt DESC
-          LIMIT 6
-        `,
-        fallbackSuggestionTags,
-        app.log,
-        'search.suggestions.tags'
-      )
+      fallbackSuggestionPosts(),
+      fallbackSuggestionTags()
     ])
 
     const seen = new Set<string>()
@@ -626,21 +505,14 @@ export function registerSearchRoutes(app: FastifyInstance) {
     const cached = await cacheGet<{ queries: string[] }>(cacheKey)
     if (cached) return cached
 
-    // Top clicked queries from last 7 days. If the tracking table is temporarily unavailable,
-    // degrade to an empty trending list instead of failing the search UI.
-    const rows = await withSearchFallback(
-      app.prisma.$queryRaw<{ query: string; cnt: bigint }[]>`
-        SELECT query, COUNT(*) AS cnt
-        FROM "SearchClick"
-        WHERE "createdAt" > NOW() - INTERVAL '7 days'
-        GROUP BY query
-        ORDER BY cnt DESC
-        LIMIT 10
-      `,
-      async () => [],
-      app.log,
-      'search.trending'
-    )
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+    const rows = await app.prisma.searchClick.groupBy({
+      by: ['query'],
+      where: { createdAt: { gt: since } },
+      _count: { query: true },
+      orderBy: { _count: { query: 'desc' } },
+      take: 10
+    })
 
     const response = { queries: rows.map((r) => r.query) }
     await cacheSet(cacheKey, response, 300)
