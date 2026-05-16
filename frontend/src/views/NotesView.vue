@@ -5022,24 +5022,27 @@ onBeforeUnmount(() => {
 @keyframes iap-spin {
   to { transform: rotate(360deg); }
 }
-.inline-preview,
-.inline-accepted,
-.inline-selection-lock {
+/* Inline AI highlight styles — use :deep() because these spans are injected
+   dynamically via innerHTML / setSourceElHtml into contenteditable and v-html
+   elements, so they don't carry the Vue scoped data-v attribute. */
+.editor-block-main :deep(.inline-preview),
+.editor-block-main :deep(.inline-accepted),
+.editor-block-main :deep(.inline-selection-lock) {
   border-radius: 0;
   padding: 0 4px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.inline-preview {
+.editor-block-main :deep(.inline-preview) {
   background: #9fdce5;
   color: inherit;
   outline: none;
   min-height: 1.35em;
 }
-.inline-preview--inline {
+.editor-block-main :deep(.inline-preview--inline) {
   display: inline;
 }
-.inline-preview--line {
+.editor-block-main :deep(.inline-preview--line) {
   display: inline-block;
   min-width: min(56ch, 100%);
   max-width: 100%;
@@ -5048,7 +5051,7 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   vertical-align: baseline;
 }
-.inline-preview-caret {
+.editor-block-main :deep(.inline-preview-caret) {
   display: inline-block;
   width: 2px;
   margin-left: 2px;
@@ -5056,12 +5059,12 @@ onBeforeUnmount(() => {
   font-weight: 700;
   animation: iap-blink 0.7s step-end infinite;
 }
-.inline-accepted {
+.editor-block-main :deep(.inline-accepted) {
   background: #9fdce5;
   color: inherit;
   outline: none;
 }
-.inline-selection-lock {
+.editor-block-main :deep(.inline-selection-lock) {
   background: var(--ad2, rgba(201, 120, 82, 0.22));
   color: inherit;
   outline: none;
