@@ -3434,6 +3434,7 @@ onBeforeUnmount(() => {
                   :class="{
                     focused: focusedBlockIndex === index,
                     'ai-highlight': inlineHighlightBlockIdx === index,
+                    'ai-highlight--selection': inlineHighlightBlockIdx === index && inlineIsSelectionMode,
                     'editor-block--with-lines': showLineNumbers,
                   }"
                   :data-block-index="index"
@@ -3984,8 +3985,10 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .editor-block.ai-highlight {
-  background: rgba(212, 132, 74, 0.12);
   border-radius: 4px;
+}
+.editor-block.ai-highlight:not(.ai-highlight--selection) {
+  background: rgba(212, 132, 74, 0.12);
   outline: 1.5px solid rgba(212, 132, 74, 0.35);
   outline-offset: 1px;
 }
@@ -4923,7 +4926,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .inline-selection-lock {
-  background: #ead7cf;
+  background: var(--ad2, rgba(201, 120, 82, 0.22));
   color: inherit;
   outline: none;
 }
