@@ -410,9 +410,9 @@ function buildNodeDoc(node: DisplayNode | null): StudyDoc | null {
 function statusText(node: DisplayNode) {
   if (node.type === 'branch') return node.done ? '支线 · 已完成' : '支线'
   if (node.status === 'done') return '主线 · 已完成'
-  if (node.status === 'active') return '当前主线'
-  if (node.status === 'next') return '主线 · 待解锁'
-  return '主线 · 稍后学习'
+  if (node.status === 'active') return '当前学习'
+  if (node.status === 'next') return '🔒 完成上一节后解锁'
+  return '🔒 未解锁'
 }
 
 function progressText(track: ApiLearnTrack) {
@@ -427,6 +427,7 @@ function classifyStatus(node: ApiLearnNode, mainline: ApiLearnNode[], currentInd
   const index = mainline.findIndex((item) => item.id === node.id)
   if (node.done) return 'done'
   if (index === currentIndex) return 'active'
+  // 下一个节点显示为 next（可见但未解锁，需完成当前节点后解锁）
   if (index === currentIndex + 1) return 'next'
   if (index < currentIndex) return 'done'
   return 'locked'
@@ -540,75 +541,107 @@ function miniEdgeStroke(type: 'main' | 'branch') {
 }
 
 function miniNodeFill(node: DisplayNode) {
-  if (node.type === 'branch') return isLightTheme.value ? 'rgba(255,241,228,.98)' : 'rgba(79,57,22,.9)'
-  return isLightTheme.value ? 'rgba(239,248,241,.98)' : 'rgba(42,69,48,.92)'
+  if (node.type === 'branch') {
+    return isLightTheme.value
+      ? (node.done ? 'rgba(245,218,195,.95)' : 'rgba(255,247,240,.7)')
+      : (node.done ? 'rgba(103,72,24,.8)' : 'rgba(60,44,18,.45)')
+  }
+  if (node.status === 'done') return isLightTheme.value ? 'rgba(200,235,208,.95)' : 'rgba(38,90,48,.85)'
+  if (node.status === 'active') return isLightTheme.value ? 'rgba(220,243,225,.95)' : 'rgba(35,75,44,.8)'
+  // next/locked: 浅色
+  return isLightTheme.value ? 'rgba(245,250,246,.5)' : 'rgba(25,45,30,.35)'
 }
 
 function miniNodeStroke(node: DisplayNode) {
   if (node.id === currentStudyNode.value?.id) return treeStrokePalette.value.currentStroke
-  return node.type === 'branch'
-    ? (isLightTheme.value ? 'rgba(201,120,82,.58)' : 'rgba(240,198,113,.78)')
-    : (isLightTheme.value ? 'rgba(91,171,110,.62)' : 'rgba(118,214,138,.74)')
+  if (node.type === 'branch') {
+    return isLightTheme.value
+      ? (node.done ? 'rgba(180,95,55,.65)' : 'rgba(201,120,82,.35)')
+      : (node.done ? 'rgba(240,198,113,.85)' : 'rgba(200,165,90,.4)')
+  }
+  if (node.status === 'done') return isLightTheme.value ? 'rgba(60,145,80,.7)' : 'rgba(100,210,125,.85)'
+  if (node.status === 'active') return isLightTheme.value ? 'rgba(72,160,95,.75)' : 'rgba(100,208,125,.9)'
+  // next/locked: 浅色
+  return isLightTheme.value ? 'rgba(91,171,110,.25)' : 'rgba(95,178,115,.3)'
 }
 
 function nodePalette(node: DisplayNode) {
   if (node.type === 'branch') {
     return isLightTheme.value
       ? {
-          fill: node.done ? 'rgba(255,233,212,.98)' : 'rgba(255,243,230,.98)',
-          stroke: 'rgba(201,120,82,.54)',
-          text: '#6d472b',
-          sub: '#a16c43'
+          fill: node.done ? 'rgba(245,218,195,.98)' : 'rgba(255,247,240,.88)',
+          stroke: node.done ? 'rgba(180,95,55,.68)' : 'rgba(201,120,82,.38)',
+          text: node.done ? '#5a3318' : '#9e7a5c',
+          sub: node.done ? '#8a5530' : '#bfa07a'
         }
       : {
-          fill: node.done ? 'rgba(103,72,24,.72)' : 'rgba(79,57,22,.72)',
-          stroke: 'rgba(240,198,113,.75)',
-          text: '#fff1d4',
-          sub: '#e9c98c'
+          fill: node.done ? 'rgba(103,72,24,.78)' : 'rgba(60,44,18,.5)',
+          stroke: node.done ? 'rgba(240,198,113,.85)' : 'rgba(200,165,90,.45)',
+          text: node.done ? '#fff1d4' : 'rgba(255,241,212,.6)',
+          sub: node.done ? '#e9c98c' : 'rgba(200,170,110,.6)'
         }
   }
+  // 已完成：深色饱和，明确表示已掌握
   if (node.status === 'done') {
     return isLightTheme.value
       ? {
-          fill: 'rgba(228,245,232,.98)',
-          stroke: 'rgba(91,171,110,.62)',
-          text: '#2f5337',
-          sub: '#5f8b68'
+          fill: 'rgba(200,235,208,.98)',
+          stroke: 'rgba(60,145,80,.72)',
+          text: '#1e4028',
+          sub: '#3d7a4d'
         }
       : {
-          fill: 'rgba(44,83,52,.72)',
-          stroke: 'rgba(118,214,138,.82)',
-          text: '#f3fff2',
-          sub: '#a2ddb0'
+          fill: 'rgba(38,90,48,.82)',
+          stroke: 'rgba(100,210,125,.88)',
+          text: '#edfff0',
+          sub: '#8edda0'
         }
   }
+  // 当前学习：中等饱和度，突出显示
   if (node.status === 'active') {
     return isLightTheme.value
       ? {
-          fill: 'rgba(234,248,237,.98)',
-          stroke: 'rgba(91,171,110,.72)',
-          text: '#305638',
-          sub: '#5a8f67'
+          fill: 'rgba(220,243,225,.98)',
+          stroke: 'rgba(72,160,95,.78)',
+          text: '#264d30',
+          sub: '#4a8a5a'
         }
       : {
-          fill: 'rgba(40,78,49,.76)',
-          stroke: 'rgba(111,208,132,.9)',
-          text: '#f7fff7',
-          sub: '#9be3ad'
+          fill: 'rgba(35,75,44,.8)',
+          stroke: 'rgba(100,208,125,.92)',
+          text: '#f5fff5',
+          sub: '#90e3a5'
         }
   }
+  // next 和 locked：明显浅色，低透明度，表示未解锁
+  if (node.status === 'next') {
+    return isLightTheme.value
+      ? {
+          fill: 'rgba(240,248,242,.7)',
+          stroke: 'rgba(91,171,110,.35)',
+          text: 'rgba(49,88,58,.55)',
+          sub: 'rgba(104,149,111,.5)'
+        }
+      : {
+          fill: 'rgba(28,52,33,.45)',
+          stroke: 'rgba(95,178,115,.4)',
+          text: 'rgba(241,255,241,.5)',
+          sub: 'rgba(143,211,158,.45)'
+        }
+  }
+  // locked：最浅，几乎透明
   return isLightTheme.value
     ? {
-        fill: 'rgba(236,247,238,.96)',
-        stroke: 'rgba(91,171,110,.54)',
-        text: '#31583a',
-        sub: '#68956f'
+        fill: 'rgba(245,250,246,.5)',
+        stroke: 'rgba(91,171,110,.22)',
+        text: 'rgba(49,88,58,.4)',
+        sub: 'rgba(104,149,111,.35)'
       }
     : {
-        fill: 'rgba(31,59,37,.64)',
-        stroke: 'rgba(95,178,115,.76)',
-        text: '#f1fff1',
-        sub: '#8fd39e'
+        fill: 'rgba(25,45,30,.32)',
+        stroke: 'rgba(95,178,115,.28)',
+        text: 'rgba(241,255,241,.35)',
+        sub: 'rgba(143,211,158,.3)'
       }
 }
 
@@ -941,6 +974,12 @@ async function fetchNodeContent(nodeId: string) {
 async function startLearning(nodeId?: string) {
   const targetId = nodeId || previewNode.value?.id || focusNode.value?.id
   if (!targetId) return
+  // 解锁检查：只有已解锁的节点才能进入学习
+  const targetNode = displayNodes.value.find((n) => n.id === targetId)
+  if (targetNode && targetNode.status === 'locked') {
+    ui.toast('请先完成前一个节点后解锁此节点', 'error')
+    return
+  }
   learningNodeId.value = targetId
   previewNodeId.value = targetId
   viewMode.value = 'study'
@@ -959,10 +998,18 @@ async function completeNode(nodeId?: string) {
   if (!targetId) return
   try {
     await LearnApi.completeNode(targetId)
-    ui.toast('已完成当前节点', 'success')
+    ui.toast('已完成当前节点，下一节已解锁 🎉', 'success')
     await loadTracks(currentTrackId.value)
     previewNodeId.value = targetId
     learningNodeId.value = targetId
+    // 完成后自动预生成下一个节点的内容（后台不阻塞）
+    const mains = mainNodes.value
+    const currentIdx = mains.findIndex((n) => n.id === targetId)
+    const nextNode = mains[currentIdx + 1]
+    if (nextNode && !nodeContentCache.value.has(nextNode.id)) {
+      // 后台预生成，不阻塞当前流程
+      fetchNodeContent(nextNode.id).catch(() => {})
+    }
   } catch (error: any) {
     ui.toast(error?.message || '节点完成失败', 'error')
   }
@@ -1083,11 +1130,20 @@ async function confirmPlan() {
         }))
       }
     })
-    ui.toast(`已生成学习主线「${result.track.title}」`, 'success')
+    ui.toast(`已生成学习主线「${result.track.title}」，正在为第一节生成内容…`, 'success')
+    // 保存 summary 以便预生成时使用
+    const savedSummary = planSummary.value
     resetPlanConversation()
+    // 恢复 summary 以便 fetchNodeContent 使用
+    planSummary.value = savedSummary
     await loadTracks(result.track.id)
     previewVisible.value = true
     viewMode.value = 'tree'
+    // 自动预生成第一个节点的内容（后台不阻塞）
+    const firstNode = mainNodes.value[0]
+    if (firstNode && !nodeContentCache.value.has(firstNode.id)) {
+      fetchNodeContent(firstNode.id).catch(() => {})
+    }
   } catch (error: any) {
     ui.toast(error?.message || '学习路径保存失败', 'error')
   } finally {
@@ -1490,7 +1546,7 @@ onUnmounted(() => {
                   />
                 </g>
 
-                <g v-for="node in displayNodes" :key="node.id" :transform="`translate(${node.x}, ${node.y})`" @click.stop="openPreview(node.id)" @contextmenu.prevent="onNodeRightClick(node, $event)">
+                <g v-for="node in displayNodes" :key="node.id" :transform="`translate(${node.x}, ${node.y})`" :opacity="node.status === 'locked' ? 0.45 : (node.status === 'next' ? 0.65 : 1)" @click.stop="openPreview(node.id)" @contextmenu.prevent="onNodeRightClick(node, $event)">
                   <rect
                     :x="-nodeSize(node).width / 2"
                     :y="-nodeSize(node).height / 2"
@@ -1530,8 +1586,8 @@ onUnmounted(() => {
                   <div class="learn-preview-value">{{ buildNodeDoc(previewNode)?.paragraphs?.[0] || previewNode.description || '暂无总结' }}</div>
                 </div>
                 <div class="learn-preview-actions">
-                  <button class="btn btn-p btn-sm" @click="startLearning(previewNode.id)">开始学习</button>
-                  <button class="btn btn-g btn-sm" @click="completeNode(previewNode.id)">标记完成</button>
+                  <button class="btn btn-p btn-sm" :disabled="previewNode.status === 'locked' || previewNode.status === 'next'" @click="startLearning(previewNode.id)">{{ (previewNode.status === 'locked' || previewNode.status === 'next') ? '🔒 未解锁' : '开始学习' }}</button>
+                  <button v-if="previewNode.status !== 'locked' && previewNode.status !== 'next'" class="btn btn-g btn-sm" @click="completeNode(previewNode.id)">标记完成</button>
                 </div>
               </div>
             </div>
