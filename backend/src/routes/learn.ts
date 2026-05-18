@@ -16,6 +16,12 @@ const nodeContentBody = z.object({
   conversationSummary: z.string().trim().max(2000).optional()
 })
 
+const generateWidgetBody = z.object({
+  widgetType: z.enum(['simulation', 'diagram', 'code']),
+  widgetOutline: z.record(z.unknown()),
+  nodeContext: z.string().trim().max(3000).optional()
+})
+
 const generateBranchBody = z.object({
   prompt: z.string().trim().max(300).optional()
 })
@@ -713,7 +719,14 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '  "summary": "本节总结，串联所有小节的核心要点，帮助用户建立整体认知（150-300字）",\n' +
         '  "nextSteps": ["学完本节后的建议下一步，每条 20-40 字"],\n' +
         '  "commonMistakes": ["学习过程中常见的误区或坑，每条 30-60 字"],\n' +
-        '  "deepDiveQuestions": ["引导深入思考的问题，每个 20-50 字"]\n' +
+        '  "deepDiveQuestions": ["引导深入思考的问题，每个 20-50 字"],\n' +
+        '  "widgetType": "simulation | diagram | code | none",\n' +
+        '  "widgetOutline": {\n' +
+        '    "concept": "该交互组件要演示的核心概念",\n' +
+        '    "keyVariables": ["simulation 类型时：可调节的关键变量名"],\n' +
+        '    "diagramType": "diagram 类型时：flowchart | mindmap | hierarchy | system",\n' +
+        '    "language": "code 类型时：python | javascript"\n' +
+        '  }\n' +
         '}\n' +
         '\n' +
         '规则：\n' +
@@ -725,6 +738,12 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '- nextSteps 有 2-3 条\n' +
         '- 内容要有实质性的教学价值，不要空洞的套话，要有具体的例子、类比、原理解释\n' +
         '- 根据用户背景调整语言难度和深度，如果是初学者多用类比和生活例子，如果是进阶者直接深入原理\n' +
+        '- widgetType 选择规则：\n' +
+        '  - simulation：适合物理/化学/数学等可视化模拟的主题（力学、电路、化学反应、数据结构动画等）\n' +
+        '  - diagram：适合流程、架构、系统关系、知识脉络等需要图形化展示的主题\n' +
+        '  - code：适合编程、算法、数据处理等需要动手写代码的主题\n' +
+        '  - none：当主题不适合任何交互组件时（纯理论、历史、文学等）\n' +
+        '- widgetOutline 只需提供对应 widgetType 的字段，无关字段省略\n' +
         '- 只输出 JSON，不要有任何额外说明文字'
       )
       : (
@@ -750,7 +769,14 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '    }\n' +
         '  ],\n' +
         '  "summary": "本节总结（80-150字）",\n' +
-        '  "nextSteps": ["建议下一步"]\n' +
+        '  "nextSteps": ["建议下一步"],\n' +
+        '  "widgetType": "simulation | diagram | code | none",\n' +
+        '  "widgetOutline": {\n' +
+        '    "concept": "该交互组件要演示的核心概念",\n' +
+        '    "keyVariables": ["simulation 类型时：可调节的关键变量名"],\n' +
+        '    "diagramType": "diagram 类型时：flowchart | mindmap | hierarchy | system",\n' +
+        '    "language": "code 类型时：python | javascript"\n' +
+        '  }\n' +
         '}\n' +
         '\n' +
         '规则：\n' +
@@ -758,6 +784,8 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '- practiceExercises 有 1-2 个\n' +
         '- 内容要有实质性的教学价值，不要空洞的套话\n' +
         '- 根据用户背景调整语言难度\n' +
+        '- widgetType 选择规则同主线节点，支线也可以有交互组件\n' +
+        '- widgetOutline 只需提供对应 widgetType 的字段\n' +
         '- 只输出 JSON，不要有任何额外说明文字'
       )
     const userContent = [
@@ -829,6 +857,104 @@ export function registerLearnRoutes(app: FastifyInstance) {
       send({ error: (error as Error).message })
     } finally {
       try { reply.raw.end() } catch { /* ignore */ }
+    }
+  })
+
+  // ── Widget 生成接口（根据 widgetType + widgetOutline 生成自包含 HTML + Teacher Actions）──
+  app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = generateWidgetBody.parse(req.body)
+    const node = await app.prisma.learnNode.findUnique({
+      where: { id },
+      include: { track: true }
+    })
+    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+
+    const { widgetType, widgetOutline, nodeContext } = body
+    const concept = (widgetOutline as any).concept || node.title
+
+    // 根据 widgetType 构建专用 prompt
+    let widgetSystemPrompt: string
+    switch (widgetType) {
+      case 'simulation':
+        widgetSystemPrompt = buildSimulationPrompt(concept, widgetOutline)
+        break
+      case 'diagram':
+        widgetSystemPrompt = buildDiagramPrompt(concept, widgetOutline)
+        break
+      case 'code':
+        widgetSystemPrompt = buildCodePrompt(concept, widgetOutline)
+        break
+      default:
+        throw app.httpErrors.badRequest(`不支持的 widgetType: ${widgetType}`)
+    }
+
+    const widgetUserContent = [
+      `学习路线：${node.track.title}`,
+      `当前节点：${node.title}`,
+      node.description ? `节点说明：${node.description}` : '',
+      nodeContext ? `学习上下文：${nodeContext}` : ''
+    ].filter(Boolean).join('\n')
+
+    const messages = [
+      { role: 'system' as const, content: widgetSystemPrompt },
+      { role: 'user' as const, content: widgetUserContent }
+    ]
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: widgetUserContent })
+    const estimatedInputTokens = estimateMessagesTokens(messages)
+    const startedAt = Date.now()
+
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
+      const { route, text } = await routeChatResult(messages, undefined, 'chat')
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(text.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: route.providerId,
+        model: route.model,
+        messages,
+        responseText: text,
+        scene: 'chat',
+        source: 'learn.node.widget',
+        latencyMs: Date.now() - startedAt,
+        status: 'success',
+        metadata: { widgetType, routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+      }).catch(() => undefined)
+
+      // 提取 HTML
+      const html = extractWidgetHtml(text)
+      // 提取 widget config
+      const widgetConfig = html ? extractWidgetConfig(html) : null
+
+      // 生成 Teacher Actions
+      let teacherActions: any[] | null = null
+      try {
+        teacherActions = await generateTeacherActions(widgetType, concept, node.title, widgetConfig, app, req)
+      } catch { /* teacher actions 生成失败不影响主流程 */ }
+
+      return {
+        widgetType,
+        html: html || '',
+        widgetConfig,
+        teacherActions
+      }
+    } catch (error) {
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: expectedRoute.providerId,
+        model: expectedRoute.model,
+        messages,
+        scene: 'chat',
+        source: 'learn.node.widget',
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: (error as Error).message,
+        metadata: { widgetType, routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
+      }).catch(() => undefined)
+      throw error
     }
   })
 
@@ -935,4 +1061,240 @@ export function registerLearnRoutes(app: FastifyInstance) {
       try { reply.raw.end() } catch { /* ignore */ }
     }
   })
+}
+
+// ══════════════════════════════════════════════════════════════
+// Widget 生成辅助函数
+// ══════════════════════════════════════════════════════════════
+
+function buildSimulationPrompt(concept: string, outline: Record<string, unknown>): string {
+  const keyVars = Array.isArray(outline.keyVariables) ? (outline.keyVariables as string[]).join('、') : ''
+  return (
+    '你是一个交互式物理/数学/科学模拟组件生成器。请生成一个自包含的 HTML 文件，实现可交互的模拟演示。\n' +
+    '\n' +
+    '## 核心要求\n' +
+    `- 概念：${concept}\n` +
+    (keyVars ? `- 可调节变量：${keyVars}\n` : '') +
+    '- 输出一个完整的 HTML5 文档（<!DOCTYPE html> 开头，</html> 结尾）\n' +
+    '- 使用 Canvas 或 SVG 实现可视化动画\n' +
+    '- 包含滑块/按钮等交互控件，让用户调节参数并实时看到效果\n' +
+    '- 移动端友好：控件不遮挡画布，使用 flex 布局\n' +
+    '- 必须有明显的视觉动画（物体移动、旋转、颜色变化等）\n' +
+    '\n' +
+    '## 嵌入 Widget Config\n' +
+    '在 HTML 中嵌入一个 <script type="application/json" id="widget-config"> 标签，包含：\n' +
+    '```json\n' +
+    '{\n' +
+    '  "type": "simulation",\n' +
+    `  "concept": "${concept}",\n` +
+    '  "description": "...",\n' +
+    '  "variables": [{ "name": "...", "label": "...", "min": 0, "max": 100, "default": 50, "unit": "..." }]\n' +
+    '}\n' +
+    '```\n' +
+    '\n' +
+    '## 元素 ID 命名约定\n' +
+    '- 滑块：id="{variable_name}-slider"\n' +
+    '- 按钮：id="start-btn", id="reset-btn"\n' +
+    '- 数值显示：id="{variable_name}-display"\n' +
+    '\n' +
+    '## postMessage 监听器（必须包含）\n' +
+    '```javascript\n' +
+    'window.addEventListener("message", function(event) {\n' +
+    '  const { type, target, state, content } = event.data;\n' +
+    '  switch (type) {\n' +
+    '    case "SET_WIDGET_STATE":\n' +
+    '      if (state) Object.entries(state).forEach(([key, value]) => {\n' +
+    '        const el = document.getElementById(key + "-slider");\n' +
+    '        if (el) { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }\n' +
+    '      });\n' +
+    '      break;\n' +
+    '    case "HIGHLIGHT_ELEMENT":\n' +
+    '      const hl = document.querySelector(target);\n' +
+    '      if (hl) { hl.style.outline = "3px solid #8b5cf6"; setTimeout(() => hl.style.outline = "", 3000); }\n' +
+    '      break;\n' +
+    '  }\n' +
+    '});\n' +
+    '```\n' +
+    '\n' +
+    '## 质量检查\n' +
+    '- 启动后有明显的视觉动画\n' +
+    '- 重置按钮能恢复初始状态\n' +
+    '- 控件不遮挡画布\n' +
+    '- 只输出 HTML，不要 markdown 代码块包裹\n' +
+    '- 使用中文标签和说明'
+  )
+}
+
+function buildDiagramPrompt(concept: string, outline: Record<string, unknown>): string {
+  const diagramType = (outline.diagramType as string) || 'flowchart'
+  return (
+    '你是一个交互式图表组件生成器。请生成一个自包含的 HTML 文件，实现可交互的知识图/流程图/架构图。\n' +
+    '\n' +
+    '## 核心要求\n' +
+    `- 概念：${concept}\n` +
+    `- 图表类型：${diagramType}\n` +
+    '- 输出一个完整的 HTML5 文档\n' +
+    '- 使用 SVG 实现节点和连线\n' +
+    '- 节点可点击展开详情\n' +
+    '- 支持渐进式揭示（首次只显示第一个节点，点击后逐步展开）\n' +
+    '- 高对比度：深色背景 + 白色节点文字\n' +
+    '- 连线从节点边缘出发（考虑节点尺寸）\n' +
+    '\n' +
+    '## 嵌入 Widget Config\n' +
+    '在 HTML 中嵌入 <script type="application/json" id="widget-config">：\n' +
+    '```json\n' +
+    '{\n' +
+    '  "type": "diagram",\n' +
+    `  "diagramType": "${diagramType}",\n` +
+    '  "description": "...",\n' +
+    '  "nodes": [{ "id": "n1", "label": "...", "details": "..." }],\n' +
+    '  "edges": [{ "from": "n1", "to": "n2", "label": "..." }],\n' +
+    '  "revealOrder": ["n1", "n2", "n3"]\n' +
+    '}\n' +
+    '```\n' +
+    '\n' +
+    '## 元素 ID 命名约定\n' +
+    '- 节点：id="n1", id="n2"...\n' +
+    '- 连线：id="edge-n1-n2"\n' +
+    '\n' +
+    '## postMessage 监听器（必须包含）\n' +
+    '同 simulation 类型的 postMessage 监听器，支持 SET_WIDGET_STATE、HIGHLIGHT_ELEMENT、REVEAL_ELEMENT。\n' +
+    '\n' +
+    '## 质量检查\n' +
+    '- 节点不重叠\n' +
+    '- 连线不穿过其他节点\n' +
+    '- 移动端可用\n' +
+    '- 只输出 HTML，不要 markdown 代码块包裹\n' +
+    '- 使用中文标签和说明'
+  )
+}
+
+function buildCodePrompt(concept: string, outline: Record<string, unknown>): string {
+  const language = (outline.language as string) || 'python'
+  return (
+    '你是一个交互式代码练习组件生成器。请生成一个自包含的 HTML 文件，实现可编辑、可运行的代码练习环境。\n' +
+    '\n' +
+    '## 核心要求\n' +
+    `- 概念：${concept}\n` +
+    `- 编程语言：${language}\n` +
+    '- 输出一个完整的 HTML5 文档\n' +
+    '- 使用 CodeMirror CDN 实现代码编辑器（带语法高亮）\n' +
+    (language === 'python'
+      ? '- 使用 Pyodide CDN 实现 Python 运行时（必须 import sys 和 io 后再重定向 stdout）\n'
+      : '- 使用浏览器原生 JavaScript 执行\n') +
+    '- 包含运行按钮、输出面板、测试用例验证\n' +
+    '- 提供渐进式提示按钮\n' +
+    '- 移动端友好：编辑器在上，输出在下\n' +
+    '\n' +
+    '## 嵌入 Widget Config\n' +
+    '在 HTML 中嵌入 <script type="application/json" id="widget-config">：\n' +
+    '```json\n' +
+    '{\n' +
+    '  "type": "code",\n' +
+    `  "language": "${language}",\n` +
+    '  "description": "...",\n' +
+    '  "starterCode": "...",\n' +
+    '  "testCases": [{ "id": "t1", "input": "...", "expected": "...", "description": "..." }],\n' +
+    '  "hints": ["提示1", "提示2"],\n' +
+    '  "solution": "..."\n' +
+    '}\n' +
+    '```\n' +
+    '\n' +
+    '## 元素 ID 命名约定\n' +
+    '- 编辑器容器：id="code-editor"\n' +
+    '- 运行按钮：id="run-btn"\n' +
+    '- 输出面板：id="output-panel"\n' +
+    '- 测试结果：id="test-results"\n' +
+    '\n' +
+    '## postMessage 监听器（必须包含）\n' +
+    '同 simulation 类型的 postMessage 监听器，支持 SET_WIDGET_STATE（设置代码内容）、HIGHLIGHT_ELEMENT。\n' +
+    '\n' +
+    '## 质量检查\n' +
+    '- 运行按钮正常工作\n' +
+    '- 输出面板不遮挡编辑器\n' +
+    '- 测试用例显示通过/失败\n' +
+    '- 只输出 HTML，不要 markdown 代码块包裹\n' +
+    '- 使用中文标签和说明'
+  )
+}
+
+function extractWidgetHtml(response: string): string | null {
+  // Strategy 1: Find complete HTML document
+  const doctypeStart = response.indexOf('<!DOCTYPE html>')
+  const htmlTagStart = response.indexOf('<html')
+  const start = doctypeStart !== -1 ? doctypeStart : htmlTagStart
+  if (start !== -1) {
+    const htmlEnd = response.lastIndexOf('</html>')
+    if (htmlEnd !== -1) return response.substring(start, htmlEnd + 7)
+  }
+  // Strategy 2: Extract from code block
+  const codeBlockMatch = response.match(/```(?:html)?\s*([\s\S]*?)```/)
+  if (codeBlockMatch) {
+    const content = codeBlockMatch[1].trim()
+    if (content.includes('<html') || content.includes('<!DOCTYPE')) return content
+  }
+  // Strategy 3: If response itself looks like HTML
+  const trimmed = response.trim()
+  if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) return trimmed
+  return null
+}
+
+function extractWidgetConfig(html: string): Record<string, unknown> | null {
+  const match = html.match(/<script type="application\/json" id="widget-config">([\s\S]*?)<\/script>/)
+  if (!match) return null
+  try { return JSON.parse(match[1]) } catch { return null }
+}
+
+async function generateTeacherActions(
+  widgetType: string,
+  concept: string,
+  nodeTitle: string,
+  widgetConfig: Record<string, unknown> | null,
+  app: any,
+  req: any
+): Promise<any[] | null> {
+  const systemPrompt = (
+    '你是一个教学引导动作生成器。根据给定的交互组件信息，生成 3-5 个教师引导动作序列。\n' +
+    '\n' +
+    '## 动作类型\n' +
+    '| type | 说明 | 用途 |\n' +
+    '|------|------|------|\n' +
+    '| speech | 语音旁白 | 解释概念、给出提示 |\n' +
+    '| highlight | 高亮元素 | 引导注意力到特定 UI 元素 |\n' +
+    '| annotation | 浮动标注 | 在元素旁显示说明文字 |\n' +
+    '| setState | 设置状态 | 演示特定参数组合的效果 |\n' +
+    '| reveal | 揭示隐藏内容 | 渐进式展示 |\n' +
+    '\n' +
+    '## 输出 JSON 格式\n' +
+    '{\n' +
+    '  "actions": [\n' +
+    '    { "id": "intro", "type": "speech", "content": "...", "label": "开始" },\n' +
+    '    { "id": "highlight_var", "type": "highlight", "target": "#angle-slider", "content": "...", "label": "..." },\n' +
+    '    { "id": "demo", "type": "setState", "state": { "angle": 60 }, "content": "...", "label": "..." }\n' +
+    '  ]\n' +
+    '}\n' +
+    '\n' +
+    '## 规则\n' +
+    '- 生成 3-5 个动作\n' +
+    '- 第一个动作必须是 speech 类型，介绍组件\n' +
+    '- label 简短（2-4 个字）\n' +
+    '- target 使用 CSS 选择器，匹配组件中的元素 ID\n' +
+    '- setState 的变量名必须匹配 widget config 中的变量定义\n' +
+    '- 使用中文\n' +
+    '- 只输出 JSON，不要有额外说明'
+  )
+  const userContent = [
+    `组件类型：${widgetType}`,
+    `概念：${concept}`,
+    `节点：${nodeTitle}`,
+    widgetConfig ? `Widget Config：${JSON.stringify(widgetConfig)}` : ''
+  ].filter(Boolean).join('\n')
+
+  const messages = [
+    { role: 'system' as const, content: systemPrompt },
+    { role: 'user' as const, content: userContent }
+  ]
+  const { text } = await routeChatResult(messages, undefined, 'chat')
+  const parsed = parseJsonBlock<{ actions: any[] }>(text)
+  return parsed?.actions || null
 }
