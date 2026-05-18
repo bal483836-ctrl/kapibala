@@ -104,6 +104,9 @@ const isStreaming = ref(false)
 const nodeContentCache = ref<Map<string, StudyDoc>>(new Map())
 const nodeContentLoading = ref(false)
 const aiNodeDoc = ref<StudyDoc | null>(null)
+const studyBranchVisible = ref(false)
+const studyBranchInput = ref('')
+const studyBranchGenerating = ref(false)
 
 const treeScale = ref(1)
 const treeOffset = ref({ x: 0, y: 0 })
@@ -424,13 +427,22 @@ const sidebarContinueCards = computed(() => {
   const currentIndex = current ? mains.findIndex((item) => item.id === current.id) : 0
   const list = [mains[currentIndex + 1], mains[currentIndex + 2]].filter(Boolean) as DisplayNode[]
   if (!list.length && currentIndex > 0 && mains[currentIndex - 1]) list.push(mains[currentIndex - 1])
-  // 在 study 模式下，将当前节点的支线子节点也加入继续学习栏
+  // 在 study 模式下，将当前节点的支线子节点也加入继续学习栏（支持主线和支线节点的子支线）
   if (viewMode.value === 'study' && current) {
     const branches = displayNodes.value.filter(
       (node) => node.type === 'branch' && node.parentId === current.id && !node.done
     )
     for (const b of branches) {
       if (!list.some((item) => item.id === b.id)) list.push(b)
+    }
+    // 如果当前是支线节点，也显示其父节点的其他未完成支线（同级支线）
+    if (current.type === 'branch' && current.parentId) {
+      const siblings = displayNodes.value.filter(
+        (node) => node.type === 'branch' && node.parentId === current.parentId && node.id !== current.id && !node.done
+      )
+      for (const s of siblings) {
+        if (!list.some((item) => item.id === s.id)) list.push(s)
+      }
     }
   }
   return list
@@ -1009,6 +1021,29 @@ async function generateBranch(prompt?: string) {
   }
 }
 
+async function generateStudyBranch() {
+  const nodeId = inlineAiNodeId.value || currentStudyNode.value?.id
+  if (!nodeId) return
+  studyBranchGenerating.value = true
+  const prompt = studyBranchInput.value.trim() || undefined
+  try {
+    await LearnApi.generateBranches(nodeId, prompt)
+    studyBranchInput.value = ''
+    studyBranchVisible.value = false
+    ui.toast('支线已生成，已显示在左侧继续学习栏', 'success')
+    // 后台刷新数据，不跳转视图，保持当前学习状态
+    const studyNodeId = currentStudyNode.value?.id
+    await loadTracks(currentTrackId.value)
+    if (studyNodeId) {
+      learningNodeId.value = studyNodeId
+    }
+  } catch (error: any) {
+    ui.toast(error?.message || '生成支线失败', 'error')
+  } finally {
+    studyBranchGenerating.value = false
+  }
+}
+
 async function sendAi(messageText?: string) {
   const content = (messageText || aiInput.value).trim()
   if (!content) return
@@ -1062,12 +1097,16 @@ function keyboardHandler(event: KeyboardEvent) {
     const targetId = isStudy
       ? (currentStudyNode.value?.id || focusNode.value?.id)
       : focusNode.value?.id
-    // study 模式下先切到 tree 模式，再展示支线框（让支线框在树状图上可见）
     if (isStudy) {
-      viewMode.value = 'tree'
-      previewVisible.value = true
+      // study 模式下不跳转视图，直接在 study 界面内 toggle 支线生成框
+      studyBranchVisible.value = !studyBranchVisible.value
+      if (studyBranchVisible.value) {
+        studyBranchInput.value = ''
+        inlineAiNodeId.value = targetId || ''
+      }
+    } else {
+      openInlineAi(targetId)
     }
-    openInlineAi(targetId)
   }
 }
 
@@ -1515,6 +1554,36 @@ onUnmounted(() => {
             </div>
           </div>
 
+          <!-- 支线生成浮层（study 模式内，Alt+I 唤出） -->
+          <div v-if="studyBranchVisible" class="learn-study-branch-panel">
+            <div class="learn-study-branch-head">
+              <div>
+                <strong>✨ 生成支线节点</strong>
+                <span>基于「{{ currentStudyNode?.title }}」生成新的支线学习分岔</span>
+              </div>
+              <button class="btn btn-g btn-xs" @click="studyBranchVisible = false">关闭</button>
+            </div>
+            <div class="learn-study-branch-body">
+              <input
+                v-model="studyBranchInput"
+                class="input"
+                placeholder="例：补一条关于工程优化的支线，或直接回车自动生成"
+                :disabled="studyBranchGenerating"
+                @keydown.enter.prevent="generateStudyBranch()"
+              />
+              <button class="btn btn-p btn-sm" :disabled="studyBranchGenerating" @click="generateStudyBranch()">
+                {{ studyBranchGenerating ? '生成中…' : '生成支线' }}
+              </button>
+            </div>
+            <div class="learn-study-branch-suggestions">
+              <button type="button" @click="studyBranchInput = '补一条关于工程优化的支线'">工程优化</button>
+              <button type="button" @click="studyBranchInput = '补一条关于论文对比的支线'">论文对比</button>
+              <button type="button" @click="studyBranchInput = '补一条关于实验复盘的支线'">实验复盘</button>
+              <button type="button" @click="studyBranchInput = '补一条关于概念深入的支线'">概念深入</button>
+            </div>
+            <div class="learn-study-branch-hint">按 Alt+I 唤出/关闭。生成的支线会挂在当前节点下，显示在左侧继续学习栏。</div>
+          </div>
+
           <div class="learn-study-footer-nav">
             <div class="learn-study-footer-copy">
               <strong>准备进入下一节：{{ nextMainNode()?.title || '继续复盘当前节点' }}</strong>
@@ -1522,6 +1591,7 @@ onUnmounted(() => {
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap">
               <button class="btn btn-g btn-sm" @click="completeNode(currentStudyNode.id)">完成本节</button>
+              <button class="btn btn-g btn-sm" @click="studyBranchVisible = true; studyBranchInput = ''">✨ 生成支线</button>
               <button class="learn-study-next-btn" :disabled="!nextMainNode()" @click="nextMainNode() && startLearning(nextMainNode()!.id)">
                 <span>进入下一节</span>
                 <span class="learn-study-next-arrow">→</span>
@@ -2555,5 +2625,65 @@ onUnmounted(() => {
 :root[data-theme='light'] #page-learn .learn-mini-tree-wrap {
   background: linear-gradient(180deg, rgba(255, 252, 248, .98), rgba(248, 242, 234, .98));
   border-color: rgba(201, 120, 82, .10);
+}
+
+/* Study 模式内嵌支线生成面板 */
+.learn-study-branch-panel {
+  margin: 20px 0;
+  padding: 18px 20px;
+  background: rgba(212, 132, 74, .06);
+  border: 1px solid rgba(212, 132, 74, .18);
+  border-radius: 14px;
+}
+.learn-study-branch-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.learn-study-branch-head strong {
+  font-size: 14px;
+  color: var(--tx);
+}
+.learn-study-branch-head span {
+  display: block;
+  font-size: 12px;
+  color: var(--tx3);
+  margin-top: 2px;
+}
+.learn-study-branch-body {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.learn-study-branch-body .input {
+  flex: 1;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.learn-study-branch-suggestions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.learn-study-branch-suggestions button {
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 132, 74, .2);
+  background: rgba(212, 132, 74, .06);
+  color: var(--tx2);
+  cursor: pointer;
+  transition: background .15s;
+}
+.learn-study-branch-suggestions button:hover {
+  background: rgba(212, 132, 74, .14);
+}
+.learn-study-branch-hint {
+  font-size: 11px;
+  color: var(--tx3);
+  margin-top: 8px;
 }
 </style>
