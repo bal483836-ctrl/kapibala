@@ -418,10 +418,19 @@ const studyDoc = computed(() => aiNodeDoc.value || buildNodeDoc(currentStudyNode
 const sidebarContinueCards = computed(() => {
   const current = currentStudyNode.value
   const mains = mainNodes.value
-  if (!current || !mains.length) return []
-  const currentIndex = mains.findIndex((item) => item.id === current.id)
+  if (!mains.length) return []
+  const currentIndex = current ? mains.findIndex((item) => item.id === current.id) : 0
   const list = [mains[currentIndex + 1], mains[currentIndex + 2]].filter(Boolean) as DisplayNode[]
-  if (!list.length && mains[currentIndex - 1]) list.push(mains[currentIndex - 1])
+  if (!list.length && currentIndex > 0 && mains[currentIndex - 1]) list.push(mains[currentIndex - 1])
+  // 在 study 模式下，将当前节点的支线子节点也加入继续学习栏
+  if (viewMode.value === 'study' && current) {
+    const branches = displayNodes.value.filter(
+      (node) => node.type === 'branch' && node.parentId === current.id && !node.done
+    )
+    for (const b of branches) {
+      if (!list.some((item) => item.id === b.id)) list.push(b)
+    }
+  }
   return list
 })
 
@@ -602,8 +611,9 @@ async function loadTracks(preferredId?: string) {
   loading.value = true
   try {
     const list = await LearnApi.tracks()
-    const source = list.length ? list : [fallbackTrack]
-    tracks.value = applyTrackLocalState(source)
+    // 最新生成的目标排在最前（后端按 orderIndex asc 返回，反转后最新在前）
+    const reversed = list.length ? [...list].reverse() : [fallbackTrack]
+    tracks.value = applyTrackLocalState(reversed)
   } catch (error: any) {
     tracks.value = applyTrackLocalState([fallbackTrack])
     ui.toast(error?.message || '学习路径加载失败，已使用默认示例', 'error')
@@ -963,14 +973,21 @@ async function generateBranch(prompt?: string) {
   const nodeId = inlineAiNodeId.value || contextNodeId.value || focusNode.value?.id
   if (!nodeId) return
   generatingBranch.value = true
+  const wasStudy = viewMode.value === 'study'
+  const studyNodeId = currentStudyNode.value?.id
   try {
     await LearnApi.generateBranches(nodeId, prompt || inlineAiInput.value.trim() || undefined)
     inlineAiInput.value = ''
     inlineAiVisible.value = false
-    ui.toast('已为当前节点生成支线', 'success')
+    ui.toast('已为当前节点生成支线，已显示在左侧继续学习栏', 'success')
     await loadTracks(currentTrackId.value)
     previewNodeId.value = nodeId
     previewVisible.value = true
+    // 如果是在 study 模式下生成的支线，切回 study 模式并保持当前学习节点
+    if (wasStudy && studyNodeId) {
+      learningNodeId.value = studyNodeId
+      viewMode.value = 'study'
+    }
   } catch (error: any) {
     ui.toast(error?.message || '生成支线失败', 'error')
   } finally {
@@ -1027,7 +1044,17 @@ function nextMainNode() {
 function keyboardHandler(event: KeyboardEvent) {
   if (event.altKey && event.key.toLowerCase() === 'i') {
     event.preventDefault()
-    openInlineAi(focusNode.value?.id)
+    const isStudy = viewMode.value === 'study'
+    // study 模式下优先使用当前学习节点，tree 模式下使用预览节点
+    const targetId = isStudy
+      ? (currentStudyNode.value?.id || focusNode.value?.id)
+      : focusNode.value?.id
+    // study 模式下先切到 tree 模式，再展示支线框（让支线框在树状图上可见）
+    if (isStudy) {
+      viewMode.value = 'tree'
+      previewVisible.value = true
+    }
+    openInlineAi(targetId)
   }
 }
 
@@ -1081,7 +1108,9 @@ onUnmounted(() => {
 
       <div class="learn-sb-main">
           <div ref="sidebarOverviewRef" class="learn-sidebar-overview">
-            <div class="learn-path-stack">
+            <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
+
+          <div class="learn-path-stack">
 
               <div
                 v-for="card in pathCards"
@@ -1109,7 +1138,6 @@ onUnmounted(() => {
             <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
             <div class="learn-context-action" @click="closeContextMenu">取消</div>
           </div>
-          <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
         </div>
 
         <div class="learn-sidebar-study">
@@ -1681,8 +1709,8 @@ onUnmounted(() => {
 .learn-path-card {
   background: linear-gradient(180deg, rgba(35, 31, 28, 0.94), rgba(22, 20, 18, 0.96));
   border: 0.5px solid rgba(255, 255, 255, 0.05);
-  border-radius: 16px;
-  padding: 16px 14px 14px;
+  border-radius: 14px;
+  padding: 10px 12px 9px;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -1694,12 +1722,12 @@ onUnmounted(() => {
   box-shadow: 0 0 0 1px rgba(212, 132, 74, 0.18), 0 16px 40px rgba(0, 0, 0, 0.22);
 }
 
-.learn-path-name { font-size: 15px; font-weight: 700; color: var(--tx); margin-bottom: 8px; }
-.learn-path-meta { font-size: 11px; color: var(--tx3); margin-bottom: 14px; line-height: 1.65; }
-.learn-path-progress { height: 6px; background: rgba(255,255,255,.06); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+.learn-path-name { font-size: 13.5px; font-weight: 700; color: var(--tx); margin-bottom: 4px; }
+.learn-path-meta { font-size: 10.5px; color: var(--tx3); margin-bottom: 8px; line-height: 1.55; }
+.learn-path-progress { height: 4px; background: rgba(255,255,255,.06); border-radius: 999px; overflow: hidden; margin-bottom: 5px; }
 .learn-path-progress > span { display: block; height: 100%; border-radius: 999px; }
-.learn-path-value { font-size: 11px; color: var(--tx3); }
-.learn-side-btn { width: 100%; justify-content: center; height: 36px; border-radius: 12px; font-size: 12.5px; font-weight: 600; margin-top: 16px; }
+.learn-path-value { font-size: 10px; color: var(--tx3); }
+.learn-side-btn { width: 100%; justify-content: center; height: 36px; border-radius: 12px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
 
 .learn-sb-bottom {
   padding: 10px 10px 12px;
