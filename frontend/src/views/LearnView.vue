@@ -96,6 +96,8 @@ type PlanMessage = { role: 'user' | 'assistant'; content: string }
 const planMessages = ref<PlanMessage[]>([])
 const planOriginalPrompt = ref<string>('')
 const planDraft = ref<LearnPlanDraft | null>(null)
+const planReady = ref(false)
+const planSummary = ref('')
 const chatMsgsRef = ref<HTMLElement | null>(null)
 const streamingReply = ref<string>('')
 const isStreaming = ref(false)
@@ -753,9 +755,11 @@ async function fetchNodeContent(nodeId: string) {
   aiNodeDoc.value = null
   const token = localStorage.getItem('kapibala.accessToken') || ''
   const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/content`
-  const summary = planMessages.value.length
-    ? planMessages.value.map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`).join('\n').slice(0, 600)
-    : ''
+  // 优先使用 AI 总结的结构化摘要，其次用对话原文
+  const summary = planSummary.value
+    || (planMessages.value.length
+      ? planMessages.value.map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`).join('\n').slice(0, 600)
+      : '')
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -855,6 +859,8 @@ function resetPlanConversation() {
   planMessages.value = []
   planOriginalPrompt.value = ''
   planDraft.value = null
+  planReady.value = false
+  planSummary.value = ''
   chatInput.value = ''
 }
 
@@ -895,6 +901,8 @@ async function sendPlanMessage() {
     let finalPlan: LearnPlanDraft | null = null
     let finalReply = ''
     let finalOriginalPrompt = ''
+    let finalReady = false
+    let finalSummary = ''
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -913,6 +921,8 @@ async function sendPlanMessage() {
             finalPlan = event.plan || null
             finalReply = event.reply || streamingReply.value
             finalOriginalPrompt = event.originalPrompt || ''
+            finalReady = event.ready === true
+            finalSummary = event.summary || ''
           }
           if (event.error) throw new Error(event.error)
         } catch (e) { /* ignore parse errors */ }
@@ -920,6 +930,8 @@ async function sendPlanMessage() {
     }
     if (!planOriginalPrompt.value) planOriginalPrompt.value = finalOriginalPrompt || nextMessages[0]?.content || ''
     planDraft.value = finalPlan
+    planReady.value = finalReady
+    planSummary.value = finalSummary || planSummary.value
     planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || streamingReply.value }]
     streamingReply.value = ''
   } catch (error: any) {
@@ -946,6 +958,7 @@ async function confirmPlan() {
   try {
     const result = await LearnApi.confirmTrack({
       originalPrompt: planOriginalPrompt.value,
+      conversationSummary: planSummary.value,
       plan: {
         title: draft.title,
         description: draft.description,
@@ -1224,7 +1237,7 @@ onUnmounted(() => {
         <div v-if="!planMessages.length" class="learn-chat-hero">
           <div class="mark">✦</div>
           <h2>告诉我你想学什么</h2>
-          <p>AI 会和你多轮对话确认目标，你确认后才会生成真正的学习主线。</p>
+          <p>AI 会通过多轮对话了解你的基础、目标和偏好，当信息充足时会提示你确认生成学习目标树。</p>
         </div>
 
         <!-- 消息滚动区 -->
@@ -1260,8 +1273,8 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <!-- 学习路径草案卡片 -->
-          <div v-if="planDraft && !generatingTrack && !isStreaming" class="learn-plan-draft">
+          <!-- 学习路径草案卡片（仅在 AI 确认信息充足时显示） -->
+          <div v-if="planReady && planDraft && !generatingTrack && !isStreaming" class="learn-plan-draft">
             <div class="learn-plan-draft-head">
               <div class="learn-plan-draft-kicker">AI 总结的学习主题</div>
               <div class="learn-plan-draft-title">{{ planDraft.title }}</div>
@@ -1279,12 +1292,13 @@ onUnmounted(() => {
             </ol>
             <div class="learn-plan-draft-actions">
               <button class="btn btn-p btn-sm" :disabled="confirmingTrack" @click="confirmPlan">
-                {{ confirmingTrack ? '生成中…' : '确认生成主线' }}
+                {{ confirmingTrack ? '生成中…' : '✅ 确认生成目标树' }}
               </button>
+              <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('我还想补充一些信息，先不生成')">继续补全</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="resetPlanConversation">重新开始</button>
             </div>
-            <div class="learn-plan-draft-hint">不满意可以继续对话，例如："第 3 步换成工程实践""加入一节关于评估的内容""顺序调整成先实践再理论"。</div>
+            <div class="learn-plan-draft-hint">不满意可以继续对话调整，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“我基础较差，前面加一些入门节点”。确认生成后，AI 会根据对话上下文为每个节点生成最适合你的学习内容。</div>
           </div>
         </div>
 
@@ -1294,7 +1308,7 @@ onUnmounted(() => {
             <textarea
               v-model="chatInput"
               class="learn-chat-textarea"
-              :placeholder="planDraft ? '继续告诉我想调整哪里…' : '告诉我你想学什么，或者描述你的学习目标…'"
+              :placeholder="planReady && planDraft ? '继续告诉我想调整哪里，或直接确认生成…' : planMessages.length ? '回复 AI 的问题，帮助它更好地理解你的目标…' : '告诉我你想学什么，或者描述你的学习目标…'"
               :disabled="generatingTrack || confirmingTrack || isStreaming"
               rows="1"
               @keydown.enter.exact.prevent="sendPlanMessage"

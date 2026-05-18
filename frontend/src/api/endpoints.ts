@@ -220,7 +220,7 @@ export const LearnApi = {
   generateTrack: (prompt: string) => apiPost<{ track: LearnTrack; route: string }>('/learn/tracks/generate', { prompt }),
   proposeTrack: (body: { prompt?: string; messages?: Array<{ role: 'user' | 'assistant'; content: string }> }) =>
     apiPost<LearnProposeResponse>('/learn/tracks/propose', body),
-  confirmTrack: (body: { originalPrompt: string; plan: LearnPlanDraft }) =>
+  confirmTrack: (body: { originalPrompt: string; conversationSummary?: string; plan: LearnPlanDraft }) =>
     apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`),

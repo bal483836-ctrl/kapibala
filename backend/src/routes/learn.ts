@@ -55,6 +55,7 @@ const proposeTrackBody = z.object({
 
 const confirmTrackBody = z.object({
   originalPrompt: z.string().trim().min(1).max(500),
+  conversationSummary: z.string().trim().max(2000).optional().default(''),
   plan: z.object({
     title: z.string().trim().min(1).max(120),
     description: z.string().trim().max(500).optional().default(''),
@@ -82,6 +83,8 @@ type PlannedTrack = {
 
 type ProposedTrack = PlannedTrack & {
   reply: string
+  ready: boolean
+  summary: string
 }
 
 export function parseJsonBlock<T>(raw: string): T | null {
@@ -230,13 +233,25 @@ async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: stri
 
 const PROPOSE_SYSTEM_PROMPT =
   '你是 Kapibala 学习路径规划助手，通过多轮对话帮助用户确定学习目标并规划学习路径。请遵循以下要求：\n' +
-  '1. 仔细理解用户描述的学习目标、动机和已有基础，如有关键信息缺失，可在 reply 中自然地追问一次（最多一个问题）。\n' +
-  '2. 每一轮都必须给出一份学习路径初稿，即使你还在询问细节，也先根据当前信息提出可调整的草案。\n' +
-  '3. title 必须是你对用户学习目标的精炼中文概括（10 到 24 个字），不能直接复用用户的原始文本，要像书名/专栏标题一样清晰。\n' +
-  '4. nodes 为 5 到 8 个中文主线节点，顺序体现学习进阶，title 简洁（不超过 16 字），description 必须可执行。\n' +
-  '5. 如果用户在后续轮次提出修改（如加节点、换顺序、改方向），请在 nodes 中直接反映这些修改，并在 reply 中说明你做了什么调整。\n' +
-  '6. 只输出 JSON，不要有任何额外说明文字。JSON 结构必须为：\n' +
-  '{"reply":"给用户的一句话自然语言回复，告诉他当前方案以及可以如何继续调整","title":"AI 总结后的主题标题","description":"路径一句话描述","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}'
+  '\n' +
+  '## 对话策略\n' +
+  '1. 第一轮对话时，仔细理解用户描述的学习目标。如果信息不足以生成高质量路径，必须在 reply 中反问用户（例如：当前基础、学习目的、每天可投入时间、偏好理论还是实践等），此时 ready 设为 false，不输出 nodes。\n' +
+  '2. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户“我已经收集到足够信息，可以为你生成学习目标树了”，同时输出完整的 nodes。\n' +
+  '3. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
+  '4. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
+  '\n' +
+  '## 输出格式\n' +
+  '只输出 JSON，不要有任何额外说明文字。JSON 结构必须为：\n' +
+  '{"ready":false,"reply":"给用户的自然语言回复，可以包含反问、确认或说明"}\n' +
+  '或者（信息充足时）：\n' +
+  '{"ready":true,"reply":"告知用户方案已就绪，可以确认生成","title":"AI 总结后的主题标题(10-24字)","description":"路径一句话描述","summary":"对话上下文总结，包含用户基础、目标、偏好等关键信息(100-300字)","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}\n' +
+  '\n' +
+  '## 规则\n' +
+  '- title 必须是你对用户学习目标的精炼中文概括（10-24字），不能直接复用用户原始文本\n' +
+  '- nodes 为 5-8 个中文主线节点，顺序体现学习进阶，title 简洁(不超过16字)，description 必须可执行\n' +
+  '- summary 是对整个对话的总结，包含用户的基础、目标、偏好、约束等关键信息，将用于后续生成每个节点的详细学习内容\n' +
+  '- 反问时不要一次问太多问题，每次最多问 1-2 个核心问题\n' +
+  '- reply 语气自然、友好、鼓励式，像一个耐心的学习教练'
 
 function buildProposeMessages(messages: Array<{ role: 'user' | 'assistant'; content: string }>) {
   return [
@@ -249,6 +264,8 @@ function fallbackProposeTrack(lastUserMessage: string): ProposedTrack {
   const base = fallbackTrackPlan(lastUserMessage)
   return {
     ...base,
+    ready: true,
+    summary: `用户希望学习「${lastUserMessage.trim().slice(0, 60)}」，未提供更多背景信息。`,
     reply: `我先根据「${lastUserMessage.trim().slice(0, 40) || '你的目标'}」给出一版学习路径草案，你可以直接确认，也可以告诉我想强化、删除或调整哪一步。`
   }
 }
@@ -295,22 +312,39 @@ async function buildProposedTrack(
     }).catch(() => undefined)
 
     const parsed = parseJsonBlock<any>(result.text)
+    const isReady = parsed?.ready === true
+    const reply = String(parsed?.reply || '').trim().slice(0, 800)
+    const summary = String(parsed?.summary || '').trim().slice(0, 500)
+
+    // AI 还在反问，不输出 nodes
+    if (!isReady) {
+      return {
+        ready: false,
+        reply: reply || '让我再了解一下你的情况……',
+        summary: '',
+        title: '',
+        description: '',
+        nodes: []
+      }
+    }
+
+    // AI 认为信息充足，输出完整路径
     const nodes = Array.isArray(parsed?.nodes)
       ? parsed.nodes.map(normalizeNode).filter((node: PlannedNode) => node.title)
       : []
 
     if (!nodes.length) {
-      const reply = String(parsed?.reply || '').trim() || fallback.reply
-      return { ...fallback, reply }
+      // AI 说 ready 但没给 nodes，回退到 fallback
+      return { ...fallback, reply: reply || fallback.reply }
     }
 
     const title = String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title
     const description = String(parsed?.description || fallback.description).trim().slice(0, 500) || fallback.description
-    const reply = String(parsed?.reply || '').trim().slice(0, 500)
-      || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`
 
     return {
-      reply,
+      ready: true,
+      reply: reply || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`,
+      summary: summary || `用户希望学习「${title}」。`,
       title,
       description,
       nodes: nodes.slice(0, 8)
@@ -616,12 +650,14 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
     return {
       originalPrompt,
+      ready: proposal.ready,
       reply: proposal.reply,
-      plan: {
+      summary: proposal.summary,
+      plan: proposal.ready ? {
         title: proposal.title,
         description: proposal.description,
         nodes: proposal.nodes
-      }
+      } : null
     }
   })
 
@@ -636,6 +672,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         color: '#d4844a',
         orderIndex: (maxOrder._max.orderIndex || 0) + 1,
         originalPrompt: body.originalPrompt,
+        conversationSummary: body.conversationSummary || null,
         nodes: {
           create: body.plan.nodes.map((node, index) => ({
             title: node.title,
@@ -657,6 +694,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         color: track.color,
         progress: 0,
         originalPrompt: track.originalPrompt,
+        conversationSummary: track.conversationSummary,
         nodes: track.nodes.map((node) => ({ ...node, done: false }))
       }
     }
@@ -976,7 +1014,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
       include: { track: true }
     })
     if (!node) throw app.httpErrors.notFound('学习节点不存在')
-    const conversationSummary = body.conversationSummary || ''
+    const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const systemPrompt =
       '你是 Kapibala 学习内容生成器，请为指定的学习节点生成结构化的学习内容。\n' +
       '要求：\n' +
@@ -1110,20 +1148,36 @@ export function registerLearnRoutes(app: FastifyInstance) {
       }).catch(() => undefined)
       // 解析 JSON，推送 plan
       const parsed = parseJsonBlock<any>(responseText)
-      const nodes = Array.isArray(parsed?.nodes)
-        ? parsed.nodes.map(normalizeNode).filter((n: PlannedNode) => n.title)
-        : []
-      const fallback = fallbackProposeTrack(originalPrompt)
-      const title = String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title
-      const description = String(parsed?.description || fallback.description).trim().slice(0, 500)
-      const replyText = String(parsed?.reply || '').trim().slice(0, 500)
-        || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`
-      send({
-        done: true,
-        originalPrompt,
-        reply: replyText,
-        plan: nodes.length ? { title, description, nodes: nodes.slice(0, 8) } : null
-      })
+      const isReady = parsed?.ready === true
+      const replyText = String(parsed?.reply || '').trim().slice(0, 800)
+      const summaryText = String(parsed?.summary || '').trim().slice(0, 500)
+
+      if (!isReady) {
+        // AI 还在反问，不输出 plan
+        send({
+          done: true,
+          originalPrompt,
+          ready: false,
+          reply: replyText || '让我再了解一下你的情况……',
+          summary: '',
+          plan: null
+        })
+      } else {
+        const nodes = Array.isArray(parsed?.nodes)
+          ? parsed.nodes.map(normalizeNode).filter((n: PlannedNode) => n.title)
+          : []
+        const fallback = fallbackProposeTrack(originalPrompt)
+        const title = String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title
+        const description = String(parsed?.description || fallback.description).trim().slice(0, 500)
+        send({
+          done: true,
+          originalPrompt,
+          ready: true,
+          reply: replyText || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`,
+          summary: summaryText || `用户希望学习「${title}」。`,
+          plan: nodes.length ? { title, description, nodes: nodes.slice(0, 8) } : null
+        })
+      }
     } catch (error) {
       await recordAiUsageLog({
         prisma: app.prisma,
