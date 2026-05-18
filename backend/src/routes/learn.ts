@@ -121,9 +121,13 @@ function normalizeNode(node: any, index: number): PlannedNode {
 }
 
 export function fallbackTrackPlan(prompt: string): PlannedTrack {
-  const subject = prompt.trim().slice(0, 40) || '目标主题'
+  const raw = prompt.trim()
+  // 提取核心主题：去掉常见前缀词，只保留核心学习对象
+  const cleaned = raw.replace(/^我想[学习了解掌握研究入门]*/g, '').replace(/^帮我[学习规划制定]*/g, '').replace(/^[，。，,. ]+/, '').trim()
+  const subject = (cleaned || raw).slice(0, 24) || '目标主题'
+  const title = subject.length <= 20 ? `${subject}学习` : `${subject.slice(0, 20)}学习`
   return {
-    title: subject.length <= 24 ? `${subject} 学习路径` : `${subject.slice(0, 24)}…学习路径`,
+    title,
     description: `围绕“${subject}”拆解的可执行学习路径，覆盖基础理解、关键机制、工程实践、评估复盘与进阶扩展。`,
     nodes: [
       { title: '基础概念与术语', description: `先建立“${subject}”的核心概念、常见术语和问题边界。`, kind: 'concept', level: 1 },
@@ -1015,19 +1019,87 @@ export function registerLearnRoutes(app: FastifyInstance) {
     })
     if (!node) throw app.httpErrors.notFound('学习节点不存在')
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
-    const systemPrompt =
-      '你是 Kapibala 学习内容生成器，请为指定的学习节点生成结构化的学习内容。\n' +
-      '要求：\n' +
-      '1. subtitle：一句话说明本节要解决的核心问题（20-40字）\n' +
-      '2. paragraphs：2-3段深度讲解，每段100-150字，语言清晰、有洞察力\n' +
-      '3. bullets：3-5条本节重点，每条15-30字\n' +
-      '4. steps：3-5步建议学习顺序，每步15-30字\n' +
-      '5. note：一条学习提示或注意事项（30-60字）\n' +
-      '只输出 JSON，格式：{"subtitle":"...","paragraphs":["..."],"bullets":["..."],"steps":["..."],"note":"..."}'
+    const isMainNode = !node.parentId
+    const systemPrompt = isMainNode
+      ? (
+        '你是 Kapibala 高质量学习内容生成器。请为指定的主线学习节点生成深度、结构化的学习内容。\n' +
+        '目标：生成的内容应让用户花 10-30 分钟认真阅读和学习，内容要有实质性的教学价值。\n' +
+        '\n' +
+        '输出 JSON 结构：\n' +
+        '{\n' +
+        '  "subtitle": "本节核心问题一句话概括（30-60字）",\n' +
+        '  "overview": "本节导读，说明为什么这个主题重要、学完后能获得什么能力（100-200字）",\n' +
+        '  "sections": [\n' +
+        '    {\n' +
+        '      "heading": "小节标题",\n' +
+        '      "content": "该小节的详细讲解内容，要求深入浅出、举例说明、逻辑清晰（300-600字）",\n' +
+        '      "keyPoints": ["本小节的重点总结，每条 20-50 字"]\n' +
+        '    }\n' +
+        '  ],\n' +
+        '  "practiceExercises": [\n' +
+        '    {\n' +
+        '      "type": "thinking|编程|analysis|design",\n' +
+        '      "title": "练习标题",\n' +
+        '      "description": "练习说明，包含具体要求和预期产出（50-150字）",\n' +
+        '      "hints": ["提示1", "提示2"]\n' +
+        '    }\n' +
+        '  ],\n' +
+        '  "summary": "本节总结，串联所有小节的核心要点，帮助用户建立整体认知（150-300字）",\n' +
+        '  "nextSteps": ["学完本节后的建议下一步，每条 20-40 字"],\n' +
+        '  "commonMistakes": ["学习过程中常见的误区或坑，每条 30-60 字"],\n' +
+        '  "deepDiveQuestions": ["引导深入思考的问题，每个 20-50 字"]\n' +
+        '}\n' +
+        '\n' +
+        '规则：\n' +
+        '- sections 必须有 3-5 个小节，每个小节 content 不少于 300 字，总内容量不少于 1500 字\n' +
+        '- 每个 section 的 keyPoints 有 2-4 条\n' +
+        '- practiceExercises 有 2-3 个练习，难度递进\n' +
+        '- commonMistakes 有 2-4 条\n' +
+        '- deepDiveQuestions 有 2-3 个\n' +
+        '- nextSteps 有 2-3 条\n' +
+        '- 内容要有实质性的教学价值，不要空洞的套话，要有具体的例子、类比、原理解释\n' +
+        '- 根据用户背景调整语言难度和深度，如果是初学者多用类比和生活例子，如果是进阶者直接深入原理\n' +
+        '- 只输出 JSON，不要有任何额外说明文字'
+      )
+      : (
+        '你是 Kapibala 高质量学习内容生成器。请为指定的支线学习节点生成深度、结构化的学习内容。\n' +
+        '目标：支线节点内容应让用户花约 10 分钟认真阅读和学习（简单主题可略短，复杂主题可略长）。\n' +
+        '\n' +
+        '输出 JSON 结构：\n' +
+        '{\n' +
+        '  "subtitle": "本节核心问题一句话概括（20-40字）",\n' +
+        '  "overview": "本节导读，说明学习这个支线的目的和价值（60-120字）",\n' +
+        '  "sections": [\n' +
+        '    {\n' +
+        '      "heading": "小节标题",\n' +
+        '      "content": "该小节的详细讲解内容（200-400字）",\n' +
+        '      "keyPoints": ["本小节的重点总结"]\n' +
+        '    }\n' +
+        '  ],\n' +
+        '  "practiceExercises": [\n' +
+        '    {\n' +
+        '      "type": "thinking|编程|analysis",\n' +
+        '      "title": "练习标题",\n' +
+        '      "description": "练习说明（50-100字）"\n' +
+        '    }\n' +
+        '  ],\n' +
+        '  "summary": "本节总结（80-150字）",\n' +
+        '  "nextSteps": ["建议下一步"]\n' +
+        '}\n' +
+        '\n' +
+        '规则：\n' +
+        '- sections 有 2-3 个小节，每个小节 content 不少于 200 字，总内容量不少于 600 字\n' +
+        '- practiceExercises 有 1-2 个\n' +
+        '- 内容要有实质性的教学价值，不要空洞的套话\n' +
+        '- 根据用户背景调整语言难度\n' +
+        '- 只输出 JSON，不要有任何额外说明文字'
+      )
     const userContent = [
       `学习路线：${node.track.title}`,
       `当前节点：${node.title}`,
+      `节点类型：${isMainNode ? '主线节点（需要深度内容，10-30分钟阅读量）' : '支线节点（约10分钟阅读量）'}`,
       node.description ? `节点说明：${node.description}` : '',
+      node.kind ? `节点风格：${node.kind}` : '',
       conversationSummary ? `用户学习背景（来自对话）：${conversationSummary}` : ''
     ].filter(Boolean).join('\n')
     const messages = [

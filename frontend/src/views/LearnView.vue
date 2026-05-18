@@ -24,8 +24,29 @@ type StudyResource = {
   coverTone?: 'video-alt-1' | 'video-alt-2' | 'video-alt-3' | 'video-alt-4'
 }
 
+type StudySection = {
+  heading: string
+  content: string
+  keyPoints: string[]
+}
+
+type StudyExercise = {
+  type: string
+  title: string
+  description: string
+  hints?: string[]
+}
+
 type StudyDoc = {
   subtitle: string
+  overview: string
+  sections: StudySection[]
+  practiceExercises: StudyExercise[]
+  summary: string
+  nextSteps: string[]
+  commonMistakes: string[]
+  deepDiveQuestions: string[]
+  // legacy fields for backward compatibility
   paragraphs: string[]
   bullets: string[]
   steps: string[]
@@ -148,6 +169,13 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
     test: (title) => /transformer|基础|token|embedding/i.test(title),
     value: {
       subtitle: '建立 token、embedding、位置编码与自注意力的基础认知。',
+      overview: '这一节点的重点不是背诵术语，而是先把 token 表示、embedding、位置编码与自注意力放进同一条计算链路里理解。只有建立统一的输入到输出视角，后续看高效注意力、KV Cache 或并行训练时，才不会把知识割裂成技巧碎片。',
+      sections: [],
+      practiceExercises: [],
+      summary: '建议先把最上面的主线理解成“模型如何建立上下文关系”的总问题，再去看下面的帖子和视频。',
+      nextSteps: ['完成本节后继续学习高效注意力机制', '尝试手动推演一次 attention 权重计算'],
+      commonMistakes: ['只背公式而不理解计算链路的实际含义', '把位置编码当成可有可无的细节'],
+      deepDiveQuestions: ['为什么需要位置编码？没有它会怎样？', 'Self-Attention 和加权平均的本质区别是什么？'],
       paragraphs: [
         '这一节点的重点不是背诵术语，而是先把 token 表示、embedding、位置编码与自注意力放进同一条计算链路里理解。只有建立统一的输入到输出视角，后续看高效注意力、KV Cache 或并行训练时，才不会把知识割裂成技巧碎片。',
         '建议你先用最小样例入手：用一句短文本观察 token 如何被映射成向量，再追踪 self-attention 如何基于 Query、Key、Value 完成信息聚合。此时真正要掌握的不是公式形式，而是模型为什么能在同一层里建立上下文关系。',
@@ -179,6 +207,13 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
     test: (title) => /注意力|attention|flash/i.test(title),
     value: {
       subtitle: '围绕显存占用、访存与吞吐，理解高效注意力族谱。',
+      overview: '高效注意力这一层的本质，是在不明显损伤效果的前提下，重新平衡显存占用、带宽瓶颈与延迟。',
+      sections: [],
+      practiceExercises: [],
+      summary: '不要只盯住“更快”这个结果，而要关注速度提升到底来自减少显存、减少访存，还是减少重复计算。',
+      nextSteps: ['学完后尝试在实际推理场景中选择注意力优化方案', '继续学习 KV Cache 压缩策略'],
+      commonMistakes: ['把 MQA/GQA/FlashAttention 当成独立技巧而不是系统设计选择', '忽视硬件条件对优化方案的影响'],
+      deepDiveQuestions: ['FlashAttention 优化的究竟是计算还是访存？', '为什么 GQA 在推理时比训练时收益更大？'],
       paragraphs: [
         '高效注意力这一层的本质，是在不明显损伤效果的前提下，重新平衡显存占用、带宽瓶颈与延迟。你需要把它看成一组工程约束下的设计选择，而不是几种互相独立的技巧。',
         '建议先从标准多头注意力出发，再对比 MQA、GQA 与 FlashAttention 分别优化了哪一段链路。只有明确“瓶颈在哪”，你才能理解为什么某些策略对训练友好，而另一些策略更适合推理。'
@@ -209,6 +244,13 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
     test: (title) => /预训练|微调|lora|sft/i.test(title),
     value: {
       subtitle: '建立预训练、监督微调与轻量适配之间的工程闭环。',
+      overview: '这一阶段需要把“数据目标—训练方式—评测信号”串起来看。预训练并不是一套独立知识，而是为后续 SFT、LoRA 与对齐打基础的能力底座。',
+      sections: [],
+      practiceExercises: [],
+      summary: '学这部分时，建议先别急着比较“谁更强”，而是先把训练目标和可用资源写清楚。',
+      nextSteps: ['尝试用一次小实验记录超参、loss 和人工评估结果', '继续学习对齐阶段'],
+      commonMistakes: ['把 LoRA 简单理解为“便宜版微调”而忽视其低秩增量本质', '只看 loss 下降就认为微调成功'],
+      deepDiveQuestions: ['预训练和指令微调的数据目标有什么本质区别？', 'LoRA 的 rank 和 alpha 如何影响最终效果？'],
       paragraphs: [
         '这一阶段需要把“数据目标—训练方式—评测信号”串起来看。预训练并不是一套独立知识，而是为后续 SFT、LoRA 与对齐打基础的能力底座。',
         '你应该把 LoRA、全参微调、指令微调看作针对不同资源与目标的策略组合，而不是简单按照成本排序。真正重要的是，哪种方法能在当前数据规模和评测标准下稳定收敛。'
@@ -239,6 +281,13 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
     test: (title) => /对齐|rlhf|偏好/i.test(title),
     value: {
       subtitle: '从奖励建模、偏好数据到行为约束，理解模型为什么会“更像人类想要的样子”。',
+      overview: '对齐阶段真正要解决的是“模型会不会朝着任务想要的方向变化”，而不是继续提升语言流畅度。',
+      sections: [],
+      practiceExercises: [],
+      summary: '当你开始考虑对齐时，说明你已经从“模型能不能学会”进入“模型会不会稳定服务”的问题域了。',
+      nextSteps: ['把偏好数据、奖励模型和策略优化写成三阶段流程图', '继续学习推理部署优化'],
+      commonMistakes: ['只把 RLHF 当成训练名词而忽视背后的产品目标', '认为偏好数据“像人”就代表奖励一定合理'],
+      deepDiveQuestions: ['奖励模型不稳定时会导致什么样的行为偏移？', '对齐目标应该回到产品场景还是抽象指标？'],
       paragraphs: [
         '对齐阶段真正要解决的是“模型会不会朝着任务想要的方向变化”，而不是继续提升语言流畅度。你要把奖励模型、偏好数据、策略优化理解成一条行为塑形链路。',
         '如果你只把 RLHF 当成一个训练名词，很容易忽视它背后的产品目标与风险边界。对齐的价值在于让模型在真实交互里更可控、更一致，而不是单纯在 benchmark 上多拿几分。'
@@ -269,6 +318,13 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
     test: (title) => /推理|部署|量化|缓存/i.test(title),
     value: {
       subtitle: '从延迟、吞吐和成本出发，把推理优化当成完整系统工程来理解。',
+      overview: '推理优化不是只做量化或者缓存，而是要在延迟、吞吐、成本和效果之间找到可接受的平衡。',
+      sections: [],
+      practiceExercises: [],
+      summary: '很多部署问题不是“不会调参”，而是没有先把系统目标说清楚。',
+      nextSteps: ['为同一任务设计“成本优先”和“体验优先”两套推理方案', '尝试实际部署一个小型模型并测量延迟'],
+      commonMistakes: ['只关注单一指标而忽视系统整体平衡', '认为量化总是最优解而不考虑场景适配性'],
+      deepDiveQuestions: ['你的服务究竟更怕慢，还是更怕贵？', '什么时候该做量化，什么时候该做缓存优化？'],
       paragraphs: [
         '推理优化不是只做量化或者缓存，而是要在延迟、吞吐、成本和效果之间找到可接受的平衡。每一个优化策略都需要放回目标场景里看。',
         '当你把量化、KV Cache、并行和调度放在一张系统图里，很多看似零散的技巧会重新组合成一套部署逻辑。'
@@ -305,20 +361,34 @@ function createGenericDoc(node: DisplayNode): StudyDoc {
   const summary = node.description || '围绕这一节点建立从概念到实践的稳定理解。'
   return {
     subtitle: summary,
-    paragraphs: [
-      `${node.title} 这一节建议先从“它解决什么问题”入手，再回到具体方法和实现细节。这样你会更容易把它放回整条学习主线里。`,
-      `如果你已经完成了前置节点，可以尝试把 ${node.title} 与上一个主线节点连接起来，写出它们在工程链路中的承接关系。`
+    overview: `${node.title} 这一节建议先从“它解决什么问题”入手，再回到具体方法和实现细节。这样你会更容易把它放回整条学习主线里。`,
+    sections: [
+      {
+        heading: '核心概念',
+        content: `先说清 ${node.title} 的问题定义与上下文。建议从结构、流程或实验角度提炼关键认知，最后用一个最小实践或案例把知识落地。`,
+        keyPoints: [`明确 ${node.title} 的问题定义`, '从结构角度提炼关键认知']
+      },
+      {
+        heading: '实践建议',
+        content: `如果你已经完成了前置节点，可以尝试把 ${node.title} 与上一个主线节点连接起来，写出它们在工程链路中的承接关系。`,
+        keyPoints: ['用最小实践把知识落地', '为自己写检验理解的问题']
+      }
     ],
-    bullets: [
-      `先说清 ${node.title} 的问题定义与上下文。`,
-      '再从结构、流程或实验角度提炼关键认知。',
-      '最后用一个最小实践或案例把知识落地。'
+    practiceExercises: [
+      {
+        type: 'thinking',
+        title: `总结 ${node.title} 的一句话定义`,
+        description: `阅读节点说明并总结 ${node.title} 的核心定义，把关键术语整理成一张小卡片。`
+      }
     ],
-    steps: [
-      `阅读节点说明并总结 ${node.title} 的一句话定义。`,
-      '把关键术语整理成一张小卡片。',
-      '为自己写 2 个检验是否理解的问题。'
-    ],
+    summary: '当你觉得内容太散时，请回到主线目标：这一节点到底在帮你解决哪一类问题。',
+    nextSteps: [`完成本节后继续下一个主线节点`, `尝试生成支线深入某个子主题`],
+    commonMistakes: [],
+    deepDiveQuestions: [`${node.title} 到底解决了什么问题？`, `它和前一个节点的关系是什么？`],
+    // legacy fields
+    paragraphs: [],
+    bullets: [],
+    steps: [],
     note: '当你觉得内容太散时，请回到主线目标：这一节点到底在帮你解决哪一类问题。',
     videos: [
       { kind: 'video', tag: '视频', title: `${node.title} 可视化讲解`, author: 'kapibala_lab', meta: '8 分钟 · 精讲', description: `帮助你快速建立 ${node.title} 的整体画面。`, coverLabel: node.title.slice(0, 12), coverTone: 'video-alt-1' },
@@ -811,13 +881,44 @@ async function fetchNodeContent(nodeId: string) {
     if (!parsed) {
       try { parsed = JSON.parse(rawText.trim()) } catch { /* ignore */ }
     }
-    if (parsed && parsed.subtitle) {
+    if (parsed && (parsed.subtitle || parsed.sections)) {
+      // 构建 sections
+      const sections: StudySection[] = Array.isArray(parsed.sections)
+        ? parsed.sections.map((s: any) => ({
+            heading: s.heading || '',
+            content: s.content || '',
+            keyPoints: Array.isArray(s.keyPoints) ? s.keyPoints : []
+          }))
+        : []
+      // 构建 exercises
+      const exercises: StudyExercise[] = Array.isArray(parsed.practiceExercises)
+        ? parsed.practiceExercises.map((e: any) => ({
+            type: e.type || 'thinking',
+            title: e.title || '',
+            description: e.description || '',
+            hints: Array.isArray(e.hints) ? e.hints : []
+          }))
+        : []
+      // 兼容旧格式：如果没有 sections 但有 paragraphs，转换为 sections
+      if (!sections.length && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length) {
+        parsed.paragraphs.forEach((p: string, i: number) => {
+          sections.push({ heading: `第 ${i + 1} 部分`, content: p, keyPoints: [] })
+        })
+      }
       const doc: StudyDoc = {
         subtitle: parsed.subtitle || '',
-        paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : [],
-        bullets: Array.isArray(parsed.bullets) ? parsed.bullets : [],
+        overview: parsed.overview || '',
+        sections,
+        practiceExercises: exercises,
+        summary: parsed.summary || parsed.note || '',
+        nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
+        commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
+        deepDiveQuestions: Array.isArray(parsed.deepDiveQuestions) ? parsed.deepDiveQuestions : [],
+        // legacy fields
+        paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : sections.map((s) => s.content),
+        bullets: Array.isArray(parsed.bullets) ? parsed.bullets : sections.flatMap((s) => s.keyPoints),
         steps: Array.isArray(parsed.steps) ? parsed.steps : [],
-        note: parsed.note || '',
+        note: parsed.note || parsed.summary || '',
         videos: [],
         posts: [],
         assistantHints: [
@@ -1494,19 +1595,74 @@ onUnmounted(() => {
 
           <div class="learn-study-overview">
             <div class="learn-study-richtext">
-              <p v-for="(paragraph, index) in studyDoc.paragraphs" :key="`paragraph-${index}`">{{ paragraph }}</p>
+              <!-- 导读 -->
+              <div v-if="studyDoc.overview" class="learn-study-overview-block">
+                <p>{{ studyDoc.overview }}</p>
+              </div>
 
-              <h3>本节重点</h3>
-              <ul class="learn-study-bullets">
-                <li v-for="(bullet, index) in studyDoc.bullets" :key="`bullet-${index}`">{{ bullet }}</li>
-              </ul>
+              <!-- 分节内容 -->
+              <div v-for="(section, sIdx) in studyDoc.sections" :key="`section-${sIdx}`" class="learn-study-section">
+                <h3>{{ section.heading }}</h3>
+                <p class="learn-study-section-content">{{ section.content }}</p>
+                <ul v-if="section.keyPoints.length" class="learn-study-keypoints">
+                  <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">{{ kp }}</li>
+                </ul>
+              </div>
 
-              <h3>建议学习顺序</h3>
-              <ol class="learn-study-steps">
-                <li v-for="(step, index) in studyDoc.steps" :key="`step-${index}`">{{ step }}</li>
-              </ol>
+              <!-- 练习 -->
+              <div v-if="studyDoc.practiceExercises.length" class="learn-study-exercises">
+                <h3>📝 练习与实践</h3>
+                <div v-for="(ex, eIdx) in studyDoc.practiceExercises" :key="`ex-${eIdx}`" class="learn-study-exercise-card">
+                  <div class="learn-study-exercise-head">
+                    <span class="learn-study-exercise-type">{{ ex.type }}</span>
+                    <strong>{{ ex.title }}</strong>
+                  </div>
+                  <p>{{ ex.description }}</p>
+                  <ul v-if="ex.hints && ex.hints.length" class="learn-study-exercise-hints">
+                    <li v-for="(hint, hIdx) in ex.hints" :key="`hint-${eIdx}-${hIdx}`">💡 {{ hint }}</li>
+                  </ul>
+                </div>
+              </div>
 
-              <div class="learn-study-note">{{ studyDoc.note }}</div>
+              <!-- 常见误区 -->
+              <div v-if="studyDoc.commonMistakes.length" class="learn-study-mistakes">
+                <h3>⚠️ 常见误区</h3>
+                <ul>
+                  <li v-for="(m, mIdx) in studyDoc.commonMistakes" :key="`mistake-${mIdx}`">{{ m }}</li>
+                </ul>
+              </div>
+
+              <!-- 本节总结 -->
+              <div v-if="studyDoc.summary" class="learn-study-summary-block">
+                <h3>📌 本节总结</h3>
+                <p>{{ studyDoc.summary }}</p>
+              </div>
+
+              <!-- 深入思考 -->
+              <div v-if="studyDoc.deepDiveQuestions.length" class="learn-study-deepdive">
+                <h3>🧠 深入思考</h3>
+                <ul>
+                  <li v-for="(q, qIdx) in studyDoc.deepDiveQuestions" :key="`dq-${qIdx}`">{{ q }}</li>
+                </ul>
+              </div>
+
+              <!-- 下一步建议 -->
+              <div v-if="studyDoc.nextSteps.length" class="learn-study-nextsteps">
+                <h3>→ 下一步建议</h3>
+                <ol>
+                  <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">{{ ns }}</li>
+                </ol>
+              </div>
+
+              <!-- 兼容旧格式：如果没有 sections 但有 paragraphs -->
+              <template v-if="!studyDoc.sections.length && studyDoc.paragraphs.length">
+                <p v-for="(paragraph, index) in studyDoc.paragraphs" :key="`paragraph-${index}`">{{ paragraph }}</p>
+                <h3 v-if="studyDoc.bullets.length">本节重点</h3>
+                <ul v-if="studyDoc.bullets.length" class="learn-study-bullets">
+                  <li v-for="(bullet, index) in studyDoc.bullets" :key="`bullet-${index}`">{{ bullet }}</li>
+                </ul>
+                <div v-if="studyDoc.note" class="learn-study-note">{{ studyDoc.note }}</div>
+              </template>
             </div>
           </div>
 
@@ -2281,6 +2437,33 @@ onUnmounted(() => {
 .learn-study-bullets li,
 .learn-study-steps li { color: var(--tx2); font-size: 13px; line-height: 1.86; }
 .learn-study-note { margin-top: 18px; padding: 14px 16px; border-left: 3px solid rgba(212,132,74,.55); background: rgba(255,255,255,.025); border-radius: 0 14px 14px 0; font-size: 12.5px; color: var(--tx3); line-height: 1.84; }
+
+/* 新内容结构样式 */
+.learn-study-overview-block { margin-bottom: 20px; padding: 16px 18px; background: rgba(212,132,74,.04); border-radius: 12px; border: 1px solid rgba(212,132,74,.12); }
+.learn-study-overview-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
+.learn-study-section { margin-bottom: 24px; }
+.learn-study-section-content { white-space: pre-wrap; font-size: 14px; color: var(--tx2); line-height: 2; margin: 0 0 12px; }
+.learn-study-keypoints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.learn-study-keypoints li { font-size: 13px; color: var(--tx2); line-height: 1.7; padding: 4px 0; border-bottom: 0.5px dashed rgba(255,255,255,.06); }
+.learn-study-exercises { margin-top: 28px; }
+.learn-study-exercise-card { margin: 12px 0; padding: 14px 16px; background: rgba(255,255,255,.025); border: 0.5px solid rgba(255,255,255,.08); border-radius: 12px; }
+.learn-study-exercise-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.learn-study-exercise-type { font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(212,132,74,.12); color: var(--al); font-weight: 600; text-transform: uppercase; }
+.learn-study-exercise-card p { margin: 0 0 8px; font-size: 13.5px; color: var(--tx2); line-height: 1.8; }
+.learn-study-exercise-hints { margin: 0; padding-left: 16px; list-style: none; }
+.learn-study-exercise-hints li { font-size: 12.5px; color: var(--tx3); line-height: 1.7; margin: 4px 0; }
+.learn-study-mistakes { margin-top: 24px; }
+.learn-study-mistakes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.learn-study-mistakes li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+.learn-study-summary-block { margin-top: 24px; padding: 16px 18px; background: rgba(212,132,74,.04); border-radius: 12px; border: 1px solid rgba(212,132,74,.10); }
+.learn-study-summary-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
+.learn-study-deepdive { margin-top: 24px; }
+.learn-study-deepdive ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.learn-study-deepdive li { font-size: 13px; color: var(--tx2); line-height: 1.8; font-style: italic; }
+.learn-study-nextsteps { margin-top: 24px; }
+.learn-study-nextsteps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.learn-study-nextsteps li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+
 .learn-study-resource-board { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 0.5px solid rgba(255,255,255,.08); }
 .learn-resource-group { display: flex; flex-direction: column; gap: 10px; }
 .learn-resource-group-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
