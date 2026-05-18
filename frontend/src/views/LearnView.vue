@@ -128,6 +128,7 @@ const aiNodeDoc = ref<StudyDoc | null>(null)
 const studyBranchVisible = ref(false)
 const studyBranchInput = ref('')
 const studyBranchGenerating = ref(false)
+const studyBranchInputRef = ref<HTMLInputElement | null>(null)
 
 const treeScale = ref(1)
 const treeOffset = ref({ x: 0, y: 0 })
@@ -1260,6 +1261,7 @@ function keyboardHandler(event: KeyboardEvent) {
       if (studyBranchVisible.value) {
         studyBranchInput.value = ''
         inlineAiNodeId.value = targetId || ''
+        nextTick(() => studyBranchInputRef.value?.focus())
       }
     } else {
       openInlineAi(targetId)
@@ -1766,36 +1768,6 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- 支线生成浮层（study 模式内，Alt+I 唤出） -->
-          <div v-if="studyBranchVisible" class="learn-study-branch-panel">
-            <div class="learn-study-branch-head">
-              <div>
-                <strong>✨ 生成支线节点</strong>
-                <span>基于「{{ currentStudyNode?.title }}」生成新的支线学习分岔</span>
-              </div>
-              <button class="btn btn-g btn-xs" @click="studyBranchVisible = false">关闭</button>
-            </div>
-            <div class="learn-study-branch-body">
-              <input
-                v-model="studyBranchInput"
-                class="input"
-                placeholder="例：补一条关于工程优化的支线，或直接回车自动生成"
-                :disabled="studyBranchGenerating"
-                @keydown.enter.prevent="generateStudyBranch()"
-              />
-              <button class="btn btn-p btn-sm" :disabled="studyBranchGenerating" @click="generateStudyBranch()">
-                {{ studyBranchGenerating ? '生成中…' : '生成支线' }}
-              </button>
-            </div>
-            <div class="learn-study-branch-suggestions">
-              <button type="button" @click="studyBranchInput = '补一条关于工程优化的支线'">工程优化</button>
-              <button type="button" @click="studyBranchInput = '补一条关于论文对比的支线'">论文对比</button>
-              <button type="button" @click="studyBranchInput = '补一条关于实验复盘的支线'">实验复盘</button>
-              <button type="button" @click="studyBranchInput = '补一条关于概念深入的支线'">概念深入</button>
-            </div>
-            <div class="learn-study-branch-hint">按 Alt+I 唤出/关闭。生成的支线会挂在当前节点下，显示在左侧继续学习栏。</div>
-          </div>
-
           <div class="learn-study-footer-nav">
             <div class="learn-study-footer-copy">
               <strong>准备进入下一节：{{ nextMainNode()?.title || '继续复盘当前节点' }}</strong>
@@ -1812,6 +1784,37 @@ onUnmounted(() => {
           </div>
         </div>
       </section>
+
+      <!-- 支线生成浮层（study 模式内，Alt+I 唤出），独立于 learn-study-shell 的 v-if 之外 -->
+      <div v-if="viewMode === 'study' && studyBranchVisible" class="learn-study-branch-panel" style="max-width:940px;margin:20px auto;width:100%;">
+        <div class="learn-study-branch-head">
+          <div>
+            <strong>✨ 生成支线节点</strong>
+            <span>基于「{{ currentStudyNode?.title || '当前节点' }}」生成新的支线学习分岔</span>
+          </div>
+          <button class="btn btn-g btn-xs" @click="studyBranchVisible = false">关闭</button>
+        </div>
+        <div class="learn-study-branch-body">
+          <input
+            ref="studyBranchInputRef"
+            v-model="studyBranchInput"
+            class="input"
+            placeholder="例：补一条关于工程优化的支线，或直接回车自动生成"
+            :disabled="studyBranchGenerating"
+            @keydown.enter.prevent="generateStudyBranch()"
+          />
+          <button class="btn btn-p btn-sm" :disabled="studyBranchGenerating" @click="generateStudyBranch()">
+            {{ studyBranchGenerating ? '生成中…' : '生成支线' }}
+          </button>
+        </div>
+        <div class="learn-study-branch-suggestions">
+          <button type="button" @click="studyBranchInput = '补一条关于工程优化的支线'">工程优化</button>
+          <button type="button" @click="studyBranchInput = '补一条关于论文对比的支线'">论文对比</button>
+          <button type="button" @click="studyBranchInput = '补一条关于实验复盘的支线'">实验复盘</button>
+          <button type="button" @click="studyBranchInput = '补一条关于概念深入的支线'">概念深入</button>
+        </div>
+        <div class="learn-study-branch-hint">按 Alt+I 唤出/关闭。生成的支线会挂在当前节点下，显示在左侧继续学习栏。</div>
+      </div>
     </main>
 
     <aside class="learn-ai-side" :class="{ collapsed: aiCollapsed }">

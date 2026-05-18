@@ -390,7 +390,7 @@ export interface LearnNode {
   level: number
   parentId?: Id
   children?: LearnNode[]
-  kind: 'concept' | 'lesson' | 'project' | 'quiz'
+  kind: 'concept' | 'lesson' | 'project'
   done?: boolean
   contentUrl?: string
   description?: string

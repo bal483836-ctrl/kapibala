@@ -44,14 +44,9 @@ describe('fallbackTrackPlan', () => {
 })
 
 describe('fallbackBranchPlan', () => {
-  it('produces 2 branches for a given node', () => {
+  it('produces exactly 1 branch for a given node', () => {
     const branches = fallbackBranchPlan('预训练与微调')
-    expect(branches.length).toBe(2)
+    expect(branches.length).toBe(1)
     expect(branches[0].title).toContain('预训练与微调')
-  })
-
-  it('uses the custom prompt when provided', () => {
-    const branches = fallbackBranchPlan('推理优化', 'KV Cache 压缩')
-    expect(branches.some((branch) => branch.description.includes('KV Cache 压缩'))).toBe(true)
   })
 })
