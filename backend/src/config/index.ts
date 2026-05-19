@@ -1,5 +1,28 @@
 import { z } from 'zod'
-import 'dotenv/config'
+import { config as loadEnvFile } from 'dotenv'
+import { fileURLToPath } from 'node:url'
+import { dirname, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+
+// 环境变量加载顺序：先加载常规 .env，再用 .env.local 补齐缺失项。
+// dotenv 默认不覆盖已存在的变量，因此容器环境变量与 backend/.env 始终优先。
+//
+// .env.local 是「测试用 AI 配置」：内含演示用的 API Key，仅用于本地/演示
+// 环境下验证 AI 功能（笔记 AI 框、知识树、AI 搜索）。可随时删除该文件，
+// 删除后只需在 backend/.env 或部署环境中配置真实 Key 即可。
+const configDir = dirname(fileURLToPath(import.meta.url))
+const backendRoot = resolve(configDir, '../..')
+const repoRoot = resolve(backendRoot, '..')
+
+for (const envPath of [
+  resolve(backendRoot, '.env'),
+  resolve(backendRoot, '.env.local'),
+  resolve(repoRoot, '.env.local')
+]) {
+  if (existsSync(envPath)) {
+    loadEnvFile({ path: envPath })
+  }
+}
 
 const Boolish = z.preprocess((value) => {
   if (typeof value === 'string') {
