@@ -122,6 +122,27 @@ const planSummary = ref('')
 const chatMsgsRef = ref<HTMLElement | null>(null)
 const streamingReply = ref<string>('')
 const isStreaming = ref(false)
+
+// 从（可能不完整的）AI 原始响应里抽取要展示给用户的对话文本。
+// AI 期望按 {"ready":...,"reply":"..."} 输出，所以流式过程中我们边收边解析 reply 字段。
+// 若 AI 没按 JSON 输出，就把整段当成回复显示（不展示裸 JSON 字符给用户）。
+function extractStreamingReplyText(raw: string): string {
+  if (!raw) return ''
+  const m = raw.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/)
+  if (m) {
+    try {
+      return JSON.parse('"' + m[1] + '"')
+    } catch {
+      return m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"')
+    }
+  }
+  // 还没流到 reply 字段，但已经在输出 JSON 头部 —— 暂时不展示
+  if (/^\s*[\[{]/.test(raw) || /"(ready|title|summary|nodes)"/.test(raw)) return ''
+  // AI 没按 JSON 输出，直接显示
+  return raw
+}
+
+const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
 const nodeContentCache = ref<Map<string, StudyDoc>>(new Map())
 const nodeContentLoading = ref(false)
 const aiNodeDoc = ref<StudyDoc | null>(null)
@@ -1080,7 +1101,7 @@ async function sendPlanMessage() {
           }
           if (event.done) {
             finalPlan = event.plan || null
-            finalReply = event.reply || streamingReply.value
+            finalReply = event.reply || extractStreamingReplyText(streamingReply.value)
             finalOriginalPrompt = event.originalPrompt || ''
             finalReady = event.ready === true
             finalSummary = event.summary || ''
@@ -1093,7 +1114,7 @@ async function sendPlanMessage() {
     planDraft.value = finalPlan
     planReady.value = finalReady
     planSummary.value = finalSummary || planSummary.value
-    planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || streamingReply.value }]
+    planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || extractStreamingReplyText(streamingReply.value) }]
     streamingReply.value = ''
   } catch (error: any) {
     planMessages.value = [...nextMessages, { role: 'assistant', content: '抱歉，这一轮规划没能顺利生成，你可以换个描述再试一次，或重新开启对话。' }]
@@ -1458,12 +1479,12 @@ onUnmounted(() => {
               <div class="learn-chat-msg-content">{{ message.content }}</div>
             </div>
             <!-- 流式打字中 -->
-            <div v-if="isStreaming && streamingReply" class="learn-chat-msg bot">
+            <div v-if="isStreaming && streamingReplyDisplay" class="learn-chat-msg bot">
               <div class="learn-chat-bot-avatar">✦</div>
-              <div class="learn-chat-msg-content">{{ streamingReply }}<span class="learn-chat-cursor"></span></div>
+              <div class="learn-chat-msg-content">{{ streamingReplyDisplay }}<span class="learn-chat-cursor"></span></div>
             </div>
             <!-- 思考中动画 -->
-            <div v-else-if="generatingTrack && !streamingReply" class="learn-chat-msg bot">
+            <div v-else-if="generatingTrack && !streamingReplyDisplay" class="learn-chat-msg bot">
               <div class="learn-chat-bot-avatar">✦</div>
               <div class="learn-chat-msg-content learn-chat-thinking">
                 <span></span><span></span><span></span>

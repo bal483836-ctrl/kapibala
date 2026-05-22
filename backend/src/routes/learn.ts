@@ -225,18 +225,36 @@ const PROPOSE_SYSTEM_PROMPT =
   '3. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
   '4. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
   '\n' +
-  '## 输出格式\n' +
-  '只输出 JSON，不要有任何额外说明文字。JSON 结构必须为：\n' +
+  '## 输出格式（极其重要）\n' +
+  '**每一轮回复（不管是第一轮、反问轮、还是最终给出方案）都必须只输出 JSON，绝对不能输出任何 JSON 以外的文字、解释、思考过程或 Markdown。**\n' +
+  'JSON 结构必须为以下两种之一：\n' +
   '{"ready":false,"reply":"给用户的自然语言回复，可以包含反问、确认或说明"}\n' +
   '或者（信息充足时）：\n' +
   '{"ready":true,"reply":"告知用户方案已就绪，可以确认生成","title":"AI 总结后的主题标题(10-24字)","description":"路径一句话描述","summary":"对话上下文总结，包含用户基础、目标、偏好等关键信息(100-300字)","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}\n' +
   '\n' +
   '## 规则\n' +
+  '- 即使在多轮对话中、用户只是闲聊或追问，你的回答仍然必须是上述 JSON 结构（把回复内容放进 reply 字段）\n' +
   '- title 必须是你对用户学习目标的精炼中文概括（10-24字），不能直接复用用户原始文本\n' +
   '- nodes 为 5-8 个中文主线节点，顺序体现学习进阶，title 简洁(不超过16字)，description 必须可执行\n' +
   '- summary 是对整个对话的总结，包含用户的基础、目标、偏好、约束等关键信息，将用于后续生成每个节点的详细学习内容\n' +
   '- 反问时不要一次问太多问题，每次最多问 1-2 个核心问题\n' +
-  '- reply 语气自然、友好、鼓励式，像一个耐心的学习教练'
+  '- reply 字段语气自然、友好、鼓励式，像一个耐心的学习教练'
+
+// 稳健地从 AI 响应中提取对话回复文本。
+// 当 LLM 在多轮对话中没有严格按 JSON 输出（直接回了自然语言），
+// 我们应当把整段响应当作 reply，而不是丢掉它换成兜底字符串。
+function extractReplyFromAi(responseText: string, parsed: any): string {
+  if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+    return parsed.reply.trim().slice(0, 800)
+  }
+  const cleaned = String(responseText || '')
+    .replace(/```[a-zA-Z]*\n?[\s\S]*?```/g, ' ')
+    .replace(/\{[\s\S]*\}/g, ' ')
+    .replace(/[​‌‍﻿]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned.slice(0, 800)
+}
 
 function buildProposeMessages(messages: Array<{ role: 'user' | 'assistant'; content: string }>) {
   return [
@@ -298,14 +316,14 @@ async function buildProposedTrack(
 
     const parsed = parseJsonBlock<any>(result.text)
     const isReady = parsed?.ready === true
-    const reply = String(parsed?.reply || '').trim().slice(0, 800)
+    const reply = extractReplyFromAi(result.text, parsed)
     const summary = String(parsed?.summary || '').trim().slice(0, 500)
 
     // AI 还在反问，不输出 nodes
     if (!isReady) {
       return {
         ready: false,
-        reply: reply || '让我再了解一下你的情况……',
+        reply: reply || '我还需要再多了解一下你的情况，能告诉我你目前的基础和每天可投入的时间吗？',
         summary: '',
         title: '',
         description: '',
@@ -1013,7 +1031,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
       // 解析 JSON，推送 plan
       const parsed = parseJsonBlock<any>(responseText)
       const isReady = parsed?.ready === true
-      const replyText = String(parsed?.reply || '').trim().slice(0, 800)
+      const replyText = extractReplyFromAi(responseText, parsed)
       const summaryText = String(parsed?.summary || '').trim().slice(0, 500)
 
       if (!isReady) {
@@ -1022,7 +1040,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
           done: true,
           originalPrompt,
           ready: false,
-          reply: replyText || '让我再了解一下你的情况……',
+          reply: replyText || '我还需要再多了解一下你的情况，能告诉我你目前的基础和每天可投入的时间吗？',
           summary: '',
           plan: null
         })
