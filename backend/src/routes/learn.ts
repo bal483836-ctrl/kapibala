@@ -31,9 +31,17 @@ const chatMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000)
 })
 
+const lockedNodeSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(500).optional().default(''),
+  kind: z.string().trim().max(32).optional(),
+  level: z.number().int().min(1).max(5).optional()
+})
+
 const proposeTrackBody = z.object({
   prompt: z.string().trim().min(1).max(300).optional(),
-  messages: z.array(chatMessageSchema).max(20).optional()
+  messages: z.array(chatMessageSchema).max(20).optional(),
+  lockedNodes: z.array(lockedNodeSchema).max(20).optional()
 }).refine((value) => {
   const hasPrompt = typeof value.prompt === 'string' && value.prompt.length > 0
   const hasMessages = Array.isArray(value.messages) && value.messages.length > 0
@@ -51,7 +59,7 @@ const confirmTrackBody = z.object({
       description: z.string().trim().max(500).optional().default(''),
       kind: z.string().trim().max(32).optional(),
       level: z.number().int().min(1).max(5).optional()
-    })).min(1).max(12)
+    })).min(1).max(20)
   })
 })
 
@@ -192,7 +200,7 @@ async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: stri
     return {
       title: String(parsed?.title || fallback.title).trim().slice(0, 80) || fallback.title,
       description: String(parsed?.description || fallback.description).trim().slice(0, 500) || fallback.description,
-      nodes: nodes.slice(0, 8)
+      nodes: nodes.slice(0, 15)
     }
   } catch (error) {
     await recordAiUsageLog({
@@ -235,10 +243,14 @@ const PROPOSE_SYSTEM_PROMPT =
   '## 规则\n' +
   '- 即使在多轮对话中、用户只是闲聊或追问，你的回答仍然必须是上述 JSON 结构（把回复内容放进 reply 字段）\n' +
   '- title 必须是你对用户学习目标的精炼中文概括（10-24字），不能直接复用用户原始文本\n' +
-  '- nodes 为 5-8 个中文主线节点，顺序体现学习进阶，title 简洁(不超过16字)，description 必须可执行\n' +
+  '- nodes 为 10-15 个中文主线节点，顺序体现学习进阶且粒度足够细（每个节点是一个独立可学习的小阶段），title 简洁(不超过16字)，description 必须可执行\n' +
   '- summary 是对整个对话的总结，包含用户的基础、目标、偏好、约束等关键信息，将用于后续生成每个节点的详细学习内容\n' +
   '- 反问时不要一次问太多问题，每次最多问 1-2 个核心问题\n' +
-  '- reply 字段语气自然、友好、鼓励式，像一个耐心的学习教练'
+  '- reply 字段语气自然、友好、鼓励式，像一个耐心的学习教练\n' +
+  '\n' +
+  '## 锁定节点（重要）\n' +
+  '- 如果用户消息中包含"以下节点已锁定，请保留"的说明，那么你输出的 nodes 数组必须**原样包含这些锁定节点**（title 与 description 完全保持不变，顺序也不能颠倒），你只能在它们之间或前后插入、删除、调整**未锁定的节点**\n' +
+  '- 在保留锁定节点的前提下，让最终 nodes 数量仍然达到 10-15 个'
 
 // 稳健地从 AI 响应中提取对话回复文本。
 // 当 LLM 在多轮对话中没有严格按 JSON 输出（直接回了自然语言），
@@ -256,11 +268,33 @@ function extractReplyFromAi(responseText: string, parsed: any): string {
   return cleaned.slice(0, 800)
 }
 
-function buildProposeMessages(messages: Array<{ role: 'user' | 'assistant'; content: string }>) {
-  return [
-    { role: 'system' as const, content: PROPOSE_SYSTEM_PROMPT },
-    ...messages.map((message) => ({ role: message.role, content: message.content }))
+function buildLockedNodesInstruction(locked?: PlannedNode[]): string {
+  if (!locked || !locked.length) return ''
+  const lines = locked.map((node, index) =>
+    `${index + 1}. ${node.title}${node.description ? ` —— ${node.description}` : ''}`
+  ).join('\n')
+  return (
+    '以下节点已锁定，请保留，原样输出（title 与 description 不可改动，相对顺序不可颠倒），' +
+    '其它未锁定节点你可以自由地增删、调整或重新排序，使整体路径仍然合理且达到 10-15 个：\n' +
+    lines
+  )
+}
+
+function buildProposeMessages(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  lockedNodes?: PlannedNode[]
+) {
+  const lockedInstruction = buildLockedNodesInstruction(lockedNodes)
+  const result: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: PROPOSE_SYSTEM_PROMPT }
   ]
+  if (lockedInstruction) {
+    result.push({ role: 'system', content: lockedInstruction })
+  }
+  for (const message of messages) {
+    result.push({ role: message.role, content: message.content })
+  }
+  return result
 }
 
 function fallbackProposeTrack(lastUserMessage: string): ProposedTrack {
@@ -276,12 +310,13 @@ function fallbackProposeTrack(lastUserMessage: string): ProposedTrack {
 async function buildProposedTrack(
   app: FastifyInstance,
   userId: string,
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  lockedNodes?: PlannedNode[]
 ): Promise<ProposedTrack> {
   const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.content?.trim() || ''
   const fallback = fallbackProposeTrack(lastUser)
 
-  const chatMessages = buildProposeMessages(messages)
+  const chatMessages = buildProposeMessages(messages, lockedNodes)
   const expectedRoute = resolveModelRoute({
     scene: 'chat',
     taskInput: chatMessages.map((message) => message.content).join('\n')
@@ -350,7 +385,7 @@ async function buildProposedTrack(
       summary: summary || `用户希望学习「${title}」。`,
       title,
       description,
-      nodes: nodes.slice(0, 8)
+      nodes: nodes.slice(0, 15)
     }
   } catch (error) {
     await recordAiUsageLog({
@@ -563,7 +598,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
 
     const originalPrompt = messages.find((message) => message.role === 'user')?.content?.trim() || body.prompt || ''
-    const proposal = await buildProposedTrack(app, req.user!.sub, messages)
+    const proposal = await buildProposedTrack(app, req.user!.sub, messages, body.lockedNodes)
 
     return {
       originalPrompt,
@@ -1000,7 +1035,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const send = (event: Record<string, unknown>) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
-    const chatMessages = buildProposeMessages(messages)
+    const chatMessages = buildProposeMessages(messages, body.lockedNodes)
     const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: chatMessages.map((m) => m.content).join('\n') })
     const estimatedInputTokens = estimateMessagesTokens(chatMessages)
     const startedAt = Date.now()
@@ -1057,7 +1092,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
           ready: true,
           reply: replyText || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`,
           summary: summaryText || `用户希望学习「${title}」。`,
-          plan: nodes.length ? { title, description, nodes: nodes.slice(0, 8) } : null
+          plan: nodes.length ? { title, description, nodes: nodes.slice(0, 15) } : null
         })
       }
     } catch (error) {

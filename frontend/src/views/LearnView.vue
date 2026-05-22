@@ -119,6 +119,21 @@ const planOriginalPrompt = ref<string>('')
 const planDraft = ref<LearnPlanDraft | null>(null)
 const planReady = ref(false)
 const planSummary = ref('')
+// 用户在草案里勾选保留的节点（以 title 作为稳定标识，跨多轮重生成仍能识别）
+const lockedNodeTitles = ref<Set<string>>(new Set())
+function isNodeLocked(title: string): boolean {
+  return lockedNodeTitles.value.has(title)
+}
+function toggleNodeLock(title: string) {
+  const next = new Set(lockedNodeTitles.value)
+  if (next.has(title)) next.delete(title)
+  else next.add(title)
+  lockedNodeTitles.value = next
+}
+const lockedNodesForApi = computed(() => {
+  if (!planDraft.value) return []
+  return planDraft.value.nodes.filter((node) => lockedNodeTitles.value.has(node.title))
+})
 const chatMsgsRef = ref<HTMLElement | null>(null)
 const streamingReply = ref<string>('')
 const isStreaming = ref(false)
@@ -1051,7 +1066,8 @@ function savePlanConversationToStorage() {
       originalPrompt: planOriginalPrompt.value,
       draft: planDraft.value,
       ready: planReady.value,
-      summary: planSummary.value
+      summary: planSummary.value,
+      lockedTitles: Array.from(lockedNodeTitles.value)
     }))
   } catch { /* 忽略配额/隐私模式异常 */ }
 }
@@ -1066,6 +1082,7 @@ function restorePlanConversationFromStorage() {
     if (data?.draft) planDraft.value = data.draft
     if (typeof data?.ready === 'boolean') planReady.value = data.ready
     if (typeof data?.summary === 'string') planSummary.value = data.summary
+    if (Array.isArray(data?.lockedTitles)) lockedNodeTitles.value = new Set(data.lockedTitles)
   } catch { /* 损坏的数据直接忽略 */ }
 }
 
@@ -1075,6 +1092,7 @@ function resetPlanConversation() {
   planDraft.value = null
   planReady.value = false
   planSummary.value = ''
+  lockedNodeTitles.value = new Set()
   chatInput.value = ''
   try { localStorage.removeItem(PLAN_DRAFT_STORAGE_KEY) } catch { /* noop */ }
 }
@@ -1106,7 +1124,15 @@ async function sendPlanMessage() {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({ messages: nextMessages }),
+      body: JSON.stringify({
+        messages: nextMessages,
+        lockedNodes: lockedNodesForApi.value.map((node) => ({
+          title: node.title,
+          description: node.description,
+          kind: node.kind,
+          level: node.level
+        }))
+      }),
       credentials: 'include'
     })
     if (!response.ok || !response.body) throw new Error(`请求失败: ${response.status}`)
@@ -1147,6 +1173,15 @@ async function sendPlanMessage() {
     planDraft.value = finalPlan
     planReady.value = finalReady
     planSummary.value = finalSummary || planSummary.value
+    // 清掉已经不在新草案中的锁定 title（AI 若按要求保留过则不会丢）
+    if (finalPlan) {
+      const titles = new Set(finalPlan.nodes.map((n) => n.title))
+      const next = new Set<string>()
+      for (const t of lockedNodeTitles.value) {
+        if (titles.has(t)) next.add(t)
+      }
+      lockedNodeTitles.value = next
+    }
     planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || extractStreamingReplyText(streamingReply.value) }]
     streamingReply.value = ''
   } catch (error: any) {
@@ -1170,6 +1205,9 @@ async function confirmPlan() {
   if (!planDraft.value || !planOriginalPrompt.value || confirmingTrack.value) return
   confirmingTrack.value = true
   const draft = planDraft.value
+  // 若用户勾选了任意节点，仅保存勾选的；未勾选过任何节点时按整张草案保存
+  const checked = draft.nodes.filter((node) => lockedNodeTitles.value.has(node.title))
+  const nodesToPersist = checked.length ? checked : draft.nodes
   try {
     const result = await LearnApi.confirmTrack({
       originalPrompt: planOriginalPrompt.value,
@@ -1177,7 +1215,7 @@ async function confirmPlan() {
       plan: {
         title: draft.title,
         description: draft.description,
-        nodes: draft.nodes.map((node) => ({
+        nodes: nodesToPersist.map((node) => ({
           title: node.title,
           description: node.description,
           kind: node.kind,
@@ -1348,7 +1386,7 @@ onMounted(async () => {
 
 // 任意未确认的规划对话状态变更都自动写回 localStorage，
 // 直到用户点击"确认生成"成功或主动"重新开始"。
-watch([planMessages, planOriginalPrompt, planDraft, planReady, planSummary], () => {
+watch([planMessages, planOriginalPrompt, planDraft, planReady, planSummary, lockedNodeTitles], () => {
   savePlanConversationToStorage()
 }, { deep: true })
 
@@ -1540,8 +1578,23 @@ onUnmounted(() => {
               <div v-if="planDraft.description" class="learn-plan-draft-desc">{{ planDraft.description }}</div>
               <div v-if="planOriginalPrompt" class="learn-plan-draft-origin">你的原始目标：{{ planOriginalPrompt }}</div>
             </div>
+            <div class="learn-plan-draft-lock-hint">
+              勾选你想保留的节点（已勾选 <strong>{{ lockedNodesForApi.length }}</strong> / {{ planDraft.nodes.length }}）：勾选的节点在后续优化中会被锁定不动，确认生成时也只会保存这些勾选项。一个都不勾就按当前完整草案保存。
+            </div>
             <ol class="learn-plan-draft-nodes">
-              <li v-for="(node, index) in planDraft.nodes" :key="`plan-node-${index}`" class="learn-plan-draft-node">
+              <li
+                v-for="(node, index) in planDraft.nodes"
+                :key="`plan-node-${index}-${node.title}`"
+                class="learn-plan-draft-node"
+                :class="{ 'is-locked': isNodeLocked(node.title) }"
+              >
+                <label class="learn-plan-draft-node-check" :title="isNodeLocked(node.title) ? '已锁定保留' : '点击勾选以锁定保留'">
+                  <input
+                    type="checkbox"
+                    :checked="isNodeLocked(node.title)"
+                    @change="toggleNodeLock(node.title)"
+                  />
+                </label>
                 <span class="learn-plan-draft-node-index">{{ index + 1 }}</span>
                 <div class="learn-plan-draft-node-body">
                   <div class="learn-plan-draft-node-title">{{ node.title }}</div>
@@ -1551,13 +1604,13 @@ onUnmounted(() => {
             </ol>
             <div class="learn-plan-draft-actions">
               <button class="btn btn-p btn-sm" :disabled="confirmingTrack" @click="confirmPlan">
-                {{ confirmingTrack ? '生成中…' : '✅ 确认生成目标树' }}
+                {{ confirmingTrack ? '生成中…' : lockedNodesForApi.length ? `✅ 确认生成（仅保留 ${lockedNodesForApi.length} 项）` : '✅ 确认生成目标树' }}
               </button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('我还想补充一些信息，先不生成')">继续补全</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="resetPlanConversation">重新开始</button>
             </div>
-            <div class="learn-plan-draft-hint">不满意可以继续对话调整，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“我基础较差，前面加一些入门节点”。确认生成后，AI 会根据对话上下文为每个节点生成最适合你的学习内容。</div>
+            <div class="learn-plan-draft-hint">不满意可以继续对话调整，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“我基础较差，前面加一些入门节点”。勾选保留的节点会在下一轮优化中被原样保留，确认生成时也只会写入勾选项。</div>
           </div>
         </div>
 
@@ -2400,6 +2453,56 @@ onUnmounted(() => {
 .learn-plan-draft-node-desc { font-size: 11.5px; color: var(--tx2); line-height: 1.65; }
 .learn-plan-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .learn-plan-draft-hint { font-size: 11px; color: var(--tx3); line-height: 1.6; }
+.learn-plan-draft-lock-hint {
+  font-size: 11.5px;
+  color: var(--tx2);
+  line-height: 1.6;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(212, 132, 74, 0.10);
+  border: 0.5px dashed rgba(212, 132, 74, 0.32);
+}
+.learn-plan-draft-lock-hint strong { color: var(--al); }
+.learn-plan-draft-node {
+  position: relative;
+  transition: background .15s, border-color .15s;
+}
+.learn-plan-draft-node-check {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.learn-plan-draft-node-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--al);
+  cursor: pointer;
+  margin: 0;
+}
+.learn-plan-draft-node.is-locked {
+  background: rgba(212, 132, 74, 0.14);
+  border-color: rgba(212, 132, 74, 0.45);
+}
+.learn-plan-draft-node.is-locked .learn-plan-draft-node-index {
+  background: rgba(212, 132, 74, 0.32);
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-lock-hint {
+  background: rgba(212, 132, 74, 0.10);
+  border-color: rgba(201, 120, 82, 0.38);
+  color: #6a4a32;
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-lock-hint strong {
+  color: #b46336;
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-node.is-locked {
+  background: rgba(255, 237, 220, 0.92);
+  border-color: rgba(201, 120, 82, 0.45);
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-node.is-locked .learn-plan-draft-node-index {
+  background: rgba(212, 132, 74, 0.32);
+  color: #8a4419;
+}
 .learn-canvas-head { display: flex; align-items: center; padding: 0 2px 12px; }
 .learn-tree-title { font-size: 15px; font-weight: 700; color: var(--tx); line-height: 1.2; }
 
