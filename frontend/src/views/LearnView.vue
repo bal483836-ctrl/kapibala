@@ -1037,6 +1037,38 @@ async function completeNode(nodeId?: string) {
   }
 }
 
+// ── 未完成的规划对话持久化（避免离开页面 / 刷新后丢失）──
+const PLAN_DRAFT_STORAGE_KEY = 'kapibala.learn.planDraftConversation.v1'
+
+function savePlanConversationToStorage() {
+  try {
+    if (!planMessages.value.length && !planOriginalPrompt.value && !planDraft.value) {
+      localStorage.removeItem(PLAN_DRAFT_STORAGE_KEY)
+      return
+    }
+    localStorage.setItem(PLAN_DRAFT_STORAGE_KEY, JSON.stringify({
+      messages: planMessages.value,
+      originalPrompt: planOriginalPrompt.value,
+      draft: planDraft.value,
+      ready: planReady.value,
+      summary: planSummary.value
+    }))
+  } catch { /* 忽略配额/隐私模式异常 */ }
+}
+
+function restorePlanConversationFromStorage() {
+  try {
+    const raw = localStorage.getItem(PLAN_DRAFT_STORAGE_KEY)
+    if (!raw) return
+    const data = JSON.parse(raw)
+    if (Array.isArray(data?.messages)) planMessages.value = data.messages
+    if (typeof data?.originalPrompt === 'string') planOriginalPrompt.value = data.originalPrompt
+    if (data?.draft) planDraft.value = data.draft
+    if (typeof data?.ready === 'boolean') planReady.value = data.ready
+    if (typeof data?.summary === 'string') planSummary.value = data.summary
+  } catch { /* 损坏的数据直接忽略 */ }
+}
+
 function resetPlanConversation() {
   planMessages.value = []
   planOriginalPrompt.value = ''
@@ -1044,6 +1076,7 @@ function resetPlanConversation() {
   planReady.value = false
   planSummary.value = ''
   chatInput.value = ''
+  try { localStorage.removeItem(PLAN_DRAFT_STORAGE_KEY) } catch { /* noop */ }
 }
 
 function scrollChatToBottom() {
@@ -1306,11 +1339,18 @@ watch(learningNodeId, (newId, oldId) => {
 })
 
 onMounted(async () => {
+  restorePlanConversationFromStorage()
   await loadTracks()
   document.addEventListener('mousemove', onCanvasMouseMove)
   document.addEventListener('mouseup', onCanvasMouseUp)
   document.addEventListener('keydown', keyboardHandler)
 })
+
+// 任意未确认的规划对话状态变更都自动写回 localStorage，
+// 直到用户点击"确认生成"成功或主动"重新开始"。
+watch([planMessages, planOriginalPrompt, planDraft, planReady, planSummary], () => {
+  savePlanConversationToStorage()
+}, { deep: true })
 
 onUnmounted(() => {
   document.removeEventListener('mousemove', onCanvasMouseMove)
