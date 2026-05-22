@@ -2930,6 +2930,24 @@ onUnmounted(() => {
   border-color: rgba(201, 120, 82, .10);
 }
 
+/* 日间模式下的学习路径草案卡片 —— 避免深色渐变 */
+:root[data-theme='light'] #page-learn .learn-plan-draft {
+  background: linear-gradient(160deg, rgba(255, 245, 234, .98), rgba(252, 247, 240, .96));
+  border-color: rgba(201, 120, 82, .22);
+  box-shadow: 0 10px 28px rgba(112, 101, 89, .08);
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-node {
+  background: rgba(255, 255, 255, .82);
+  border-color: rgba(112, 101, 89, .12);
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-node-index {
+  background: rgba(212, 132, 74, .14);
+  color: #b46336;
+}
+:root[data-theme='light'] #page-learn .learn-plan-draft-kicker {
+  color: #b46336;
+}
+
 /* Study 模式内嵌支线生成面板 */
 .learn-study-branch-panel {
   margin: 20px 0;
