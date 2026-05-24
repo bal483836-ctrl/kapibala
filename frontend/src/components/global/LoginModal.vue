@@ -373,24 +373,24 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
             <div style="font-size:14px;color:var(--tx2);margin-bottom:24px;max-width:340px;line-height:1.7">
               未来不是被预测的，是被探索出来的。<br>这里没有预言家，只有一群愿意迈出下一步的人。
             </div>
-            <div style="display:flex;gap:20px;justify-content:center;margin-bottom:30px">
-              <div style="text-align:center;min-width:64px" :title="stats?.updatedAt ? ('数据更新于 ' + new Date(stats.updatedAt).toLocaleString()) : ''">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.activeUsers) }}</div>
-                <div style="font-size:10px;color:var(--tx3)">活跃用户</div>
+            <div class="brand-stats">
+              <div class="stat-item" :title="stats?.updatedAt ? ('数据更新于 ' + new Date(stats.updatedAt).toLocaleString()) : ''">
+                <div class="stat-num">{{ formatStat(stats?.activeUsers) }}</div>
+                <div class="stat-label">活跃用户</div>
               </div>
-              <div style="text-align:center;min-width:64px">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.learningItems) }}</div>
-                <div style="font-size:10px;color:var(--tx3)">学习内容（视频/帖子）</div>
+              <div class="stat-item">
+                <div class="stat-num">{{ formatStat(stats?.learningItems) }}</div>
+                <div class="stat-label">学习内容</div>
               </div>
-              <div style="text-align:center;min-width:64px">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.aiResources) }}</div>
-                <div style="font-size:10px;color:var(--tx3)">AI 资源（模型/Idea/Skills/MCP）</div>
+              <div class="stat-item">
+                <div class="stat-num">{{ formatStat(stats?.aiResources) }}</div>
+                <div class="stat-label">AI 资源</div>
               </div>
             </div>
             <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
               <span class="tag t-am">沉浸式 AI 编辑器</span>
               <span class="tag t-tl">知识树学习</span>
-              <span class="tag t-bl">模型广场</span>
+              <span class="tag t-bl">AI 资源和学习内容</span>
             </div>
           </div>
         </div>
@@ -997,6 +997,32 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
   display: inline-block;
   margin-bottom: 12px;
   filter: drop-shadow(0 4px 18px rgba(0,0,0,0.45));
+}
+
+/* ── 品牌指标 ── */
+.brand-stats {
+  display: flex;
+  gap: 28px;
+  justify-content: center;
+  margin-bottom: 30px;
+}
+.stat-item {
+  text-align: center;
+  min-width: 72px;
+}
+.stat-num {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--tx2);
+  line-height: 1.2;
+  margin-bottom: 6px;
+  letter-spacing: 0.2px;
+}
+.stat-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tx);
+  letter-spacing: 0.5px;
 }
 
 /* ── 字段内联提示 ── */
