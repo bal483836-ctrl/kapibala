@@ -15,12 +15,38 @@ const LoginSchema = z.object({
   password: z.string().min(1).optional()
 })
 
+// 用户名规则：2-20 位，仅允许中文、英文、数字、下划线
+const USERNAME_REGEX = /^[一-龥A-Za-z0-9_]{2,20}$/
+// 密码规则：至少 8 位，含字母与数字
+const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/
+const PHONE_REGEX = /^1[3-9]\d{9}$/
+
 const RegisterSchema = z.object({
-  phone: z.string().optional(),
+  phone: z.string().regex(PHONE_REGEX, '请输入有效的手机号'),
   email: z.string().email().optional(),
-  code: z.string().length(6),
-  password: z.string().min(6).optional(),
-  nickname: z.string().min(1).max(30)
+  code: z.string().length(6, '验证码必须为 6 位'),
+  username: z.string().regex(USERNAME_REGEX, '用户名仅支持中文、英文、数字、下划线，长度 2-20'),
+  password: z.string().regex(PASSWORD_REGEX, '密码至少 8 位且需同时包含字母和数字'),
+  confirmPassword: z.string(),
+  nickname: z.string().min(1).max(30).optional(),
+  termsAgreed: z.literal(true, { errorMap: () => ({ message: '请先阅读并同意使用条款' }) })
+}).refine((d) => d.password === d.confirmPassword, {
+  path: ['confirmPassword'],
+  message: '两次输入的密码不一致'
+})
+
+const ForgotSendCodeSchema = z.object({
+  phone: z.string().regex(PHONE_REGEX, '请输入有效的手机号')
+})
+
+const ForgotResetSchema = z.object({
+  phone: z.string().regex(PHONE_REGEX, '请输入有效的手机号'),
+  code: z.string().length(6, '验证码必须为 6 位'),
+  newPassword: z.string().regex(PASSWORD_REGEX, '密码至少 8 位且需同时包含字母和数字'),
+  confirmPassword: z.string()
+}).refine((d) => d.newPassword === d.confirmPassword, {
+  path: ['confirmPassword'],
+  message: '两次输入的密码不一致'
 })
 
 export function registerAuthRoutes(app: FastifyInstance) {
@@ -35,28 +61,48 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 用户名可用性检查
+  app.post('/auth/check-username', async (req, reply) => {
+    const body = z.object({ username: z.string() }).safeParse(req.body)
+    if (!body.success) return reply.code(400).send({ available: false, message: '参数无效' })
+    if (!USERNAME_REGEX.test(body.data.username)) {
+      return { available: false, message: '用户名仅支持中文、英文、数字、下划线，长度 2-20' }
+    }
+    const existed = await app.prisma.user.findUnique({ where: { username: body.data.username }, select: { id: true } })
+    return { available: !existed, message: existed ? '该用户名已被使用' : 'OK' }
+  })
+
   app.post('/auth/register', async (req, reply) => {
     const parsed = RegisterSchema.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
-    const { phone, email, code, password, nickname } = parsed.data
+    const { phone, email, code, username, password, nickname } = parsed.data
+
+    // 先校验唯一性，给出友好提示（DB 也有 unique 兜底）
+    const dupPhone = phone ? await app.prisma.user.findUnique({ where: { phone }, select: { id: true } }) : null
+    if (dupPhone) return reply.code(409).send({ message: '该手机号已注册，请直接登录或使用找回密码' })
+
+    const dupUsername = await app.prisma.user.findUnique({ where: { username }, select: { id: true } })
+    if (dupUsername) return reply.code(409).send({ message: '该用户名已被使用，请换一个' })
+
+    if (email) {
+      const dupEmail = await app.prisma.user.findUnique({ where: { email }, select: { id: true } })
+      if (dupEmail) return reply.code(409).send({ message: '该邮箱已注册' })
+    }
 
     let verified = false
     if (phone) verified = await verifySmsCode(phone, code)
     else if (email) verified = await verifyEmailCode(email, code)
-    if (!verified) return reply.code(400).send({ message: '验证码无效' })
-
-    const existing = await app.prisma.user.findFirst({ where: { OR: [{ phone: phone ?? undefined }, { email: email ?? undefined }] } })
-    if (existing) return reply.code(409).send({ message: '账号已存在，请直接登录' })
+    if (!verified) return reply.code(400).send({ message: '验证码无效或已过期' })
 
     const user = await app.prisma.user.create({
       data: {
-        username: 'kpbl_' + nanoid(8).toLowerCase(),
-        nickname,
+        username,
+        nickname: nickname || username,
         phone: phone || null,
         email: email || null,
         phoneVerified: Boolean(phone),
         emailVerified: Boolean(email),
-        passwordHash: password ? await hashPassword(password) : null,
+        passwordHash: await hashPassword(password),
         wallet: { create: {} }
       }
     })
@@ -159,6 +205,36 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (refresh) await app.prisma.session.updateMany({ where: { refreshToken: refresh }, data: { revokedAt: new Date() } })
     reply.clearCookie(env.REFRESH_COOKIE_NAME, { path: '/', ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}) })
+    return { ok: true }
+  })
+
+  // ── 找回密码：向已注册手机号发送验证码 ─────────────
+  app.post('/auth/forgot-password/send-code', async (req, reply) => {
+    const parsed = ForgotSendCodeSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+    const { phone } = parsed.data
+    // 不暴露手机号是否存在的差异，但若不存在则不实际下发（避免短信成本被滥用）
+    const user = await app.prisma.user.findUnique({ where: { phone }, select: { id: true, deletedAt: true } })
+    if (user && !user.deletedAt) {
+      await sendSmsCode(phone)
+    }
+    // 始终返回 ok，防止用户枚举
+    return { ok: true }
+  })
+
+  // ── 找回密码：校验验证码并重置 ─────────────
+  app.post('/auth/forgot-password/reset', async (req, reply) => {
+    const parsed = ForgotResetSchema.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
+    const { phone, code, newPassword } = parsed.data
+    const user = await app.prisma.user.findUnique({ where: { phone } })
+    if (!user || user.deletedAt) return reply.code(404).send({ message: '该手机号未注册或账号已被限制' })
+    const ok = await verifySmsCode(phone, code)
+    if (!ok) return reply.code(400).send({ message: '验证码无效或已过期' })
+    const hash = await hashPassword(newPassword)
+    await app.prisma.user.update({ where: { id: user.id }, data: { passwordHash: hash, phoneVerified: true } })
+    // 吊销已有会话
+    await app.prisma.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } })
     return { ok: true }
   })
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { AuthApi } from '@/api/endpoints'
+import { AuthApi, SiteApi } from '@/api/endpoints'
+import type { SiteStats } from '@/types'
+import TermsModal from './TermsModal.vue'
 
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -28,15 +30,22 @@ const showLoginPwd = ref(false)
 // 注册表单
 const regPhone = ref('')
 const regCode = ref('')
+const regUsername = ref('')
+const regUsernameStatus = ref<'idle' | 'checking' | 'ok' | 'taken' | 'invalid'>('idle')
+const regUsernameMessage = ref('')
 const regPassword = ref('')
+const regConfirmPwd = ref('')
 const regNickname = ref('')
+const regTermsAgreed = ref(false)
 const showRegPwd = ref(false)
+const showRegConfirmPwd = ref(false)
 
 // 忘记密码表单
 const forgotAccount = ref('')
 const forgotCode = ref('')
 const forgotNewPwd = ref('')
 const forgotConfirmPwd = ref('')
+const showForgotNewPwd = ref(false)
 
 // 验证码倒计时
 const regCodeCountdown = ref(0)
@@ -48,6 +57,92 @@ const loading = ref(false)
 // OAuth 加载中提示
 const oauthRedirecting = ref(false)
 const oauthRedirectProvider = ref('')
+
+// 使用条款弹窗
+const showTerms = ref(false)
+
+// ── 首页统计（左侧三个指标） ─────────────────────────────
+const stats = ref<SiteStats | null>(null)
+const statsLoading = ref(false)
+
+function formatStat(n: number | undefined): string {
+  if (n == null) return '—'
+  if (n >= 100000) return `${Math.floor(n / 1000)}K+`
+  if (n >= 10000) return `${(n / 1000).toFixed(0)}K+`
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K+`
+  return String(n)
+}
+
+const STATS_CACHE_KEY = 'kapibala.siteStats.v1'
+const STATS_CACHE_TTL = 24 * 60 * 60 * 1000 // 24 小时
+
+async function loadStats() {
+  // 先尝试 localStorage 缓存（24h）
+  try {
+    const raw = localStorage.getItem(STATS_CACHE_KEY)
+    if (raw) {
+      const cached = JSON.parse(raw) as { fetchedAt: number; data: SiteStats }
+      if (Date.now() - cached.fetchedAt < STATS_CACHE_TTL) {
+        stats.value = cached.data
+        return
+      }
+    }
+  } catch { /* noop */ }
+
+  statsLoading.value = true
+  try {
+    const data = await SiteApi.stats()
+    stats.value = data
+    localStorage.setItem(STATS_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), data }))
+  } catch { /* 静默失败，左侧显示 — */ }
+  finally { statsLoading.value = false }
+}
+
+onMounted(loadStats)
+watch(() => ui.loginOpen, (v) => { if (v && !stats.value) loadStats() })
+
+// ── 校验工具 ─────────────────────────────────────────────
+const USERNAME_REGEX = /^[一-龥A-Za-z0-9_]{2,20}$/
+const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/
+const PHONE_REGEX = /^1[3-9]\d{9}$/
+
+const regUsernameValid = computed(() => USERNAME_REGEX.test(regUsername.value))
+const regPasswordValid = computed(() => PASSWORD_REGEX.test(regPassword.value))
+const regConfirmValid = computed(() => regConfirmPwd.value.length > 0 && regConfirmPwd.value === regPassword.value)
+const regPhoneValid = computed(() => PHONE_REGEX.test(regPhone.value))
+const canRegister = computed(() =>
+  regPhoneValid.value &&
+  regCode.value.length === 6 &&
+  regUsernameValid.value &&
+  regUsernameStatus.value !== 'taken' &&
+  regPasswordValid.value &&
+  regConfirmValid.value &&
+  regTermsAgreed.value
+)
+
+// 用户名实时检查（防抖）
+let usernameCheckTimer: ReturnType<typeof setTimeout> | null = null
+watch(regUsername, (val) => {
+  if (usernameCheckTimer) clearTimeout(usernameCheckTimer)
+  if (!val) { regUsernameStatus.value = 'idle'; regUsernameMessage.value = ''; return }
+  if (!USERNAME_REGEX.test(val)) {
+    regUsernameStatus.value = 'invalid'
+    regUsernameMessage.value = '仅支持中文、英文、数字、下划线，长度 2-20'
+    return
+  }
+  regUsernameStatus.value = 'checking'
+  regUsernameMessage.value = '检查中…'
+  usernameCheckTimer = setTimeout(async () => {
+    try {
+      const res = await AuthApi.checkUsername(val)
+      if (regUsername.value !== val) return // 已变化，忽略
+      if (res.available) { regUsernameStatus.value = 'ok'; regUsernameMessage.value = '可用' }
+      else { regUsernameStatus.value = 'taken'; regUsernameMessage.value = res.message || '该用户名已被使用' }
+    } catch {
+      regUsernameStatus.value = 'idle'; regUsernameMessage.value = ''
+    }
+  }, 400)
+})
 
 // ── 监听弹窗开关，重置表单 ─────────────────────────────────
 watch(() => ui.loginOpen, (v) => {
@@ -63,20 +158,28 @@ function resetAll() {
   loginRemember.value = false
   showLoginPwd.value = false
   showRegPwd.value = false
+  showRegConfirmPwd.value = false
   regPhone.value = ''
   regCode.value = ''
+  regUsername.value = ''
+  regUsernameStatus.value = 'idle'
+  regUsernameMessage.value = ''
   regPassword.value = ''
+  regConfirmPwd.value = ''
   regNickname.value = ''
+  regTermsAgreed.value = false
   forgotAccount.value = ''
   forgotCode.value = ''
   forgotNewPwd.value = ''
   forgotConfirmPwd.value = ''
+  showForgotNewPwd.value = false
   regCodeCountdown.value = 0
   forgotCodeCountdown.value = 0
   loading.value = false
   qrLoading.value = false
   qrExpired.value = false
   oauthRedirecting.value = false
+  showTerms.value = false
 }
 
 // ── Tab 切换 ────────────────────────────────────────────
@@ -107,20 +210,26 @@ function startCountdown(countdownRef: ReturnType<typeof ref<number>>) {
 
 async function sendRegCode() {
   if (regCodeCountdown.value > 0) return
+  if (!regPhoneValid.value) { ui.toast('请输入有效的手机号', 'error'); return }
   try {
     await AuthApi.sendSms(regPhone.value)
     startCountdown(regCodeCountdown)
     ui.toast('验证码已发送', 'success')
-  } catch { ui.toast('发送失败，稍后重试', 'error') }
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '发送失败，稍后重试', 'error')
+  }
 }
 
 async function sendForgotCode() {
   if (forgotCodeCountdown.value > 0) return
+  if (!PHONE_REGEX.test(forgotAccount.value)) { ui.toast('请输入有效的手机号', 'error'); return }
   try {
-    await AuthApi.sendSms(forgotAccount.value)
+    await AuthApi.forgotSendCode(forgotAccount.value)
     startCountdown(forgotCodeCountdown)
-    ui.toast('验证码已发送', 'success')
-  } catch { ui.toast('发送失败，稍后重试', 'error') }
+    ui.toast('如该手机号已注册，验证码将在 60 秒内送达', 'success')
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '发送失败，稍后重试', 'error')
+  }
 }
 
 // ── 登录 ────────────────────────────────────────────────
@@ -149,31 +258,52 @@ async function doLogin() {
 // ── 注册 ────────────────────────────────────────────────
 async function doRegister() {
   if (loading.value) return
+  if (!regPhoneValid.value) { ui.toast('请输入有效的手机号', 'error'); return }
+  if (regCode.value.length !== 6) { ui.toast('请输入 6 位验证码', 'error'); return }
+  if (!regUsernameValid.value) { ui.toast('用户名仅支持中文、英文、数字、下划线，长度 2-20', 'error'); return }
+  if (regUsernameStatus.value === 'taken') { ui.toast('用户名已被使用，请换一个', 'error'); return }
+  if (!regPasswordValid.value) { ui.toast('密码至少 8 位，且需同时包含字母和数字', 'error'); return }
+  if (!regConfirmValid.value) { ui.toast('两次密码不一致', 'error'); return }
+  if (!regTermsAgreed.value) { ui.toast('请先阅读并同意使用条款', 'error'); return }
   loading.value = true
   try {
     await auth.register({
-      phone: regPhone.value || undefined,
+      phone: regPhone.value,
       code: regCode.value,
-      password: regPassword.value || undefined,
-      nickname: regNickname.value
+      username: regUsername.value,
+      password: regPassword.value,
+      confirmPassword: regConfirmPwd.value,
+      nickname: regNickname.value || undefined,
+      termsAgreed: true
     })
     ui.toast('注册成功，欢迎加入！', 'success')
     ui.closeLogin()
   } catch (err: any) {
-    ui.toast(err?.message || '注册失败，请检查信息', 'error')
+    ui.toast(err?.response?.data?.message || err?.message || '注册失败，请检查信息', 'error')
   } finally { loading.value = false }
 }
 
 // ── 重置密码 ─────────────────────────────────────────────
 async function doResetPwd() {
   if (loading.value) return
-  if (forgotNewPwd.value !== forgotConfirmPwd.value) {
-    ui.toast('两次密码不一致', 'error'); return
-  }
+  if (!PHONE_REGEX.test(forgotAccount.value)) { ui.toast('请输入有效的手机号', 'error'); return }
+  if (forgotCode.value.length !== 6) { ui.toast('请输入 6 位验证码', 'error'); return }
+  if (!PASSWORD_REGEX.test(forgotNewPwd.value)) { ui.toast('密码至少 8 位，且需同时包含字母和数字', 'error'); return }
+  if (forgotNewPwd.value !== forgotConfirmPwd.value) { ui.toast('两次密码不一致', 'error'); return }
   loading.value = true
   try {
-    ui.toast('密码已重置，请重新登录', 'success')
+    await AuthApi.forgotReset({
+      phone: forgotAccount.value,
+      code: forgotCode.value,
+      newPassword: forgotNewPwd.value,
+      confirmPassword: forgotConfirmPwd.value
+    })
+    ui.toast('密码已重置，请用新密码登录', 'success')
     showLoginForm()
+    loginAccount.value = forgotAccount.value
+    loginPassword.value = ''
+  } catch (err: any) {
+    ui.toast(err?.response?.data?.message || err?.message || '密码重置失败', 'error')
   } finally { loading.value = false }
 }
 
@@ -236,23 +366,25 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
         <!-- ── 左侧品牌区 ── -->
         <div class="login-left">
           <div style="text-align:center">
-            <div style="font-size:52px;margin-bottom:16px">🦫</div>
+            <img class="brand-mascot" src="/capybara-mascot.png" alt="kapibala"
+                 onerror="this.style.display='none'; const f=this.nextElementSibling; if(f) f.style.display='block';" />
+            <div class="brand-mascot-fallback" style="display:none;font-size:52px;margin-bottom:16px">🦫</div>
             <div style="font-family:var(--fs);font-size:28px;font-weight:600;color:var(--al);margin-bottom:8px">kapibala 社区</div>
             <div style="font-size:14px;color:var(--tx2);margin-bottom:24px;max-width:340px;line-height:1.7">
-              AI 知识与技术分享平台<br>集技术分享、智能创作、资源交易和学习成长于一体
+              未来不是被预测的，是被探索出来的。<br>这里没有预言家，只有一群愿意迈出下一步的人。
             </div>
             <div style="display:flex;gap:20px;justify-content:center;margin-bottom:30px">
-              <div style="text-align:center">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">50K+</div>
+              <div style="text-align:center;min-width:64px" :title="stats?.updatedAt ? ('数据更新于 ' + new Date(stats.updatedAt).toLocaleString()) : ''">
+                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.activeUsers) }}</div>
                 <div style="font-size:10px;color:var(--tx3)">活跃用户</div>
               </div>
-              <div style="text-align:center">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">120K+</div>
-                <div style="font-size:10px;color:var(--tx3)">技术文章</div>
+              <div style="text-align:center;min-width:64px">
+                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.learningItems) }}</div>
+                <div style="font-size:10px;color:var(--tx3)">学习内容（视频/帖子）</div>
               </div>
-              <div style="text-align:center">
-                <div style="font-size:22px;font-weight:600;color:var(--tx)">5K+</div>
-                <div style="font-size:10px;color:var(--tx3)">AI 模型</div>
+              <div style="text-align:center;min-width:64px">
+                <div style="font-size:22px;font-weight:600;color:var(--tx)">{{ formatStat(stats?.aiResources) }}</div>
+                <div style="font-size:10px;color:var(--tx3)">AI 资源（模型/Idea/Skills/MCP）</div>
               </div>
             </div>
             <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
@@ -313,10 +445,19 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
                   <span class="fl" style="margin-top:0">验证码</span>
                   <input class="fi" v-model="regCode" placeholder="6位验证码" maxlength="6" />
                 </div>
-                <button class="btn btn-g btn-sm" :disabled="regCodeCountdown > 0 || !regPhone" @click="sendRegCode" style="margin-top:15px;height:32px">
+                <button class="btn btn-g btn-sm" :disabled="regCodeCountdown > 0 || !regPhoneValid" @click="sendRegCode" style="margin-top:15px;height:32px">
                   {{ regCodeCountdown > 0 ? `${regCodeCountdown}s` : '获取验证码' }}
                 </button>
               </div>
+
+              <span class="fl">用户名</span>
+              <input class="fi" v-model="regUsername" placeholder="中文/英文/数字/下划线，2-20 位" maxlength="20" autocomplete="off" />
+              <div v-if="regUsernameStatus !== 'idle'" class="field-hint" :class="{
+                'hint-ok': regUsernameStatus === 'ok',
+                'hint-bad': regUsernameStatus === 'taken' || regUsernameStatus === 'invalid',
+                'hint-info': regUsernameStatus === 'checking'
+              }">{{ regUsernameMessage }}</div>
+
               <span class="fl">设置密码</span>
               <div class="pwd-wrap">
                 <input class="fi pwd-input" :type="showRegPwd ? 'text' : 'password'" v-model="regPassword" placeholder="至少8位，包含字母和数字" />
@@ -325,9 +466,26 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
                   <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                 </button>
               </div>
-              <span class="fl">昵称</span>
-              <input class="fi" v-model="regNickname" placeholder="给自己起个名字吧" maxlength="20" />
-              <button class="btn btn-p" @click="doRegister" :disabled="loading" style="width:100%;justify-content:center;height:36px;margin-top:16px">
+
+              <span class="fl">确认密码</span>
+              <div class="pwd-wrap">
+                <input class="fi pwd-input" :type="showRegConfirmPwd ? 'text' : 'password'" v-model="regConfirmPwd" placeholder="请再次输入密码" />
+                <button type="button" class="pwd-toggle" @click="showRegConfirmPwd = !showRegConfirmPwd" tabindex="-1">
+                  <svg v-if="!showRegConfirmPwd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                </button>
+              </div>
+              <div v-if="regConfirmPwd && !regConfirmValid" class="field-hint hint-bad">两次输入的密码不一致</div>
+
+              <span class="fl">昵称（可选）</span>
+              <input class="fi" v-model="regNickname" placeholder="不填则使用用户名作为昵称" maxlength="20" />
+
+              <label class="terms-checkbox">
+                <input type="checkbox" v-model="regTermsAgreed" />
+                <span>我已阅读并同意 <a href="javascript:;" @click.prevent="showTerms = true">《kapibala 使用条款与免责声明》</a></span>
+              </label>
+
+              <button class="btn btn-p" @click="doRegister" :disabled="loading || !canRegister" style="width:100%;justify-content:center;height:36px;margin-top:14px">
                 {{ loading ? '注册中…' : '注册' }}
               </button>
             </div>
@@ -335,8 +493,8 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
             <!-- ── 忘记密码表单 ── -->
             <div v-if="showForgot">
               <div style="font-size:13px;font-weight:500;color:var(--tx);margin-bottom:12px">重置密码</div>
-              <span class="fl" style="margin-top:0">注册手机号 / 邮箱</span>
-              <input class="fi" v-model="forgotAccount" placeholder="请输入注册时的手机号或邮箱" />
+              <span class="fl" style="margin-top:0">注册手机号</span>
+              <input class="fi" v-model="forgotAccount" placeholder="请输入注册时的手机号" maxlength="11" />
               <div style="display:flex;gap:8px;margin-top:11px">
                 <div style="flex:1">
                   <span class="fl" style="margin-top:0">验证码</span>
@@ -347,11 +505,17 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
                 </button>
               </div>
               <span class="fl">新密码</span>
-              <input class="fi" type="password" v-model="forgotNewPwd" placeholder="至少8位，包含字母和数字" />
+              <div class="pwd-wrap">
+                <input class="fi pwd-input" :type="showForgotNewPwd ? 'text' : 'password'" v-model="forgotNewPwd" placeholder="至少8位，包含字母和数字" />
+                <button type="button" class="pwd-toggle" @click="showForgotNewPwd = !showForgotNewPwd" tabindex="-1">
+                  <svg v-if="!showForgotNewPwd" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                </button>
+              </div>
               <span class="fl">确认新密码</span>
               <input class="fi" type="password" v-model="forgotConfirmPwd" placeholder="再次输入新密码" />
               <button class="btn btn-p" @click="doResetPwd" :disabled="loading" style="width:100%;justify-content:center;height:36px;margin-top:16px">
-                重置密码
+                {{ loading ? '提交中…' : '重置密码' }}
               </button>
               <div style="text-align:center;margin-top:10px">
                 <span @click="showLoginForm()" style="font-size:11px;color:var(--amber);cursor:pointer">← 返回登录</span>
@@ -467,6 +631,9 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
       </div>
     </div>
   </div>
+
+  <!-- 使用条款弹窗 -->
+  <TermsModal :open="showTerms" @close="showTerms = false" />
 
   <!-- OAuth 跳转中遮罩 -->
   <Transition name="fade">
@@ -821,4 +988,47 @@ const providerInfo: Record<string, { name: string; color: string; tip: string }>
 
 .fade-enter-active, .fade-leave-active { transition: opacity .2s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+/* ── 品牌吉祥物 ── */
+.brand-mascot {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  display: inline-block;
+  margin-bottom: 12px;
+  filter: drop-shadow(0 4px 18px rgba(0,0,0,0.45));
+}
+
+/* ── 字段内联提示 ── */
+.field-hint {
+  font-size: 11px;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.hint-ok   { color: #10b981; }
+.hint-bad  { color: #ef4444; }
+.hint-info { color: var(--tx3); }
+
+/* ── 使用条款勾选 ── */
+.terms-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--tx2);
+  cursor: pointer;
+  user-select: none;
+}
+.terms-checkbox input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--amber);
+  flex-shrink: 0;
+}
+.terms-checkbox a {
+  color: var(--amber);
+  text-decoration: none;
+}
+.terms-checkbox a:hover { text-decoration: underline; }
 </style>
