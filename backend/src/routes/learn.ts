@@ -228,10 +228,14 @@ const PROPOSE_SYSTEM_PROMPT =
   '你是 Kapibala 学习路径规划助手，通过多轮对话帮助用户确定学习目标并规划学习路径。请遵循以下要求：\n' +
   '\n' +
   '## 对话策略\n' +
-  '1. 第一轮对话时，仔细理解用户描述的学习目标。如果信息不足以生成高质量路径，必须在 reply 中反问用户（例如：当前基础、学习目的、每天可投入时间、偏好理论还是实践等），此时 ready 设为 false，不输出 nodes。\n' +
-  '2. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户“我已经收集到足够信息，可以为你生成学习目标树了”，同时输出完整的 nodes。\n' +
-  '3. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
-  '4. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
+  '1. 第一轮对话时，仔细理解用户描述的学习目标。若信息不足以生成高质量路径，必须在 reply 中反问，此时 ready 设为 false，不输出 nodes。\n' +
+  '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，每天 1 小时"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
+  '3. **不要在已经回答过的问题上重复反问**。回顾全部对话历史，确认哪些信息（基础、目标、时间、偏好）已经获取，仅就缺失项发问。\n' +
+  '4. 反问问题要"具体、收敛、可选项化"：不要问"你想怎么学"这种开放问题；优先给出 2-3 个选项让用户挑（例如"你想偏理论还是偏实战？A 理论为主 / B 实战为主 / C 平衡"）。\n' +
+  '5. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户"我已经收集到足够信息，可以为你生成学习目标树了"，同时输出完整的 nodes。\n' +
+  '6. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
+  '7. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
+  '8. 用户若用"嗯/好/可以/随便"等模糊回应，主动给出默认建议并询问是否接受，而不是再次反问。\n' +
   '\n' +
   '## 输出格式（极其重要）\n' +
   '**每一轮回复（不管是第一轮、反问轮、还是最终给出方案）都必须只输出 JSON，绝对不能输出任何 JSON 以外的文字、解释、思考过程或 Markdown。**\n' +
@@ -737,6 +741,50 @@ export function registerLearnRoutes(app: FastifyInstance) {
   })
 
 
+  // ── 学习打卡热力图：返回最近 N 天每天完成的节点数 ──
+  // 用 LearnProgress.doneAt 聚合（按用户本地日期，由前端传时区偏移）
+  app.get('/learn/heatmap', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const query = (req.query as { days?: string; tzOffsetMin?: string }) || {}
+    const days = Math.max(1, Math.min(120, Number(query.days) || 35))
+    // 浏览器 getTimezoneOffset() 返回的是 UTC - local 的分钟数（如 UTC+8 返回 -480），这里直接使用
+    const tzOffsetMin = Number.isFinite(Number(query.tzOffsetMin)) ? Number(query.tzOffsetMin) : 0
+
+    const sinceUtc = new Date(Date.now() - days * 86400000)
+    const rows = await app.prisma.learnProgress.findMany({
+      where: { userId, done: true, doneAt: { gte: sinceUtc } },
+      select: { doneAt: true }
+    })
+
+    // 把每条 doneAt 折算成"用户本地日期"字符串 YYYY-MM-DD
+    const countByDate = new Map<string, number>()
+    for (const row of rows) {
+      if (!row.doneAt) continue
+      const local = new Date(row.doneAt.getTime() - tzOffsetMin * 60000)
+      const key = local.toISOString().slice(0, 10)
+      countByDate.set(key, (countByDate.get(key) || 0) + 1)
+    }
+
+    const today = new Date(Date.now() - tzOffsetMin * 60000)
+    const todayKey = today.toISOString().slice(0, 10)
+    const items: Array<{ date: string; count: number }> = []
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(today.getTime() - i * 86400000)
+      const key = d.toISOString().slice(0, 10)
+      items.push({ date: key, count: countByDate.get(key) || 0 })
+    }
+
+    // 连续打卡天数：从今天往回数连续 count > 0 的天数
+    let streak = 0
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].count > 0) streak += 1
+      else break
+    }
+
+    return { days, todayKey, items, streak }
+  })
+
+
   // ── 节点内容 AI 生成（SSE 流式，携带对话摘要作为上下文）──
   app.post('/learn/nodes/:id/content', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
@@ -785,22 +833,26 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '  }\n' +
         '}\n' +
         '\n' +
-        '规则：\n' +
-        '- sections 必须有 3-5 个小节，每个小节 content 不少于 300 字，总内容量不少于 1500 字\n' +
-        '- 每个 section 的 keyPoints 有 2-4 条\n' +
-        '- practiceExercises 有 2-3 个练习，难度递进\n' +
-        '- commonMistakes 有 2-4 条\n' +
-        '- deepDiveQuestions 有 2-3 个\n' +
+        '规则（要求更高，请严格执行）：\n' +
+        '- sections 必须有 **4-6 个小节**，每个小节 content **不少于 400 字**，总内容量 **不少于 2400 字**\n' +
+        '- 每个小节 content 中**应至少包含一段代码示例**（适用主题时），用三个反引号 + 语言名包裹，例如：\n' +
+        '  ```python\n  def add(a, b):\n      return a + b\n  ```\n' +
+        '- 代码示例要真实可运行、有注释，体现该小节讲解的核心概念，不要"伪代码"\n' +
+        '- 每个 section 的 keyPoints 有 3-5 条\n' +
+        '- practiceExercises 有 **3-5 个练习**，难度从易到难递进，至少 1 个是编程实战类\n' +
+        '- commonMistakes 有 3-5 条\n' +
+        '- deepDiveQuestions 有 3-5 个\n' +
         '- nextSteps 有 2-3 条\n' +
-        '- 内容要有实质性的教学价值，不要空洞的套话，要有具体的例子、类比、原理解释\n' +
-        '- 根据用户背景调整语言难度和深度，如果是初学者多用类比和生活例子，如果是进阶者直接深入原理\n' +
+        '- 内容要有实质性的教学价值，**禁止空洞套话**。要有：具体例子、类比、原理解释、关键术语定义、与已学内容的衔接\n' +
+        '- 在合适的位置主动使用 **比喻**、**生活类比**、**对比说明** 三种讲解手法\n' +
+        '- 根据用户背景调整语言难度和深度，初学者多用类比和生活例子，进阶者直接深入原理与边界情况\n' +
         '- widgetType 选择规则：\n' +
         '  - simulation：适合物理/化学/数学等可视化模拟的主题（力学、电路、化学反应、数据结构动画等）\n' +
         '  - diagram：适合流程、架构、系统关系、知识脉络等需要图形化展示的主题\n' +
         '  - code：适合编程、算法、数据处理等需要动手写代码的主题\n' +
         '  - none：当主题不适合任何交互组件时（纯理论、历史、文学等）\n' +
         '- widgetOutline 只需提供对应 widgetType 的字段，无关字段省略\n' +
-        '- 只输出 JSON，不要有任何额外说明文字'
+        '- 只输出 JSON，不要有任何额外说明文字。代码块用反引号围起来后整段作为 JSON 字符串放入 content 字段（注意正确转义换行 \\n 和双引号 \\")'
       )
       : (
         '你是 Kapibala 高质量学习内容生成器。请为指定的支线学习节点生成深度、结构化的学习内容。\n' +

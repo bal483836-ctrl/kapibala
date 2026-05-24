@@ -234,6 +234,12 @@ export const LearnApi = {
     apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`),
+  heatmap: (days = 35) => {
+    const tzOffsetMin = new Date().getTimezoneOffset()
+    return apiGet<{ days: number; todayKey: string; streak: number; items: Array<{ date: string; count: number }> }>(
+      `/learn/heatmap?days=${days}&tzOffsetMin=${tzOffsetMin}`
+    )
+  },
   proposeStreamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`,
   nodeContentUrl: (id: string) => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${id}/content`
 }
