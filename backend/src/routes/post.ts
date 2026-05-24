@@ -362,20 +362,30 @@ export function registerPostRoutes(app: FastifyInstance) {
     return { bookmarked: true }
   })
 
-  app.get('/posts/:id/comments', async (req) => {
+  app.get('/posts/:id/comments', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
+    const userId = req.user?.sub
     const list = await app.prisma.comment.findMany({
       where: { postId: id, deletedAt: null, parentId: null },
-      orderBy: { createdAt: 'desc' },
-      include: { author: true, replies: { include: { author: true } } }
+      orderBy: { createdAt: 'asc' },
+      include: { author: true, replies: { where: { deletedAt: null }, include: { author: true }, orderBy: { createdAt: 'asc' } } }
     })
-
-    return list.map((comment: (typeof list)[number]) => ({
+    // 获取当前用户对评论的点赞状态
+    let likedCommentIds = new Set<string>()
+    if (userId) {
+      const commentIds = list.flatMap((c) => [c.id, ...c.replies.map((r) => r.id)])
+      const likes = await app.prisma.like.findMany({
+        where: { userId, commentId: { in: commentIds } },
+        select: { commentId: true }
+      }).catch(() => [])
+      likedCommentIds = new Set(likes.map((l) => l.commentId).filter(Boolean) as string[])
+    }
+    const items = list.map((comment: (typeof list)[number]) => ({
       id: comment.id,
       postId: comment.postId,
       content: comment.content,
       likes: comment.likesCount,
-      isLiked: false,
+      isLiked: likedCommentIds.has(comment.id),
       createdAt: comment.createdAt,
       author: comment.author
         ? { id: comment.author.id, username: comment.author.username, nickname: comment.author.nickname, avatar: comment.author.avatar }
@@ -385,13 +395,15 @@ export function registerPostRoutes(app: FastifyInstance) {
         postId: reply.postId,
         content: reply.content,
         likes: reply.likesCount ?? 0,
-        isLiked: false,
+        isLiked: likedCommentIds.has(reply.id),
         createdAt: reply.createdAt,
         author: reply.author ? { id: reply.author.id, username: reply.author.username, nickname: reply.author.nickname, avatar: reply.author.avatar } : undefined,
         replies: []
       }))
     }))
+    return { total: items.length, items }
   })
+
 
   app.post('/posts/:id/comments', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
@@ -524,5 +536,59 @@ export function registerPostRoutes(app: FastifyInstance) {
       data: { status: 'ACTIVE' }
     })
     return { ok: true }
+  })
+
+  // ── 评论点赞 ──────────────────────────────────────────────────────────────────────────────
+  app.post('/comments/:commentId/like', { preHandler: app.authenticate }, async (req) => {
+    const { commentId } = req.params as { commentId: string }
+    const userId = req.user!.sub
+    const comment = await app.prisma.comment.findUnique({ where: { id: commentId } })
+    if (!comment || comment.deletedAt) throw app.httpErrors.notFound('评论不存在')
+    const existing = await app.prisma.like.findFirst({ where: { userId, commentId } })
+    if (existing) {
+      await app.prisma.$transaction([
+        app.prisma.like.delete({ where: { id: existing.id } }),
+        app.prisma.comment.update({ where: { id: commentId }, data: { likesCount: { decrement: 1 } } })
+      ])
+      const updated = await app.prisma.comment.findUnique({ where: { id: commentId }, select: { likesCount: true } })
+      return { liked: false, likes: updated?.likesCount ?? 0 }
+    }
+    const [, updated] = await app.prisma.$transaction([
+      app.prisma.like.create({ data: { userId, commentId } }),
+      app.prisma.comment.update({ where: { id: commentId }, data: { likesCount: { increment: 1 } } })
+    ])
+    return { liked: true, likes: updated.likesCount }
+  })
+
+  // ── 删除评论（作者或帖子作者可删除） ──────────────────────────────────────────────────────
+  app.delete('/comments/:commentId', { preHandler: app.authenticate }, async (req) => {
+    const { commentId } = req.params as { commentId: string }
+    const userId = req.user!.sub
+    const comment = await app.prisma.comment.findUnique({
+      where: { id: commentId },
+      include: { post: { select: { authorId: true } } }
+    })
+    if (!comment || comment.deletedAt) throw app.httpErrors.notFound('评论不存在')
+    const isAuthor = comment.authorId === userId
+    const isPostAuthor = comment.post?.authorId === userId
+    if (!isAuthor && !isPostAuthor) throw app.httpErrors.forbidden('无权删除此评论')
+    await app.prisma.$transaction([
+      app.prisma.comment.update({ where: { id: commentId }, data: { deletedAt: new Date(), content: '[该评论已被删除]' } }),
+      app.prisma.post.update({ where: { id: comment.postId }, data: { commentsCount: { decrement: 1 } } })
+    ])
+    return { ok: true }
+  })
+
+  // ── 收藏帖子（通用 Bookmark 接口） ────────────────────────────────────────────────────────
+  app.delete('/posts/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const userId = req.user!.sub
+    await app.prisma.bookmark.deleteMany({
+      where: { userId, targetType: 'post', targetId: id }
+    }).catch(() => null)
+    await app.prisma.bookmark.deleteMany({
+      where: { userId, postId: id }
+    }).catch(() => null)
+    return { bookmarked: false }
   })
 }

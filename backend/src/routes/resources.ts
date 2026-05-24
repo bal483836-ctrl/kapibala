@@ -849,14 +849,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.post('/mcp', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       name: z.string().min(2).max(100),
-      slug: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100).optional(),
       description: z.string().max(5000),
       url: z.string().url().optional(),
       capabilities: z.array(z.string()).default([]),
       tags: z.array(z.string()).default([]),
     }).parse(req.body)
+    // 生成唯一 slug：优先使用用户提供的，否则从 name 生成，并追加随机后缀避免冲突
+    const baseSlug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mcp'
+    const slug = `${baseSlug}-${Date.now().toString(36)}`
     const server = await app.prisma.mcpServer.create({
-      data: { ...body, authorId: req.user!.sub }
+      data: { ...body, slug, authorId: req.user!.sub }
     })
     await createPendingProjection(app, {
       sourceType: 'mcp',
@@ -874,7 +877,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.post('/tools', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       name: z.string().min(2).max(100),
-      slug: z.string().min(2).max(100),
+      slug: z.string().min(2).max(100).optional(),
       tagline: z.string().max(200).optional(),
       description: z.string().max(5000),
       category: z.string().default('general'),
@@ -884,8 +887,11 @@ export function registerResourceRoutes(app: FastifyInstance) {
       cover: z.string().optional(),
       icon: z.string().optional(),
     }).parse(req.body)
+    // 生成唯一 slug
+    const baseSlug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tool'
+    const slug = `${baseSlug}-${Date.now().toString(36)}`
     const tool = await app.prisma.tool.create({
-      data: { ...body, authorId: req.user!.sub }
+      data: { ...body, slug, authorId: req.user!.sub }
     })
     await createPendingProjection(app, {
       sourceType: 'tool',
@@ -1139,11 +1145,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
   })
 
   app.post('/ideas', { preHandler: app.authenticate }, async (req) => {
-    const body = req.body as {
-      name: string
+    const rawBody = req.body as {
+      name?: string
+      title?: string  // 兼容前端传 title 字段
       slug?: string
       tagline?: string
-      description: string
+      description?: string
       category?: string
       tags?: string[]
       sdk?: string
@@ -1169,7 +1176,11 @@ export function registerResourceRoutes(app: FastifyInstance) {
       containerCpu?: number      // CPU 核数
       containerEnv?: Array<{ key: string; value: string }> // 环境变量
     }
-    const slug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    // 兼容 name 和 title 字段
+    const body = { ...rawBody, name: rawBody.name || rawBody.title || '' }
+    if (!body.name) throw app.httpErrors.badRequest('name 或 title 字段不能为空')
+    if (!body.description) throw app.httpErrors.badRequest('description 字段不能为空')
+    const slug = body.slug ? `${body.slug}-${Date.now().toString(36)}` : (body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'idea') + '-' + Date.now().toString(36)
     const idea = await app.prisma.idea.create({
       data: {
         authorId: req.user!.sub,
@@ -1192,7 +1203,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         usageSections: body.usageSections || null,
         status: 'BUILDING',
         // App 运行配置
-        appMode: (body.appMode as any) || 'EXTERNAL',
+        appMode: (['EXTERNAL', 'CONTAINER'].includes((body.appMode || '').toUpperCase()) ? (body.appMode as string).toUpperCase() : 'EXTERNAL') as any,
         externalUrl: body.externalUrl || null,
         codeArchiveUrl: body.codeArchiveUrl || null,
         codeSize: body.codeSize || null,

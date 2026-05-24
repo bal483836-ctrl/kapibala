@@ -38,13 +38,19 @@ async function getNotificationSummary(app: FastifyInstance, userId: string) {
 
 export function registerNotificationRoutes(app: FastifyInstance) {
   app.get('/notifications', { preHandler: app.authenticate }, async (req) => {
-    const list = await app.prisma.notification.findMany({
-      where: { userId: req.user!.sub },
-      orderBy: { createdAt: 'desc' },
-      take: 60
-    })
-
-    return list.map((notification) => mapNotification(notification))
+    const q = req.query as { page?: string; limit?: string; unreadOnly?: string }
+    const page = Math.max(1, parseInt(q.page || '1'))
+    const limit = Math.min(100, Math.max(1, parseInt(q.limit || '60')))
+    const skip = (page - 1) * limit
+    const baseWhere: any = { userId: req.user!.sub }
+    const where: any = q.unreadOnly === 'true' ? { ...baseWhere, read: false } : baseWhere
+    const [total, unreadCount, list] = await Promise.all([
+      app.prisma.notification.count({ where: baseWhere }),
+      app.prisma.notification.count({ where: { userId: req.user!.sub, read: false } }),
+      app.prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take: limit }),
+    ])
+    const items = list.map((notification) => mapNotification(notification))
+    return { total, unreadCount, page, pageSize: limit, hasMore: page * limit < total, items }
   })
 
   app.post('/notifications/:id/read', { preHandler: app.authenticate }, async (req) => {
