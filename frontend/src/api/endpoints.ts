@@ -7,7 +7,8 @@ import type {
   WalletBalance, Transaction, PublishPayload, NotificationItem, InboxBootstrap, InboxSummary, DmThread, DmMessage,
   RewardRecord, RewardTargetType, MessageCenterBootstrap, MessageCenterSummary, ProfileBookmarkItem, ProfileCenterOverview,
   ProfileHistoryItem, ProfileCenterStats, ProfileSubscriptionItem, WalletApiKey, AiUsageOverview,
-  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig, UserVerificationProfile, BankAccountProfile, WithdrawalRequestItem
+  ApiCenterOverview, ApiQuotaConfig, ApiRouteConfig, UserVerificationProfile, BankAccountProfile, WithdrawalRequestItem,
+  SiteStats
 } from '@/types'
 
 // -------- Auth --------
@@ -24,7 +25,16 @@ export const AuthApi = {
   bindPhoneVerify: (phone: string, code: string) => apiPost<{ ok: boolean; user: UserProfile }>('/auth/bind-phone/verify', { phone, code }),
   identityVerifySendCode: () => apiPost<{ ok: boolean; phoneMasked: string }>('/auth/identity-verify/send-code'),
   identityVerifyConfirm: (code: string) => apiPost<{ ok: boolean; verified: boolean }>('/auth/identity-verify/confirm', { code }),
-  changePassword: (body: { oldPassword?: string; newPassword: string; verifyCode: string }) => apiPost<{ ok: boolean }>('/auth/change-password', body)
+  changePassword: (body: { oldPassword?: string; newPassword: string; verifyCode: string }) => apiPost<{ ok: boolean }>('/auth/change-password', body),
+  checkUsername: (username: string) => apiPost<{ available: boolean; message: string }>('/auth/check-username', { username }),
+  forgotSendCode: (phone: string) => apiPost<{ ok: boolean }>('/auth/forgot-password/send-code', { phone }),
+  forgotReset: (body: { phone: string; code: string; newPassword: string; confirmPassword: string }) =>
+    apiPost<{ ok: boolean }>('/auth/forgot-password/reset', body)
+}
+
+// -------- Public site stats --------
+export const SiteApi = {
+  stats: () => apiGet<SiteStats>('/site/stats')
 }
 
 // -------- Users --------

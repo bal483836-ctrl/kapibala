@@ -2849,6 +2849,47 @@ export function registerSiteConfigPublicRoutes(app: FastifyInstance) {
       return { key, value: null, updatedAt: null }
     }
   })
+
+  /**
+   * 公开首页统计（登录/注册弹窗左侧展示）
+   * - activeUsers   = 30 天内有登录的用户数
+   * - learningItems = 帖子 + 视频（学习内容）
+   * - aiResources   = 模型 + idea + skills + mcp（AI 资源）
+   * 结果使用 Redis 缓存 24 小时，避免每次访问都触 DB。
+   */
+  app.get('/site/stats', async (_req, reply) => {
+    reply.header('Cache-Control', 'public, max-age=3600')
+    const CACHE_KEY = 'site:stats:v1'
+    const TTL_SECONDS = 24 * 60 * 60
+    try {
+      const { redis } = await import('../db/redis.js')
+      const cached = await redis.get(CACHE_KEY)
+      if (cached) {
+        try { return JSON.parse(cached) } catch { /* fallthrough */ }
+      }
+      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      const [activeUsers, posts, videos, models, ideas, skills, mcps] = await Promise.all([
+        app.prisma.user.count({ where: { deletedAt: null, lastLoginAt: { gte: since } } }).catch(() => 0),
+        app.prisma.post.count({ where: { deletedAt: null, visibility: 'PUBLIC' as any } }).catch(() => 0),
+        app.prisma.video.count().catch(() => 0),
+        app.prisma.model.count().catch(() => 0),
+        app.prisma.idea.count().catch(() => 0),
+        app.prisma.skill.count().catch(() => 0),
+        app.prisma.mcpServer.count().catch(() => 0),
+      ])
+      const payload = {
+        activeUsers,
+        learningItems: posts + videos,
+        aiResources: models + ideas + skills + mcps,
+        breakdown: { posts, videos, models, ideas, skills, mcps },
+        updatedAt: new Date().toISOString(),
+      }
+      await redis.set(CACHE_KEY, JSON.stringify(payload), 'EX', TTL_SECONDS)
+      return payload
+    } catch {
+      return { activeUsers: 0, learningItems: 0, aiResources: 0, breakdown: {}, updatedAt: new Date().toISOString() }
+    }
+  })
 }
 
 // ============================================================

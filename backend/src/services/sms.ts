@@ -252,6 +252,10 @@ export async function sendSmsCode(phone: string): Promise<{ code: string; sent: 
     await sendViaAliyun(phone, code)
   } else if (provider === 'tencent') {
     await sendViaTencent(phone, code)
+  } else if (provider === 'mock') {
+    // 开发环境：仅打印到日志，不真正下发。生产请将 SMS_PROVIDER 设置为 aliyun/tencent。
+    // eslint-disable-next-line no-console
+    console.log(`[sms:mock] -> ${phone}  code=${code}  (ttl=${TTL}s)`)
   } else {
     throw new Error(`未配置有效的短信服务提供商（当前: ${provider}）。请设置 SMS_PROVIDER 为 aliyun 或 tencent，并配置对应的密钥。`)
   }

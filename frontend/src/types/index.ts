@@ -116,8 +116,22 @@ export interface AuthRegisterPayload {
   phone?: string
   email?: string
   code: string
-  password?: string
-  nickname: string
+  username: string
+  password: string
+  confirmPassword: string
+  nickname?: string
+  termsAgreed: true
+}
+
+export interface SiteStats {
+  activeUsers: number
+  learningItems: number
+  aiResources: number
+  breakdown?: {
+    posts?: number; videos?: number; models?: number;
+    ideas?: number; skills?: number; mcps?: number;
+  }
+  updatedAt: string
 }
 export interface LoginResponse {
   accessToken: string
