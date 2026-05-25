@@ -240,6 +240,21 @@ export const LearnApi = {
       `/learn/heatmap?days=${days}&tzOffsetMin=${tzOffsetMin}`
     )
   },
+  // ── Quiz ──
+  getNodeQuiz: (nodeId: string) =>
+    apiGet<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz`),
+  generateNodeQuiz: (nodeId: string) =>
+    apiPost<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz/generate`, {}),
+  submitQuizAttempt: (nodeId: string, body: {
+    answers: Array<{ questionId: string; selectedIndexes?: number[]; text?: string }>
+    durationMs?: number
+  }) =>
+    apiPost<{ score: number; passed: boolean; passScore: number; breakdown: Array<{ questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }> }>(`/learn/nodes/${nodeId}/quiz/attempt`, body),
+
+  // ── Widget（互动 HTML / 流程图 / 代码窗口） ──
+  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
+    apiPost<{ widgetType: string; html: string; widgetConfig: any; teacherActions: any }>(`/learn/nodes/${nodeId}/widget`, body),
+
   extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {
     const form = new FormData()
     form.append('file', file)

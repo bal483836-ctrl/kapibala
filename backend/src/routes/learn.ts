@@ -894,6 +894,290 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── 测验 Quiz：用户主动触发，不自动生成 ──
+  // 题目结构（DB 里 LearnNodeQuiz.questions JSON）：
+  //   { id, type: 'single'|'multi'|'short', prompt, choices?, correctIndexes?:[number], referenceAnswer?, scoringHints?, explanation? }
+  app.get('/learn/nodes/:id/quiz', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
+    // 不把 correctIndexes / referenceAnswer / scoringHints 直接吐给客户端
+    const sanitized = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q: any) => ({
+      id: q.id,
+      type: q.type || 'single',
+      prompt: q.prompt,
+      choices: q.choices || undefined
+    }))
+    return {
+      quizId: quiz.id,
+      passScore: quiz.passScore,
+      generatedAt: quiz.createdAt,
+      questions: sanitized
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/generate', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const node = await app.prisma.learnNode.findUnique({ where: { id }, include: { track: true } })
+    if (!node) return reply.code(404).send({ error: '学习节点不存在' })
+
+    const trackContext = `当前学习路线：${node.track.title}\n${node.track.description || ''}`
+    const nodeContext = `节点：${node.title}\n${node.description || ''}`
+    const conversationSummary = node.track.conversationSummary || ''
+
+    const messages = [
+      {
+        role: 'system' as const,
+        content:
+          '你是 Kapibala 测验出题助手。请围绕给定学习节点生成 5-7 道中文测验题，覆盖该节点的核心概念与常见易错点。\n' +
+          '题型组合（必须包含至少 1 道每种类型）：\n' +
+          '- single 单选题：4 个选项，恰 1 个正确\n' +
+          '- multi 多选题：4-5 个选项，2-3 个正确\n' +
+          '- short 简答题：用户用 30-150 字作答，需提供参考答案与评分要点\n' +
+          '\n' +
+          '只输出 JSON，不要任何额外说明。结构为：\n' +
+          '{"questions":[\n' +
+          '  {"id":"q1","type":"single","prompt":"题干","choices":["选项A","选项B","选项C","选项D"],"correctIndexes":[2],"explanation":"解析"},\n' +
+          '  {"id":"q2","type":"multi","prompt":"题干","choices":["A","B","C","D"],"correctIndexes":[0,2],"explanation":"解析"},\n' +
+          '  {"id":"q3","type":"short","prompt":"题干","referenceAnswer":"参考答案（200字以内）","scoringHints":"评分时重点看是否提到 X、Y、Z","explanation":"解析"}\n' +
+          ']}\n' +
+          '\n' +
+          '规则：\n' +
+          '- id 用 q1/q2/q3... 顺序编号\n' +
+          '- prompt 不少于 20 字，包含具体情境，避免空泛\n' +
+          '- 选择题的干扰项要看起来都合理，不要明显错误\n' +
+          '- 多选题严禁全选或仅一选，必须 2-3 个正确\n' +
+          '- explanation 50-150 字，解释为什么对/错以及背景知识\n' +
+          '- 简答题的 referenceAnswer 是模型给出的"标准答案"用于对照；scoringHints 列出关键要点便于后续评分'
+      },
+      {
+        role: 'user' as const,
+        content: [
+          trackContext,
+          nodeContext,
+          conversationSummary ? `用户学习背景：${conversationSummary}` : '',
+          '请生成测验题。'
+        ].filter(Boolean).join('\n\n')
+      }
+    ]
+
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: messages.map((m) => m.content).join('\n') })
+    const estimatedInputTokens = estimateMessagesTokens(messages)
+    const startedAt = Date.now()
+
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
+      const { route, text } = await routeChatResult(messages, undefined, 'chat')
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(text.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: route.providerId,
+        model: route.model,
+        messages,
+        responseText: text,
+        scene: 'chat',
+        source: 'learn.node.quiz.generate',
+        latencyMs: Date.now() - startedAt,
+        status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+      }).catch(() => undefined)
+
+      const parsed = parseJsonBlock<{ questions: any[] }>(text)
+      const rawQuestions = Array.isArray(parsed?.questions) ? parsed!.questions : []
+      const normalized = rawQuestions
+        .map((q, idx) => {
+          const type = ['single', 'multi', 'short'].includes(q?.type) ? q.type : 'single'
+          const base: any = {
+            id: String(q?.id || `q${idx + 1}`),
+            type,
+            prompt: String(q?.prompt || '').trim().slice(0, 800),
+            explanation: q?.explanation ? String(q.explanation).trim().slice(0, 600) : undefined
+          }
+          if (type === 'short') {
+            base.referenceAnswer = String(q?.referenceAnswer || '').trim().slice(0, 600)
+            base.scoringHints = String(q?.scoringHints || '').trim().slice(0, 400)
+          } else {
+            const choices = Array.isArray(q?.choices) ? q.choices.map((c: any) => String(c).trim().slice(0, 240)).filter(Boolean) : []
+            const correctIndexes = Array.isArray(q?.correctIndexes)
+              ? q.correctIndexes.filter((n: any) => typeof n === 'number' && n >= 0 && n < choices.length)
+              : (typeof q?.correctIndex === 'number' ? [q.correctIndex] : [])
+            base.choices = choices
+            base.correctIndexes = correctIndexes
+          }
+          return base
+        })
+        .filter((q) => q.prompt && (q.type === 'short' || (q.choices?.length >= 2 && q.correctIndexes?.length >= 1)))
+
+      if (!normalized.length) {
+        return reply.code(502).send({ error: '生成的题目格式不合规，请稍后重试' })
+      }
+
+      const upserted = await app.prisma.learnNodeQuiz.upsert({
+        where: { nodeId: id },
+        create: {
+          nodeId: id,
+          questions: normalized,
+          passScore: 70,
+          generatedBy: 'ai',
+          model: route.model
+        },
+        update: {
+          questions: normalized,
+          generatedBy: 'ai',
+          model: route.model
+        }
+      })
+
+      // 返回不含答案的客户端版
+      const sanitized = normalized.map((q) => ({
+        id: q.id, type: q.type, prompt: q.prompt, choices: q.choices
+      }))
+      return {
+        quizId: upserted.id,
+        passScore: upserted.passScore,
+        generatedAt: upserted.createdAt,
+        questions: sanitized
+      }
+    } catch (error: any) {
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: expectedRoute.providerId,
+        model: expectedRoute.model,
+        messages,
+        scene: 'chat',
+        source: 'learn.node.quiz.generate',
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: error?.message || 'unknown',
+        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason }
+      }).catch(() => undefined)
+      return reply.code(500).send({ error: error?.message || '测验生成失败' })
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/attempt', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({
+      answers: z.array(z.object({
+        questionId: z.string(),
+        selectedIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional(),
+        text: z.string().max(2000).optional()
+      })).max(20),
+      durationMs: z.number().int().min(0).max(36_00_000).optional()
+    }).parse(req.body)
+
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
+    const questions = Array.isArray(quiz.questions) ? (quiz.questions as any[]) : []
+    if (!questions.length) return reply.code(400).send({ error: '题目数据异常' })
+
+    type ScoreItem = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+    const breakdown: ScoreItem[] = []
+    let totalWeight = 0
+    let weightedCorrect = 0
+
+    const answerMap = new Map<string, typeof body.answers[number]>(body.answers.map((a) => [a.questionId, a]))
+
+    // 准备简答题需要 AI 评分的列表（一次调用搞定，避免每题一次请求）
+    const shortItems: Array<{ q: any; userText: string }> = []
+    for (const q of questions) {
+      totalWeight += 1
+      const userAns = answerMap.get(q.id)
+      if (q.type === 'short') {
+        shortItems.push({ q, userText: String(userAns?.text || '').trim() })
+      } else {
+        const expected = new Set<number>(Array.isArray(q.correctIndexes) ? q.correctIndexes : (typeof q.correctIndex === 'number' ? [q.correctIndex] : []))
+        const picked = new Set<number>(Array.isArray(userAns?.selectedIndexes) ? userAns!.selectedIndexes : [])
+        // 完全匹配才算对（多选不允许漏选/多选）
+        const correct = expected.size === picked.size && [...expected].every((n) => picked.has(n))
+        if (correct) weightedCorrect += 1
+        breakdown.push({
+          questionId: q.id,
+          type: q.type,
+          correct,
+          userAnswer: userAns?.selectedIndexes || [],
+          explanation: q.explanation,
+          referenceAnswer: undefined
+        })
+      }
+    }
+
+    // 用 AI 一次性评分所有简答题
+    if (shortItems.length) {
+      const judgeMessages = [
+        {
+          role: 'system' as const,
+          content:
+            '你是测验评分助手。我会给你若干道简答题、参考答案、评分要点，以及用户的回答。请按 0-1 分给出每题的得分（0=完全错 / 0.3=有部分要点 / 0.7=大部分要点 / 1.0=完整命中或等价表述）。\n' +
+            '只输出 JSON：{"items":[{"id":"q3","score":0.7,"feedback":"针对该题的简短中文点评（30-80字）"}]}'
+        },
+        {
+          role: 'user' as const,
+          content: shortItems.map(({ q, userText }) =>
+            `[${q.id}]\n题干：${q.prompt}\n参考答案：${q.referenceAnswer || ''}\n评分要点：${q.scoringHints || ''}\n用户回答：${userText || '(空)'}`
+          ).join('\n\n---\n\n')
+        }
+      ]
+      try {
+        const { text: judgeText } = await routeChatResult(judgeMessages, undefined, 'chat')
+        const parsedJudge = parseJsonBlock<{ items: Array<{ id: string; score: number; feedback: string }> }>(judgeText)
+        const judgeMap = new Map<string, { score: number; feedback: string }>()
+        for (const it of (parsedJudge?.items || [])) {
+          judgeMap.set(String(it.id), {
+            score: Math.max(0, Math.min(1, Number(it.score) || 0)),
+            feedback: String(it.feedback || '').slice(0, 240)
+          })
+        }
+        for (const { q, userText } of shortItems) {
+          const judged = judgeMap.get(q.id) || { score: 0, feedback: 'AI 评分缺失，本题按 0 分计' }
+          weightedCorrect += judged.score
+          breakdown.push({
+            questionId: q.id,
+            type: 'short',
+            correct: judged.score >= 0.7,
+            partial: judged.score,
+            userAnswer: userText,
+            explanation: judged.feedback,
+            referenceAnswer: q.referenceAnswer
+          })
+        }
+      } catch {
+        // AI 评分失败：简答题先按 0 分
+        for (const { q, userText } of shortItems) {
+          breakdown.push({
+            questionId: q.id,
+            type: 'short',
+            correct: false,
+            partial: 0,
+            userAnswer: userText,
+            explanation: 'AI 评分服务暂时不可用，本题按 0 分计',
+            referenceAnswer: q.referenceAnswer
+          })
+        }
+      }
+    }
+
+    const score = totalWeight > 0 ? Math.round((weightedCorrect / totalWeight) * 100) : 0
+    const passed = score >= (quiz.passScore || 70)
+
+    await app.prisma.learnQuizAttempt.create({
+      data: {
+        userId: req.user!.sub,
+        quizId: quiz.id,
+        nodeId: id,
+        answers: body.answers,
+        score,
+        passed,
+        durationMs: body.durationMs ?? null
+      }
+    })
+
+    return { score, passed, passScore: quiz.passScore, breakdown }
+  })
+
   app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const userId = req.user!.sub

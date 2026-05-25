@@ -46,6 +46,9 @@ type StudyDoc = {
   nextSteps: string[]
   commonMistakes: string[]
   deepDiveQuestions: string[]
+  // Widget 描述（AI 在生成节点内容时输出，用于后续按需渲染）
+  widgetType?: 'simulation' | 'diagram' | 'code' | 'none' | string
+  widgetOutline?: Record<string, any>
   // legacy fields for backward compatibility
   paragraphs: string[]
   bullets: string[]
@@ -785,6 +788,185 @@ const studyNodePendingInfo = computed(() => {
   return getNodePendingInfo(id)
 })
 
+// ──────── Quiz（测验：用户主动点按钮触发） ────────
+type QuizQuestion = { id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }
+type QuizBreakdown = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+type QuizState = {
+  loading: boolean
+  generating: boolean
+  submitting: boolean
+  questions: QuizQuestion[]
+  // user answers keyed by question id
+  answers: Record<string, { selectedIndexes?: number[]; text?: string }>
+  result: { score: number; passed: boolean; passScore: number; breakdown: QuizBreakdown[] } | null
+  error?: string
+  startedAt?: number
+}
+const quizStates = ref<Map<string, QuizState>>(new Map())
+function getQuizState(nodeId: string): QuizState {
+  return quizStates.value.get(nodeId) || {
+    loading: false, generating: false, submitting: false,
+    questions: [], answers: {}, result: null
+  }
+}
+function setQuizState(nodeId: string, patch: Partial<QuizState>) {
+  const cur = getQuizState(nodeId)
+  const next = new Map(quizStates.value)
+  next.set(nodeId, { ...cur, ...patch })
+  quizStates.value = next
+}
+const currentQuiz = computed<QuizState | null>(() => {
+  const id = currentStudyNode.value?.id
+  return id ? getQuizState(id) : null
+})
+async function loadOrGenerateQuiz(forceRegen = false) {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const cur = getQuizState(nodeId)
+  if (cur.generating || cur.loading) return
+  if (forceRegen) {
+    setQuizState(nodeId, { generating: true, error: undefined, result: null, answers: {}, questions: [], startedAt: Date.now() })
+    try {
+      const res = await LearnApi.generateNodeQuiz(nodeId)
+      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+    } catch (e: any) {
+      setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
+    }
+    return
+  }
+  // 没有 forceRegen：先尝试加载已存在的题目，没有的话再生成
+  setQuizState(nodeId, { loading: true, error: undefined, answers: {}, result: null })
+  try {
+    const existing = await LearnApi.getNodeQuiz(nodeId)
+    setQuizState(nodeId, { loading: false, questions: existing.questions, startedAt: Date.now() })
+  } catch {
+    setQuizState(nodeId, { loading: false, generating: true })
+    try {
+      const res = await LearnApi.generateNodeQuiz(nodeId)
+      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+    } catch (e: any) {
+      setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
+    }
+  }
+}
+function toggleQuizChoice(nodeId: string, q: QuizQuestion, index: number) {
+  const st = getQuizState(nodeId)
+  const cur = st.answers[q.id]?.selectedIndexes || []
+  let next: number[]
+  if (q.type === 'single') {
+    next = [index]
+  } else {
+    next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index]
+  }
+  setQuizState(nodeId, { answers: { ...st.answers, [q.id]: { selectedIndexes: next } } })
+}
+function setQuizShortAnswer(nodeId: string, qid: string, text: string) {
+  const st = getQuizState(nodeId)
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { text } } })
+}
+async function submitQuiz() {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const st = getQuizState(nodeId)
+  if (st.submitting || !st.questions.length) return
+  // 校验：每题都至少有作答（防止空提交）
+  for (const q of st.questions) {
+    const a = st.answers[q.id]
+    if (q.type === 'short') {
+      if (!a?.text?.trim()) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题（简答题）未作答`, 'info'); return }
+    } else {
+      if (!a?.selectedIndexes?.length) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题未作答`, 'info'); return }
+    }
+  }
+  setQuizState(nodeId, { submitting: true })
+  try {
+    const durationMs = st.startedAt ? Date.now() - st.startedAt : undefined
+    const res = await LearnApi.submitQuizAttempt(nodeId, {
+      answers: st.questions.map((q) => ({
+        questionId: q.id,
+        selectedIndexes: st.answers[q.id]?.selectedIndexes,
+        text: st.answers[q.id]?.text
+      })),
+      durationMs
+    })
+    setQuizState(nodeId, { submitting: false, result: res })
+    if (res.passed) ui.toast(`太棒了，${res.score} 分通过测验 🎉`, 'success')
+    else ui.toast(`本次 ${res.score} 分，未达 ${res.passScore} 分及格线，可针对错题重做`, 'info')
+  } catch (e: any) {
+    setQuizState(nodeId, { submitting: false, error: e?.message || '提交失败' })
+    ui.toast(e?.message || '测验提交失败', 'error')
+  }
+}
+function resetQuiz() {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  setQuizState(nodeId, { answers: {}, result: null, startedAt: Date.now() })
+}
+function findQuizBreakdown(qid: string): QuizBreakdown | null {
+  const result = currentQuiz.value?.result
+  if (!result) return null
+  return result.breakdown.find((b) => b.questionId === qid) || null
+}
+
+// ──────── 互动 widget（节点内容里 widgetType 不是 none 时自动渲染） ────────
+type WidgetState = {
+  loading: boolean
+  html?: string
+  widgetType?: string
+  error?: string
+}
+const widgetStates = ref<Map<string, WidgetState>>(new Map())
+function getWidgetState(nodeId: string): WidgetState {
+  return widgetStates.value.get(nodeId) || { loading: false }
+}
+function setWidgetState(nodeId: string, patch: Partial<WidgetState>) {
+  const cur = getWidgetState(nodeId)
+  const next = new Map(widgetStates.value)
+  next.set(nodeId, { ...cur, ...patch })
+  widgetStates.value = next
+}
+const currentWidget = computed<WidgetState | null>(() => {
+  const id = currentStudyNode.value?.id
+  return id ? getWidgetState(id) : null
+})
+const currentNodeWidgetType = computed<string>(() => {
+  const wt = (studyDoc.value?.widgetType || 'none') as string
+  return ['simulation', 'diagram', 'code'].includes(wt) ? wt : 'none'
+})
+async function ensureWidgetForCurrentNode(force = false) {
+  const node = currentStudyNode.value
+  const wt = currentNodeWidgetType.value
+  if (!node || wt === 'none') return
+  const st = getWidgetState(node.id)
+  if (st.loading) return
+  if (!force && st.html) return
+  const outline = studyDoc.value?.widgetOutline || {}
+  const contextParts = [
+    studyDoc.value?.subtitle,
+    studyDoc.value?.overview,
+    studyDoc.value?.sections?.slice(0, 2).map((s) => `${s.heading}: ${s.content.slice(0, 200)}`).join('\n')
+  ].filter(Boolean).join('\n')
+  setWidgetState(node.id, { loading: true, error: undefined, widgetType: wt })
+  try {
+    const res = await LearnApi.generateNodeWidget(node.id, {
+      widgetType: wt as any,
+      widgetOutline: outline as Record<string, unknown>,
+      nodeContext: contextParts.slice(0, 1200)
+    })
+    setWidgetState(node.id, { loading: false, html: res.html, widgetType: res.widgetType })
+  } catch (e: any) {
+    setWidgetState(node.id, { loading: false, error: e?.message || '互动组件生成失败' })
+  }
+}
+
+// 进入新学习节点时：自动触发 widget 生成（如果该节点有 widget 且尚未生成）
+watch([() => currentStudyNode.value?.id, () => studyDoc.value?.widgetType], () => {
+  if (viewMode.value !== 'study') return
+  if (currentNodeWidgetType.value !== 'none') {
+    ensureWidgetForCurrentNode(false)
+  }
+})
+
 const sidebarContinueCards = computed(() => {
   const current = currentStudyNode.value
   const mains = mainNodes.value
@@ -1302,6 +1484,8 @@ async function fetchNodeContent(nodeId: string) {
         nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
         commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
         deepDiveQuestions: Array.isArray(parsed.deepDiveQuestions) ? parsed.deepDiveQuestions : [],
+        widgetType: typeof parsed.widgetType === 'string' ? parsed.widgetType : 'none',
+        widgetOutline: (parsed.widgetOutline && typeof parsed.widgetOutline === 'object') ? parsed.widgetOutline : {},
         // legacy fields
         paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : sections.map((s) => s.content),
         bullets: Array.isArray(parsed.bullets) ? parsed.bullets : sections.flatMap((s) => s.keyPoints),
@@ -2289,6 +2473,136 @@ onUnmounted(() => {
                 <ol>
                   <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">{{ ns }}</li>
                 </ol>
+              </div>
+
+              <!-- 互动 widget（节点 widgetType 不为 none 时自动生成并渲染） -->
+              <div v-if="currentNodeWidgetType !== 'none'" class="learn-study-widget">
+                <div class="learn-study-widget-head">
+                  <h3>
+                    <span v-if="currentNodeWidgetType === 'simulation'">🧪 互动模拟</span>
+                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 思维导图</span>
+                    <span v-else-if="currentNodeWidgetType === 'code'">💻 代码窗口</span>
+                  </h3>
+                  <button
+                    class="btn btn-g btn-sm"
+                    :disabled="currentWidget?.loading"
+                    @click="ensureWidgetForCurrentNode(true)"
+                    :title="currentWidget?.html ? '重新生成' : '生成'"
+                  >{{ currentWidget?.loading ? '生成中…' : (currentWidget?.html ? '↻ 重新生成' : '生成') }}</button>
+                </div>
+                <div v-if="currentWidget?.loading" class="learn-study-widget-loading">
+                  <span class="learn-chat-send-loading" style="width:16px;height:16px;border-color:rgba(212,132,74,0.3);border-top-color:var(--al)"></span>
+                  <span>AI 正在生成互动组件，通常 30-90 秒…</span>
+                </div>
+                <div v-else-if="currentWidget?.error" class="learn-study-widget-error">
+                  {{ currentWidget.error }}（点"重新生成"再试一次）
+                </div>
+                <iframe
+                  v-else-if="currentWidget?.html"
+                  class="learn-study-widget-iframe"
+                  sandbox="allow-scripts allow-pointer-lock"
+                  :srcdoc="currentWidget.html"
+                ></iframe>
+              </div>
+
+              <!-- 测验 Quiz（用户主动生成，不自动） -->
+              <div class="learn-study-quiz">
+                <div class="learn-study-quiz-head">
+                  <h3>📝 测验</h3>
+                  <div class="learn-study-quiz-actions">
+                    <button
+                      v-if="!currentQuiz?.questions.length || currentQuiz.result"
+                      class="btn btn-p btn-sm"
+                      :disabled="currentQuiz?.generating || currentQuiz?.loading"
+                      @click="loadOrGenerateQuiz(currentQuiz?.questions.length ? true : false)"
+                    >
+                      {{ currentQuiz?.generating ? '生成中…' : (currentQuiz?.questions.length ? '↻ 重新生成测验' : '✦ 生成测验') }}
+                    </button>
+                    <button
+                      v-if="currentQuiz?.result"
+                      class="btn btn-g btn-sm"
+                      @click="resetQuiz()"
+                    >重新作答</button>
+                  </div>
+                </div>
+                <div v-if="!currentQuiz?.questions.length && !currentQuiz?.generating && !currentQuiz?.loading" class="learn-study-quiz-empty">
+                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（单选 / 多选 / 简答），帮你检验掌握情况。
+                </div>
+                <div v-if="currentQuiz?.error" class="learn-study-quiz-error">{{ currentQuiz.error }}</div>
+                <div v-if="currentQuiz?.questions.length" class="learn-study-quiz-body">
+                  <div
+                    v-for="(q, qi) in currentQuiz.questions"
+                    :key="q.id"
+                    class="learn-quiz-question"
+                  >
+                    <div class="learn-quiz-stem">
+                      <span class="learn-quiz-index">{{ qi + 1 }}.</span>
+                      <span class="learn-quiz-type">{{ q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答' }}</span>
+                      <span>{{ q.prompt }}</span>
+                    </div>
+                    <!-- 单选 / 多选 -->
+                    <div v-if="q.type !== 'short'" class="learn-quiz-choices">
+                      <label
+                        v-for="(opt, oi) in q.choices"
+                        :key="`${q.id}-c${oi}`"
+                        class="learn-quiz-choice"
+                        :class="{
+                          'is-selected': (currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi),
+                          'is-readonly': !!currentQuiz.result
+                        }"
+                      >
+                        <input
+                          :type="q.type === 'single' ? 'radio' : 'checkbox'"
+                          :name="`quiz-${q.id}`"
+                          :checked="(currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi)"
+                          :disabled="!!currentQuiz.result"
+                          @change="toggleQuizChoice(currentStudyNode!.id, q, oi)"
+                        />
+                        <span class="learn-quiz-choice-letter">{{ String.fromCharCode(65 + oi) }}</span>
+                        <span class="learn-quiz-choice-text">{{ opt }}</span>
+                      </label>
+                    </div>
+                    <!-- 简答 -->
+                    <textarea
+                      v-else
+                      class="learn-quiz-short"
+                      rows="3"
+                      :placeholder="`请用 30-150 字作答…`"
+                      :value="currentQuiz.answers[q.id]?.text || ''"
+                      :disabled="!!currentQuiz.result"
+                      @input="setQuizShortAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
+                    ></textarea>
+                    <!-- 提交后逐题反馈 -->
+                    <template v-if="currentQuiz.result && findQuizBreakdown(q.id)">
+                      <div
+                        class="learn-quiz-feedback"
+                        :class="{ 'is-correct': findQuizBreakdown(q.id)!.correct, 'is-wrong': !findQuizBreakdown(q.id)!.correct }"
+                      >
+                        <div class="learn-quiz-feedback-head">
+                          <span v-if="findQuizBreakdown(q.id)!.correct">✓ 答对</span>
+                          <span v-else>✗ 答错</span>
+                          <span v-if="typeof findQuizBreakdown(q.id)!.partial === 'number'">
+                            （得分 {{ Math.round(findQuizBreakdown(q.id)!.partial! * 100) }}%）
+                          </span>
+                        </div>
+                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer" class="learn-quiz-feedback-ref">
+                          参考答案：{{ findQuizBreakdown(q.id)!.referenceAnswer }}
+                        </div>
+                        <div v-if="findQuizBreakdown(q.id)!.explanation" class="learn-quiz-feedback-explain">
+                          {{ findQuizBreakdown(q.id)!.explanation }}
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                  <div v-if="!currentQuiz.result" class="learn-quiz-submit-bar">
+                    <button class="btn btn-p" :disabled="currentQuiz.submitting" @click="submitQuiz()">
+                      {{ currentQuiz.submitting ? '判分中…' : '提交并查看结果' }}
+                    </button>
+                  </div>
+                  <div v-else class="learn-quiz-result-bar" :class="{ 'is-passed': currentQuiz.result.passed }">
+                    {{ currentQuiz.result.passed ? '🎉 已通过' : '尚未通过' }} · 得分 {{ currentQuiz.result.score }} / 100 · 及格 {{ currentQuiz.result.passScore }}
+                  </div>
+                </div>
               </div>
 
               <!-- 兼容旧格式：如果没有 sections 但有 paragraphs -->
@@ -3420,6 +3734,100 @@ onUnmounted(() => {
 .learn-study-nextsteps { margin-top: 24px; }
 .learn-study-nextsteps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-nextsteps li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+
+/* 互动 widget */
+.learn-study-widget { margin-top: 28px; padding: 16px; border-radius: 14px; background: rgba(212, 132, 74, 0.05); border: 0.5px solid rgba(212, 132, 74, 0.18); }
+.learn-study-widget-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.learn-study-widget-head h3 { margin: 0; font-size: 14.5px; color: var(--tx); }
+.learn-study-widget-loading, .learn-study-widget-error {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px; border-radius: 10px;
+  background: rgba(255,255,255,0.03); border: 0.5px dashed rgba(255,255,255,0.08);
+  font-size: 12.5px; color: var(--tx2);
+}
+.learn-study-widget-error { color: #e8896a; border-color: rgba(232,137,106,.28); background: rgba(232,137,106,.06); }
+.learn-study-widget-iframe {
+  display: block; width: 100%; min-height: 460px;
+  border: 0; border-radius: 10px; background: #ffffff;
+}
+
+/* Quiz */
+.learn-study-quiz { margin-top: 28px; padding: 18px; border-radius: 14px; background: rgba(255,255,255,0.025); border: 0.5px solid rgba(255,255,255,0.06); }
+.learn-study-quiz-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 12px; flex-wrap: wrap; }
+.learn-study-quiz-head h3 { margin: 0; font-size: 14.5px; color: var(--tx); }
+.learn-study-quiz-actions { display: flex; gap: 8px; }
+.learn-study-quiz-empty { font-size: 12.5px; color: var(--tx3); line-height: 1.75; padding: 10px 0; }
+.learn-study-quiz-error { padding: 10px 12px; border-radius: 8px; background: rgba(232,137,106,.08); color: #e8896a; font-size: 12px; }
+.learn-study-quiz-body { display: flex; flex-direction: column; gap: 18px; margin-top: 6px; }
+.learn-quiz-question { padding: 14px; border-radius: 12px; background: rgba(255,255,255,0.02); border: 0.5px solid rgba(255,255,255,0.05); }
+.learn-quiz-stem { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; color: var(--tx); line-height: 1.65; margin-bottom: 10px; flex-wrap: wrap; }
+.learn-quiz-index { color: var(--al); font-weight: 700; }
+.learn-quiz-type { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: rgba(212,132,74,.18); color: #f0b079; letter-spacing: .04em; }
+.learn-quiz-choices { display: flex; flex-direction: column; gap: 8px; }
+.learn-quiz-choice {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 9px 12px; border-radius: 10px;
+  background: rgba(255,255,255,0.02); border: 0.5px solid rgba(255,255,255,0.06);
+  cursor: pointer; transition: background .12s, border-color .12s;
+  font-size: 13px; color: var(--tx2);
+}
+.learn-quiz-choice:hover:not(.is-readonly) { background: rgba(212,132,74,.08); border-color: rgba(212,132,74,.22); }
+.learn-quiz-choice.is-selected { background: rgba(212,132,74,.16); border-color: rgba(212,132,74,.55); color: var(--tx); }
+.learn-quiz-choice.is-readonly { cursor: default; }
+.learn-quiz-choice input { margin-top: 3px; accent-color: var(--al); }
+.learn-quiz-choice-letter { font-weight: 700; color: var(--tx); min-width: 16px; }
+.learn-quiz-choice-text { line-height: 1.6; }
+.learn-quiz-short {
+  width: 100%; min-height: 70px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255,255,255,0.03); border: 0.5px solid rgba(255,255,255,0.08);
+  color: var(--tx); font-size: 13px; line-height: 1.65; resize: vertical; font-family: inherit;
+}
+.learn-quiz-short:focus { outline: none; border-color: rgba(212,132,74,.55); }
+.learn-quiz-short:disabled { opacity: 0.85; }
+.learn-quiz-feedback {
+  margin-top: 10px; padding: 9px 12px; border-radius: 9px;
+  font-size: 12px; line-height: 1.7;
+}
+.learn-quiz-feedback.is-correct { background: rgba(91,171,110,.10); border: 0.5px solid rgba(91,171,110,.25); color: #9ee6b0; }
+.learn-quiz-feedback.is-wrong { background: rgba(232,137,106,.08); border: 0.5px solid rgba(232,137,106,.20); color: #e8896a; }
+.learn-quiz-feedback-head { font-weight: 700; margin-bottom: 4px; }
+.learn-quiz-feedback-ref, .learn-quiz-feedback-explain { color: var(--tx2); margin-top: 4px; }
+.learn-quiz-submit-bar { display: flex; justify-content: flex-end; padding-top: 4px; }
+.learn-quiz-result-bar {
+  padding: 12px 14px; border-radius: 10px;
+  background: rgba(232,137,106,.08); border: 0.5px solid rgba(232,137,106,.18);
+  font-size: 13.5px; color: var(--tx); font-weight: 600; text-align: center;
+}
+.learn-quiz-result-bar.is-passed { background: rgba(91,171,110,.10); border-color: rgba(91,171,110,.32); }
+
+:root[data-theme='light'] #page-learn .learn-study-widget {
+  background: rgba(255, 245, 234, .65);
+  border-color: rgba(201, 120, 82, 0.22);
+}
+:root[data-theme='light'] #page-learn .learn-study-widget-loading,
+:root[data-theme='light'] #page-learn .learn-study-quiz {
+  background: rgba(255,255,255,.6);
+  border-color: rgba(112, 101, 89, 0.16);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-question {
+  background: rgba(255,255,255,.7);
+  border-color: rgba(112, 101, 89, 0.12);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-choice {
+  background: rgba(255,255,255,.7);
+  border-color: rgba(112, 101, 89, 0.12);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-choice.is-selected {
+  background: rgba(212,132,74,.16);
+  border-color: rgba(201, 120, 82, 0.55);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-short {
+  background: rgba(255,255,255,.75);
+  border-color: rgba(112, 101, 89, 0.18);
+  color: #3a342c;
+}
+:root[data-theme='light'] #page-learn .learn-quiz-feedback.is-correct { color: #2f6b3d; background: rgba(91,171,110,.12); }
+:root[data-theme='light'] #page-learn .learn-quiz-feedback.is-wrong { color: #b14a2e; background: rgba(232,137,106,.10); }
 
 .learn-study-resource-board { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 0.5px solid rgba(255,255,255,.08); }
 .learn-resource-group { display: flex; flex-direction: column; gap: 10px; }
