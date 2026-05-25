@@ -2963,7 +2963,7 @@ onUnmounted(() => {
 .learn-side-btn { width: 100%; justify-content: center; height: 36px; border-radius: 12px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
 
 .learn-sb-bottom {
-  padding: 10px 10px 12px;
+  padding: 8px 10px 10px;
   border-top: 0.5px solid var(--bd);
   background: linear-gradient(180deg, rgba(255,255,255,.01), rgba(255,255,255,.015));
 }
@@ -2973,31 +2973,31 @@ onUnmounted(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
-.learn-heat-title { font-size: 11px; color: var(--tx2); font-weight: 600; }
-.learn-heat-month { font-size: 10px; color: var(--tx3); }
+.learn-heat-title { font-size: 10.5px; color: var(--tx2); font-weight: 600; }
+.learn-heat-month { font-size: 9.5px; color: var(--tx3); }
 
-/* 网格：每一"列"是一周，自动按 grid-auto-flow:column 把 7 天填一列；
-   保持紧凑：每格 11px，整图高 ~95px，避免占用过多侧栏空间 */
+/* GitHub 风：小圆角方块、紧间距；7 行 = 一周，列 = 周。
+   每格 9px + 2px gap → 整图高 7*9+6*2 = 75px */
 .learn-heatmap {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  grid-auto-columns: 11px;
-  gap: 3px;
+  grid-template-rows: repeat(7, 9px);
+  grid-auto-columns: 9px;
+  gap: 2px;
   justify-content: center;
   width: 100%;
 }
 .learn-heat-cell,
 .learn-heat-legend-scale span {
-  border-radius: 3px;
+  border-radius: 2px;
   background: #2a2521;
   border: 0.5px solid rgba(255,255,255,.04);
   cursor: default;
   transition: transform .12s;
 }
-.learn-heat-legend-scale span { width: 9px; height: 9px; display: inline-block; }
+.learn-heat-legend-scale span { width: 8px; height: 8px; display: inline-block; border-radius: 2px; }
 .learn-heat-cell:hover { transform: scale(1.18); border-color: rgba(212, 132, 74, 0.6); }
 .learn-heat-cell.is-today { outline: 1px solid rgba(212, 132, 74, 0.7); outline-offset: 1px; }
 .learn-heat-cell.lv1,
@@ -3008,9 +3008,9 @@ onUnmounted(() => {
 .learn-heat-legend-scale span.lv3 { background: #4f8d58; border-color: rgba(162,233,166,.22); }
 .learn-heat-cell.lv4,
 .learn-heat-legend-scale span.lv4 { background: #7dcb83; border-color: rgba(196,255,198,.28); }
-.learn-heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; font-size: 10px; color: var(--tx3); }
-.learn-heat-legend-scale { display: flex; align-items: center; gap: 3px; }
-.learn-streak { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: 11px; margin-top: 10px; }
+.learn-heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 6px; font-size: 9.5px; color: var(--tx3); }
+.learn-heat-legend-scale { display: flex; align-items: center; gap: 2px; }
+.learn-streak { display: flex; align-items: center; gap: 5px; color: var(--tx2); font-size: 10.5px; margin-top: 6px; }
 .learn-streak-empty { color: var(--tx3); }
 
 .learn-main {
