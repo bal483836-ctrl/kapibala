@@ -161,6 +161,119 @@ function extractStreamingReplyText(raw: string): string {
 }
 
 const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
+
+// 规划对话的附件：用户上传的 PDF/DOC/TXT/代码 / 图片
+type PlanAttachment = {
+  id: string
+  kind: 'text' | 'image'
+  filename: string
+  status: 'uploading' | 'ready' | 'error'
+  text?: string          // text 类：抽取出的纯文本
+  truncated?: boolean    // text 类：是否被截断
+  originalLength?: number
+  dataUrl?: string       // image 类：base64 data URL
+  error?: string
+}
+const planAttachments = ref<PlanAttachment[]>([])
+const ATTACH_MAX = 5
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|avif|bmp)$/i
+const ATTACH_ACCEPT = [
+  // images
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+  // docs
+  '.pdf', '.doc', '.docx', '.txt', '.md', '.markdown',
+  // code
+  '.js', '.ts', '.tsx', '.jsx', '.vue', '.py', '.go', '.rs', '.java',
+  '.c', '.h', '.cpp', '.hpp', '.cs', '.kt', '.swift', '.php', '.rb',
+  '.sh', '.sql', '.css', '.scss', '.html', '.json', '.yaml', '.yml', '.xml', '.toml', '.ini'
+].join(',')
+
+function openAttachmentPicker() {
+  if (planAttachments.value.length >= ATTACH_MAX) {
+    ui.toast(`最多附加 ${ATTACH_MAX} 个文件`, 'info')
+    return
+  }
+  fileInputRef.value?.click()
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+async function handleAttachmentsSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = '' // 让同一个文件可以再次选
+  for (const file of files) {
+    if (planAttachments.value.length >= ATTACH_MAX) {
+      ui.toast(`最多附加 ${ATTACH_MAX} 个文件，已忽略多余`, 'info')
+      break
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      ui.toast(`「${file.name}」超过 12MB 上限`, 'error')
+      continue
+    }
+    const isImage = file.type.startsWith('image/') || IMAGE_EXTS.test(file.name)
+    const item: PlanAttachment = {
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: isImage ? 'image' : 'text',
+      filename: file.name,
+      status: 'uploading'
+    }
+    planAttachments.value = [...planAttachments.value, item]
+    try {
+      if (isImage) {
+        const dataUrl = await readFileAsDataUrl(file)
+        // 防御：超过 ~6MB 的 base64 编码后可能太大，提前压一压（不做转码，只是提示）
+        if (dataUrl.length > 7_500_000) throw new Error('图片过大（>6MB），请压缩后重试')
+        const next = [...planAttachments.value]
+        const idx = next.findIndex((a) => a.id === item.id)
+        if (idx >= 0) next[idx] = { ...next[idx], status: 'ready', dataUrl }
+        planAttachments.value = next
+      } else {
+        const res = await LearnApi.extractAttachmentText(file)
+        const next = [...planAttachments.value]
+        const idx = next.findIndex((a) => a.id === item.id)
+        if (idx >= 0) {
+          next[idx] = {
+            ...next[idx],
+            status: 'ready',
+            text: res.text,
+            truncated: res.truncated,
+            originalLength: res.originalLength
+          }
+        }
+        planAttachments.value = next
+      }
+    } catch (err: any) {
+      const next = [...planAttachments.value]
+      const idx = next.findIndex((a) => a.id === item.id)
+      if (idx >= 0) next[idx] = { ...next[idx], status: 'error', error: err?.message || '处理失败' }
+      planAttachments.value = next
+      ui.toast(`「${file.name}」处理失败：${err?.message || ''}`, 'error')
+    }
+  }
+}
+
+function removeAttachment(id: string) {
+  planAttachments.value = planAttachments.value.filter((a) => a.id !== id)
+}
+
+const hasPendingAttachments = computed(() => planAttachments.value.some((a) => a.status === 'uploading'))
+const readyAttachmentsForApi = computed(() =>
+  planAttachments.value
+    .filter((a) => a.status === 'ready')
+    .map((a) => a.kind === 'image'
+      ? { kind: 'image' as const, filename: a.filename, dataUrl: a.dataUrl }
+      : { kind: 'text' as const, filename: a.filename, text: a.text }
+    )
+)
 const nodeContentCache = ref<Map<string, StudyDoc>>(new Map())
 const nodeContentLoading = ref(false)
 // 静默生成跟踪：节点内容生成是否在后台进行 + 每次开始的时间戳，用于估算 ETA
@@ -224,7 +337,7 @@ function buildEmptyHeatmap(): HeatmapCell[] {
 
 async function loadHeatmap() {
   // 没登录就只渲染骨架，不打接口
-  if (!auth.isAuthenticated) {
+  if (!auth.isLoggedIn) {
     heatmapCells.value = buildEmptyHeatmap()
     heatmapStreak.value = 0
     heatmapMonthLabel.value = new Date().toLocaleDateString('zh-CN', { month: 'long' })
@@ -1326,11 +1439,27 @@ function scrollChatToBottom() {
 }
 
 async function sendPlanMessage() {
+  if (hasPendingAttachments.value) {
+    ui.toast('附件还在处理中，请稍候…', 'info')
+    return
+  }
   const content = chatInput.value.trim()
-  if (!content || generatingTrack.value || confirmingTrack.value || isStreaming.value) return
-  const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content }]
+  // 允许只发附件、不写文字（此时合成一句默认提示）
+  const attachmentsToSend = readyAttachmentsForApi.value
+  const hasAttachments = attachmentsToSend.length > 0
+  if (!content && !hasAttachments) return
+  if (generatingTrack.value || confirmingTrack.value || isStreaming.value) return
+
+  const userText = content || '请基于我上传的文件帮我规划学习路径。'
+  // 在显示给 AI 的消息体里附带一行 "[已附 N 个文件]" 提示，便于用户看到
+  const displayedContent = hasAttachments
+    ? `${userText}\n\n[已附文件：${attachmentsToSend.map((a) => a.filename || a.kind).join('、')}]`
+    : userText
+  const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content: displayedContent }]
   planMessages.value = nextMessages
   chatInput.value = ''
+  // 发送后清空附件区
+  planAttachments.value = []
   generatingTrack.value = true
   isStreaming.value = true
   streamingReply.value = ''
@@ -1351,7 +1480,8 @@ async function sendPlanMessage() {
           description: node.description,
           kind: node.kind,
           level: node.level
-        }))
+        })),
+        attachments: attachmentsToSend
       }),
       credentials: 'include'
     })
@@ -1877,7 +2007,41 @@ onUnmounted(() => {
 
         <!-- 底部固定输入框 -->
         <div class="learn-chat-input-bar">
+          <!-- 附件 chips -->
+          <div v-if="planAttachments.length" class="learn-chat-attachments">
+            <div
+              v-for="att in planAttachments"
+              :key="att.id"
+              class="learn-chat-att-chip"
+              :class="{ 'is-error': att.status === 'error', 'is-uploading': att.status === 'uploading' }"
+              :title="att.error || att.filename"
+            >
+              <img v-if="att.kind === 'image' && att.dataUrl" :src="att.dataUrl" class="learn-chat-att-thumb" />
+              <span v-else class="learn-chat-att-icon">{{ att.kind === 'image' ? '🖼️' : '📄' }}</span>
+              <span class="learn-chat-att-name">{{ att.filename }}</span>
+              <span v-if="att.status === 'uploading'" class="learn-chat-att-status">解析中…</span>
+              <span v-else-if="att.status === 'error'" class="learn-chat-att-status">失败</span>
+              <span v-else-if="att.truncated" class="learn-chat-att-status">已截断</span>
+              <button class="learn-chat-att-remove" @click="removeAttachment(att.id)" title="移除">×</button>
+            </div>
+          </div>
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            :accept="ATTACH_ACCEPT"
+            style="display:none"
+            @change="handleAttachmentsSelected"
+          />
           <div class="learn-chat-input-wrap">
+            <button
+              class="learn-chat-att-btn"
+              :disabled="generatingTrack || confirmingTrack || isStreaming || planAttachments.length >= ATTACH_MAX"
+              :title="planAttachments.length >= ATTACH_MAX ? `最多 ${ATTACH_MAX} 个附件` : '附加文件 / 图片（PDF、Word、TXT、代码、图片）'"
+              @click="openAttachmentPicker"
+            >
+              <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M21.44 11.05L12.25 20.24a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
             <textarea
               v-model="chatInput"
               class="learn-chat-textarea"
@@ -1890,14 +2054,14 @@ onUnmounted(() => {
             ></textarea>
             <button
               class="learn-chat-send-btn"
-              :disabled="generatingTrack || confirmingTrack || isStreaming || !chatInput.trim()"
+              :disabled="generatingTrack || confirmingTrack || isStreaming || hasPendingAttachments || (!chatInput.trim() && !readyAttachmentsForApi.length)"
               @click="sendPlanMessage"
             >
               <svg v-if="!generatingTrack && !isStreaming" viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span v-else class="learn-chat-send-loading"></span>
             </button>
           </div>
-          <div class="learn-chat-input-hint">按 Enter 发送，Shift+Enter 换行</div>
+          <div class="learn-chat-input-hint">按 Enter 发送，Shift+Enter 换行 · 支持 PDF/Word/TXT/代码/图片</div>
         </div>
       </section>
 
@@ -2698,15 +2862,113 @@ onUnmounted(() => {
 .learn-chat-input-wrap {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  gap: 8px;
   background: transparent;
   border: 1px solid rgba(255,255,255,0.10);
   border-radius: 16px;
-  padding: 10px 12px 10px 16px;
+  padding: 10px 10px 10px 10px;
   transition: border-color 0.15s, box-shadow 0.15s;
   max-width: 820px;
   margin: 0 auto;
   box-shadow: 0 1px 0 rgba(255,255,255,0.02) inset;
+}
+
+/* 附件 chips */
+.learn-chat-attachments {
+  max-width: 820px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.learn-chat-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.05);
+  border: 0.5px solid rgba(255,255,255,0.10);
+  font-size: 12px;
+  color: var(--tx2);
+  max-width: 260px;
+}
+.learn-chat-att-chip.is-error {
+  background: rgba(232, 137, 106, 0.10);
+  border-color: rgba(232, 137, 106, 0.32);
+  color: #e8896a;
+}
+.learn-chat-att-chip.is-uploading { opacity: 0.85; }
+.learn-chat-att-icon { font-size: 14px; line-height: 1; }
+.learn-chat-att-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.learn-chat-att-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+.learn-chat-att-status {
+  font-size: 10.5px;
+  color: var(--tx3);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.04);
+}
+.learn-chat-att-remove {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255,255,255,0.06);
+  color: var(--tx2);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.learn-chat-att-remove:hover { background: rgba(232, 137, 106, 0.2); color: #e8896a; }
+.learn-chat-att-btn {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tx2);
+  transition: all 0.15s;
+}
+.learn-chat-att-btn:hover:not(:disabled) { background: rgba(255,255,255,0.06); color: var(--tx); }
+.learn-chat-att-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+:root[data-theme='light'] #page-learn .learn-chat-att-chip {
+  background: rgba(255,255,255,0.65);
+  border-color: rgba(112, 101, 89, 0.18);
+  color: #5a4e3e;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-status {
+  background: rgba(112, 101, 89, 0.08);
+  color: #8a7868;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-remove {
+  background: rgba(112, 101, 89, 0.10);
+  color: #8a7868;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-btn:hover:not(:disabled) {
+  background: rgba(112, 101, 89, 0.10);
+  color: #5a4e3e;
 }
 .learn-chat-input-wrap:focus-within {
   border-color: rgba(212, 132, 74, 0.55);

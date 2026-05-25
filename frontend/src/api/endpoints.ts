@@ -240,6 +240,22 @@ export const LearnApi = {
       `/learn/heatmap?days=${days}&tzOffsetMin=${tzOffsetMin}`
     )
   },
+  extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {
+    const form = new FormData()
+    form.append('file', file)
+    const token = localStorage.getItem('kapibala.accessToken') || ''
+    const res = await fetch(`${(import.meta.env.VITE_API_BASE || '/api')}/learn/attachments/extract`, {
+      method: 'POST',
+      body: form,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include'
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data?.error || `附件解析失败 (${res.status})`)
+    }
+    return res.json()
+  },
   proposeStreamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`,
   nodeContentUrl: (id: string) => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${id}/content`
 }

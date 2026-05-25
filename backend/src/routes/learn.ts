@@ -31,6 +31,18 @@ const chatMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000)
 })
 
+// 用户在规划对话中带上的附件（前端把已抽取的文本或图片 dataUrl 一起发上来）
+const attachmentSchema = z.object({
+  kind: z.enum(['text', 'image']),
+  filename: z.string().trim().max(200).optional(),
+  // 文本附件：已在前端抽好（最大 ~60k 字符，约 15k tokens 上限保护）
+  text: z.string().max(60_000).optional(),
+  // 图片附件：data:image/...;base64,xxx 形式
+  dataUrl: z.string().max(8_000_000).optional()
+}).refine((v) => (v.kind === 'text' && typeof v.text === 'string') || (v.kind === 'image' && typeof v.dataUrl === 'string'), {
+  message: 'attachment 缺少必需字段'
+})
+
 const lockedNodeSchema = z.object({
   title: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500).optional().default(''),
@@ -41,7 +53,8 @@ const lockedNodeSchema = z.object({
 const proposeTrackBody = z.object({
   prompt: z.string().trim().min(1).max(300).optional(),
   messages: z.array(chatMessageSchema).max(20).optional(),
-  lockedNodes: z.array(lockedNodeSchema).max(20).optional()
+  lockedNodes: z.array(lockedNodeSchema).max(20).optional(),
+  attachments: z.array(attachmentSchema).max(5).optional()
 }).refine((value) => {
   const hasPrompt = typeof value.prompt === 'string' && value.prompt.length > 0
   const hasMessages = Array.isArray(value.messages) && value.messages.length > 0
@@ -227,6 +240,14 @@ async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: stri
 const PROPOSE_SYSTEM_PROMPT =
   '你是 Kapibala 学习路径规划助手，通过多轮对话帮助用户确定学习目标并规划学习路径。请遵循以下要求：\n' +
   '\n' +
+  '## 附件处理\n' +
+  '- 用户消息中可能携带附件：\n' +
+  '  1. 文本附件以 `---\n[附件文件：xxx]\n...内容...\n[/附件文件]\n---` 的形式注入在用户消息开头（来自 PDF / Word / TXT / 代码 / md 等）\n' +
+  '  2. 图片附件以多模态形式直接附在消息上（请实际查看图片内容）\n' +
+  '- 附件代表用户希望基于此规划学习路径或提供学习背景（例如：简历、已有笔记、教学大纲、代码仓库截图、教材截图等）\n' +
+  '- 主动从附件中提取关键信息（用户基础、已掌握内容、想深入的方向、领域术语等）来定制 title 与 nodes，不要让附件白送\n' +
+  '- 但仍然遵守首句权重规则：title 围绕用户**文本**最早出现的具体学习对象命名；附件用于补充背景与细化方向\n' +
+  '\n' +
   '## 对话策略\n' +
   '1. 第一轮对话时，仔细理解用户描述的学习目标。若信息不足以生成高质量路径，必须在 reply 中反问，此时 ready 设为 false，不输出 nodes。\n' +
   '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，每天 1 小时"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
@@ -275,6 +296,63 @@ function extractReplyFromAi(responseText: string, parsed: any): string {
   return cleaned.slice(0, 800)
 }
 
+type ProposeAttachment = z.infer<typeof attachmentSchema>
+
+// 把文本附件（PDF/DOC/TXT/MD/代码已在前端抽好的文本）注入到最后一条 user 消息里
+// 图片附件留给单独的 multimodal 构造步骤
+function injectTextAttachments(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  attachments: ProposeAttachment[]
+) {
+  const textAtts = attachments.filter((a) => a.kind === 'text' && a.text)
+  if (!textAtts.length) return messages
+  const result = messages.map((m) => ({ ...m }))
+  // 找到最后一条 user 消息，把附件内容拼在它前面（用 fence 标记便于模型识别）
+  for (let i = result.length - 1; i >= 0; i--) {
+    if (result[i].role === 'user') {
+      const fenced = textAtts.map((att) => {
+        const label = att.filename || 'attachment'
+        const text = (att.text || '').trim()
+        return `---\n[附件文件：${label}]\n${text}\n[/附件文件]\n---`
+      }).join('\n')
+      result[i].content = `${fenced}\n\n${result[i].content}`
+      return result
+    }
+  }
+  return result
+}
+
+// 构造支持图片的多模态消息数组（OpenAI Chat Completions vision 格式）
+// 最后一条 user 消息变成 content: [{type:'text',text}, {type:'image_url',image_url:{url}}, ...]
+function buildMultimodalMessages(
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+  imageAttachments: ProposeAttachment[]
+): any[] {
+  const result: any[] = messages.map((m) => ({ ...m }))
+  for (let i = result.length - 1; i >= 0; i--) {
+    if (result[i].role === 'user') {
+      const textPart = { type: 'text', text: result[i].content }
+      const imageParts = imageAttachments
+        .filter((a) => a.kind === 'image' && a.dataUrl)
+        .map((a) => ({ type: 'image_url', image_url: { url: a.dataUrl as string } }))
+      result[i] = { role: 'user', content: [textPart, ...imageParts] }
+      return result
+    }
+  }
+  // 没有 user 消息（理论上不会发生）—— 把图片附在新建 user 消息上
+  result.push({
+    role: 'user',
+    content: [
+      { type: 'text', text: '请基于以下图片帮我规划学习路径。' },
+      ...imageAttachments.filter((a) => a.kind === 'image' && a.dataUrl).map((a) => ({
+        type: 'image_url',
+        image_url: { url: a.dataUrl as string }
+      }))
+    ]
+  })
+  return result
+}
+
 function buildLockedNodesInstruction(locked?: PlannedNode[]): string {
   if (!locked || !locked.length) return ''
   const lines = locked.map((node, index) =>
@@ -318,23 +396,37 @@ async function buildProposedTrack(
   app: FastifyInstance,
   userId: string,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  lockedNodes?: PlannedNode[]
+  lockedNodes?: PlannedNode[],
+  attachments?: ProposeAttachment[]
 ): Promise<ProposedTrack> {
   const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.content?.trim() || ''
   const fallback = fallbackProposeTrack(lastUser)
 
-  const chatMessages = buildProposeMessages(messages, lockedNodes)
+  const atts = attachments || []
+  const messagesWithText = atts.length ? injectTextAttachments(messages, atts) : messages
+  const baseChatMessages = buildProposeMessages(messagesWithText, lockedNodes)
+  const imageAtts = atts.filter((a) => a.kind === 'image' && a.dataUrl)
+  const hasImages = imageAtts.length > 0
+  // 含图片时强制走 OpenAI vision；模型 hint 'gpt-4o-mini' 命中 OpenAI 提供商
+  const modelHint = hasImages ? 'gpt-4o-mini' : undefined
+  const chatMessages: any[] = hasImages
+    ? buildMultimodalMessages(baseChatMessages, imageAtts)
+    : baseChatMessages
+  // 含图片时 content 是数组；为路由估算只取文本部分
+  const taskInputForRoute = baseChatMessages.map((message) => message.content).join('\n')
   const expectedRoute = resolveModelRoute({
     scene: 'chat',
-    taskInput: chatMessages.map((message) => message.content).join('\n')
+    modelHint,
+    taskInput: taskInputForRoute
   })
-  const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+  // 多模态时仅按文本部分估算 token，避免对 content 数组使用 join 产生噪声
+  const estimatedInputTokens = estimateMessagesTokens(baseChatMessages)
   const startedAt = Date.now()
 
   await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
 
   try {
-    const result = await routeChatResult(chatMessages, undefined, 'chat')
+    const result = await routeChatResult(chatMessages, modelHint, 'chat')
     const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
 
     await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
@@ -343,7 +435,7 @@ async function buildProposedTrack(
       userId,
       provider: result.route.providerId,
       model: result.route.model,
-      messages: chatMessages,
+      messages: baseChatMessages,
       responseText: result.text,
       scene: 'chat',
       source: 'learn.track.propose',
@@ -400,7 +492,7 @@ async function buildProposedTrack(
       userId,
       provider: expectedRoute.providerId,
       model: expectedRoute.model,
-      messages: chatMessages,
+      messages: baseChatMessages,
       scene: 'chat',
       source: 'learn.track.propose',
       latencyMs: Date.now() - startedAt,
@@ -509,7 +601,106 @@ function mapTrackWithProgress(track: any, progressMap: Map<string, { done: boole
   }
 }
 
+// 把一段 Buffer 按 mimeType / 文件名扩展名解析成纯文本
+async function extractTextFromBuffer(buffer: Buffer, mimeType: string, filename: string): Promise<string> {
+  const ext = (filename.match(/\.([a-zA-Z0-9]+)$/)?.[1] || '').toLowerCase()
+  const mt = (mimeType || '').toLowerCase()
+
+  // 纯文本类（包括代码、md、json、csv 等）
+  const isPlainText = (
+    mt.startsWith('text/') ||
+    mt === 'application/json' ||
+    mt === 'application/xml' ||
+    mt === 'application/x-yaml' ||
+    [
+      'txt', 'md', 'markdown', 'rst', 'json', 'yaml', 'yml', 'xml', 'csv', 'tsv',
+      'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'py', 'rb', 'go', 'rs', 'java',
+      'c', 'h', 'cpp', 'hpp', 'cc', 'cs', 'kt', 'swift', 'php', 'sh', 'bash', 'zsh',
+      'sql', 'css', 'scss', 'less', 'html', 'htm', 'log', 'ini', 'toml', 'conf', 'env'
+    ].includes(ext)
+  )
+  if (isPlainText) {
+    return buffer.toString('utf-8')
+  }
+
+  // PDF
+  if (mt === 'application/pdf' || ext === 'pdf') {
+    try {
+      const mod: any = await import('pdf-parse')
+      const pdfParse = mod.default || mod
+      const data = await pdfParse(buffer)
+      return String(data?.text || '').trim()
+    } catch (err: any) {
+      throw new Error(`PDF 解析失败：${err?.message || '依赖未安装，请在 backend 运行 pnpm install'}`)
+    }
+  }
+
+  // DOCX
+  if (
+    mt === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    ext === 'docx'
+  ) {
+    try {
+      const mod: any = await import('mammoth')
+      const mammoth = mod.default || mod
+      const result = await mammoth.extractRawText({ buffer })
+      return String(result?.value || '').trim()
+    } catch (err: any) {
+      throw new Error(`DOCX 解析失败：${err?.message || '依赖未安装，请在 backend 运行 pnpm install'}`)
+    }
+  }
+
+  // 老式 DOC：mammoth 不支持，建议用户另存为 docx
+  if (mt === 'application/msword' || ext === 'doc') {
+    throw new Error('暂不支持旧版 .doc 格式，请在 Word 中另存为 .docx 后再上传')
+  }
+
+  // 其它类型尝试当文本读
+  if (buffer.length < 200_000) {
+    const fallback = buffer.toString('utf-8')
+    // 简单启发：可打印字符占比 > 80% 才认为是文本
+    let printable = 0
+    for (let i = 0; i < fallback.length; i++) {
+      const c = fallback.charCodeAt(i)
+      if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127) || c >= 0x4e00) printable++
+    }
+    if (printable / Math.max(1, fallback.length) > 0.8) return fallback
+  }
+  throw new Error(`暂不支持的文件类型：${mimeType || ext || 'unknown'}`)
+}
+
 export function registerLearnRoutes(app: FastifyInstance) {
+  // ── 附件文本抽取：用户在规划对话里上传 PDF/DOC/TXT/代码，前端先调这个拿到文本 ──
+  app.post('/learn/attachments/extract', { preHandler: app.authenticate }, async (req, reply) => {
+    const data = await (req as any).file?.()
+    if (!data) {
+      return reply.code(400).send({ error: '缺少文件' })
+    }
+    const filename = String(data.filename || 'attachment')
+    const mimeType = String(data.mimetype || 'application/octet-stream')
+    const chunks: Buffer[] = []
+    let total = 0
+    const MAX = 12 * 1024 * 1024 // 12MB
+    try {
+      for await (const chunk of data.file) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += buf.length
+        if (total > MAX) {
+          return reply.code(413).send({ error: '文件超过 12MB 上限' })
+        }
+        chunks.push(buf)
+      }
+      const buffer = Buffer.concat(chunks)
+      const text = await extractTextFromBuffer(buffer, mimeType, filename)
+      // 限制注入到 AI 的文本长度（约 60k 字符）
+      const truncated = text.length > 60_000
+      const limited = truncated ? text.slice(0, 60_000) : text
+      return { filename, mimeType, text: limited, originalLength: text.length, truncated }
+    } catch (err: any) {
+      return reply.code(400).send({ error: err?.message || '附件解析失败' })
+    }
+  })
+
   app.get('/learn/tracks', { preHandler: app.optionalAuth }, async (req) => {
     const tracks = await app.prisma.learnTrack.findMany({
       orderBy: { orderIndex: 'asc' },
@@ -605,7 +796,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
 
     const originalPrompt = messages.find((message) => message.role === 'user')?.content?.trim() || body.prompt || ''
-    const proposal = await buildProposedTrack(app, req.user!.sub, messages, body.lockedNodes)
+    const proposal = await buildProposedTrack(app, req.user!.sub, messages, body.lockedNodes, body.attachments)
 
     return {
       originalPrompt,
@@ -1090,13 +1281,22 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const send = (event: Record<string, unknown>) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
-    const chatMessages = buildProposeMessages(messages, body.lockedNodes)
-    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: chatMessages.map((m) => m.content).join('\n') })
-    const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+    const atts = body.attachments || []
+    const messagesWithText = atts.length ? injectTextAttachments(messages, atts) : messages
+    const baseChatMessages = buildProposeMessages(messagesWithText, body.lockedNodes)
+    const imageAtts = atts.filter((a) => a.kind === 'image' && a.dataUrl)
+    const hasImages = imageAtts.length > 0
+    const modelHint = hasImages ? 'gpt-4o-mini' : undefined
+    const chatMessages: any[] = hasImages
+      ? buildMultimodalMessages(baseChatMessages, imageAtts)
+      : baseChatMessages
+    const taskInputForRoute = baseChatMessages.map((m) => m.content).join('\n')
+    const expectedRoute = resolveModelRoute({ scene: 'chat', modelHint, taskInput: taskInputForRoute })
+    const estimatedInputTokens = estimateMessagesTokens(baseChatMessages)
     const startedAt = Date.now()
     try {
       await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
-      const { route, iterator, getText } = routeChatStream(chatMessages, undefined, 'chat', abortController.signal)
+      const { route, iterator, getText } = routeChatStream(chatMessages, modelHint, 'chat', abortController.signal)
       for await (const chunk of iterator) {
         if (abortController.signal.aborted) break
         if (chunk.delta) send({ delta: chunk.delta })
@@ -1110,7 +1310,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         userId: req.user!.sub,
         provider: route.providerId,
         model: route.model,
-        messages: chatMessages,
+        messages: baseChatMessages,
         responseText,
         scene: 'chat',
         source: 'learn.track.propose.stream',
@@ -1156,7 +1356,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         userId: req.user!.sub,
         provider: expectedRoute.providerId,
         model: expectedRoute.model,
-        messages: chatMessages,
+        messages: baseChatMessages,
         scene: 'chat',
         source: 'learn.track.propose.stream',
         latencyMs: Date.now() - startedAt,
