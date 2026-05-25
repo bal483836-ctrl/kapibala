@@ -252,10 +252,11 @@ function spawnDanmaku(d: DanmakuItem) {
 
   if (d.type === 'scroll') {
     el.style.left = `${layerW}px`
-    el.style.setProperty('--end', `-${w + 40}px`)
+    // 需要走完整距离：从右边外起点 到 完全消失在左边外（layerW + 弹幕宽 + 余量）
+    const totalDist = layerW + w + 40
+    el.style.setProperty('--end', `-${totalDist}px`)
     el.style.animation = `vp-dm-scroll ${SCROLL_DURATION_MS}ms linear forwards`
-    // 占用计算：轨道下一次空出 = 现在 + (entry duration) where entry needs to be fully off the right edge
-    const speed = (layerW + w) / SCROLL_DURATION_MS
+    const speed = totalDist / SCROLL_DURATION_MS
     const occupyMs = (w + 40) / speed
     lanesEndAt[lane] = Date.now() + occupyMs
   } else {
@@ -306,9 +307,9 @@ function tick() {
   rafId = requestAnimationFrame(tick)
 }
 
-// 外部新发的弹幕：立刻显示
+// 外部新发的弹幕：立刻显示（即使暂停也展示，方便用户看到自己刚发的）
 function pushDanmaku(d: DanmakuItem) {
-  if (danmakuVisible.value && playing.value) spawnDanmaku(d)
+  if (danmakuVisible.value) spawnDanmaku(d)
 }
 
 /* ═══════════════════════ 暴露给父组件 ═══════════════════════ */
@@ -546,23 +547,7 @@ const progressPct = computed(() => dur.value ? (currentTime.value / dur.value) *
   pointer-events: none; overflow: hidden;
   font-family: var(--fn, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif);
 }
-.vp-danmaku-layer.hidden :deep(.vp-dm) { visibility: hidden; }
-:global(.vp-dm) {
-  position: absolute; white-space: nowrap;
-  font-size: 22px; font-weight: 600;
-  text-shadow: 1px 1px 2px rgba(0,0,0,.85);
-  line-height: 24px;
-}
-@keyframes vp-dm-scroll {
-  from { transform: translateX(0); }
-  to   { transform: translateX(var(--end)); }
-}
-@keyframes vp-dm-fade {
-  0%   { opacity: 0; }
-  10%  { opacity: 1; }
-  85%  { opacity: 1; }
-  100% { opacity: 0; }
-}
+.vp-danmaku-layer.hidden { visibility: hidden; }
 
 /* 控件栏（覆盖视频底部） */
 .vp-controls {
@@ -678,12 +663,24 @@ const progressPct = computed(() => dur.value ? (currentTime.value / dur.value) *
 </style>
 
 <style>
-/* 弹幕节点用全局样式（动态创建于 layer 中） */
+/* 弹幕节点用全局样式（动态 createElement 出来的元素无法享受 scoped；
+   keyframes 也必须放在全局，否则 Vue 会重命名为 hashed 名而 inline animation 引用失败） */
 .vp-dm {
   position: absolute; white-space: nowrap;
   font-size: 22px; font-weight: 600;
   text-shadow: 1px 1px 2px rgba(0,0,0,.85);
   line-height: 24px;
   font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  will-change: transform;
+}
+@keyframes vp-dm-scroll {
+  from { transform: translateX(0); }
+  to   { transform: translateX(var(--end, -1000px)); }
+}
+@keyframes vp-dm-fade {
+  0%   { opacity: 0; }
+  10%  { opacity: 1; }
+  85%  { opacity: 1; }
+  100% { opacity: 0; }
 }
 </style>
