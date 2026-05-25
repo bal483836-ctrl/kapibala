@@ -281,7 +281,7 @@ watch(() => route.query.id, (newId) => {
               <div class="vid-footer">
                 <span>▶ {{ fmtCount(v.views) }}</span>
                 <span>·</span>
-                <span>💰 {{ fmtCount(v.rewardPoints || v.rewardsCount || 0) }}</span>
+                <span>⭐ {{ fmtCount(v.bookmarksCount || 0) }}</span>
                 <span>·</span>
                 <span>{{ fmtDate(v.publishedAt) }}</span>
               </div>

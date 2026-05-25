@@ -673,6 +673,18 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const videoIds = items.map((v: (typeof items)[number]) => v.id)
+    const bookmarkGroups = videoIds.length
+      ? await app.prisma.bookmark.groupBy({
+          by: ['targetId'],
+          where: { targetType: 'video', targetId: { in: videoIds } },
+          _count: { _all: true }
+        })
+      : []
+    const bookmarkMap = new Map<string, number>(
+      bookmarkGroups.map((g: { targetId: string; _count: { _all: number } }) => [g.targetId, g._count._all])
+    )
+
     return {
       total,
       page: q.page,
@@ -688,6 +700,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         tags: video.tags,
         views: video.viewsCount,
         likes: video.likesCount,
+        bookmarksCount: bookmarkMap.get(video.id) || 0,
         rewardsCount: video.rewardsCount,
         rewardPoints: video.rewardPoints,
         rewardAmount: Number(video.rewardAmount),

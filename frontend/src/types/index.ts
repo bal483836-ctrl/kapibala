@@ -364,6 +364,7 @@ export interface Video extends RewardStats {
   author: UserProfile | { name: string; avatar?: string }
   views: number
   likes: number
+  bookmarksCount?: number
   publishedAt: ISODate
   tags: string[]
   description?: string
