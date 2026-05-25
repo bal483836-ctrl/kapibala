@@ -2198,7 +2198,6 @@ onUnmounted(() => {
           </div>
         </div>
         <div v-if="heatmapStreak > 0" class="learn-streak">🔥 连续 {{ heatmapStreak }} 天打卡</div>
-        <div v-else class="learn-streak learn-streak-empty">完成一个节点开启打卡 🌱</div>
       </div>
     </aside>
 
@@ -3105,7 +3104,8 @@ onUnmounted(() => {
   width: 100%;
 }
 .learn-heatmap-month .learn-heat-cell {
-  aspect-ratio: 1 / 1;
+  /* 比例 1.25:1，方块比正方形宽一点 */
+  aspect-ratio: 1.25 / 1;
   width: 100%;
 }
 .learn-heat-cell,
