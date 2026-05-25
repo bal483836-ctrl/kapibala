@@ -274,25 +274,16 @@ watch(() => route.query.id, (newId) => {
             <div class="vid-thumb">
               <img v-if="v.cover" :src="v.cover" alt="" class="vid-thumb-img" />
               <div v-else class="vid-thumb-placeholder">🎬</div>
-              <div class="vid-play">▶</div>
               <div class="vid-dur">{{ fmtDuration(v.duration) }}</div>
-              <div class="vid-statbar">
-                <span>{{ fmtCount(v.views) }} 播放</span>
-                <span>{{ fmtCount(v.likes) }} 点赞</span>
-              </div>
             </div>
             <div class="vid-meta">
-              <div class="ava a28" :style="{ background: authorBg(v), fontSize: '10px' }">{{ authorInitial(v) }}</div>
-              <div class="vid-copy">
-                <div class="vid-author">
-                  <span>{{ authorName(v) }}</span>
-                  <span>·</span>
-                  <span>{{ fmtDate(v.publishedAt) }}</span>
-                </div>
-                <div class="vid-title">{{ v.title }}</div>
-                <div class="vid-info">
-                  <span v-for="t in v.tags.slice(0, 3)" :key="t">{{ t }}</span>
-                </div>
+              <div class="vid-title">{{ v.title }}</div>
+              <div class="vid-footer">
+                <span>▶ {{ fmtCount(v.views) }}</span>
+                <span>·</span>
+                <span>💰 {{ fmtCount(v.rewardPoints || v.rewardsCount || 0) }}</span>
+                <span>·</span>
+                <span>{{ fmtDate(v.publishedAt) }}</span>
               </div>
             </div>
           </div>
@@ -520,14 +511,14 @@ watch(() => route.query.id, (newId) => {
   gap: 16px;
 }
 .vid-card {
-  background: linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.015));
-  border: .5px solid var(--bd);
-  border-radius: 16px;
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-radius: 12px;
   cursor: pointer;
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+  transition: transform .18s ease;
 }
-.vid-card:hover { transform: translateY(-4px); box-shadow: 0 16px 36px rgba(0,0,0,.24); border-color: rgba(212,132,74,.3); }
+.vid-card:hover { transform: translateY(-2px); }
+.vid-card:hover .vid-title { color: var(--amber); }
 .vid-thumb {
   position: relative;
   aspect-ratio: 16/9;
@@ -537,7 +528,8 @@ watch(() => route.query.id, (newId) => {
   font-size: 34px;
   color: #fff;
   overflow: hidden;
-  background: var(--s2);
+  background: #1a1a1a;
+  border-radius: 12px;
 }
 .vid-thumb-img {
   position: absolute;
@@ -550,70 +542,37 @@ watch(() => route.query.id, (newId) => {
   font-size: 48px;
   opacity: .5;
 }
-.vid-thumb::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(0,0,0,.02), rgba(0,0,0,.06) 44%, rgba(0,0,0,.76) 100%);
-  pointer-events: none;
-}
-.vid-play {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: rgba(0,0,0,.56);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  color: #fff;
-  backdrop-filter: blur(10px);
-  z-index: 2;
-}
 .vid-dur {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
+  right: 8px;
+  bottom: 8px;
   z-index: 2;
-  background: rgba(0,0,0,.82);
-  padding: 3px 7px;
-  border-radius: 6px;
-  font-size: 10px;
+  background: rgba(0,0,0,.72);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
   color: #fff;
+  font-weight: 500;
 }
-.vid-statbar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  padding: 26px 12px 10px;
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 10px;
-  color: rgba(255,255,255,.92);
-  background: linear-gradient(0deg, rgba(0,0,0,.6), transparent);
-}
-.vid-meta { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 14px; }
-.vid-copy { flex: 1; min-width: 0; }
-.vid-author { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--tx3); margin-bottom: 6px; }
+.vid-meta { padding: 10px 4px 4px; }
 .vid-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--tx);
-  line-height: 1.5;
-  margin-bottom: 8px;
+  line-height: 1.4;
+  margin-bottom: 6px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 42px;
 }
-.vid-info { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: var(--tx3); }
+.vid-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--tx3);
+}
 
 /* ── 加载更多 ── */
 .load-more {
