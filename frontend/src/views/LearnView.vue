@@ -116,8 +116,26 @@ const currentTrackId = ref<string>('')
 const learningNodeId = ref<string>('')
 const tracks = ref<ApiLearnTrack[]>([])
 const pathCards = ref<PathCard[]>([])
-const restartedTrackIds = ref<string[]>([])
-const deletedTrackIds = ref<string[]>([])
+
+// 由于 LearnTrack 表没有 userId（track 全局共享），删除/重学采用客户端软删除，
+// 需要持久化到 localStorage，否则刷新后已"删除"的目标会重新出现。
+const LEARN_DELETED_KEY = 'kapibala.learn.deletedTrackIds.v1'
+const LEARN_RESTARTED_KEY = 'kapibala.learn.restartedTrackIds.v1'
+function readIdList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+  } catch { return [] }
+}
+function writeIdList(key: string, list: string[]) {
+  try { localStorage.setItem(key, JSON.stringify(list)) } catch { /* noop */ }
+}
+const restartedTrackIds = ref<string[]>(readIdList(LEARN_RESTARTED_KEY))
+const deletedTrackIds = ref<string[]>(readIdList(LEARN_DELETED_KEY))
+watch(restartedTrackIds, (v) => writeIdList(LEARN_RESTARTED_KEY, v), { deep: true })
+watch(deletedTrackIds, (v) => writeIdList(LEARN_DELETED_KEY, v), { deep: true })
 
 type PlanMessage = { role: 'user' | 'assistant'; content: string }
 const planMessages = ref<PlanMessage[]>([])
