@@ -151,11 +151,46 @@ export const McpApi = {
   detail: (id: string, params?: Record<string, unknown>) => apiGet<McpServer>(`/mcp/${id}`, params),
   create: (body: { name: string; slug: string; description: string; url: string; capabilities?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/mcp', body)
 }
+export interface DanmakuItem {
+  id: string
+  content: string
+  time: number
+  color: string
+  type: 'scroll' | 'top' | 'bottom'
+  userId: string
+  createdAt: string
+}
+export interface VideoCommentItem {
+  id: string
+  videoId: string
+  authorId: string
+  parentId: string | null
+  content: string
+  likesCount: number
+  createdAt: string
+  author: { id: string; nickname: string; avatar?: string | null; avatarColor?: string | null }
+  replies?: VideoCommentItem[]
+}
 export const VideoApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Video>(`/videos/${id}`, params),
-  create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
-  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
+  create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[]; columnId?: string }) => apiPost<{ id: string }>('/videos', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`),
+  view: (id: string) => apiPost<{ counted: boolean }>(`/videos/${id}/view`),
+  update: (id: string, body: { chapters?: { time: number; title: string }[]; description?: string; tags?: string[] }) =>
+    apiPatch<{ id: string; chapters: any; description: string | null; tags: string[] }>(`/videos/${id}`, body),
+  aiChapters: (id: string) =>
+    apiPost<{ chapters: { time: number; title: string }[]; suggested: boolean }>(`/videos/${id}/ai-chapters`),
+  danmaku: (id: string) =>
+    apiGet<{ items: DanmakuItem[] }>(`/videos/${id}/danmaku`),
+  sendDanmaku: (id: string, body: { content: string; time: number; color?: string; type?: 'scroll' | 'top' | 'bottom' }) =>
+    apiPost<DanmakuItem>(`/videos/${id}/danmaku`, body),
+  deleteDanmaku: (id: string, dmId: string) =>
+    apiDelete<{ deleted: boolean }>(`/videos/${id}/danmaku/${dmId}`),
+  related: (id: string, limit = 8) => apiGet<{ items: any[] }>(`/videos/${id}/related`, { limit }),
+  comments: (id: string, q: Record<string, unknown> = {}) => apiGet<PaginatedResult<VideoCommentItem>>(`/videos/${id}/comments`, q),
+  postComment: (id: string, body: { content: string; parentId?: string }) => apiPost<VideoCommentItem>(`/videos/${id}/comments`, body),
+  deleteComment: (id: string, commentId: string) => apiDelete<{ deleted: boolean }>(`/videos/${id}/comments/${commentId}`)
 }
 export interface IdeaCommentAuthor {
   id: string

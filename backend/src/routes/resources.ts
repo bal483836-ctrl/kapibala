@@ -673,6 +673,18 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const videoIds = items.map((v: (typeof items)[number]) => v.id)
+    const bookmarkGroups = videoIds.length
+      ? await app.prisma.bookmark.groupBy({
+          by: ['targetId'],
+          where: { targetType: 'video', targetId: { in: videoIds } },
+          _count: { _all: true }
+        })
+      : []
+    const bookmarkMap = new Map<string, number>(
+      bookmarkGroups.map((g: { targetId: string; _count: { _all: number } }) => [g.targetId, g._count._all])
+    )
+
     return {
       total,
       page: q.page,
@@ -688,6 +700,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         tags: video.tags,
         views: video.viewsCount,
         likes: video.likesCount,
+        bookmarksCount: bookmarkMap.get(video.id) || 0,
         rewardsCount: video.rewardsCount,
         rewardPoints: video.rewardPoints,
         rewardAmount: Number(video.rewardAmount),
@@ -702,19 +715,308 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/videos/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const isPreview = (req.query as Record<string, string>).preview === '1'
-    const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
+    const video = await app.prisma.video.findUnique({
+      where: { id },
+      include: {
+        author: true,
+        column: { select: { id: true, title: true, cover: true, pricing: true, price: true } }
+      }
+    })
     if (!video || (!video.publishedAt && !isPreview)) throw app.httpErrors.notFound()
     // 先审后发：作者本人可查看未审核视频，其他人必须审核通过
     const isOwner = req.user?.sub === video.authorId
     if (!isPreview && !isOwner) await ensureResourceVisible(app, 'video', video.id)
-    app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
-    const dto = { ...video } as any
+    // 注意：播放量不再在打开详情时自增；改为前端在 <video> 真正开始播放后调用
+    // POST /videos/:id/view，Redis 去重，更贴近\"真实播放\"语义
+
+    // 登录态：附带当前用户的点赞/收藏状态
+    let liked = false
+    let bookmarked = false
+    if (req.user?.sub) {
+      const [likeKey, bm] = await Promise.all([
+        app.redis.get(`like:video:${id}:${req.user.sub}`),
+        app.prisma.bookmark.findUnique({
+          where: { userId_targetType_targetId: { userId: req.user.sub, targetType: 'video', targetId: id } }
+        }).catch(() => null)
+      ])
+      liked = !!likeKey
+      bookmarked = !!bm
+    }
+    const bookmarksCount = await app.prisma.bookmark.count({ where: { targetType: 'video', targetId: id } })
+
+    // 统一与列表接口同名字段：views/likes（而非 Prisma 的 viewsCount/likesCount），
+    // 这样前端 Video 类型在列表与详情通用
+    const dto: any = {
+      ...video,
+      views: (video as any).viewsCount,
+      likes: (video as any).likesCount,
+      rewardAmount: Number((video as any).rewardAmount),
+      liked,
+      bookmarked,
+      bookmarksCount
+    }
     // 为作者本人附加审核状态信息
     if (isOwner) {
       dto.reviewStatus = (video as any).reviewStatus || 'pending'
       dto.reviewNote = (video as any).reviewNote || null
     }
     return dto
+  })
+
+  // ── 相关推荐 ────────────────────────────────────────────────────────────────
+  // 作者其他视频（权重较低）+ 标签重合度高的视频（权重较高）
+  app.get('/videos/:id/related', async (req) => {
+    const { id } = req.params as { id: string }
+    const limit = Math.min(20, Number((req.query as any)?.limit) || 8)
+    const base = await app.prisma.video.findUnique({
+      where: { id }, select: { id: true, authorId: true, tags: true }
+    })
+    if (!base) throw app.httpErrors.notFound()
+
+    const approvedIds = await loadApprovedResourceIds(app, 'video')
+    if (!approvedIds.length) return { items: [] }
+    const idsSet = approvedIds.filter(x => x !== id)
+    if (!idsSet.length) return { items: [] }
+
+    const candidates = await app.prisma.video.findMany({
+      where: {
+        id: { in: idsSet },
+        publishedAt: { not: null },
+        OR: [
+          { authorId: base.authorId },
+          base.tags.length ? { tags: { hasSome: base.tags } } : { id: 'never' }
+        ]
+      },
+      include: { author: true },
+      orderBy: { publishedAt: 'desc' },
+      take: 60
+    })
+
+    const baseTagSet = new Set(base.tags)
+    const scored = candidates.map((v) => {
+      const overlap = v.tags.filter((t: string) => baseTagSet.has(t)).length
+      // 权重：标签重合 *10，作者相同 +3，作为兜底加新鲜度（log of days inverse）
+      const score = overlap * 10 + (v.authorId === base.authorId ? 3 : 0)
+      return { v, score }
+    })
+    scored.sort((a, b) => b.score - a.score || (+new Date(b.v.publishedAt!) - +new Date(a.v.publishedAt!)))
+
+    // 必含至少 1 个作者其他视频（若有）
+    const result: typeof candidates = []
+    const fromAuthor = scored.filter(s => s.v.authorId === base.authorId)
+    if (fromAuthor.length) result.push(fromAuthor[0].v)
+    for (const s of scored) {
+      if (result.length >= limit) break
+      if (!result.find(r => r.id === s.v.id)) result.push(s.v)
+    }
+
+    return {
+      items: result.map((v) => ({
+        id: v.id,
+        title: v.title,
+        cover: v.cover,
+        duration: v.duration,
+        views: v.viewsCount,
+        likes: v.likesCount,
+        publishedAt: v.publishedAt || v.createdAt,
+        tags: v.tags,
+        fromSameAuthor: v.authorId === base.authorId,
+        author: v.author ? { id: v.author.id, name: v.author.nickname, nickname: v.author.nickname, avatar: v.author.avatar } : undefined
+      }))
+    }
+  })
+
+  // ── 修改视频（仅作者：章节编辑等） ─────────────────────────────────────────
+  app.patch('/videos/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      chapters: z.array(z.object({
+        time: z.number().min(0),
+        title: z.string().min(1).max(120)
+      })).max(50).optional(),
+      description: z.string().max(5000).optional(),
+      tags: z.array(z.string()).max(20).optional(),
+    }).parse(req.body)
+
+    const v = await app.prisma.video.findUnique({ where: { id }, select: { authorId: true } })
+    if (!v) throw app.httpErrors.notFound()
+    if (v.authorId !== req.user!.sub) throw app.httpErrors.forbidden('仅作者可修改')
+
+    const updated = await app.prisma.video.update({
+      where: { id },
+      data: {
+        ...(body.chapters !== undefined ? { chapters: body.chapters as any } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.tags !== undefined ? { tags: body.tags } : {}),
+      }
+    })
+    return { id: updated.id, chapters: updated.chapters, description: updated.description, tags: updated.tags }
+  })
+
+  // ── AI 生成章节草稿（基于标题/简介/时长，由作者审阅后保存） ──────────────────
+  app.post('/videos/:id/ai-chapters', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const v = await app.prisma.video.findUnique({
+      where: { id }, select: { authorId: true, title: true, description: true, duration: true, tags: true }
+    })
+    if (!v) throw app.httpErrors.notFound()
+    if (v.authorId !== req.user!.sub) throw app.httpErrors.forbidden('仅作者可生成')
+    if (!v.duration || v.duration < 30) throw app.httpErrors.badRequest('视频时长过短，无需章节')
+
+    const { routeChatResult } = await import('../services/ai.js')
+    const prompt = `你是视频内容编辑助手。仅根据下面的视频元信息，给出合理的章节大纲草稿（不要编造未提及的细节）。
+- 视频时长：${v.duration} 秒
+- 标题：${v.title}
+- 简介：${v.description || '(无)'}
+- 标签：${(v.tags || []).join('、') || '(无)'}
+
+要求：
+1. 输出 3–8 个章节
+2. 每个章节: { "time": 秒数(整数,从0开始递增), "title": "10–20字小标题" }
+3. 最后一个章节起始时间不超过 ${Math.max(0, v.duration - 30)} 秒
+4. 严格输出 JSON 数组，不要包裹 markdown、不要解释`
+
+    let result
+    try {
+      result = await routeChatResult([
+        { role: 'system', content: '只输出严格的 JSON 数组，不要解释。' },
+        { role: 'user', content: prompt }
+      ], undefined, 'chat')
+    } catch (err: any) {
+      throw app.httpErrors.serviceUnavailable(`AI 调用失败：${err?.message || '未知错误'}`)
+    }
+
+    // 解析模型返回
+    let raw = result.text.trim()
+    const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/)
+    if (fenceMatch) raw = fenceMatch[1].trim()
+    let parsed: any
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw app.httpErrors.badGateway('AI 返回的章节格式无法解析，请稍后重试或手工填写')
+    }
+    if (!Array.isArray(parsed)) throw app.httpErrors.badGateway('AI 返回非数组')
+    const chapters = parsed
+      .map((c: any) => ({
+        time: Math.max(0, Math.floor(Number(c.time) || 0)),
+        title: String(c.title || '').trim().slice(0, 120)
+      }))
+      .filter((c: any) => c.title)
+      .sort((a: any, b: any) => a.time - b.time)
+      .slice(0, 8)
+    // 截断超出时长的章节
+    const valid = chapters.filter((c: any) => c.time < v.duration)
+    return { chapters: valid, suggested: true }
+  })
+
+  // ── 视频弹幕 ────────────────────────────────────────────────────────────────
+  app.get('/videos/:id/danmaku', async (req) => {
+    const { id } = req.params as { id: string }
+    const limit = Math.min(5000, Math.max(50, Number((req.query as any)?.limit) || 2000))
+    const items = await app.prisma.danmaku.findMany({
+      where: { videoId: id, deletedAt: null },
+      orderBy: { time: 'asc' },
+      take: limit,
+      select: { id: true, content: true, time: true, color: true, type: true, userId: true, createdAt: true }
+    })
+    return { items }
+  })
+
+  app.post('/videos/:id/danmaku', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      content: z.string().trim().min(1).max(100),
+      time: z.number().min(0),
+      color: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).default('#ffffff'),
+      type: z.enum(['scroll', 'top', 'bottom']).default('scroll')
+    }).parse(req.body)
+    const v = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true, duration: true } })
+    if (!v || !v.publishedAt) throw app.httpErrors.notFound()
+    // 节流：同一用户对同一视频 2 秒内最多 1 条
+    const throttleKey = `dm:throttle:${id}:${req.user!.sub}`
+    if (await app.redis.get(throttleKey)) throw app.httpErrors.tooManyRequests('发送过于频繁，请稍后再试')
+    await app.redis.set(throttleKey, '1', 'EX', 2)
+    const t = Math.max(0, Math.min(body.time, v.duration || body.time))
+    const dm = await app.prisma.danmaku.create({
+      data: { videoId: id, userId: req.user!.sub, content: body.content, time: t, color: body.color, type: body.type },
+      select: { id: true, content: true, time: true, color: true, type: true, userId: true, createdAt: true }
+    })
+    return dm
+  })
+
+  app.delete('/videos/:id/danmaku/:dmId', { preHandler: app.authenticate }, async (req) => {
+    const { id, dmId } = req.params as { id: string; dmId: string }
+    const dm = await app.prisma.danmaku.findUnique({ where: { id: dmId } })
+    if (!dm || dm.videoId !== id || dm.deletedAt) throw app.httpErrors.notFound()
+    // 视频作者 / 弹幕发送者本人可删
+    const video = await app.prisma.video.findUnique({ where: { id }, select: { authorId: true } })
+    const canDelete = dm.userId === req.user!.sub || video?.authorId === req.user!.sub
+    if (!canDelete) throw app.httpErrors.forbidden('无权删除此弹幕')
+    await app.prisma.danmaku.update({ where: { id: dmId }, data: { deletedAt: new Date() } })
+    return { deleted: true }
+  })
+
+  // ── 视频评论 ────────────────────────────────────────────────────────────────
+  app.get('/videos/:id/comments', async (req) => {
+    const { id } = req.params as { id: string }
+    const q = req.query as { page?: string; pageSize?: string }
+    const page = Math.max(1, Number(q.page) || 1)
+    const pageSize = Math.min(50, Math.max(1, Number(q.pageSize) || 20))
+    const [total, items] = await Promise.all([
+      app.prisma.videoComment.count({ where: { videoId: id, parentId: null, deletedAt: null } }),
+      app.prisma.videoComment.findMany({
+        where: { videoId: id, parentId: null, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } },
+          replies: {
+            where: { deletedAt: null },
+            orderBy: { createdAt: 'asc' },
+            take: 5,
+            include: { author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } } }
+          }
+        }
+      })
+    ])
+    return { total, page, pageSize, hasMore: page * pageSize < total, items }
+  })
+
+  app.post('/videos/:id/comments', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      content: z.string().trim().min(1).max(2000),
+      parentId: z.string().optional()
+    }).parse(req.body)
+    const video = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true } })
+    if (!video || !video.publishedAt) throw app.httpErrors.notFound()
+    if (body.parentId) {
+      const parent = await app.prisma.videoComment.findUnique({ where: { id: body.parentId }, select: { videoId: true } })
+      if (!parent || parent.videoId !== id) throw app.httpErrors.badRequest('父评论不存在')
+    }
+    const created = await app.prisma.videoComment.create({
+      data: { videoId: id, authorId: req.user!.sub, content: body.content, parentId: body.parentId || null },
+      include: { author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } } }
+    })
+    if (!body.parentId) {
+      await app.prisma.video.update({ where: { id }, data: { commentsCount: { increment: 1 } } }).catch(() => undefined)
+    }
+    return created
+  })
+
+  app.delete('/videos/:id/comments/:commentId', { preHandler: app.authenticate }, async (req) => {
+    const { id, commentId } = req.params as { id: string; commentId: string }
+    const c = await app.prisma.videoComment.findUnique({ where: { id: commentId } })
+    if (!c || c.videoId !== id || c.deletedAt) throw app.httpErrors.notFound()
+    // 仅作者本人可删
+    if (c.authorId !== req.user!.sub) throw app.httpErrors.forbidden('无权删除此评论')
+    await app.prisma.videoComment.update({ where: { id: commentId }, data: { deletedAt: new Date(), content: '[已删除]' } })
+    if (!c.parentId) {
+      await app.prisma.video.update({ where: { id }, data: { commentsCount: { decrement: 1 } } }).catch(() => undefined)
+    }
+    return { deleted: true }
   })
   // ── 创建模型 ──────────────────────────────────────────────────────────────
   app.post('/models', { preHandler: app.authenticate }, async (req) => {
@@ -920,6 +1222,22 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return { starred: true }
   })
 
+  // ── 真实播放计数 ────────────────────────────────────────────────────────────
+  // 由前端在 <video> 元素首次触发 play 事件后调用。Redis 30 分钟窗口去重
+  // （登录用户按 userId，匿名按 IP），避免一次播放被反复刷新。
+  app.post('/videos/:id/view', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const exists = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true } })
+    if (!exists || !exists.publishedAt) throw app.httpErrors.notFound()
+    const identity = req.user?.sub || (req.headers['x-forwarded-for'] as string) || req.ip || 'anon'
+    const key = `view:video:${id}:${identity}`
+    const already = await app.redis.get(key)
+    if (already) return { counted: false }
+    await app.redis.set(key, '1', 'EX', 1800)  // 30 分钟去重窗口
+    await app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    return { counted: true }
+  })
+
   // ── 点赞视频 ──────────────────────────────────────────────────────────────
   app.post('/videos/:id/like', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
@@ -944,7 +1262,21 @@ export function registerResourceRoutes(app: FastifyInstance) {
       duration: z.number().int().min(0).default(0),
       playUrl: z.string().optional(),
       tags: z.array(z.string()).default([]),
+      columnId: z.string().optional(),
+      chapters: z.array(z.object({
+        time: z.number().min(0),
+        title: z.string().min(1).max(120)
+      })).max(50).optional(),
     }).parse(req.body)
+    // 校验专栏归属：必须是当前用户拥有的专栏
+    let columnId: string | null = null
+    if (body.columnId) {
+      const col = await app.prisma.column.findUnique({ where: { id: body.columnId }, select: { authorId: true } })
+      if (!col || col.authorId !== req.user!.sub) {
+        throw app.httpErrors.badRequest('仅能将视频加入自己创建的专栏')
+      }
+      columnId = body.columnId
+    }
     const video = await app.prisma.video.create({
       data: {
         title: body.title,
@@ -953,9 +1285,21 @@ export function registerResourceRoutes(app: FastifyInstance) {
         duration: body.duration,
         playUrl: body.playUrl ?? '',
         tags: body.tags,
-        authorId: req.user!.sub
+        columnId,
+        authorId: req.user!.sub,
+        chapters: (body.chapters && body.chapters.length) ? (body.chapters as any) : undefined,
+        transcodingStatus: body.playUrl ? 'pending' : 'none'
       }
     })
+    // 异步入队转码（失败不影响发布）
+    if (body.playUrl && body.playUrl.startsWith('/uploads/')) {
+      try {
+        const { enqueueVideoTranscode } = await import('../queue/video-transcode.js')
+        await enqueueVideoTranscode({ videoId: video.id, sourceUrl: body.playUrl })
+      } catch (err) {
+        app.log.warn({ err, videoId: video.id }, '入队转码任务失败，视频仍可用原画质播放')
+      }
+    }
     await createPendingProjection(app, {
       sourceType: 'video',
       sourceId: video.id,

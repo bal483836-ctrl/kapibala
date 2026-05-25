@@ -19,6 +19,7 @@
     "dompurify": "^3.4.0",
     "echarts": "^5.5.0",
     "highlight.js": "^11.9.0",
+    "hls.js": "^1.5.13",
     "katex": "^0.16.10",
     "marked": "^12.0.2",
     "nprogress": "^0.2.0",

@@ -32,6 +32,24 @@ const videoUrl = ref('')
 const videoColumn = ref('')
 type UploadedFile = { url: string; id: string; size: number; name: string }
 const videoFile = ref<UploadedFile | null>(null)
+const videoDuration = ref(0)  // 真实视频时长（秒），从 <video> metadata 读取
+const videoChapters = ref<{ time: number; title: string }[]>([])
+
+function fmtChapterTime(sec: number) {
+  const s = Math.max(0, Math.floor(sec || 0))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const ss = s % 60
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+  return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+}
+function parseChapterTime(text: string): number {
+  const parts = (text || '').trim().split(':').map((x) => parseInt(x, 10))
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0
+  if (parts.length === 1) return parts[0]
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  return parts[0] * 3600 + parts[1] * 60 + parts[2]
+}
 const uploading = ref<'cover' | 'video' | 'svc-img' | null>(null)
 const coverInputRef = ref<HTMLInputElement | null>(null)
 const coverInputVideoRef = ref<HTMLInputElement | null>(null)
@@ -262,10 +280,32 @@ async function pickCover(evt: Event) {
 }
 
 /* ═══════════════════════ 视频上传 ═══════════════════════ */
+function probeVideoDuration(src: string): Promise<number> {
+  return new Promise((resolve) => {
+    if (!src) return resolve(0)
+    const v = document.createElement('video')
+    v.preload = 'metadata'
+    v.muted = true
+    const cleanup = () => { v.src = ''; v.remove() }
+    v.onloadedmetadata = () => {
+      const d = Number.isFinite(v.duration) ? Math.round(v.duration) : 0
+      cleanup()
+      resolve(d > 0 ? d : 0)
+    }
+    v.onerror = () => { cleanup(); resolve(0) }
+    setTimeout(() => { cleanup(); resolve(0) }, 15000)  // 最多等 15s
+    v.src = src
+  })
+}
+
 async function pickVideo(evt: Event) {
   const file = (evt.target as HTMLInputElement).files?.[0]
   if (!file) return
   try {
+    // 上传前先用本地 ObjectURL 读取真实时长，避免依赖远端 CDN 返回元数据的速度
+    const localUrl = URL.createObjectURL(file)
+    videoDuration.value = await probeVideoDuration(localUrl)
+    URL.revokeObjectURL(localUrl)
     videoFile.value = await uploadFile(file, 'video')
     videoUrl.value = videoFile.value.url
     ui.toast('视频上传成功', 'success')
@@ -352,7 +392,7 @@ function reset() {
   videoUrl.value = ''; articlePrice.value = ''
   articleVisibility.value = 'public'; columnPricing.value = 'free'
   columnPrice.value = ''; columnFrequency.value = '每周至少1篇'
-  videoFile.value = null; uploading.value = null
+  videoFile.value = null; videoDuration.value = 0; videoChapters.value = []; uploading.value = null
   showUniversalModal.value = false
   articleColumn.value = ''; videoColumn.value = ''
   columnSelectedPosts.value = []; columnSelectedVideos.value = []
@@ -411,15 +451,25 @@ async function submit() {
     /* ── 视频 → POST /videos ── */
     if (kind.value === 'video') {
       if (!videoUrl.value.trim()) { ui.toast('请先上传视频或填写视频链接', 'error'); loading.value = false; return }
+      // 若用户直接粘贴外链未触发上传，再尝试探测一次（同源/CORS 允许时可读到）
+      if (!videoDuration.value) {
+        videoDuration.value = await probeVideoDuration(videoUrl.value.trim())
+      }
       const payload: Record<string, unknown> = {
         title: titleText,
         description: description || undefined,
         cover: cover.value || undefined,
         playUrl: videoUrl.value.trim(),  // 后端字段名是 playUrl
-        duration: 0,                      // 后端字段名是 duration（整数秒）
+        duration: videoDuration.value,    // 真实秒数；探测失败则为 0
         tags: tagList,
       }
-      if (videoColumn.value) payload.category = `column:${videoColumn.value}`
+      if (videoColumn.value) payload.columnId = videoColumn.value
+      // 仅提交有标题的章节，并按时间升序
+      const cleanChapters = videoChapters.value
+        .map((c) => ({ time: Math.max(0, Math.floor(Number(c.time) || 0)), title: String(c.title || '').trim() }))
+        .filter((c) => c.title)
+        .sort((a, b) => a.time - b.time)
+      if (cleanChapters.length) payload.chapters = cleanChapters
       const created = await VideoApi.create(payload as any)
       ui.toast('视频已发布，已同步进入社区内容流', 'success')
       ui.closePublish(); router.push(`/video/${created.id}`); return
@@ -676,7 +726,11 @@ function svcTypeLabel(val: string) {
         <template v-if="videoFile">
           <div style="font-size:24px; margin-bottom:6px">✅</div>
           <div style="font-size:12px; color:var(--tx)">{{ videoFile.name }}</div>
-          <div style="font-size:10px; color:var(--tx3); margin-top:4px">{{ humanSize(videoFile.size) }} · 点击可更换</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">
+            {{ humanSize(videoFile.size) }}
+            <template v-if="videoDuration"> · 时长 {{ Math.floor(videoDuration / 60).toString().padStart(2,'0') }}:{{ (videoDuration % 60).toString().padStart(2,'0') }}</template>
+            · 点击可更换
+          </div>
         </template>
         <template v-else>
           <div style="font-size:32px; margin-bottom:8px">🎬</div>
@@ -753,6 +807,22 @@ function svcTypeLabel(val: string) {
             </div>
           </div>
         </transition>
+      </div>
+
+      <!-- 视频目录（可选） -->
+      <span class="fl">视频目录（可选）</span>
+      <div class="vid-ch-list">
+        <div v-for="(c, i) in videoChapters" :key="i" class="vid-ch-row">
+          <input class="fi vid-ch-time" :value="fmtChapterTime(c.time)"
+                 @change="(e) => c.time = parseChapterTime((e.target as HTMLInputElement).value)"
+                 placeholder="00:00" />
+          <input class="fi" v-model="c.title" placeholder="章节标题" maxlength="120" />
+          <button type="button" class="vid-ch-mini" @click="videoChapters.splice(i, 1)" title="删除">✕</button>
+        </div>
+        <div class="vid-ch-actions">
+          <button type="button" class="btn btn-g btn-sm" @click="videoChapters.push({ time: 0, title: '' })">+ 新增章节</button>
+          <span style="font-size:10px;color:var(--tx3);align-self:center;">发布后可在详情页用 AI 一键补全</span>
+        </div>
       </div>
 
       <div class="form-actions">
@@ -1039,6 +1109,16 @@ function svcTypeLabel(val: string) {
 .ta-lg { height: 120px; }
 .cover-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; margin-bottom: 10px; }
 .form-actions { display: flex; gap: 7px; margin-top: 16px; justify-content: flex-end; }
+.vid-ch-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.vid-ch-row { display: flex; gap: 6px; align-items: center; }
+.vid-ch-time { width: 92px !important; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.vid-ch-mini {
+  flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px;
+  background: var(--s2); border: .5px solid var(--bd); color: var(--tx2);
+  font-size: 12px; cursor: pointer;
+}
+.vid-ch-mini:hover { color: #ef4444; }
+.vid-ch-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .upload-zone { border: 2px dashed var(--bd2); border-radius: 9px; padding: 18px; text-align: center; cursor: pointer; margin-top: 4px; margin-bottom: 12px; transition: border-color .15s; }
 .upload-zone:hover { border-color: var(--amber); }
 .upload-zone.uploading { border-color: var(--amber); opacity: .75; cursor: progress; }
