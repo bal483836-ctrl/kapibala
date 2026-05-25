@@ -46,6 +46,9 @@ type StudyDoc = {
   nextSteps: string[]
   commonMistakes: string[]
   deepDiveQuestions: string[]
+  // Widget 描述（AI 在生成节点内容时输出，用于后续按需渲染）
+  widgetType?: 'simulation' | 'diagram' | 'code' | 'none' | string
+  widgetOutline?: Record<string, any>
   // legacy fields for backward compatibility
   paragraphs: string[]
   bullets: string[]
@@ -78,7 +81,10 @@ type PathCard = {
   subtitle: string
   progress: number
   active: boolean
+  isDraft?: boolean
 }
+
+const DRAFT_PATH_CARD_ID = '__plan_draft__'
 
 type AiBubble = {
   role: 'assistant' | 'user'
@@ -110,8 +116,26 @@ const currentTrackId = ref<string>('')
 const learningNodeId = ref<string>('')
 const tracks = ref<ApiLearnTrack[]>([])
 const pathCards = ref<PathCard[]>([])
-const restartedTrackIds = ref<string[]>([])
-const deletedTrackIds = ref<string[]>([])
+
+// 由于 LearnTrack 表没有 userId（track 全局共享），删除/重学采用客户端软删除，
+// 需要持久化到 localStorage，否则刷新后已"删除"的目标会重新出现。
+const LEARN_DELETED_KEY = 'kapibala.learn.deletedTrackIds.v1'
+const LEARN_RESTARTED_KEY = 'kapibala.learn.restartedTrackIds.v1'
+function readIdList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+  } catch { return [] }
+}
+function writeIdList(key: string, list: string[]) {
+  try { localStorage.setItem(key, JSON.stringify(list)) } catch { /* noop */ }
+}
+const restartedTrackIds = ref<string[]>(readIdList(LEARN_RESTARTED_KEY))
+const deletedTrackIds = ref<string[]>(readIdList(LEARN_DELETED_KEY))
+watch(restartedTrackIds, (v) => writeIdList(LEARN_RESTARTED_KEY, v), { deep: true })
+watch(deletedTrackIds, (v) => writeIdList(LEARN_DELETED_KEY, v), { deep: true })
 
 type PlanMessage = { role: 'user' | 'assistant'; content: string }
 const planMessages = ref<PlanMessage[]>([])
@@ -158,8 +182,143 @@ function extractStreamingReplyText(raw: string): string {
 }
 
 const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
+
+// 规划对话的附件：用户上传的 PDF/DOC/TXT/代码 / 图片
+type PlanAttachment = {
+  id: string
+  kind: 'text' | 'image'
+  filename: string
+  status: 'uploading' | 'ready' | 'error'
+  text?: string          // text 类：抽取出的纯文本
+  truncated?: boolean    // text 类：是否被截断
+  originalLength?: number
+  dataUrl?: string       // image 类：base64 data URL
+  error?: string
+}
+const planAttachments = ref<PlanAttachment[]>([])
+const ATTACH_MAX = 5
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|avif|bmp)$/i
+const ATTACH_ACCEPT = [
+  // images
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+  // docs
+  '.pdf', '.doc', '.docx', '.txt', '.md', '.markdown',
+  // code
+  '.js', '.ts', '.tsx', '.jsx', '.vue', '.py', '.go', '.rs', '.java',
+  '.c', '.h', '.cpp', '.hpp', '.cs', '.kt', '.swift', '.php', '.rb',
+  '.sh', '.sql', '.css', '.scss', '.html', '.json', '.yaml', '.yml', '.xml', '.toml', '.ini'
+].join(',')
+
+function openAttachmentPicker() {
+  if (planAttachments.value.length >= ATTACH_MAX) {
+    ui.toast(`最多附加 ${ATTACH_MAX} 个文件`, 'info')
+    return
+  }
+  fileInputRef.value?.click()
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+async function handleAttachmentsSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = '' // 让同一个文件可以再次选
+  for (const file of files) {
+    if (planAttachments.value.length >= ATTACH_MAX) {
+      ui.toast(`最多附加 ${ATTACH_MAX} 个文件，已忽略多余`, 'info')
+      break
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      ui.toast(`「${file.name}」超过 12MB 上限`, 'error')
+      continue
+    }
+    const isImage = file.type.startsWith('image/') || IMAGE_EXTS.test(file.name)
+    const item: PlanAttachment = {
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: isImage ? 'image' : 'text',
+      filename: file.name,
+      status: 'uploading'
+    }
+    planAttachments.value = [...planAttachments.value, item]
+    try {
+      if (isImage) {
+        const dataUrl = await readFileAsDataUrl(file)
+        // 防御：超过 ~6MB 的 base64 编码后可能太大，提前压一压（不做转码，只是提示）
+        if (dataUrl.length > 7_500_000) throw new Error('图片过大（>6MB），请压缩后重试')
+        const next = [...planAttachments.value]
+        const idx = next.findIndex((a) => a.id === item.id)
+        if (idx >= 0) next[idx] = { ...next[idx], status: 'ready', dataUrl }
+        planAttachments.value = next
+      } else {
+        const res = await LearnApi.extractAttachmentText(file)
+        const next = [...planAttachments.value]
+        const idx = next.findIndex((a) => a.id === item.id)
+        if (idx >= 0) {
+          next[idx] = {
+            ...next[idx],
+            status: 'ready',
+            text: res.text,
+            truncated: res.truncated,
+            originalLength: res.originalLength
+          }
+        }
+        planAttachments.value = next
+      }
+    } catch (err: any) {
+      const next = [...planAttachments.value]
+      const idx = next.findIndex((a) => a.id === item.id)
+      if (idx >= 0) next[idx] = { ...next[idx], status: 'error', error: err?.message || '处理失败' }
+      planAttachments.value = next
+      ui.toast(`「${file.name}」处理失败：${err?.message || ''}`, 'error')
+    }
+  }
+}
+
+function removeAttachment(id: string) {
+  planAttachments.value = planAttachments.value.filter((a) => a.id !== id)
+}
+
+const hasPendingAttachments = computed(() => planAttachments.value.some((a) => a.status === 'uploading'))
+const readyAttachmentsForApi = computed(() =>
+  planAttachments.value
+    .filter((a) => a.status === 'ready')
+    .map((a) => a.kind === 'image'
+      ? { kind: 'image' as const, filename: a.filename, dataUrl: a.dataUrl }
+      : { kind: 'text' as const, filename: a.filename, text: a.text }
+    )
+)
 const nodeContentCache = ref<Map<string, StudyDoc>>(new Map())
 const nodeContentLoading = ref(false)
+// 静默生成跟踪：节点内容生成是否在后台进行 + 每次开始的时间戳，用于估算 ETA
+const nodeContentPending = ref<Set<string>>(new Set())
+const nodeContentStartedAt = ref<Map<string, number>>(new Map())
+// 历史样本：根据最近几次生成的真实耗时滚动更新预估
+const recentContentDurations = ref<number[]>([])
+const DEFAULT_CONTENT_ETA_MS = 45_000
+function averageContentDurationMs(): number {
+  const arr = recentContentDurations.value
+  if (!arr.length) return DEFAULT_CONTENT_ETA_MS
+  const sum = arr.reduce((acc, v) => acc + v, 0)
+  return Math.max(15_000, Math.min(120_000, sum / arr.length))
+}
+const nowTick = ref(Date.now())
+let nowTimer: number | null = null
+function getNodePendingInfo(nodeId: string) {
+  if (!nodeContentPending.value.has(nodeId)) return null
+  const started = nodeContentStartedAt.value.get(nodeId) || nowTick.value
+  const elapsed = Math.max(0, nowTick.value - started)
+  const eta = averageContentDurationMs()
+  const remaining = Math.max(2_000, eta - elapsed)
+  return { elapsed, eta, remaining, progress: Math.min(0.95, elapsed / eta) }
+}
 const aiNodeDoc = ref<StudyDoc | null>(null)
 const studyBranchVisible = ref(false)
 const studyBranchInput = ref('')
@@ -179,10 +338,124 @@ const aiMessages = ref<AiBubble[]>([
   { role: 'assistant', content: '如果想快速开启新主线，直接输入学习目标；如果在某个节点卡住了，点底部快捷按钮即可。' }
 ])
 
-const heatmapData = [
-  1, 0, 1, 2, 2, 3, 0, 2, 3, 2, 1, 0, 1, 2, 1,
-  0, 1, 2, 4, 3, 2, 1, 3, 4, 2, 1, 0, 2, 2, 3
-]
+// 月历式打卡热力图（按月浏览，可切换月份）
+type HeatmapCell = {
+  date: string         // YYYY-MM-DD；padding 占位时为 ''
+  count: number
+  isToday: boolean
+  isPadding: boolean   // 月初/月末为对齐周一开始填充的空格
+  inMonth: boolean
+  dayOfMonth?: number
+}
+
+function tzOffsetMin() { return new Date().getTimezoneOffset() }
+function getTodayLocal(): Date {
+  return new Date(Date.now() - tzOffsetMin() * 60000)
+}
+function formatDateKey(d: Date): string {
+  return d.toISOString().slice(0, 10)
+}
+
+// 浏览中的月份（month=0..11）
+const viewedYear = ref<number>(getTodayLocal().getUTCFullYear())
+const viewedMonth = ref<number>(getTodayLocal().getUTCMonth())
+
+const viewedMonthLabel = computed(() => {
+  const d = new Date(Date.UTC(viewedYear.value, viewedMonth.value, 1))
+  return d.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' })
+})
+
+const heatmapDataByDate = ref<Map<string, number>>(new Map())
+const heatmapTodayKey = ref<string>(formatDateKey(getTodayLocal()))
+const heatmapStreak = ref<number>(0)
+const heatmapLoading = ref<boolean>(false)
+
+const canGoNextMonth = computed(() => {
+  const today = getTodayLocal()
+  if (viewedYear.value < today.getUTCFullYear()) return true
+  if (viewedYear.value > today.getUTCFullYear()) return false
+  return viewedMonth.value < today.getUTCMonth()
+})
+
+const monthCells = computed<HeatmapCell[]>(() => {
+  const year = viewedYear.value
+  const month = viewedMonth.value
+  // 月的第一天与天数
+  const firstDay = new Date(Date.UTC(year, month, 1))
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  // 用"周一为一周第一天"对齐：JS 周日 0、周一 1...
+  // 转换：let weekday = (getUTCDay() + 6) % 7 → 周一 0、周日 6
+  const startWeekdayMon = (firstDay.getUTCDay() + 6) % 7
+  const cells: HeatmapCell[] = []
+  // 前置 padding（让本月 1 号落到对应星期格）
+  for (let i = 0; i < startWeekdayMon; i++) {
+    cells.push({ date: '', count: 0, isToday: false, isPadding: true, inMonth: false })
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    const d = new Date(Date.UTC(year, month, day))
+    const key = formatDateKey(d)
+    cells.push({
+      date: key,
+      count: heatmapDataByDate.value.get(key) || 0,
+      isToday: key === heatmapTodayKey.value,
+      isPadding: false,
+      inMonth: true,
+      dayOfMonth: day
+    })
+  }
+  // 后置 padding 到 7 的倍数
+  while (cells.length % 7 !== 0) {
+    cells.push({ date: '', count: 0, isToday: false, isPadding: true, inMonth: false })
+  }
+  return cells
+})
+
+const monthDoneDays = computed(() =>
+  monthCells.value.filter((c) => c.inMonth && c.count > 0).length
+)
+const monthTotalCount = computed(() =>
+  monthCells.value.reduce((acc, c) => acc + (c.inMonth ? c.count : 0), 0)
+)
+
+async function loadHeatmap() {
+  const year = viewedYear.value
+  const month = viewedMonth.value
+  const from = formatDateKey(new Date(Date.UTC(year, month, 1)))
+  const to = formatDateKey(new Date(Date.UTC(year, month + 1, 0)))
+  if (!auth.isLoggedIn) {
+    heatmapDataByDate.value = new Map()
+    heatmapTodayKey.value = formatDateKey(getTodayLocal())
+    heatmapStreak.value = 0
+    return
+  }
+  heatmapLoading.value = true
+  try {
+    const res = await LearnApi.heatmap({ from, to })
+    const map = new Map<string, number>()
+    for (const it of res.items) map.set(it.date, it.count)
+    heatmapDataByDate.value = map
+    heatmapTodayKey.value = res.todayKey
+    heatmapStreak.value = res.streak
+  } catch {
+    heatmapDataByDate.value = new Map()
+    heatmapStreak.value = 0
+  } finally {
+    heatmapLoading.value = false
+  }
+}
+
+function shiftMonth(delta: number) {
+  let m = viewedMonth.value + delta
+  let y = viewedYear.value
+  while (m < 0) { m += 12; y -= 1 }
+  while (m > 11) { m -= 12; y += 1 }
+  // 不允许跳到未来月
+  const today = getTodayLocal()
+  if (y > today.getUTCFullYear() || (y === today.getUTCFullYear() && m > today.getUTCMonth())) return
+  viewedYear.value = y
+  viewedMonth.value = m
+  loadHeatmap()
+}
 
 const fallbackTrack: ApiLearnTrack = {
   id: 'llm-practice-fallback',
@@ -528,6 +801,267 @@ const currentStudyNode = computed(() => displayNodes.value.find((node) => node.i
 const previewNode = computed(() => displayNodes.value.find((node) => node.id === previewNodeId.value) || mainNodes.value[0] || null)
 const studyDoc = computed(() => aiNodeDoc.value || buildNodeDoc(currentStudyNode.value))
 
+// 解析章节内容里的 ```code 块 ```，把内容拆成 text/code 交替的块
+type ContentBlock =
+  | { id: string; type: 'text'; content: string }
+  | { id: string; type: 'code'; language: string; content: string }
+function parseContentBlocks(raw: string, keyPrefix: string): ContentBlock[] {
+  if (!raw) return []
+  const blocks: ContentBlock[] = []
+  const re = /```([a-zA-Z0-9_+\-]*)\n([\s\S]*?)```/g
+  let lastIndex = 0
+  let m: RegExpExecArray | null
+  let idx = 0
+  while ((m = re.exec(raw)) !== null) {
+    if (m.index > lastIndex) {
+      const text = raw.slice(lastIndex, m.index).trim()
+      if (text) blocks.push({ id: `${keyPrefix}-t-${idx++}`, type: 'text', content: text })
+    }
+    blocks.push({
+      id: `${keyPrefix}-c-${idx++}`,
+      type: 'code',
+      language: m[1] || 'text',
+      content: m[2].replace(/\n+$/, '')
+    })
+    lastIndex = re.lastIndex
+  }
+  if (lastIndex < raw.length) {
+    const tail = raw.slice(lastIndex).trim()
+    if (tail) blocks.push({ id: `${keyPrefix}-t-${idx++}`, type: 'text', content: tail })
+  }
+  return blocks
+}
+
+// 代码块"解释"状态：每个 code block 一份缓存（annotated 版本 + loading）
+const codeBlockAnnotations = ref<Map<string, { loading: boolean; annotated?: string; error?: string }>>(new Map())
+async function explainCodeBlock(block: Extract<ContentBlock, { type: 'code' }>) {
+  const current = codeBlockAnnotations.value.get(block.id)
+  if (current?.loading) return
+  if (current?.annotated) {
+    // 已经解释过 —— 第二次点击折叠
+    const next = new Map(codeBlockAnnotations.value)
+    next.delete(block.id)
+    codeBlockAnnotations.value = next
+    return
+  }
+  const next = new Map(codeBlockAnnotations.value)
+  next.set(block.id, { loading: true })
+  codeBlockAnnotations.value = next
+  try {
+    const res = await AiApi.chat([
+      {
+        role: 'system',
+        content: '你是一个耐心的代码讲解助手。请在用户提供的代码每一行（或每一个关键代码段）上加上简短的中文行内注释（使用对应语言的注释语法），不要重写代码，不要改变代码逻辑，只在原代码基础上插入注释。直接返回带注释的代码本体，使用 ``` 代码围栏包裹。'
+      },
+      {
+        role: 'user',
+        content: `请为下面这段 ${block.language || 'text'} 代码加上行内中文注释，帮助初学者理解：\n\n\`\`\`${block.language}\n${block.content}\n\`\`\``
+      }
+    ], undefined, 'chat')
+    const reply = res?.text || ''
+    const m = reply.match(/```[a-zA-Z0-9_+\-]*\n([\s\S]*?)```/)
+    const annotated = (m?.[1] || String(reply)).trim()
+    const after = new Map(codeBlockAnnotations.value)
+    after.set(block.id, { loading: false, annotated })
+    codeBlockAnnotations.value = after
+  } catch (err: any) {
+    const after = new Map(codeBlockAnnotations.value)
+    after.set(block.id, { loading: false, error: err?.message || '解释生成失败' })
+    codeBlockAnnotations.value = after
+  }
+}
+async function copyCode(content: string) {
+  try {
+    await navigator.clipboard.writeText(content)
+    ui.toast('已复制', 'success')
+  } catch { ui.toast('复制失败', 'error') }
+}
+const studyNodePendingInfo = computed(() => {
+  const id = currentStudyNode.value?.id
+  if (!id) return null
+  if (nodeContentCache.value.has(id)) return null
+  return getNodePendingInfo(id)
+})
+
+// ──────── Quiz（测验：用户主动点按钮触发） ────────
+type QuizQuestion = { id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }
+type QuizBreakdown = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+type QuizState = {
+  loading: boolean
+  generating: boolean
+  submitting: boolean
+  questions: QuizQuestion[]
+  // user answers keyed by question id
+  answers: Record<string, { selectedIndexes?: number[]; text?: string }>
+  result: { score: number; passed: boolean; passScore: number; breakdown: QuizBreakdown[] } | null
+  error?: string
+  startedAt?: number
+}
+const quizStates = ref<Map<string, QuizState>>(new Map())
+function getQuizState(nodeId: string): QuizState {
+  return quizStates.value.get(nodeId) || {
+    loading: false, generating: false, submitting: false,
+    questions: [], answers: {}, result: null
+  }
+}
+function setQuizState(nodeId: string, patch: Partial<QuizState>) {
+  const cur = getQuizState(nodeId)
+  const next = new Map(quizStates.value)
+  next.set(nodeId, { ...cur, ...patch })
+  quizStates.value = next
+}
+const currentQuiz = computed<QuizState | null>(() => {
+  const id = currentStudyNode.value?.id
+  return id ? getQuizState(id) : null
+})
+async function loadOrGenerateQuiz(forceRegen = false) {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const cur = getQuizState(nodeId)
+  if (cur.generating || cur.loading) return
+  if (forceRegen) {
+    setQuizState(nodeId, { generating: true, error: undefined, result: null, answers: {}, questions: [], startedAt: Date.now() })
+    try {
+      const res = await LearnApi.generateNodeQuiz(nodeId)
+      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+    } catch (e: any) {
+      setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
+    }
+    return
+  }
+  // 没有 forceRegen：先尝试加载已存在的题目，没有的话再生成
+  setQuizState(nodeId, { loading: true, error: undefined, answers: {}, result: null })
+  try {
+    const existing = await LearnApi.getNodeQuiz(nodeId)
+    setQuizState(nodeId, { loading: false, questions: existing.questions, startedAt: Date.now() })
+  } catch {
+    setQuizState(nodeId, { loading: false, generating: true })
+    try {
+      const res = await LearnApi.generateNodeQuiz(nodeId)
+      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+    } catch (e: any) {
+      setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
+    }
+  }
+}
+function toggleQuizChoice(nodeId: string, q: QuizQuestion, index: number) {
+  const st = getQuizState(nodeId)
+  const cur = st.answers[q.id]?.selectedIndexes || []
+  let next: number[]
+  if (q.type === 'single') {
+    next = [index]
+  } else {
+    next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index]
+  }
+  setQuizState(nodeId, { answers: { ...st.answers, [q.id]: { selectedIndexes: next } } })
+}
+function setQuizShortAnswer(nodeId: string, qid: string, text: string) {
+  const st = getQuizState(nodeId)
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { text } } })
+}
+async function submitQuiz() {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const st = getQuizState(nodeId)
+  if (st.submitting || !st.questions.length) return
+  // 校验：每题都至少有作答（防止空提交）
+  for (const q of st.questions) {
+    const a = st.answers[q.id]
+    if (q.type === 'short') {
+      if (!a?.text?.trim()) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题（简答题）未作答`, 'info'); return }
+    } else {
+      if (!a?.selectedIndexes?.length) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题未作答`, 'info'); return }
+    }
+  }
+  setQuizState(nodeId, { submitting: true })
+  try {
+    const durationMs = st.startedAt ? Date.now() - st.startedAt : undefined
+    const res = await LearnApi.submitQuizAttempt(nodeId, {
+      answers: st.questions.map((q) => ({
+        questionId: q.id,
+        selectedIndexes: st.answers[q.id]?.selectedIndexes,
+        text: st.answers[q.id]?.text
+      })),
+      durationMs
+    })
+    setQuizState(nodeId, { submitting: false, result: res })
+    if (res.passed) ui.toast(`太棒了，${res.score} 分通过测验 🎉`, 'success')
+    else ui.toast(`本次 ${res.score} 分，未达 ${res.passScore} 分及格线，可针对错题重做`, 'info')
+  } catch (e: any) {
+    setQuizState(nodeId, { submitting: false, error: e?.message || '提交失败' })
+    ui.toast(e?.message || '测验提交失败', 'error')
+  }
+}
+function resetQuiz() {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  setQuizState(nodeId, { answers: {}, result: null, startedAt: Date.now() })
+}
+function findQuizBreakdown(qid: string): QuizBreakdown | null {
+  const result = currentQuiz.value?.result
+  if (!result) return null
+  return result.breakdown.find((b) => b.questionId === qid) || null
+}
+
+// ──────── 互动 widget（节点内容里 widgetType 不是 none 时自动渲染） ────────
+type WidgetState = {
+  loading: boolean
+  html?: string
+  widgetType?: string
+  error?: string
+}
+const widgetStates = ref<Map<string, WidgetState>>(new Map())
+function getWidgetState(nodeId: string): WidgetState {
+  return widgetStates.value.get(nodeId) || { loading: false }
+}
+function setWidgetState(nodeId: string, patch: Partial<WidgetState>) {
+  const cur = getWidgetState(nodeId)
+  const next = new Map(widgetStates.value)
+  next.set(nodeId, { ...cur, ...patch })
+  widgetStates.value = next
+}
+const currentWidget = computed<WidgetState | null>(() => {
+  const id = currentStudyNode.value?.id
+  return id ? getWidgetState(id) : null
+})
+const currentNodeWidgetType = computed<string>(() => {
+  const wt = (studyDoc.value?.widgetType || 'none') as string
+  return ['simulation', 'diagram', 'code'].includes(wt) ? wt : 'none'
+})
+async function ensureWidgetForCurrentNode(force = false) {
+  const node = currentStudyNode.value
+  const wt = currentNodeWidgetType.value
+  if (!node || wt === 'none') return
+  const st = getWidgetState(node.id)
+  if (st.loading) return
+  if (!force && st.html) return
+  const outline = studyDoc.value?.widgetOutline || {}
+  const contextParts = [
+    studyDoc.value?.subtitle,
+    studyDoc.value?.overview,
+    studyDoc.value?.sections?.slice(0, 2).map((s) => `${s.heading}: ${s.content.slice(0, 200)}`).join('\n')
+  ].filter(Boolean).join('\n')
+  setWidgetState(node.id, { loading: true, error: undefined, widgetType: wt })
+  try {
+    const res = await LearnApi.generateNodeWidget(node.id, {
+      widgetType: wt as any,
+      widgetOutline: outline as Record<string, unknown>,
+      nodeContext: contextParts.slice(0, 1200)
+    })
+    setWidgetState(node.id, { loading: false, html: res.html, widgetType: res.widgetType })
+  } catch (e: any) {
+    setWidgetState(node.id, { loading: false, error: e?.message || '互动组件生成失败' })
+  }
+}
+
+// 进入新学习节点时：自动触发 widget 生成（如果该节点有 widget 且尚未生成）
+watch([() => currentStudyNode.value?.id, () => studyDoc.value?.widgetType], () => {
+  if (viewMode.value !== 'study') return
+  if (currentNodeWidgetType.value !== 'none') {
+    ensureWidgetForCurrentNode(false)
+  }
+})
+
 const sidebarContinueCards = computed(() => {
   const current = currentStudyNode.value
   const mains = mainNodes.value
@@ -746,6 +1280,37 @@ function setInitialPathCards() {
   }))
 }
 
+// 草案卡片：首次对话发出后即生成，确认前一直显示在左侧列表顶部
+const draftPathCard = computed<PathCard | null>(() => {
+  if (!planMessages.value.length && !planDraft.value) return null
+  let title = ''
+  if (planDraft.value?.title) title = planDraft.value.title
+  else {
+    const firstUser = planMessages.value.find((m) => m.role === 'user')
+    title = firstUser?.content?.trim().slice(0, 16) || '新目标草稿'
+  }
+  let subtitle = ''
+  if (planDraft.value) subtitle = `草稿 · ${planDraft.value.nodes.length} 节点 · 待确认`
+  else subtitle = `草稿 · ${planMessages.value.length} 轮对话`
+  return {
+    id: DRAFT_PATH_CARD_ID,
+    title,
+    subtitle,
+    progress: 0,
+    active: viewMode.value === 'chat',
+    isDraft: true
+  }
+})
+
+const allPathCards = computed<PathCard[]>(() => {
+  const cards: PathCard[] = []
+  if (draftPathCard.value) cards.push(draftPathCard.value)
+  for (const card of pathCards.value) {
+    cards.push({ ...card, active: !draftPathCard.value?.active && card.active })
+  }
+  return cards
+})
+
 function syncPreviewAndLearning() {
   if (!displayNodes.value.length) return
   if (!previewNodeId.value || !displayNodes.value.some((item) => item.id === previewNodeId.value)) {
@@ -826,13 +1391,21 @@ function onPathCardRightClick(card: PathCard, event: MouseEvent) {
   event.preventDefault()
   contextPathCardId.value = card.id
   const menuWidth = 196
-  const menuHeight = 164
+  const menuHeight = card.isDraft ? 100 : 164
   pathCardContextMenuPos.value = {
     x: Math.min(event.clientX + 8, window.innerWidth - menuWidth),
     y: Math.min(event.clientY + 8, window.innerHeight - menuHeight)
   }
   pathCardContextMenuVisible.value = true
   contextMenuVisible.value = false
+}
+
+const contextPathCardIsDraft = computed(() => contextPathCardId.value === DRAFT_PATH_CARD_ID)
+function deleteDraftCard() {
+  // 草稿删除 = 重置规划对话状态（已有的 resetPlanConversation 会同步清 localStorage）
+  resetPlanConversation()
+  pathCardContextMenuVisible.value = false
+  ui.toast('草稿已删除', 'success')
 }
 
 async function restartTrack(trackId?: string) {
@@ -851,7 +1424,19 @@ async function restartTrack(trackId?: string) {
 async function deleteTrack(trackId?: string) {
   const targetId = trackId || contextPathCardId.value
   if (!targetId) return
-  if (!deletedTrackIds.value.includes(targetId)) deletedTrackIds.value = [...deletedTrackIds.value, targetId]
+  // 真删（后端用户独立拥有了），fallback 是本地兜底 ID，不打接口
+  const isLocalFallback = targetId === 'llm-practice-fallback'
+  if (!isLocalFallback) {
+    try {
+      await LearnApi.deleteTrack(targetId)
+    } catch (err: any) {
+      ui.toast(err?.message || '删除失败', 'error')
+      return
+    }
+  } else {
+    // 仅 fallback 还沿用本地软删除，避免示例数据反复出现
+    if (!deletedTrackIds.value.includes(targetId)) deletedTrackIds.value = [...deletedTrackIds.value, targetId]
+  }
   tracks.value = tracks.value.filter((track) => track.id !== targetId)
   if (currentTrackId.value === targetId) currentTrackId.value = tracks.value[0]?.id || ''
   setInitialPathCards()
@@ -859,7 +1444,7 @@ async function deleteTrack(trackId?: string) {
   previewVisible.value = !!tracks.value.length
   if (!tracks.value.length) viewMode.value = 'chat'
   closeContextMenu()
-  ui.toast('该学习目标已从左侧目标栏移除', 'success')
+  ui.toast('该学习目标已删除', 'success')
   await nextTick()
   centerTree()
 }
@@ -889,6 +1474,14 @@ function onCanvasWheel(event: WheelEvent) {
 }
 
 async function switchTrack(card: PathCard) {
+  // 草案卡片：直接切回对话视图继续完善
+  if (card.isDraft || card.id === DRAFT_PATH_CARD_ID) {
+    viewMode.value = 'chat'
+    pathCards.value = pathCards.value.map((item) => ({ ...item, active: false }))
+    await nextTick()
+    scrollChatToBottom()
+    return
+  }
   currentTrackId.value = card.id
   pathCards.value = pathCards.value.map((item) => ({ ...item, active: item.id === card.id }))
   syncPreviewAndLearning()
@@ -903,6 +1496,27 @@ async function fetchNodeContent(nodeId: string) {
     aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
     return
   }
+  // 已经在后台生成中：复用同一次请求的等待（避免重复打 API）
+  if (nodeContentPending.value.has(nodeId)) {
+    // 等待直到 pending 集合中移除该 id（轮询 200ms）
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (!nodeContentPending.value.has(nodeId)) resolve()
+        else setTimeout(check, 200)
+      }
+      check()
+    })
+    if (nodeContentCache.value.has(nodeId)) {
+      aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
+    }
+    return
+  }
+  const pendingSet = new Set(nodeContentPending.value)
+  pendingSet.add(nodeId)
+  nodeContentPending.value = pendingSet
+  const startMap = new Map(nodeContentStartedAt.value)
+  startMap.set(nodeId, Date.now())
+  nodeContentStartedAt.value = startMap
   nodeContentLoading.value = true
   aiNodeDoc.value = null
   const token = localStorage.getItem('kapibala.accessToken') || ''
@@ -984,6 +1598,8 @@ async function fetchNodeContent(nodeId: string) {
         nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
         commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
         deepDiveQuestions: Array.isArray(parsed.deepDiveQuestions) ? parsed.deepDiveQuestions : [],
+        widgetType: typeof parsed.widgetType === 'string' ? parsed.widgetType : 'none',
+        widgetOutline: (parsed.widgetOutline && typeof parsed.widgetOutline === 'object') ? parsed.widgetOutline : {},
         // legacy fields
         paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : sections.map((s) => s.content),
         bullets: Array.isArray(parsed.bullets) ? parsed.bullets : sections.flatMap((s) => s.keyPoints),
@@ -1005,6 +1621,20 @@ async function fetchNodeContent(nodeId: string) {
     aiNodeDoc.value = null
   } finally {
     nodeContentLoading.value = false
+    const started = nodeContentStartedAt.value.get(nodeId)
+    if (started) {
+      const duration = Date.now() - started
+      // 仅记录"看起来正常"的样本：低于 5s 或超过 3min 的丢弃
+      if (duration > 5_000 && duration < 180_000) {
+        recentContentDurations.value = [duration, ...recentContentDurations.value].slice(0, 5)
+      }
+    }
+    const pendingNext = new Set(nodeContentPending.value)
+    pendingNext.delete(nodeId)
+    nodeContentPending.value = pendingNext
+    const startNext = new Map(nodeContentStartedAt.value)
+    startNext.delete(nodeId)
+    nodeContentStartedAt.value = startNext
   }
 }
 
@@ -1037,6 +1667,7 @@ async function completeNode(nodeId?: string) {
     await LearnApi.completeNode(targetId)
     ui.toast('已完成当前节点，下一节已解锁 🎉', 'success')
     await loadTracks(currentTrackId.value)
+    loadHeatmap()
     previewNodeId.value = targetId
     learningNodeId.value = targetId
     // 完成后自动预生成下一个节点的内容（后台不阻塞）
@@ -1106,11 +1737,27 @@ function scrollChatToBottom() {
 }
 
 async function sendPlanMessage() {
+  if (hasPendingAttachments.value) {
+    ui.toast('附件还在处理中，请稍候…', 'info')
+    return
+  }
   const content = chatInput.value.trim()
-  if (!content || generatingTrack.value || confirmingTrack.value || isStreaming.value) return
-  const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content }]
+  // 允许只发附件、不写文字（此时合成一句默认提示）
+  const attachmentsToSend = readyAttachmentsForApi.value
+  const hasAttachments = attachmentsToSend.length > 0
+  if (!content && !hasAttachments) return
+  if (generatingTrack.value || confirmingTrack.value || isStreaming.value) return
+
+  const userText = content || '请基于我上传的文件帮我规划学习路径。'
+  // 在显示给 AI 的消息体里附带一行 "[已附 N 个文件]" 提示，便于用户看到
+  const displayedContent = hasAttachments
+    ? `${userText}\n\n[已附文件：${attachmentsToSend.map((a) => a.filename || a.kind).join('、')}]`
+    : userText
+  const nextMessages: PlanMessage[] = [...planMessages.value, { role: 'user', content: displayedContent }]
   planMessages.value = nextMessages
   chatInput.value = ''
+  // 发送后清空附件区
+  planAttachments.value = []
   generatingTrack.value = true
   isStreaming.value = true
   streamingReply.value = ''
@@ -1131,7 +1778,8 @@ async function sendPlanMessage() {
           description: node.description,
           kind: node.kind,
           level: node.level
-        }))
+        })),
+        attachments: attachmentsToSend
       }),
       credentials: 'include'
     })
@@ -1251,11 +1899,22 @@ async function generateBranch(prompt?: string) {
   const wasStudy = viewMode.value === 'study'
   const studyNodeId = currentStudyNode.value?.id
   try {
+    const beforeBranchIds = new Set(
+      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+    )
     await LearnApi.generateBranches(nodeId, prompt || inlineAiInput.value.trim() || undefined)
     inlineAiInput.value = ''
     inlineAiVisible.value = false
-    ui.toast('已为当前节点生成支线，已显示在左侧继续学习栏', 'success')
+    ui.toast('已为当前节点生成支线，正在静默生成支线内容…', 'success')
     await loadTracks(currentTrackId.value)
+    // 找出本轮新增的支线节点，后台静默生成它们的学习内容
+    const newBranchNodes = (currentTrack.value?.nodes || [])
+      .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
+    for (const branch of newBranchNodes) {
+      if (!nodeContentCache.value.has(branch.id)) {
+        fetchNodeContent(branch.id).catch(() => {})
+      }
+    }
     previewNodeId.value = nodeId
     previewVisible.value = true
     // 如果是在 study 模式下生成的支线，切回 study 模式并保持当前学习节点
@@ -1277,13 +1936,23 @@ async function generateStudyBranch() {
   studyBranchGenerating.value = true
   const prompt = studyBranchInput.value.trim() || undefined
   try {
+    const beforeBranchIds = new Set(
+      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+    )
     await LearnApi.generateBranches(nodeId, prompt)
     studyBranchInput.value = ''
     studyBranchVisible.value = false
-    ui.toast('支线已生成，已显示在左侧继续学习栏', 'success')
+    ui.toast('支线已生成，正在静默生成支线内容…', 'success')
     // 后台刷新数据，不跳转视图，保持当前学习状态
     const studyNodeId = currentStudyNode.value?.id
     await loadTracks(currentTrackId.value)
+    const newBranchNodes = (currentTrack.value?.nodes || [])
+      .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
+    for (const branch of newBranchNodes) {
+      if (!nodeContentCache.value.has(branch.id)) {
+        fetchNodeContent(branch.id).catch(() => {})
+      }
+    }
     if (studyNodeId) {
       learningNodeId.value = studyNodeId
     }
@@ -1379,6 +2048,9 @@ watch(learningNodeId, (newId, oldId) => {
 onMounted(async () => {
   restorePlanConversationFromStorage()
   await loadTracks()
+  loadHeatmap()
+  // 用于 ETA 倒计时的秒级 ticker
+  nowTimer = window.setInterval(() => { nowTick.value = Date.now() }, 1000)
   document.addEventListener('mousemove', onCanvasMouseMove)
   document.addEventListener('mouseup', onCanvasMouseUp)
   document.addEventListener('keydown', keyboardHandler)
@@ -1391,6 +2063,7 @@ watch([planMessages, planOriginalPrompt, planDraft, planReady, planSummary, lock
 }, { deep: true })
 
 onUnmounted(() => {
+  if (nowTimer !== null) { clearInterval(nowTimer); nowTimer = null }
   document.removeEventListener('mousemove', onCanvasMouseMove)
   document.removeEventListener('mouseup', onCanvasMouseUp)
   document.removeEventListener('keydown', keyboardHandler)
@@ -1423,18 +2096,22 @@ onUnmounted(() => {
           <div class="learn-path-stack">
 
               <div
-                v-for="card in pathCards"
+                v-for="card in allPathCards"
                 :key="card.id"
                 class="learn-path-card"
-                :class="{ active: card.active }"
+                :class="{ active: card.active, 'is-draft': card.isDraft }"
                 @click="switchTrack(card)"
                 @contextmenu.prevent="onPathCardRightClick(card, $event)"
               >
 
-              <div class="learn-path-name">{{ card.title }}</div>
+              <div class="learn-path-name">
+                <span v-if="card.isDraft" class="learn-path-draft-tag">草稿</span>
+                {{ card.title }}
+              </div>
               <div class="learn-path-meta">{{ card.subtitle }}</div>
-              <div class="learn-path-progress"><span :style="{ width: `${card.progress}%`, background: 'linear-gradient(90deg,#d18b4f,#f1bf77)' }"></span></div>
-              <div class="learn-path-value">{{ card.progress }}%</div>
+              <div v-if="!card.isDraft" class="learn-path-progress"><span :style="{ width: `${card.progress}%`, background: 'linear-gradient(90deg,#d18b4f,#f1bf77)' }"></span></div>
+              <div v-if="!card.isDraft" class="learn-path-value">{{ card.progress }}%</div>
+              <div v-else class="learn-path-value learn-path-draft-hint">点击继续完善 →</div>
             </div>
           </div>
           <div
@@ -1443,10 +2120,17 @@ onUnmounted(() => {
             :style="{ left: `${pathCardContextMenuPos.x}px`, top: `${pathCardContextMenuPos.y}px`, display: pathCardContextMenuVisible ? 'flex' : 'none' }"
             @click.stop
           >
-            <div class="learn-context-caption">学习目标操作</div>
-            <div class="learn-context-action" @click="restartTrack(contextPathCardId)">↺ 重新学习</div>
-            <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
-            <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            <template v-if="contextPathCardIsDraft">
+              <div class="learn-context-caption">草稿操作</div>
+              <div class="learn-context-action" @click="deleteDraftCard">✕ 删除草稿</div>
+              <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            </template>
+            <template v-else>
+              <div class="learn-context-caption">学习目标操作</div>
+              <div class="learn-context-action" @click="restartTrack(contextPathCardId)">↺ 重新学习</div>
+              <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
+              <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            </template>
           </div>
         </div>
 
@@ -1507,11 +2191,34 @@ onUnmounted(() => {
       </div>
 
       <div class="learn-sb-bottom">
-        <div class="learn-heatmap">
-          <span v-for="(value, index) in heatmapData" :key="index" class="learn-heat-cell" :class="heatClass(value)"></span>
+        <div class="learn-heat-head">
+          <button class="learn-heat-nav" :disabled="heatmapLoading" @click="shiftMonth(-1)" title="上一月">‹</button>
+          <span class="learn-heat-title">{{ viewedMonthLabel }}</span>
+          <button
+            class="learn-heat-nav"
+            :disabled="heatmapLoading || !canGoNextMonth"
+            @click="shiftMonth(1)"
+            title="下一月"
+          >›</button>
+        </div>
+        <!-- 周一-周日表头 -->
+        <div class="learn-heat-weekdays">
+          <span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span>
+        </div>
+        <div class="learn-heatmap learn-heatmap-month">
+          <span
+            v-for="(cell, idx) in monthCells"
+            :key="cell.date || `pad-${idx}`"
+            class="learn-heat-cell"
+            :class="[
+              cell.isPadding ? 'is-padding' : heatClass(cell.count),
+              { 'is-today': cell.isToday }
+            ]"
+            :title="cell.isPadding ? '' : `${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
+          ></span>
         </div>
         <div class="learn-heat-legend">
-          <span>本月打卡</span>
+          <span class="learn-heat-month-summary">本月 {{ monthDoneDays }} 天 · 共 {{ monthTotalCount }} 个</span>
           <div class="learn-heat-legend-scale">
             <span class="off"></span>
             <span class="lv1"></span>
@@ -1520,7 +2227,7 @@ onUnmounted(() => {
             <span class="lv4"></span>
           </div>
         </div>
-        <div class="learn-streak">🔥 连续 7 天打卡</div>
+        <div v-if="heatmapStreak > 0" class="learn-streak">🔥 连续 {{ heatmapStreak }} 天打卡</div>
       </div>
     </aside>
 
@@ -1616,7 +2323,41 @@ onUnmounted(() => {
 
         <!-- 底部固定输入框 -->
         <div class="learn-chat-input-bar">
+          <!-- 附件 chips -->
+          <div v-if="planAttachments.length" class="learn-chat-attachments">
+            <div
+              v-for="att in planAttachments"
+              :key="att.id"
+              class="learn-chat-att-chip"
+              :class="{ 'is-error': att.status === 'error', 'is-uploading': att.status === 'uploading' }"
+              :title="att.error || att.filename"
+            >
+              <img v-if="att.kind === 'image' && att.dataUrl" :src="att.dataUrl" class="learn-chat-att-thumb" />
+              <span v-else class="learn-chat-att-icon">{{ att.kind === 'image' ? '🖼️' : '📄' }}</span>
+              <span class="learn-chat-att-name">{{ att.filename }}</span>
+              <span v-if="att.status === 'uploading'" class="learn-chat-att-status">解析中…</span>
+              <span v-else-if="att.status === 'error'" class="learn-chat-att-status">失败</span>
+              <span v-else-if="att.truncated" class="learn-chat-att-status">已截断</span>
+              <button class="learn-chat-att-remove" @click="removeAttachment(att.id)" title="移除">×</button>
+            </div>
+          </div>
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            :accept="ATTACH_ACCEPT"
+            style="display:none"
+            @change="handleAttachmentsSelected"
+          />
           <div class="learn-chat-input-wrap">
+            <button
+              class="learn-chat-att-btn"
+              :disabled="generatingTrack || confirmingTrack || isStreaming || planAttachments.length >= ATTACH_MAX"
+              :title="planAttachments.length >= ATTACH_MAX ? `最多 ${ATTACH_MAX} 个附件` : '附加文件 / 图片（PDF、Word、TXT、代码、图片）'"
+              @click="openAttachmentPicker"
+            >
+              <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M21.44 11.05L12.25 20.24a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
             <textarea
               v-model="chatInput"
               class="learn-chat-textarea"
@@ -1629,14 +2370,14 @@ onUnmounted(() => {
             ></textarea>
             <button
               class="learn-chat-send-btn"
-              :disabled="generatingTrack || confirmingTrack || isStreaming || !chatInput.trim()"
+              :disabled="generatingTrack || confirmingTrack || isStreaming || hasPendingAttachments || (!chatInput.trim() && !readyAttachmentsForApi.length)"
               @click="sendPlanMessage"
             >
               <svg v-if="!generatingTrack && !isStreaming" viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span v-else class="learn-chat-send-loading"></span>
             </button>
           </div>
-          <div class="learn-chat-input-hint">按 Enter 发送，Shift+Enter 换行</div>
+          <div class="learn-chat-input-hint">按 Enter 发送，Shift+Enter 换行 · 支持 PDF/Word/TXT/代码/图片</div>
         </div>
       </section>
 
@@ -1740,8 +2481,20 @@ onUnmounted(() => {
       </section>
 
       <section v-show="viewMode === 'study'" id="learnStudy" class="learn-study-view">
-        <!-- AI 内容加载中提示 -->
-        <div v-if="nodeContentLoading" class="learn-study-ai-loading">
+        <!-- AI 内容加载中提示（带 ETA 进度） -->
+        <div v-if="studyNodePendingInfo" class="learn-study-ai-loading">
+          <div class="learn-study-ai-loading-inner">
+            <span class="learn-chat-send-loading" style="width:18px;height:18px;border-color:rgba(212,132,74,0.3);border-top-color:var(--al)"></span>
+            <span>
+              内容还在生成中，请稍候…
+              <strong>预计剩余 {{ Math.ceil(studyNodePendingInfo.remaining / 1000) }} 秒</strong>
+            </span>
+          </div>
+          <div class="learn-study-ai-loading-bar">
+            <div class="learn-study-ai-loading-bar-inner" :style="{ width: `${Math.round(studyNodePendingInfo.progress * 100)}%` }"></div>
+          </div>
+        </div>
+        <div v-else-if="nodeContentLoading" class="learn-study-ai-loading">
           <div class="learn-study-ai-loading-inner">
             <span class="learn-chat-send-loading" style="width:18px;height:18px;border-color:rgba(212,132,74,0.3);border-top-color:var(--al)"></span>
             <span>AI 正在为本节点生成专属内容…</span>
@@ -1775,7 +2528,35 @@ onUnmounted(() => {
               <!-- 分节内容 -->
               <div v-for="(section, sIdx) in studyDoc.sections" :key="`section-${sIdx}`" class="learn-study-section">
                 <h3>{{ section.heading }}</h3>
-                <p class="learn-study-section-content">{{ section.content }}</p>
+                <template v-for="block in parseContentBlocks(section.content, `s${sIdx}`)" :key="block.id">
+                  <p v-if="block.type === 'text'" class="learn-study-section-content">{{ block.content }}</p>
+                  <div v-else class="learn-code-block">
+                    <div class="learn-code-block-head">
+                      <span class="learn-code-block-lang">{{ block.language || 'code' }}</span>
+                      <div class="learn-code-block-actions">
+                        <button class="learn-code-block-btn" @click="copyCode(block.content)" title="复制">复制</button>
+                        <button
+                          class="learn-code-block-btn primary"
+                          :disabled="codeBlockAnnotations.get(block.id)?.loading"
+                          @click="explainCodeBlock(block)"
+                          :title="codeBlockAnnotations.get(block.id)?.annotated ? '隐藏 AI 解释' : 'AI 为代码加注释解释'"
+                        >
+                          <span v-if="codeBlockAnnotations.get(block.id)?.loading">解释中…</span>
+                          <span v-else-if="codeBlockAnnotations.get(block.id)?.annotated">隐藏解释</span>
+                          <span v-else>✦ 解释</span>
+                        </button>
+                      </div>
+                    </div>
+                    <pre class="learn-code-block-pre"><code>{{ block.content }}</code></pre>
+                    <div v-if="codeBlockAnnotations.get(block.id)?.annotated" class="learn-code-block-annotated">
+                      <div class="learn-code-block-annotated-label">AI 注释版本</div>
+                      <pre class="learn-code-block-pre"><code>{{ codeBlockAnnotations.get(block.id)!.annotated }}</code></pre>
+                    </div>
+                    <div v-if="codeBlockAnnotations.get(block.id)?.error" class="learn-code-block-error">
+                      {{ codeBlockAnnotations.get(block.id)!.error }}
+                    </div>
+                  </div>
+                </template>
                 <ul v-if="section.keyPoints.length" class="learn-study-keypoints">
                   <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">{{ kp }}</li>
                 </ul>
@@ -1824,6 +2605,136 @@ onUnmounted(() => {
                 <ol>
                   <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">{{ ns }}</li>
                 </ol>
+              </div>
+
+              <!-- 互动 widget（节点 widgetType 不为 none 时自动生成并渲染） -->
+              <div v-if="currentNodeWidgetType !== 'none'" class="learn-study-widget">
+                <div class="learn-study-widget-head">
+                  <h3>
+                    <span v-if="currentNodeWidgetType === 'simulation'">🧪 互动模拟</span>
+                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 思维导图</span>
+                    <span v-else-if="currentNodeWidgetType === 'code'">💻 代码窗口</span>
+                  </h3>
+                  <button
+                    class="btn btn-g btn-sm"
+                    :disabled="currentWidget?.loading"
+                    @click="ensureWidgetForCurrentNode(true)"
+                    :title="currentWidget?.html ? '重新生成' : '生成'"
+                  >{{ currentWidget?.loading ? '生成中…' : (currentWidget?.html ? '↻ 重新生成' : '生成') }}</button>
+                </div>
+                <div v-if="currentWidget?.loading" class="learn-study-widget-loading">
+                  <span class="learn-chat-send-loading" style="width:16px;height:16px;border-color:rgba(212,132,74,0.3);border-top-color:var(--al)"></span>
+                  <span>AI 正在生成互动组件，通常 30-90 秒…</span>
+                </div>
+                <div v-else-if="currentWidget?.error" class="learn-study-widget-error">
+                  {{ currentWidget.error }}（点"重新生成"再试一次）
+                </div>
+                <iframe
+                  v-else-if="currentWidget?.html"
+                  class="learn-study-widget-iframe"
+                  sandbox="allow-scripts allow-pointer-lock"
+                  :srcdoc="currentWidget.html"
+                ></iframe>
+              </div>
+
+              <!-- 测验 Quiz（用户主动生成，不自动） -->
+              <div class="learn-study-quiz">
+                <div class="learn-study-quiz-head">
+                  <h3>📝 测验</h3>
+                  <div class="learn-study-quiz-actions">
+                    <button
+                      v-if="!currentQuiz?.questions.length || currentQuiz.result"
+                      class="btn btn-p btn-sm"
+                      :disabled="currentQuiz?.generating || currentQuiz?.loading"
+                      @click="loadOrGenerateQuiz(currentQuiz?.questions.length ? true : false)"
+                    >
+                      {{ currentQuiz?.generating ? '生成中…' : (currentQuiz?.questions.length ? '↻ 重新生成测验' : '✦ 生成测验') }}
+                    </button>
+                    <button
+                      v-if="currentQuiz?.result"
+                      class="btn btn-g btn-sm"
+                      @click="resetQuiz()"
+                    >重新作答</button>
+                  </div>
+                </div>
+                <div v-if="!currentQuiz?.questions.length && !currentQuiz?.generating && !currentQuiz?.loading" class="learn-study-quiz-empty">
+                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（单选 / 多选 / 简答），帮你检验掌握情况。
+                </div>
+                <div v-if="currentQuiz?.error" class="learn-study-quiz-error">{{ currentQuiz.error }}</div>
+                <div v-if="currentQuiz?.questions.length" class="learn-study-quiz-body">
+                  <div
+                    v-for="(q, qi) in currentQuiz.questions"
+                    :key="q.id"
+                    class="learn-quiz-question"
+                  >
+                    <div class="learn-quiz-stem">
+                      <span class="learn-quiz-index">{{ qi + 1 }}.</span>
+                      <span class="learn-quiz-type">{{ q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答' }}</span>
+                      <span>{{ q.prompt }}</span>
+                    </div>
+                    <!-- 单选 / 多选 -->
+                    <div v-if="q.type !== 'short'" class="learn-quiz-choices">
+                      <label
+                        v-for="(opt, oi) in q.choices"
+                        :key="`${q.id}-c${oi}`"
+                        class="learn-quiz-choice"
+                        :class="{
+                          'is-selected': (currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi),
+                          'is-readonly': !!currentQuiz.result
+                        }"
+                      >
+                        <input
+                          :type="q.type === 'single' ? 'radio' : 'checkbox'"
+                          :name="`quiz-${q.id}`"
+                          :checked="(currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi)"
+                          :disabled="!!currentQuiz.result"
+                          @change="toggleQuizChoice(currentStudyNode!.id, q, oi)"
+                        />
+                        <span class="learn-quiz-choice-letter">{{ String.fromCharCode(65 + oi) }}</span>
+                        <span class="learn-quiz-choice-text">{{ opt }}</span>
+                      </label>
+                    </div>
+                    <!-- 简答 -->
+                    <textarea
+                      v-else
+                      class="learn-quiz-short"
+                      rows="3"
+                      :placeholder="`请用 30-150 字作答…`"
+                      :value="currentQuiz.answers[q.id]?.text || ''"
+                      :disabled="!!currentQuiz.result"
+                      @input="setQuizShortAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
+                    ></textarea>
+                    <!-- 提交后逐题反馈 -->
+                    <template v-if="currentQuiz.result && findQuizBreakdown(q.id)">
+                      <div
+                        class="learn-quiz-feedback"
+                        :class="{ 'is-correct': findQuizBreakdown(q.id)!.correct, 'is-wrong': !findQuizBreakdown(q.id)!.correct }"
+                      >
+                        <div class="learn-quiz-feedback-head">
+                          <span v-if="findQuizBreakdown(q.id)!.correct">✓ 答对</span>
+                          <span v-else>✗ 答错</span>
+                          <span v-if="typeof findQuizBreakdown(q.id)!.partial === 'number'">
+                            （得分 {{ Math.round(findQuizBreakdown(q.id)!.partial! * 100) }}%）
+                          </span>
+                        </div>
+                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer" class="learn-quiz-feedback-ref">
+                          参考答案：{{ findQuizBreakdown(q.id)!.referenceAnswer }}
+                        </div>
+                        <div v-if="findQuizBreakdown(q.id)!.explanation" class="learn-quiz-feedback-explain">
+                          {{ findQuizBreakdown(q.id)!.explanation }}
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                  <div v-if="!currentQuiz.result" class="learn-quiz-submit-bar">
+                    <button class="btn btn-p" :disabled="currentQuiz.submitting" @click="submitQuiz()">
+                      {{ currentQuiz.submitting ? '判分中…' : '提交并查看结果' }}
+                    </button>
+                  </div>
+                  <div v-else class="learn-quiz-result-bar" :class="{ 'is-passed': currentQuiz.result.passed }">
+                    {{ currentQuiz.result.passed ? '🎉 已通过' : '尚未通过' }} · 得分 {{ currentQuiz.result.score }} / 100 · 及格 {{ currentQuiz.result.passScore }}
+                  </div>
+                </div>
               </div>
 
               <!-- 兼容旧格式：如果没有 sections 但有 paragraphs -->
@@ -2135,7 +3046,34 @@ onUnmounted(() => {
   box-shadow: 0 0 0 1px rgba(212, 132, 74, 0.18), 0 16px 40px rgba(0, 0, 0, 0.22);
 }
 
-.learn-path-name { font-size: 13.5px; font-weight: 700; color: var(--tx); margin-bottom: 4px; }
+.learn-path-name { font-size: 13.5px; font-weight: 700; color: var(--tx); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+.learn-path-card.is-draft {
+  border-style: dashed;
+  background: linear-gradient(180deg, rgba(212, 132, 74, 0.08), rgba(212, 132, 74, 0.03));
+  border-color: rgba(212, 132, 74, 0.42);
+}
+.learn-path-card.is-draft.active {
+  border-color: rgba(212, 132, 74, 0.75);
+  box-shadow: 0 0 0 1px rgba(212, 132, 74, 0.18);
+}
+.learn-path-draft-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #d4844a;
+  background: rgba(212, 132, 74, 0.18);
+  letter-spacing: 0.04em;
+}
+.learn-path-draft-hint { color: rgba(212, 132, 74, 0.78); font-weight: 600; }
+:root[data-theme='light'] #page-learn .learn-path-card.is-draft {
+  background: linear-gradient(180deg, rgba(255, 240, 226, .9), rgba(252, 247, 240, .85));
+  border-color: rgba(201, 120, 82, 0.5);
+}
+:root[data-theme='light'] #page-learn .learn-path-draft-tag {
+  color: #b46336;
+  background: rgba(212, 132, 74, 0.18);
+}
 .learn-path-meta { font-size: 10.5px; color: var(--tx3); margin-bottom: 8px; line-height: 1.55; }
 .learn-path-progress { height: 4px; background: rgba(255,255,255,.06); border-radius: 999px; overflow: hidden; margin-bottom: 5px; }
 .learn-path-progress > span { display: block; height: 100%; border-radius: 999px; }
@@ -2143,21 +3081,77 @@ onUnmounted(() => {
 .learn-side-btn { width: 100%; justify-content: center; height: 36px; border-radius: 12px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
 
 .learn-sb-bottom {
-  padding: 10px 10px 12px;
+  padding: 8px 10px 10px;
   border-top: 0.5px solid var(--bd);
   background: linear-gradient(180deg, rgba(255,255,255,.01), rgba(255,255,255,.015));
 }
 
-.learn-heatmap { display: grid; grid-template-columns: repeat(15, 9px); grid-template-rows: repeat(2, 9px); gap: 3px; }
+.learn-heat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.learn-heat-title { font-size: 11.5px; color: var(--tx); font-weight: 600; flex: 1; text-align: center; }
+.learn-heat-nav {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255,255,255,0.05);
+  color: var(--tx2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, color .12s;
+}
+.learn-heat-nav:hover:not(:disabled) { background: rgba(212, 132, 74, 0.18); color: var(--al); }
+.learn-heat-nav:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.learn-heat-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.learn-heat-weekdays span {
+  text-align: center;
+  font-size: 9.5px;
+  color: var(--tx3);
+  line-height: 1;
+}
+
+/* 月历模式：7 列 × 多行；方块大、紧贴 */
+.learn-heatmap-month {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 2px;
+  width: 100%;
+}
+.learn-heatmap-month .learn-heat-cell {
+  /* 比例 1.25:1，方块比正方形宽一点 */
+  aspect-ratio: 1.25 / 1;
+  width: 100%;
+}
 .learn-heat-cell,
 .learn-heat-legend-scale span {
-  width: 9px;
-  height: 9px;
   border-radius: 3px;
-  display: inline-block;
   background: #2a2521;
   border: 0.5px solid rgba(255,255,255,.04);
+  cursor: default;
+  transition: transform .12s;
+  min-width: 0;
 }
+.learn-heat-cell.is-padding { background: transparent; border-color: transparent; }
+.learn-heat-legend-scale span { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+.learn-heat-month-summary { font-size: 10px; color: var(--tx3); flex: 1; }
+.learn-heat-cell:hover { transform: scale(1.18); border-color: rgba(212, 132, 74, 0.6); }
+.learn-heat-cell.is-today { outline: 1px solid rgba(212, 132, 74, 0.7); outline-offset: 1px; }
 .learn-heat-cell.lv1,
 .learn-heat-legend-scale span.lv1 { background: #243429; border-color: rgba(116,196,118,.12); }
 .learn-heat-cell.lv2,
@@ -2166,9 +3160,10 @@ onUnmounted(() => {
 .learn-heat-legend-scale span.lv3 { background: #4f8d58; border-color: rgba(162,233,166,.22); }
 .learn-heat-cell.lv4,
 .learn-heat-legend-scale span.lv4 { background: #7dcb83; border-color: rgba(196,255,198,.28); }
-.learn-heat-legend { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; font-size: 10px; color: var(--tx3); }
-.learn-heat-legend-scale { display: flex; align-items: center; gap: 3px; }
-.learn-streak { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: 11px; margin-top: 10px; }
+.learn-heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 6px; font-size: 9.5px; color: var(--tx3); }
+.learn-heat-legend-scale { display: flex; align-items: center; gap: 2px; }
+.learn-streak { display: flex; align-items: center; gap: 5px; color: var(--tx2); font-size: 10.5px; margin-top: 6px; }
+.learn-streak-empty { color: var(--tx3); }
 
 .learn-main {
   flex: 1;
@@ -2339,25 +3334,127 @@ onUnmounted(() => {
   40% { transform: scale(1.2); opacity: 1; }
 }
 
-/* 底部固定输入框 */
+/* 底部固定输入框 —— Claude 风格的极简输入条（无背景块） */
 .learn-chat-input-bar {
   flex-shrink: 0;
-  padding: 12px 24px 16px;
-  border-top: 0.5px solid rgba(255,255,255,0.06);
-  background: var(--bg);
+  padding: 8px 24px 18px;
+  background: transparent;
+  border-top: none;
 }
 .learn-chat-input-wrap {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
-  background: var(--s2);
-  border: 0.5px solid rgba(255,255,255,0.1);
+  gap: 8px;
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.10);
   border-radius: 16px;
-  padding: 10px 12px 10px 16px;
-  transition: border-color 0.15s;
+  padding: 10px 10px 10px 10px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  max-width: 820px;
+  margin: 0 auto;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.02) inset;
+}
+
+/* 附件 chips */
+.learn-chat-attachments {
+  max-width: 820px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.learn-chat-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.05);
+  border: 0.5px solid rgba(255,255,255,0.10);
+  font-size: 12px;
+  color: var(--tx2);
+  max-width: 260px;
+}
+.learn-chat-att-chip.is-error {
+  background: rgba(232, 137, 106, 0.10);
+  border-color: rgba(232, 137, 106, 0.32);
+  color: #e8896a;
+}
+.learn-chat-att-chip.is-uploading { opacity: 0.85; }
+.learn-chat-att-icon { font-size: 14px; line-height: 1; }
+.learn-chat-att-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.learn-chat-att-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+.learn-chat-att-status {
+  font-size: 10.5px;
+  color: var(--tx3);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.04);
+}
+.learn-chat-att-remove {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255,255,255,0.06);
+  color: var(--tx2);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.learn-chat-att-remove:hover { background: rgba(232, 137, 106, 0.2); color: #e8896a; }
+.learn-chat-att-btn {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tx2);
+  transition: all 0.15s;
+}
+.learn-chat-att-btn:hover:not(:disabled) { background: rgba(255,255,255,0.06); color: var(--tx); }
+.learn-chat-att-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+:root[data-theme='light'] #page-learn .learn-chat-att-chip {
+  background: rgba(255,255,255,0.65);
+  border-color: rgba(112, 101, 89, 0.18);
+  color: #5a4e3e;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-status {
+  background: rgba(112, 101, 89, 0.08);
+  color: #8a7868;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-remove {
+  background: rgba(112, 101, 89, 0.10);
+  color: #8a7868;
+}
+:root[data-theme='light'] #page-learn .learn-chat-att-btn:hover:not(:disabled) {
+  background: rgba(112, 101, 89, 0.10);
+  color: #5a4e3e;
 }
 .learn-chat-input-wrap:focus-within {
-  border-color: rgba(212, 132, 74, 0.5);
+  border-color: rgba(212, 132, 74, 0.55);
+  box-shadow: 0 0 0 2px rgba(212, 132, 74, 0.10);
 }
 .learn-chat-textarea {
   flex: 1;
@@ -2401,7 +3498,16 @@ onUnmounted(() => {
   animation: spin 0.7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.learn-chat-input-hint { font-size: 11px; color: var(--tx3); margin-top: 7px; text-align: center; }
+.learn-chat-input-hint { font-size: 11px; color: var(--tx3); margin-top: 7px; text-align: center; max-width: 820px; margin-left: auto; margin-right: auto; }
+:root[data-theme='light'] #page-learn .learn-chat-input-wrap {
+  background: rgba(255,255,255,.55);
+  border-color: rgba(112, 101, 89, 0.22);
+  box-shadow: 0 2px 14px rgba(112,101,89,.06);
+}
+:root[data-theme='light'] #page-learn .learn-chat-input-wrap:focus-within {
+  border-color: rgba(201, 120, 82, 0.55);
+  box-shadow: 0 0 0 2px rgba(201, 120, 82, 0.12);
+}
 
 /* 学习路径草案卡片 */
 .learn-plan-draft {
@@ -2640,6 +3746,20 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--al);
 }
+.learn-study-ai-loading-inner strong { font-weight: 700; margin-left: 4px; }
+.learn-study-ai-loading-bar {
+  max-width: 380px;
+  margin-top: 6px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(212, 132, 74, 0.12);
+  overflow: hidden;
+}
+.learn-study-ai-loading-bar-inner {
+  height: 100%;
+  background: linear-gradient(90deg, rgba(212,132,74,.4), rgba(212,132,74,.92));
+  transition: width 0.4s ease-out;
+}
 .learn-study-shell { max-width: 940px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 18px; }
 .learn-study-header { padding: 10px 2px 0; }
 .learn-study-topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -2666,6 +3786,102 @@ onUnmounted(() => {
 .learn-study-overview-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
 .learn-study-section { margin-bottom: 24px; }
 .learn-study-section-content { white-space: pre-wrap; font-size: 14px; color: var(--tx2); line-height: 2; margin: 0 0 12px; }
+
+/* 代码块 */
+.learn-code-block {
+  margin: 12px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #161310;
+  border: 0.5px solid rgba(255,255,255,.06);
+}
+.learn-code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(255,255,255,.025);
+  border-bottom: 0.5px solid rgba(255,255,255,.04);
+}
+.learn-code-block-lang {
+  font-size: 10.5px;
+  color: var(--tx3);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.learn-code-block-actions { display: flex; gap: 6px; }
+.learn-code-block-btn {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(255,255,255,.06);
+  color: var(--tx2);
+  border: 0.5px solid rgba(255,255,255,.06);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.learn-code-block-btn:hover { background: rgba(255,255,255,.10); color: var(--tx); }
+.learn-code-block-btn.primary {
+  background: rgba(212, 132, 74, 0.18);
+  color: #f0b079;
+  border-color: rgba(212, 132, 74, 0.32);
+}
+.learn-code-block-btn.primary:hover { background: rgba(212, 132, 74, 0.28); }
+.learn-code-block-btn:disabled { opacity: .6; cursor: progress; }
+.learn-code-block-pre {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #e6dfd6;
+  background: transparent;
+  overflow-x: auto;
+  white-space: pre;
+}
+.learn-code-block-annotated {
+  border-top: 0.5px dashed rgba(212, 132, 74, 0.32);
+  background: rgba(212, 132, 74, 0.04);
+}
+.learn-code-block-annotated-label {
+  font-size: 10px;
+  color: rgba(212, 132, 74, 0.85);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 6px 12px 0;
+}
+.learn-code-block-error {
+  padding: 8px 12px;
+  font-size: 11px;
+  color: #e8896a;
+  background: rgba(232, 137, 106, 0.08);
+}
+:root[data-theme='light'] #page-learn .learn-code-block {
+  background: #faf6f1;
+  border-color: rgba(112, 101, 89, 0.18);
+}
+:root[data-theme='light'] #page-learn .learn-code-block-head {
+  background: rgba(112, 101, 89, 0.04);
+  border-bottom-color: rgba(112, 101, 89, 0.10);
+}
+:root[data-theme='light'] #page-learn .learn-code-block-pre {
+  color: #3a342c;
+}
+:root[data-theme='light'] #page-learn .learn-code-block-btn {
+  background: rgba(112, 101, 89, 0.07);
+  border-color: rgba(112, 101, 89, 0.16);
+  color: #6a5a48;
+}
+:root[data-theme='light'] #page-learn .learn-code-block-btn:hover { background: rgba(112, 101, 89, 0.13); }
+:root[data-theme='light'] #page-learn .learn-code-block-btn.primary {
+  background: rgba(212, 132, 74, 0.16);
+  color: #b46336;
+  border-color: rgba(201, 120, 82, 0.32);
+}
+:root[data-theme='light'] #page-learn .learn-code-block-annotated {
+  background: rgba(212, 132, 74, 0.06);
+  border-top-color: rgba(201, 120, 82, 0.32);
+}
 .learn-study-keypoints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 .learn-study-keypoints li { font-size: 13px; color: var(--tx2); line-height: 1.7; padding: 4px 0; border-bottom: 0.5px dashed rgba(255,255,255,.06); }
 .learn-study-exercises { margin-top: 28px; }
@@ -2686,6 +3902,100 @@ onUnmounted(() => {
 .learn-study-nextsteps { margin-top: 24px; }
 .learn-study-nextsteps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-nextsteps li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+
+/* 互动 widget */
+.learn-study-widget { margin-top: 28px; padding: 16px; border-radius: 14px; background: rgba(212, 132, 74, 0.05); border: 0.5px solid rgba(212, 132, 74, 0.18); }
+.learn-study-widget-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.learn-study-widget-head h3 { margin: 0; font-size: 14.5px; color: var(--tx); }
+.learn-study-widget-loading, .learn-study-widget-error {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px; border-radius: 10px;
+  background: rgba(255,255,255,0.03); border: 0.5px dashed rgba(255,255,255,0.08);
+  font-size: 12.5px; color: var(--tx2);
+}
+.learn-study-widget-error { color: #e8896a; border-color: rgba(232,137,106,.28); background: rgba(232,137,106,.06); }
+.learn-study-widget-iframe {
+  display: block; width: 100%; min-height: 460px;
+  border: 0; border-radius: 10px; background: #ffffff;
+}
+
+/* Quiz */
+.learn-study-quiz { margin-top: 28px; padding: 18px; border-radius: 14px; background: rgba(255,255,255,0.025); border: 0.5px solid rgba(255,255,255,0.06); }
+.learn-study-quiz-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 12px; flex-wrap: wrap; }
+.learn-study-quiz-head h3 { margin: 0; font-size: 14.5px; color: var(--tx); }
+.learn-study-quiz-actions { display: flex; gap: 8px; }
+.learn-study-quiz-empty { font-size: 12.5px; color: var(--tx3); line-height: 1.75; padding: 10px 0; }
+.learn-study-quiz-error { padding: 10px 12px; border-radius: 8px; background: rgba(232,137,106,.08); color: #e8896a; font-size: 12px; }
+.learn-study-quiz-body { display: flex; flex-direction: column; gap: 18px; margin-top: 6px; }
+.learn-quiz-question { padding: 14px; border-radius: 12px; background: rgba(255,255,255,0.02); border: 0.5px solid rgba(255,255,255,0.05); }
+.learn-quiz-stem { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; color: var(--tx); line-height: 1.65; margin-bottom: 10px; flex-wrap: wrap; }
+.learn-quiz-index { color: var(--al); font-weight: 700; }
+.learn-quiz-type { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: rgba(212,132,74,.18); color: #f0b079; letter-spacing: .04em; }
+.learn-quiz-choices { display: flex; flex-direction: column; gap: 8px; }
+.learn-quiz-choice {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 9px 12px; border-radius: 10px;
+  background: rgba(255,255,255,0.02); border: 0.5px solid rgba(255,255,255,0.06);
+  cursor: pointer; transition: background .12s, border-color .12s;
+  font-size: 13px; color: var(--tx2);
+}
+.learn-quiz-choice:hover:not(.is-readonly) { background: rgba(212,132,74,.08); border-color: rgba(212,132,74,.22); }
+.learn-quiz-choice.is-selected { background: rgba(212,132,74,.16); border-color: rgba(212,132,74,.55); color: var(--tx); }
+.learn-quiz-choice.is-readonly { cursor: default; }
+.learn-quiz-choice input { margin-top: 3px; accent-color: var(--al); }
+.learn-quiz-choice-letter { font-weight: 700; color: var(--tx); min-width: 16px; }
+.learn-quiz-choice-text { line-height: 1.6; }
+.learn-quiz-short {
+  width: 100%; min-height: 70px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255,255,255,0.03); border: 0.5px solid rgba(255,255,255,0.08);
+  color: var(--tx); font-size: 13px; line-height: 1.65; resize: vertical; font-family: inherit;
+}
+.learn-quiz-short:focus { outline: none; border-color: rgba(212,132,74,.55); }
+.learn-quiz-short:disabled { opacity: 0.85; }
+.learn-quiz-feedback {
+  margin-top: 10px; padding: 9px 12px; border-radius: 9px;
+  font-size: 12px; line-height: 1.7;
+}
+.learn-quiz-feedback.is-correct { background: rgba(91,171,110,.10); border: 0.5px solid rgba(91,171,110,.25); color: #9ee6b0; }
+.learn-quiz-feedback.is-wrong { background: rgba(232,137,106,.08); border: 0.5px solid rgba(232,137,106,.20); color: #e8896a; }
+.learn-quiz-feedback-head { font-weight: 700; margin-bottom: 4px; }
+.learn-quiz-feedback-ref, .learn-quiz-feedback-explain { color: var(--tx2); margin-top: 4px; }
+.learn-quiz-submit-bar { display: flex; justify-content: flex-end; padding-top: 4px; }
+.learn-quiz-result-bar {
+  padding: 12px 14px; border-radius: 10px;
+  background: rgba(232,137,106,.08); border: 0.5px solid rgba(232,137,106,.18);
+  font-size: 13.5px; color: var(--tx); font-weight: 600; text-align: center;
+}
+.learn-quiz-result-bar.is-passed { background: rgba(91,171,110,.10); border-color: rgba(91,171,110,.32); }
+
+:root[data-theme='light'] #page-learn .learn-study-widget {
+  background: rgba(255, 245, 234, .65);
+  border-color: rgba(201, 120, 82, 0.22);
+}
+:root[data-theme='light'] #page-learn .learn-study-widget-loading,
+:root[data-theme='light'] #page-learn .learn-study-quiz {
+  background: rgba(255,255,255,.6);
+  border-color: rgba(112, 101, 89, 0.16);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-question {
+  background: rgba(255,255,255,.7);
+  border-color: rgba(112, 101, 89, 0.12);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-choice {
+  background: rgba(255,255,255,.7);
+  border-color: rgba(112, 101, 89, 0.12);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-choice.is-selected {
+  background: rgba(212,132,74,.16);
+  border-color: rgba(201, 120, 82, 0.55);
+}
+:root[data-theme='light'] #page-learn .learn-quiz-short {
+  background: rgba(255,255,255,.75);
+  border-color: rgba(112, 101, 89, 0.18);
+  color: #3a342c;
+}
+:root[data-theme='light'] #page-learn .learn-quiz-feedback.is-correct { color: #2f6b3d; background: rgba(91,171,110,.12); }
+:root[data-theme='light'] #page-learn .learn-quiz-feedback.is-wrong { color: #b14a2e; background: rgba(232,137,106,.10); }
 
 .learn-study-resource-board { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 0.5px solid rgba(255,255,255,.08); }
 .learn-resource-group { display: flex; flex-direction: column; gap: 10px; }

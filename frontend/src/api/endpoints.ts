@@ -232,8 +232,52 @@ export const LearnApi = {
     apiPost<LearnProposeResponse>('/learn/tracks/propose', body),
   confirmTrack: (body: { originalPrompt: string; conversationSummary?: string; plan: LearnPlanDraft }) =>
     apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
+  deleteTrack: (id: string) => apiDelete<{ ok: boolean }>(`/learn/tracks/${id}`),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`),
+  heatmap: (params: { days?: number; from?: string; to?: string } = {}) => {
+    const tzOffsetMin = new Date().getTimezoneOffset()
+    const qs: string[] = [`tzOffsetMin=${tzOffsetMin}`]
+    if (params.from && params.to) {
+      qs.push(`from=${params.from}`, `to=${params.to}`)
+    } else {
+      qs.push(`days=${params.days ?? 35}`)
+    }
+    return apiGet<{ todayKey: string; streak: number; items: Array<{ date: string; count: number }> }>(
+      `/learn/heatmap?${qs.join('&')}`
+    )
+  },
+  // ── Quiz ──
+  getNodeQuiz: (nodeId: string) =>
+    apiGet<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz`),
+  generateNodeQuiz: (nodeId: string) =>
+    apiPost<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz/generate`, {}),
+  submitQuizAttempt: (nodeId: string, body: {
+    answers: Array<{ questionId: string; selectedIndexes?: number[]; text?: string }>
+    durationMs?: number
+  }) =>
+    apiPost<{ score: number; passed: boolean; passScore: number; breakdown: Array<{ questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }> }>(`/learn/nodes/${nodeId}/quiz/attempt`, body),
+
+  // ── Widget（互动 HTML / 流程图 / 代码窗口） ──
+  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
+    apiPost<{ widgetType: string; html: string; widgetConfig: any; teacherActions: any }>(`/learn/nodes/${nodeId}/widget`, body),
+
+  extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {
+    const form = new FormData()
+    form.append('file', file)
+    const token = localStorage.getItem('kapibala.accessToken') || ''
+    const res = await fetch(`${(import.meta.env.VITE_API_BASE || '/api')}/learn/attachments/extract`, {
+      method: 'POST',
+      body: form,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include'
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data?.error || `附件解析失败 (${res.status})`)
+    }
+    return res.json()
+  },
   proposeStreamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`,
   nodeContentUrl: (id: string) => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${id}/content`
 }

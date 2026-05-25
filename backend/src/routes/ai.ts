@@ -421,4 +421,60 @@ export function registerAiRoutes(app: FastifyInstance) {
       try { reply.raw.end() } catch { /* ignore */ }
     }
   })
+
+  // ── AI 模型市场（公开接口，展示社区上传并审核通过的模型） ─────────────────────────────────
+  app.get('/ai/market/models', { preHandler: app.optionalAuth }, async (req) => {
+    const q = req.query as { page?: string; pageSize?: string; tag?: string; kw?: string; framework?: string; modality?: string }
+    const page = Math.max(1, parseInt(q.page || '1'))
+    const pageSize = Math.min(50, Math.max(1, parseInt(q.pageSize || '20')))
+    const skip = (page - 1) * pageSize
+    // 只返回审核通过的模型（通过 SearchProjection.visibility=PUBLIC 判断）
+    const approvedProjections = await app.prisma.searchProjection.findMany({
+      where: {
+        sourceType: 'model',
+        visibility: 'PUBLIC',
+        ...(q.tag ? { tags: { has: q.tag } } : {}),
+        ...(q.kw ? { OR: [{ title: { contains: q.kw, mode: 'insensitive' } }, { excerpt: { contains: q.kw, mode: 'insensitive' } }] } : {}),
+      },
+      select: { sourceId: true },
+      orderBy: { updatedAt: 'desc' },
+    })
+    const approvedIds = approvedProjections.map(p => p.sourceId)
+    const modelWhere: any = {
+      id: approvedIds.length ? { in: approvedIds } : { in: [] },
+      ...(q.framework ? { framework: { contains: q.framework, mode: 'insensitive' } } : {}),
+      ...(q.modality ? { modality: q.modality } : {}),
+    }
+    const [total, items] = await Promise.all([
+      app.prisma.model.count({ where: modelWhere }),
+      app.prisma.model.findMany({
+        where: modelWhere,
+        skip,
+        take: pageSize,
+        include: { author: { select: { id: true, username: true, nickname: true, avatar: true } } },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ])
+    return {
+      total,
+      page,
+      pageSize,
+      hasMore: page * pageSize < total,
+      items: items.map((m) => ({
+        id: m.id,
+        name: m.name,
+        displayName: m.displayName,
+        description: m.description,
+        framework: m.framework,
+        license: m.license,
+        tags: m.tags,
+        modality: m.modality,
+        parameters: m.parameters,
+        downloads: m.downloadsCount,
+        likes: m.likesCount,
+        createdAt: m.createdAt,
+        author: m.author ? { id: m.author.id, username: m.author.username, nickname: m.author.nickname, avatar: m.author.avatar } : null,
+      })),
+    }
+  })
 }

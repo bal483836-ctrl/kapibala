@@ -457,6 +457,102 @@ async function getHistory(app: FastifyInstance, userId: string, take: number, _t
 }
 
 export function registerUserRoutes(app: FastifyInstance) {
+  // GET /users/me - 获取当前登录用户信息（兼容 /auth/me）
+  app.get('/users/me', { preHandler: app.authenticate }, async (req) => {
+    const user = await app.prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      include: { _count: { select: { followers: true, follows: true } } }
+    })
+    if (!user || user.deletedAt) throw app.httpErrors.notFound('用户不存在')
+    return {
+      ...publicUser(user),
+      followers: user._count.followers,
+      followersCount: user._count.followers,
+      following: user._count.follows,
+      followingCount: user._count.follows,
+    }
+  })
+
+  // PATCH /users/me - 更新个人信息（兼容 PUT）
+  app.patch('/users/me', { preHandler: app.authenticate }, async (req) => {
+    const body = z.object({
+      nickname: z.string().min(1).max(30).optional(),
+      bio: z.string().max(400).optional(),
+      avatar: z.string().max(500).optional(),
+      headline: z.string().max(120).optional(),
+      website: z.string().max(200).optional(),
+      github: z.string().max(200).optional(),
+      location: z.string().max(120).optional(),
+      avatarColor: z.string().max(200).optional(),
+      coverImage: z.string().max(500).optional(),
+      tags: z.array(z.string()).max(10).optional()
+    }).parse(req.body)
+    const u = await app.prisma.user.update({ where: { id: req.user!.sub }, data: body })
+    return publicUser(u)
+  })
+
+  // GET /users/me/following - 获取关注列表（兼容 /users/me/follows?tab=following）
+  app.get('/users/me/following', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const items = await app.prisma.follow.findMany({
+      where: { fromUserId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        toUser: {
+          include: {
+            _count: { select: { posts: true, followers: true, follows: true } }
+          }
+        }
+      }
+    })
+    return {
+      total: items.length,
+      items: items.map((item) => ({
+        ...publicUser(item.toUser),
+        followers: item.toUser._count.followers,
+        following: item.toUser._count.follows,
+        postsCount: item.toUser._count.posts,
+        isFollowing: true,
+        followedAt: item.createdAt
+      }))
+    }
+  })
+
+  // GET /users/me/followers - 获取粉丝列表
+  app.get('/users/me/followers', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const items = await app.prisma.follow.findMany({
+      where: { toUserId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        fromUser: {
+          include: {
+            _count: { select: { posts: true, followers: true, follows: true } }
+          }
+        }
+      }
+    })
+    const followingIds = new Set(
+      (await app.prisma.follow.findMany({
+        where: { fromUserId: userId, toUserId: { in: items.map((item) => item.fromUserId) } },
+        select: { toUserId: true }
+      })).map((item) => item.toUserId)
+    )
+    return {
+      total: items.length,
+      items: items.map((item) => ({
+        ...publicUser(item.fromUser),
+        followers: item.fromUser._count.followers,
+        following: item.fromUser._count.follows,
+        postsCount: item.fromUser._count.posts,
+        isFollowing: followingIds.has(item.fromUserId),
+        followedAt: item.createdAt
+      }))
+    }
+  })
+
   app.get('/users/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const [user, postsCount, likesAggregate] = await Promise.all([

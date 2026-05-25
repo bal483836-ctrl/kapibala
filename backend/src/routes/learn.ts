@@ -31,6 +31,18 @@ const chatMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000)
 })
 
+// 用户在规划对话中带上的附件（前端把已抽取的文本或图片 dataUrl 一起发上来）
+const attachmentSchema = z.object({
+  kind: z.enum(['text', 'image']),
+  filename: z.string().trim().max(200).optional(),
+  // 文本附件：已在前端抽好（最大 ~60k 字符，约 15k tokens 上限保护）
+  text: z.string().max(60_000).optional(),
+  // 图片附件：data:image/...;base64,xxx 形式
+  dataUrl: z.string().max(8_000_000).optional()
+}).refine((v) => (v.kind === 'text' && typeof v.text === 'string') || (v.kind === 'image' && typeof v.dataUrl === 'string'), {
+  message: 'attachment 缺少必需字段'
+})
+
 const lockedNodeSchema = z.object({
   title: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500).optional().default(''),
@@ -41,7 +53,8 @@ const lockedNodeSchema = z.object({
 const proposeTrackBody = z.object({
   prompt: z.string().trim().min(1).max(300).optional(),
   messages: z.array(chatMessageSchema).max(20).optional(),
-  lockedNodes: z.array(lockedNodeSchema).max(20).optional()
+  lockedNodes: z.array(lockedNodeSchema).max(20).optional(),
+  attachments: z.array(attachmentSchema).max(5).optional()
 }).refine((value) => {
   const hasPrompt = typeof value.prompt === 'string' && value.prompt.length > 0
   const hasMessages = Array.isArray(value.messages) && value.messages.length > 0
@@ -227,11 +240,23 @@ async function buildTrackPlan(app: FastifyInstance, userId: string, prompt: stri
 const PROPOSE_SYSTEM_PROMPT =
   '你是 Kapibala 学习路径规划助手，通过多轮对话帮助用户确定学习目标并规划学习路径。请遵循以下要求：\n' +
   '\n' +
+  '## 附件处理\n' +
+  '- 用户消息中可能携带附件：\n' +
+  '  1. 文本附件以 `---\n[附件文件：xxx]\n...内容...\n[/附件文件]\n---` 的形式注入在用户消息开头（来自 PDF / Word / TXT / 代码 / md 等）\n' +
+  '  2. 图片附件以多模态形式直接附在消息上（请实际查看图片内容）\n' +
+  '- 附件代表用户希望基于此规划学习路径或提供学习背景（例如：简历、已有笔记、教学大纲、代码仓库截图、教材截图等）\n' +
+  '- 主动从附件中提取关键信息（用户基础、已掌握内容、想深入的方向、领域术语等）来定制 title 与 nodes，不要让附件白送\n' +
+  '- 但仍然遵守首句权重规则：title 围绕用户**文本**最早出现的具体学习对象命名；附件用于补充背景与细化方向\n' +
+  '\n' +
   '## 对话策略\n' +
-  '1. 第一轮对话时，仔细理解用户描述的学习目标。如果信息不足以生成高质量路径，必须在 reply 中反问用户（例如：当前基础、学习目的、每天可投入时间、偏好理论还是实践等），此时 ready 设为 false，不输出 nodes。\n' +
-  '2. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户“我已经收集到足够信息，可以为你生成学习目标树了”，同时输出完整的 nodes。\n' +
-  '3. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
-  '4. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
+  '1. 第一轮对话时，仔细理解用户描述的学习目标。若信息不足以生成高质量路径，必须在 reply 中反问，此时 ready 设为 false，不输出 nodes。\n' +
+  '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，每天 1 小时"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
+  '3. **不要在已经回答过的问题上重复反问**。回顾全部对话历史，确认哪些信息（基础、目标、时间、偏好）已经获取，仅就缺失项发问。\n' +
+  '4. 反问问题要"具体、收敛、可选项化"：不要问"你想怎么学"这种开放问题；优先给出 2-3 个选项让用户挑（例如"你想偏理论还是偏实战？A 理论为主 / B 实战为主 / C 平衡"）。\n' +
+  '5. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户"我已经收集到足够信息，可以为你生成学习目标树了"，同时输出完整的 nodes。\n' +
+  '6. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
+  '7. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
+  '8. 用户若用"嗯/好/可以/随便"等模糊回应，主动给出默认建议并询问是否接受，而不是再次反问。\n' +
   '\n' +
   '## 输出格式（极其重要）\n' +
   '**每一轮回复（不管是第一轮、反问轮、还是最终给出方案）都必须只输出 JSON，绝对不能输出任何 JSON 以外的文字、解释、思考过程或 Markdown。**\n' +
@@ -269,6 +294,63 @@ function extractReplyFromAi(responseText: string, parsed: any): string {
     .replace(/\s+/g, ' ')
     .trim()
   return cleaned.slice(0, 800)
+}
+
+type ProposeAttachment = z.infer<typeof attachmentSchema>
+
+// 把文本附件（PDF/DOC/TXT/MD/代码已在前端抽好的文本）注入到最后一条 user 消息里
+// 图片附件留给单独的 multimodal 构造步骤
+function injectTextAttachments(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  attachments: ProposeAttachment[]
+) {
+  const textAtts = attachments.filter((a) => a.kind === 'text' && a.text)
+  if (!textAtts.length) return messages
+  const result = messages.map((m) => ({ ...m }))
+  // 找到最后一条 user 消息，把附件内容拼在它前面（用 fence 标记便于模型识别）
+  for (let i = result.length - 1; i >= 0; i--) {
+    if (result[i].role === 'user') {
+      const fenced = textAtts.map((att) => {
+        const label = att.filename || 'attachment'
+        const text = (att.text || '').trim()
+        return `---\n[附件文件：${label}]\n${text}\n[/附件文件]\n---`
+      }).join('\n')
+      result[i].content = `${fenced}\n\n${result[i].content}`
+      return result
+    }
+  }
+  return result
+}
+
+// 构造支持图片的多模态消息数组（OpenAI Chat Completions vision 格式）
+// 最后一条 user 消息变成 content: [{type:'text',text}, {type:'image_url',image_url:{url}}, ...]
+function buildMultimodalMessages(
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+  imageAttachments: ProposeAttachment[]
+): any[] {
+  const result: any[] = messages.map((m) => ({ ...m }))
+  for (let i = result.length - 1; i >= 0; i--) {
+    if (result[i].role === 'user') {
+      const textPart = { type: 'text', text: result[i].content }
+      const imageParts = imageAttachments
+        .filter((a) => a.kind === 'image' && a.dataUrl)
+        .map((a) => ({ type: 'image_url', image_url: { url: a.dataUrl as string } }))
+      result[i] = { role: 'user', content: [textPart, ...imageParts] }
+      return result
+    }
+  }
+  // 没有 user 消息（理论上不会发生）—— 把图片附在新建 user 消息上
+  result.push({
+    role: 'user',
+    content: [
+      { type: 'text', text: '请基于以下图片帮我规划学习路径。' },
+      ...imageAttachments.filter((a) => a.kind === 'image' && a.dataUrl).map((a) => ({
+        type: 'image_url',
+        image_url: { url: a.dataUrl as string }
+      }))
+    ]
+  })
+  return result
 }
 
 function buildLockedNodesInstruction(locked?: PlannedNode[]): string {
@@ -314,23 +396,37 @@ async function buildProposedTrack(
   app: FastifyInstance,
   userId: string,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  lockedNodes?: PlannedNode[]
+  lockedNodes?: PlannedNode[],
+  attachments?: ProposeAttachment[]
 ): Promise<ProposedTrack> {
   const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.content?.trim() || ''
   const fallback = fallbackProposeTrack(lastUser)
 
-  const chatMessages = buildProposeMessages(messages, lockedNodes)
+  const atts = attachments || []
+  const messagesWithText = atts.length ? injectTextAttachments(messages, atts) : messages
+  const baseChatMessages = buildProposeMessages(messagesWithText, lockedNodes)
+  const imageAtts = atts.filter((a) => a.kind === 'image' && a.dataUrl)
+  const hasImages = imageAtts.length > 0
+  // 含图片时强制走 OpenAI vision；模型 hint 'gpt-4o-mini' 命中 OpenAI 提供商
+  const modelHint = hasImages ? 'gpt-4o-mini' : undefined
+  const chatMessages: any[] = hasImages
+    ? buildMultimodalMessages(baseChatMessages, imageAtts)
+    : baseChatMessages
+  // 含图片时 content 是数组；为路由估算只取文本部分
+  const taskInputForRoute = baseChatMessages.map((message) => message.content).join('\n')
   const expectedRoute = resolveModelRoute({
     scene: 'chat',
-    taskInput: chatMessages.map((message) => message.content).join('\n')
+    modelHint,
+    taskInput: taskInputForRoute
   })
-  const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+  // 多模态时仅按文本部分估算 token，避免对 content 数组使用 join 产生噪声
+  const estimatedInputTokens = estimateMessagesTokens(baseChatMessages)
   const startedAt = Date.now()
 
   await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
 
   try {
-    const result = await routeChatResult(chatMessages, undefined, 'chat')
+    const result = await routeChatResult(chatMessages, modelHint, 'chat')
     const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
 
     await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
@@ -339,7 +435,7 @@ async function buildProposedTrack(
       userId,
       provider: result.route.providerId,
       model: result.route.model,
-      messages: chatMessages,
+      messages: baseChatMessages,
       responseText: result.text,
       scene: 'chat',
       source: 'learn.track.propose',
@@ -396,7 +492,7 @@ async function buildProposedTrack(
       userId,
       provider: expectedRoute.providerId,
       model: expectedRoute.model,
-      messages: chatMessages,
+      messages: baseChatMessages,
       scene: 'chat',
       source: 'learn.track.propose',
       latencyMs: Date.now() - startedAt,
@@ -505,17 +601,127 @@ function mapTrackWithProgress(track: any, progressMap: Map<string, { done: boole
   }
 }
 
+// 把一段 Buffer 按 mimeType / 文件名扩展名解析成纯文本
+async function extractTextFromBuffer(buffer: Buffer, mimeType: string, filename: string): Promise<string> {
+  const ext = (filename.match(/\.([a-zA-Z0-9]+)$/)?.[1] || '').toLowerCase()
+  const mt = (mimeType || '').toLowerCase()
+
+  // 纯文本类（包括代码、md、json、csv 等）
+  const isPlainText = (
+    mt.startsWith('text/') ||
+    mt === 'application/json' ||
+    mt === 'application/xml' ||
+    mt === 'application/x-yaml' ||
+    [
+      'txt', 'md', 'markdown', 'rst', 'json', 'yaml', 'yml', 'xml', 'csv', 'tsv',
+      'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'py', 'rb', 'go', 'rs', 'java',
+      'c', 'h', 'cpp', 'hpp', 'cc', 'cs', 'kt', 'swift', 'php', 'sh', 'bash', 'zsh',
+      'sql', 'css', 'scss', 'less', 'html', 'htm', 'log', 'ini', 'toml', 'conf', 'env'
+    ].includes(ext)
+  )
+  if (isPlainText) {
+    return buffer.toString('utf-8')
+  }
+
+  // PDF
+  if (mt === 'application/pdf' || ext === 'pdf') {
+    try {
+      const mod: any = await import('pdf-parse')
+      const pdfParse = mod.default || mod
+      const data = await pdfParse(buffer)
+      return String(data?.text || '').trim()
+    } catch (err: any) {
+      throw new Error(`PDF 解析失败：${err?.message || '依赖未安装，请在 backend 运行 pnpm install'}`)
+    }
+  }
+
+  // DOCX
+  if (
+    mt === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    ext === 'docx'
+  ) {
+    try {
+      const mod: any = await import('mammoth')
+      const mammoth = mod.default || mod
+      const result = await mammoth.extractRawText({ buffer })
+      return String(result?.value || '').trim()
+    } catch (err: any) {
+      throw new Error(`DOCX 解析失败：${err?.message || '依赖未安装，请在 backend 运行 pnpm install'}`)
+    }
+  }
+
+  // 老式 DOC：mammoth 不支持，建议用户另存为 docx
+  if (mt === 'application/msword' || ext === 'doc') {
+    throw new Error('暂不支持旧版 .doc 格式，请在 Word 中另存为 .docx 后再上传')
+  }
+
+  // 其它类型尝试当文本读
+  if (buffer.length < 200_000) {
+    const fallback = buffer.toString('utf-8')
+    // 简单启发：可打印字符占比 > 80% 才认为是文本
+    let printable = 0
+    for (let i = 0; i < fallback.length; i++) {
+      const c = fallback.charCodeAt(i)
+      if (c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127) || c >= 0x4e00) printable++
+    }
+    if (printable / Math.max(1, fallback.length) > 0.8) return fallback
+  }
+  throw new Error(`暂不支持的文件类型：${mimeType || ext || 'unknown'}`)
+}
+
+// 验证节点归属：返回带 track 的节点，确认 track.userId === 当前用户；否则抛 404
+async function loadOwnedNode(app: FastifyInstance, nodeId: string, userId: string) {
+  const node = await app.prisma.learnNode.findUnique({
+    where: { id: nodeId },
+    include: { track: true }
+  })
+  if (!node || !node.track || node.track.userId !== userId) {
+    throw app.httpErrors.notFound('学习节点不存在或无权访问')
+  }
+  return node
+}
+
 export function registerLearnRoutes(app: FastifyInstance) {
-  app.get('/learn/tracks', { preHandler: app.optionalAuth }, async (req) => {
+  // ── 附件文本抽取：用户在规划对话里上传 PDF/DOC/TXT/代码，前端先调这个拿到文本 ──
+  app.post('/learn/attachments/extract', { preHandler: app.authenticate }, async (req, reply) => {
+    const data = await (req as any).file?.()
+    if (!data) {
+      return reply.code(400).send({ error: '缺少文件' })
+    }
+    const filename = String(data.filename || 'attachment')
+    const mimeType = String(data.mimetype || 'application/octet-stream')
+    const chunks: Buffer[] = []
+    let total = 0
+    const MAX = 12 * 1024 * 1024 // 12MB
+    try {
+      for await (const chunk of data.file) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += buf.length
+        if (total > MAX) {
+          return reply.code(413).send({ error: '文件超过 12MB 上限' })
+        }
+        chunks.push(buf)
+      }
+      const buffer = Buffer.concat(chunks)
+      const text = await extractTextFromBuffer(buffer, mimeType, filename)
+      // 限制注入到 AI 的文本长度（约 60k 字符）
+      const truncated = text.length > 60_000
+      const limited = truncated ? text.slice(0, 60_000) : text
+      return { filename, mimeType, text: limited, originalLength: text.length, truncated }
+    } catch (err: any) {
+      return reply.code(400).send({ error: err?.message || '附件解析失败' })
+    }
+  })
+
+  app.get('/learn/tracks', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
     const tracks = await app.prisma.learnTrack.findMany({
+      where: { userId },
       orderBy: { orderIndex: 'asc' },
       include: { nodes: { orderBy: { orderIndex: 'asc' } } }
     })
 
-    const userId = req.user?.sub
-    const progressRows = userId
-      ? await app.prisma.learnProgress.findMany({ where: { userId } })
-      : []
+    const progressRows = await app.prisma.learnProgress.findMany({ where: { userId } })
     const progressMap = new Map<string, (typeof progressRows)[number]>(
       progressRows.map((progress: (typeof progressRows)[number]) => [progress.nodeId, progress])
     )
@@ -523,23 +729,22 @@ export function registerLearnRoutes(app: FastifyInstance) {
     return tracks.map((track: (typeof tracks)[number]) => mapTrackWithProgress(track, progressMap))
   })
 
-  app.get('/learn/tracks/:id', { preHandler: app.optionalAuth }, async (req) => {
+  app.get('/learn/tracks/:id', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
     const id = (req.params as { id: string }).id
     const track = await app.prisma.learnTrack.findUnique({
       where: { id },
       include: { nodes: { orderBy: { orderIndex: 'asc' } } }
     })
     if (!track) throw app.httpErrors.notFound()
+    if (track.userId !== userId) throw app.httpErrors.notFound()
 
-    const userId = req.user?.sub
-    const progressRows = userId
-      ? await app.prisma.learnProgress.findMany({
-          where: {
-            userId,
-            nodeId: { in: track.nodes.map((node: (typeof track.nodes)[number]) => node.id) }
-          }
-        })
-      : []
+    const progressRows = await app.prisma.learnProgress.findMany({
+      where: {
+        userId,
+        nodeId: { in: track.nodes.map((node: (typeof track.nodes)[number]) => node.id) }
+      }
+    })
     const progressMap = new Map<string, (typeof progressRows)[number]>(
       progressRows.map((progress: (typeof progressRows)[number]) => [progress.nodeId, progress])
     )
@@ -547,13 +752,28 @@ export function registerLearnRoutes(app: FastifyInstance) {
     return mapTrackWithProgress(track, progressMap)
   })
 
+  app.delete('/learn/tracks/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    const userId = req.user!.sub
+    const id = (req.params as { id: string }).id
+    const track = await app.prisma.learnTrack.findUnique({ where: { id }, select: { userId: true } })
+    if (!track || track.userId !== userId) return reply.code(404).send({ error: '学习路线不存在或无权访问' })
+    // 节点、Quiz、Attempt、Progress 都通过外键 onDelete: Cascade 自动清理
+    await app.prisma.learnTrack.delete({ where: { id } })
+    return { ok: true }
+  })
+
   app.post('/learn/tracks/generate', { preHandler: app.authenticate }, async (req) => {
     const body = generateTrackBody.parse(req.body)
-    const plan = await buildTrackPlan(app, req.user!.sub, body.prompt)
-    const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
+    const userId = req.user!.sub
+    const plan = await buildTrackPlan(app, userId, body.prompt)
+    const maxOrder = await app.prisma.learnTrack.aggregate({
+      where: { userId },
+      _max: { orderIndex: true }
+    })
 
     const track = await app.prisma.learnTrack.create({
       data: {
+        userId,
         title: plan.title,
         description: plan.description,
         color: '#d4844a',
@@ -601,7 +821,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
 
     const originalPrompt = messages.find((message) => message.role === 'user')?.content?.trim() || body.prompt || ''
-    const proposal = await buildProposedTrack(app, req.user!.sub, messages, body.lockedNodes)
+    const proposal = await buildProposedTrack(app, req.user!.sub, messages, body.lockedNodes, body.attachments)
 
     return {
       originalPrompt,
@@ -618,10 +838,15 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
   app.post('/learn/tracks/confirm', { preHandler: app.authenticate }, async (req) => {
     const body = confirmTrackBody.parse(req.body)
-    const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
+    const userId = req.user!.sub
+    const maxOrder = await app.prisma.learnTrack.aggregate({
+      where: { userId },
+      _max: { orderIndex: true }
+    })
 
     const track = await app.prisma.learnTrack.create({
       data: {
+        userId,
         title: body.plan.title,
         description: body.plan.description,
         color: '#d4844a',
@@ -655,21 +880,16 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/learn/nodes/:id', async (req) => {
+  app.get('/learn/nodes/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
-    const node = await app.prisma.learnNode.findUnique({ where: { id } })
-    if (!node) throw app.httpErrors.notFound()
+    const node = await loadOwnedNode(app, id, req.user!.sub)
     return node
   })
 
   app.post('/learn/nodes/:id/branches', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = generateBranchBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
 
     const siblingsCount = await app.prisma.learnNode.count({
       where: { trackId: node.trackId, parentId: node.id }
@@ -699,9 +919,295 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── 测验 Quiz：用户主动触发，不自动生成 ──
+  // 题目结构（DB 里 LearnNodeQuiz.questions JSON）：
+  //   { id, type: 'single'|'multi'|'short', prompt, choices?, correctIndexes?:[number], referenceAnswer?, scoringHints?, explanation? }
+  app.get('/learn/nodes/:id/quiz', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    await loadOwnedNode(app, id, req.user!.sub)
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
+    // 不把 correctIndexes / referenceAnswer / scoringHints 直接吐给客户端
+    const sanitized = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q: any) => ({
+      id: q.id,
+      type: q.type || 'single',
+      prompt: q.prompt,
+      choices: q.choices || undefined
+    }))
+    return {
+      quizId: quiz.id,
+      passScore: quiz.passScore,
+      generatedAt: quiz.createdAt,
+      questions: sanitized
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/generate', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const node = await loadOwnedNode(app, id, req.user!.sub)
+
+    const trackContext = `当前学习路线：${node.track.title}\n${node.track.description || ''}`
+    const nodeContext = `节点：${node.title}\n${node.description || ''}`
+    const conversationSummary = node.track.conversationSummary || ''
+
+    const messages = [
+      {
+        role: 'system' as const,
+        content:
+          '你是 Kapibala 测验出题助手。请围绕给定学习节点生成 5-7 道中文测验题，覆盖该节点的核心概念与常见易错点。\n' +
+          '题型组合（必须包含至少 1 道每种类型）：\n' +
+          '- single 单选题：4 个选项，恰 1 个正确\n' +
+          '- multi 多选题：4-5 个选项，2-3 个正确\n' +
+          '- short 简答题：用户用 30-150 字作答，需提供参考答案与评分要点\n' +
+          '\n' +
+          '只输出 JSON，不要任何额外说明。结构为：\n' +
+          '{"questions":[\n' +
+          '  {"id":"q1","type":"single","prompt":"题干","choices":["选项A","选项B","选项C","选项D"],"correctIndexes":[2],"explanation":"解析"},\n' +
+          '  {"id":"q2","type":"multi","prompt":"题干","choices":["A","B","C","D"],"correctIndexes":[0,2],"explanation":"解析"},\n' +
+          '  {"id":"q3","type":"short","prompt":"题干","referenceAnswer":"参考答案（200字以内）","scoringHints":"评分时重点看是否提到 X、Y、Z","explanation":"解析"}\n' +
+          ']}\n' +
+          '\n' +
+          '规则：\n' +
+          '- id 用 q1/q2/q3... 顺序编号\n' +
+          '- prompt 不少于 20 字，包含具体情境，避免空泛\n' +
+          '- 选择题的干扰项要看起来都合理，不要明显错误\n' +
+          '- 多选题严禁全选或仅一选，必须 2-3 个正确\n' +
+          '- explanation 50-150 字，解释为什么对/错以及背景知识\n' +
+          '- 简答题的 referenceAnswer 是模型给出的"标准答案"用于对照；scoringHints 列出关键要点便于后续评分'
+      },
+      {
+        role: 'user' as const,
+        content: [
+          trackContext,
+          nodeContext,
+          conversationSummary ? `用户学习背景：${conversationSummary}` : '',
+          '请生成测验题。'
+        ].filter(Boolean).join('\n\n')
+      }
+    ]
+
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: messages.map((m) => m.content).join('\n') })
+    const estimatedInputTokens = estimateMessagesTokens(messages)
+    const startedAt = Date.now()
+
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
+      const { route, text } = await routeChatResult(messages, undefined, 'chat')
+      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(text.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: route.providerId,
+        model: route.model,
+        messages,
+        responseText: text,
+        scene: 'chat',
+        source: 'learn.node.quiz.generate',
+        latencyMs: Date.now() - startedAt,
+        status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+      }).catch(() => undefined)
+
+      const parsed = parseJsonBlock<{ questions: any[] }>(text)
+      const rawQuestions = Array.isArray(parsed?.questions) ? parsed!.questions : []
+      const normalized = rawQuestions
+        .map((q, idx) => {
+          const type = ['single', 'multi', 'short'].includes(q?.type) ? q.type : 'single'
+          const base: any = {
+            id: String(q?.id || `q${idx + 1}`),
+            type,
+            prompt: String(q?.prompt || '').trim().slice(0, 800),
+            explanation: q?.explanation ? String(q.explanation).trim().slice(0, 600) : undefined
+          }
+          if (type === 'short') {
+            base.referenceAnswer = String(q?.referenceAnswer || '').trim().slice(0, 600)
+            base.scoringHints = String(q?.scoringHints || '').trim().slice(0, 400)
+          } else {
+            const choices = Array.isArray(q?.choices) ? q.choices.map((c: any) => String(c).trim().slice(0, 240)).filter(Boolean) : []
+            const correctIndexes = Array.isArray(q?.correctIndexes)
+              ? q.correctIndexes.filter((n: any) => typeof n === 'number' && n >= 0 && n < choices.length)
+              : (typeof q?.correctIndex === 'number' ? [q.correctIndex] : [])
+            base.choices = choices
+            base.correctIndexes = correctIndexes
+          }
+          return base
+        })
+        .filter((q) => q.prompt && (q.type === 'short' || (q.choices?.length >= 2 && q.correctIndexes?.length >= 1)))
+
+      if (!normalized.length) {
+        return reply.code(502).send({ error: '生成的题目格式不合规，请稍后重试' })
+      }
+
+      const upserted = await app.prisma.learnNodeQuiz.upsert({
+        where: { nodeId: id },
+        create: {
+          nodeId: id,
+          questions: normalized,
+          passScore: 70,
+          generatedBy: 'ai',
+          model: route.model
+        },
+        update: {
+          questions: normalized,
+          generatedBy: 'ai',
+          model: route.model
+        }
+      })
+
+      // 返回不含答案的客户端版
+      const sanitized = normalized.map((q) => ({
+        id: q.id, type: q.type, prompt: q.prompt, choices: q.choices
+      }))
+      return {
+        quizId: upserted.id,
+        passScore: upserted.passScore,
+        generatedAt: upserted.createdAt,
+        questions: sanitized
+      }
+    } catch (error: any) {
+      await recordAiUsageLog({
+        prisma: app.prisma,
+        userId: req.user!.sub,
+        provider: expectedRoute.providerId,
+        model: expectedRoute.model,
+        messages,
+        scene: 'chat',
+        source: 'learn.node.quiz.generate',
+        latencyMs: Date.now() - startedAt,
+        status: 'error',
+        errorMessage: error?.message || 'unknown',
+        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason }
+      }).catch(() => undefined)
+      return reply.code(500).send({ error: error?.message || '测验生成失败' })
+    }
+  })
+
+  app.post('/learn/nodes/:id/quiz/attempt', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({
+      answers: z.array(z.object({
+        questionId: z.string(),
+        selectedIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional(),
+        text: z.string().max(2000).optional()
+      })).max(20),
+      durationMs: z.number().int().min(0).max(36_00_000).optional()
+    }).parse(req.body)
+    await loadOwnedNode(app, id, req.user!.sub)
+
+    const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
+    if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
+    const questions = Array.isArray(quiz.questions) ? (quiz.questions as any[]) : []
+    if (!questions.length) return reply.code(400).send({ error: '题目数据异常' })
+
+    type ScoreItem = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+    const breakdown: ScoreItem[] = []
+    let totalWeight = 0
+    let weightedCorrect = 0
+
+    const answerMap = new Map<string, typeof body.answers[number]>(body.answers.map((a) => [a.questionId, a]))
+
+    // 准备简答题需要 AI 评分的列表（一次调用搞定，避免每题一次请求）
+    const shortItems: Array<{ q: any; userText: string }> = []
+    for (const q of questions) {
+      totalWeight += 1
+      const userAns = answerMap.get(q.id)
+      if (q.type === 'short') {
+        shortItems.push({ q, userText: String(userAns?.text || '').trim() })
+      } else {
+        const expected = new Set<number>(Array.isArray(q.correctIndexes) ? q.correctIndexes : (typeof q.correctIndex === 'number' ? [q.correctIndex] : []))
+        const picked = new Set<number>(Array.isArray(userAns?.selectedIndexes) ? userAns!.selectedIndexes : [])
+        // 完全匹配才算对（多选不允许漏选/多选）
+        const correct = expected.size === picked.size && [...expected].every((n) => picked.has(n))
+        if (correct) weightedCorrect += 1
+        breakdown.push({
+          questionId: q.id,
+          type: q.type,
+          correct,
+          userAnswer: userAns?.selectedIndexes || [],
+          explanation: q.explanation,
+          referenceAnswer: undefined
+        })
+      }
+    }
+
+    // 用 AI 一次性评分所有简答题
+    if (shortItems.length) {
+      const judgeMessages = [
+        {
+          role: 'system' as const,
+          content:
+            '你是测验评分助手。我会给你若干道简答题、参考答案、评分要点，以及用户的回答。请按 0-1 分给出每题的得分（0=完全错 / 0.3=有部分要点 / 0.7=大部分要点 / 1.0=完整命中或等价表述）。\n' +
+            '只输出 JSON：{"items":[{"id":"q3","score":0.7,"feedback":"针对该题的简短中文点评（30-80字）"}]}'
+        },
+        {
+          role: 'user' as const,
+          content: shortItems.map(({ q, userText }) =>
+            `[${q.id}]\n题干：${q.prompt}\n参考答案：${q.referenceAnswer || ''}\n评分要点：${q.scoringHints || ''}\n用户回答：${userText || '(空)'}`
+          ).join('\n\n---\n\n')
+        }
+      ]
+      try {
+        const { text: judgeText } = await routeChatResult(judgeMessages, undefined, 'chat')
+        const parsedJudge = parseJsonBlock<{ items: Array<{ id: string; score: number; feedback: string }> }>(judgeText)
+        const judgeMap = new Map<string, { score: number; feedback: string }>()
+        for (const it of (parsedJudge?.items || [])) {
+          judgeMap.set(String(it.id), {
+            score: Math.max(0, Math.min(1, Number(it.score) || 0)),
+            feedback: String(it.feedback || '').slice(0, 240)
+          })
+        }
+        for (const { q, userText } of shortItems) {
+          const judged = judgeMap.get(q.id) || { score: 0, feedback: 'AI 评分缺失，本题按 0 分计' }
+          weightedCorrect += judged.score
+          breakdown.push({
+            questionId: q.id,
+            type: 'short',
+            correct: judged.score >= 0.7,
+            partial: judged.score,
+            userAnswer: userText,
+            explanation: judged.feedback,
+            referenceAnswer: q.referenceAnswer
+          })
+        }
+      } catch {
+        // AI 评分失败：简答题先按 0 分
+        for (const { q, userText } of shortItems) {
+          breakdown.push({
+            questionId: q.id,
+            type: 'short',
+            correct: false,
+            partial: 0,
+            userAnswer: userText,
+            explanation: 'AI 评分服务暂时不可用，本题按 0 分计',
+            referenceAnswer: q.referenceAnswer
+          })
+        }
+      }
+    }
+
+    const score = totalWeight > 0 ? Math.round((weightedCorrect / totalWeight) * 100) : 0
+    const passed = score >= (quiz.passScore || 70)
+
+    await app.prisma.learnQuizAttempt.create({
+      data: {
+        userId: req.user!.sub,
+        quizId: quiz.id,
+        nodeId: id,
+        answers: body.answers,
+        score,
+        passed,
+        durationMs: body.durationMs ?? null
+      }
+    })
+
+    return { score, passed, passScore: quiz.passScore, breakdown }
+  })
+
   app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const userId = req.user!.sub
+    await loadOwnedNode(app, id, userId)
 
     const existing = await app.prisma.learnProgress.findUnique({
       where: { userId_nodeId: { userId, nodeId: id } }
@@ -737,15 +1243,86 @@ export function registerLearnRoutes(app: FastifyInstance) {
   })
 
 
+  // ── 学习打卡热力图：返回最近 N 天每天完成的节点数 ──
+  // 用 LearnProgress.doneAt 聚合（按用户本地日期，由前端传时区偏移）
+  app.get('/learn/heatmap', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const query = (req.query as { days?: string; tzOffsetMin?: string; from?: string; to?: string }) || {}
+    const tzOffsetMin = Number.isFinite(Number(query.tzOffsetMin)) ? Number(query.tzOffsetMin) : 0
+
+    // 计算用户"今天"的本地日期键
+    const today = new Date(Date.now() - tzOffsetMin * 60000)
+    const todayKey = today.toISOString().slice(0, 10)
+
+    // 优先用 from/to（YYYY-MM-DD），否则回退到 days 滚动窗口
+    const dateKeyRe = /^\d{4}-\d{2}-\d{2}$/
+    let items: Array<{ date: string; count: number }> = []
+    let queryStartUtc: Date
+
+    if (query.from && query.to && dateKeyRe.test(query.from) && dateKeyRe.test(query.to)) {
+      // 解析为"用户本地日期 00:00"，转回 UTC 用于 doneAt 范围查询
+      const fromLocalMs = Date.parse(`${query.from}T00:00:00Z`)
+      const toLocalMs = Date.parse(`${query.to}T00:00:00Z`)
+      if (!Number.isFinite(fromLocalMs) || !Number.isFinite(toLocalMs) || toLocalMs < fromLocalMs) {
+        items = []
+        queryStartUtc = new Date(0)
+      } else {
+        queryStartUtc = new Date(fromLocalMs + tzOffsetMin * 60000)
+        const totalDays = Math.min(95, Math.round((toLocalMs - fromLocalMs) / 86400000) + 1)
+        for (let i = 0; i < totalDays; i++) {
+          const d = new Date(fromLocalMs + i * 86400000)
+          items.push({ date: d.toISOString().slice(0, 10), count: 0 })
+        }
+      }
+    } else {
+      const days = Math.max(1, Math.min(120, Number(query.days) || 35))
+      queryStartUtc = new Date(Date.now() - days * 86400000)
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(today.getTime() - i * 86400000)
+        items.push({ date: d.toISOString().slice(0, 10), count: 0 })
+      }
+    }
+
+    const rows = await app.prisma.learnProgress.findMany({
+      where: { userId, done: true, doneAt: { gte: queryStartUtc } },
+      select: { doneAt: true }
+    })
+    const countByDate = new Map<string, number>()
+    for (const row of rows) {
+      if (!row.doneAt) continue
+      const local = new Date(row.doneAt.getTime() - tzOffsetMin * 60000)
+      const key = local.toISOString().slice(0, 10)
+      countByDate.set(key, (countByDate.get(key) || 0) + 1)
+    }
+    items = items.map((it) => ({ ...it, count: countByDate.get(it.date) || 0 }))
+
+    // 连续打卡天数：始终基于截至今天的真实连续记录（不受 viewed 月影响）
+    const streakRows = await app.prisma.learnProgress.findMany({
+      where: { userId, done: true, doneAt: { gte: new Date(Date.now() - 95 * 86400000) } },
+      select: { doneAt: true }
+    })
+    const streakSet = new Set<string>()
+    for (const row of streakRows) {
+      if (!row.doneAt) continue
+      const local = new Date(row.doneAt.getTime() - tzOffsetMin * 60000)
+      streakSet.add(local.toISOString().slice(0, 10))
+    }
+    let streak = 0
+    for (let i = 0; i < 95; i++) {
+      const d = new Date(today.getTime() - i * 86400000)
+      if (streakSet.has(d.toISOString().slice(0, 10))) streak += 1
+      else break
+    }
+
+    return { todayKey, items, streak }
+  })
+
+
   // ── 节点内容 AI 生成（SSE 流式，携带对话摘要作为上下文）──
   app.post('/learn/nodes/:id/content', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = nodeContentBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const isMainNode = !node.parentId
     const systemPrompt = isMainNode
@@ -785,22 +1362,26 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '  }\n' +
         '}\n' +
         '\n' +
-        '规则：\n' +
-        '- sections 必须有 3-5 个小节，每个小节 content 不少于 300 字，总内容量不少于 1500 字\n' +
-        '- 每个 section 的 keyPoints 有 2-4 条\n' +
-        '- practiceExercises 有 2-3 个练习，难度递进\n' +
-        '- commonMistakes 有 2-4 条\n' +
-        '- deepDiveQuestions 有 2-3 个\n' +
+        '规则（要求更高，请严格执行）：\n' +
+        '- sections 必须有 **4-6 个小节**，每个小节 content **不少于 400 字**，总内容量 **不少于 2400 字**\n' +
+        '- 每个小节 content 中**应至少包含一段代码示例**（适用主题时），用三个反引号 + 语言名包裹，例如：\n' +
+        '  ```python\n  def add(a, b):\n      return a + b\n  ```\n' +
+        '- 代码示例要真实可运行、有注释，体现该小节讲解的核心概念，不要"伪代码"\n' +
+        '- 每个 section 的 keyPoints 有 3-5 条\n' +
+        '- practiceExercises 有 **3-5 个练习**，难度从易到难递进，至少 1 个是编程实战类\n' +
+        '- commonMistakes 有 3-5 条\n' +
+        '- deepDiveQuestions 有 3-5 个\n' +
         '- nextSteps 有 2-3 条\n' +
-        '- 内容要有实质性的教学价值，不要空洞的套话，要有具体的例子、类比、原理解释\n' +
-        '- 根据用户背景调整语言难度和深度，如果是初学者多用类比和生活例子，如果是进阶者直接深入原理\n' +
+        '- 内容要有实质性的教学价值，**禁止空洞套话**。要有：具体例子、类比、原理解释、关键术语定义、与已学内容的衔接\n' +
+        '- 在合适的位置主动使用 **比喻**、**生活类比**、**对比说明** 三种讲解手法\n' +
+        '- 根据用户背景调整语言难度和深度，初学者多用类比和生活例子，进阶者直接深入原理与边界情况\n' +
         '- widgetType 选择规则：\n' +
         '  - simulation：适合物理/化学/数学等可视化模拟的主题（力学、电路、化学反应、数据结构动画等）\n' +
         '  - diagram：适合流程、架构、系统关系、知识脉络等需要图形化展示的主题\n' +
         '  - code：适合编程、算法、数据处理等需要动手写代码的主题\n' +
         '  - none：当主题不适合任何交互组件时（纯理论、历史、文学等）\n' +
         '- widgetOutline 只需提供对应 widgetType 的字段，无关字段省略\n' +
-        '- 只输出 JSON，不要有任何额外说明文字'
+        '- 只输出 JSON，不要有任何额外说明文字。代码块用反引号围起来后整段作为 JSON 字符串放入 content 字段（注意正确转义换行 \\n 和双引号 \\")'
       )
       : (
         '你是 Kapibala 高质量学习内容生成器。请为指定的支线学习节点生成深度、结构化的学习内容。\n' +
@@ -920,11 +1501,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
   app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = generateWidgetBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
 
     const { widgetType, widgetOutline, nodeContext } = body
     const concept = (widgetOutline as any).concept || node.title
@@ -1038,13 +1615,22 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const send = (event: Record<string, unknown>) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
-    const chatMessages = buildProposeMessages(messages, body.lockedNodes)
-    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: chatMessages.map((m) => m.content).join('\n') })
-    const estimatedInputTokens = estimateMessagesTokens(chatMessages)
+    const atts = body.attachments || []
+    const messagesWithText = atts.length ? injectTextAttachments(messages, atts) : messages
+    const baseChatMessages = buildProposeMessages(messagesWithText, body.lockedNodes)
+    const imageAtts = atts.filter((a) => a.kind === 'image' && a.dataUrl)
+    const hasImages = imageAtts.length > 0
+    const modelHint = hasImages ? 'gpt-4o-mini' : undefined
+    const chatMessages: any[] = hasImages
+      ? buildMultimodalMessages(baseChatMessages, imageAtts)
+      : baseChatMessages
+    const taskInputForRoute = baseChatMessages.map((m) => m.content).join('\n')
+    const expectedRoute = resolveModelRoute({ scene: 'chat', modelHint, taskInput: taskInputForRoute })
+    const estimatedInputTokens = estimateMessagesTokens(baseChatMessages)
     const startedAt = Date.now()
     try {
       await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
-      const { route, iterator, getText } = routeChatStream(chatMessages, undefined, 'chat', abortController.signal)
+      const { route, iterator, getText } = routeChatStream(chatMessages, modelHint, 'chat', abortController.signal)
       for await (const chunk of iterator) {
         if (abortController.signal.aborted) break
         if (chunk.delta) send({ delta: chunk.delta })
@@ -1058,7 +1644,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         userId: req.user!.sub,
         provider: route.providerId,
         model: route.model,
-        messages: chatMessages,
+        messages: baseChatMessages,
         responseText,
         scene: 'chat',
         source: 'learn.track.propose.stream',
@@ -1104,7 +1690,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         userId: req.user!.sub,
         provider: expectedRoute.providerId,
         model: expectedRoute.model,
-        messages: chatMessages,
+        messages: baseChatMessages,
         scene: 'chat',
         source: 'learn.track.propose.stream',
         latencyMs: Date.now() - startedAt,
