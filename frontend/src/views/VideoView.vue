@@ -279,7 +279,7 @@ watch(() => route.query.id, (newId) => {
                   <span>▶ {{ fmtCount(v.views) }}</span>
                   <span>⭐ {{ fmtCount(v.bookmarksCount || 0) }}</span>
                 </div>
-                <span class="vid-thumb-dur">{{ fmtDuration(v.duration) }}</span>
+                <span v-if="v.duration > 0" class="vid-thumb-dur">{{ fmtDuration(v.duration) }}</span>
               </div>
             </div>
             <div class="vid-meta">

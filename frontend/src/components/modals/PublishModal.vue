@@ -32,6 +32,7 @@ const videoUrl = ref('')
 const videoColumn = ref('')
 type UploadedFile = { url: string; id: string; size: number; name: string }
 const videoFile = ref<UploadedFile | null>(null)
+const videoDuration = ref(0)  // 真实视频时长（秒），从 <video> metadata 读取
 const uploading = ref<'cover' | 'video' | 'svc-img' | null>(null)
 const coverInputRef = ref<HTMLInputElement | null>(null)
 const coverInputVideoRef = ref<HTMLInputElement | null>(null)
@@ -262,10 +263,32 @@ async function pickCover(evt: Event) {
 }
 
 /* ═══════════════════════ 视频上传 ═══════════════════════ */
+function probeVideoDuration(src: string): Promise<number> {
+  return new Promise((resolve) => {
+    if (!src) return resolve(0)
+    const v = document.createElement('video')
+    v.preload = 'metadata'
+    v.muted = true
+    const cleanup = () => { v.src = ''; v.remove() }
+    v.onloadedmetadata = () => {
+      const d = Number.isFinite(v.duration) ? Math.round(v.duration) : 0
+      cleanup()
+      resolve(d > 0 ? d : 0)
+    }
+    v.onerror = () => { cleanup(); resolve(0) }
+    setTimeout(() => { cleanup(); resolve(0) }, 15000)  // 最多等 15s
+    v.src = src
+  })
+}
+
 async function pickVideo(evt: Event) {
   const file = (evt.target as HTMLInputElement).files?.[0]
   if (!file) return
   try {
+    // 上传前先用本地 ObjectURL 读取真实时长，避免依赖远端 CDN 返回元数据的速度
+    const localUrl = URL.createObjectURL(file)
+    videoDuration.value = await probeVideoDuration(localUrl)
+    URL.revokeObjectURL(localUrl)
     videoFile.value = await uploadFile(file, 'video')
     videoUrl.value = videoFile.value.url
     ui.toast('视频上传成功', 'success')
@@ -352,7 +375,7 @@ function reset() {
   videoUrl.value = ''; articlePrice.value = ''
   articleVisibility.value = 'public'; columnPricing.value = 'free'
   columnPrice.value = ''; columnFrequency.value = '每周至少1篇'
-  videoFile.value = null; uploading.value = null
+  videoFile.value = null; videoDuration.value = 0; uploading.value = null
   showUniversalModal.value = false
   articleColumn.value = ''; videoColumn.value = ''
   columnSelectedPosts.value = []; columnSelectedVideos.value = []
@@ -411,12 +434,16 @@ async function submit() {
     /* ── 视频 → POST /videos ── */
     if (kind.value === 'video') {
       if (!videoUrl.value.trim()) { ui.toast('请先上传视频或填写视频链接', 'error'); loading.value = false; return }
+      // 若用户直接粘贴外链未触发上传，再尝试探测一次（同源/CORS 允许时可读到）
+      if (!videoDuration.value) {
+        videoDuration.value = await probeVideoDuration(videoUrl.value.trim())
+      }
       const payload: Record<string, unknown> = {
         title: titleText,
         description: description || undefined,
         cover: cover.value || undefined,
         playUrl: videoUrl.value.trim(),  // 后端字段名是 playUrl
-        duration: 0,                      // 后端字段名是 duration（整数秒）
+        duration: videoDuration.value,    // 真实秒数；探测失败则为 0
         tags: tagList,
       }
       if (videoColumn.value) payload.category = `column:${videoColumn.value}`
@@ -676,7 +703,11 @@ function svcTypeLabel(val: string) {
         <template v-if="videoFile">
           <div style="font-size:24px; margin-bottom:6px">✅</div>
           <div style="font-size:12px; color:var(--tx)">{{ videoFile.name }}</div>
-          <div style="font-size:10px; color:var(--tx3); margin-top:4px">{{ humanSize(videoFile.size) }} · 点击可更换</div>
+          <div style="font-size:10px; color:var(--tx3); margin-top:4px">
+            {{ humanSize(videoFile.size) }}
+            <template v-if="videoDuration"> · 时长 {{ Math.floor(videoDuration / 60).toString().padStart(2,'0') }}:{{ (videoDuration % 60).toString().padStart(2,'0') }}</template>
+            · 点击可更换
+          </div>
         </template>
         <template v-else>
           <div style="font-size:32px; margin-bottom:8px">🎬</div>
