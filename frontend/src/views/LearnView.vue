@@ -320,46 +320,123 @@ const aiMessages = ref<AiBubble[]>([
   { role: 'assistant', content: '如果想快速开启新主线，直接输入学习目标；如果在某个节点卡住了，点底部快捷按钮即可。' }
 ])
 
-// 真实打卡热力图（从后端 /learn/heatmap 拉取）
-const HEATMAP_DAYS = 91 // 13 周 × 7 天，跟 GitHub 那种密集网格观感对齐
-type HeatmapCell = { date: string; count: number; isToday: boolean; isFuture: boolean }
-const heatmapCells = ref<HeatmapCell[]>([])
-const heatmapStreak = ref<number>(0)
-const heatmapMonthLabel = ref<string>('')
-
-function buildEmptyHeatmap(): HeatmapCell[] {
-  const tzOffsetMin = new Date().getTimezoneOffset()
-  const today = new Date(Date.now() - tzOffsetMin * 60000)
-  const cells: HeatmapCell[] = []
-  for (let i = HEATMAP_DAYS - 1; i >= 0; i--) {
-    const d = new Date(today.getTime() - i * 86400000)
-    cells.push({ date: d.toISOString().slice(0, 10), count: 0, isToday: i === 0, isFuture: false })
-  }
-  return cells
+// 月历式打卡热力图（按月浏览，可切换月份）
+type HeatmapCell = {
+  date: string         // YYYY-MM-DD；padding 占位时为 ''
+  count: number
+  isToday: boolean
+  isPadding: boolean   // 月初/月末为对齐周一开始填充的空格
+  inMonth: boolean
+  dayOfMonth?: number
 }
 
+function tzOffsetMin() { return new Date().getTimezoneOffset() }
+function getTodayLocal(): Date {
+  return new Date(Date.now() - tzOffsetMin() * 60000)
+}
+function formatDateKey(d: Date): string {
+  return d.toISOString().slice(0, 10)
+}
+
+// 浏览中的月份（month=0..11）
+const viewedYear = ref<number>(getTodayLocal().getUTCFullYear())
+const viewedMonth = ref<number>(getTodayLocal().getUTCMonth())
+
+const viewedMonthLabel = computed(() => {
+  const d = new Date(Date.UTC(viewedYear.value, viewedMonth.value, 1))
+  return d.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' })
+})
+
+const heatmapDataByDate = ref<Map<string, number>>(new Map())
+const heatmapTodayKey = ref<string>(formatDateKey(getTodayLocal()))
+const heatmapStreak = ref<number>(0)
+const heatmapLoading = ref<boolean>(false)
+
+const canGoNextMonth = computed(() => {
+  const today = getTodayLocal()
+  if (viewedYear.value < today.getUTCFullYear()) return true
+  if (viewedYear.value > today.getUTCFullYear()) return false
+  return viewedMonth.value < today.getUTCMonth()
+})
+
+const monthCells = computed<HeatmapCell[]>(() => {
+  const year = viewedYear.value
+  const month = viewedMonth.value
+  // 月的第一天与天数
+  const firstDay = new Date(Date.UTC(year, month, 1))
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  // 用"周一为一周第一天"对齐：JS 周日 0、周一 1...
+  // 转换：let weekday = (getUTCDay() + 6) % 7 → 周一 0、周日 6
+  const startWeekdayMon = (firstDay.getUTCDay() + 6) % 7
+  const cells: HeatmapCell[] = []
+  // 前置 padding（让本月 1 号落到对应星期格）
+  for (let i = 0; i < startWeekdayMon; i++) {
+    cells.push({ date: '', count: 0, isToday: false, isPadding: true, inMonth: false })
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    const d = new Date(Date.UTC(year, month, day))
+    const key = formatDateKey(d)
+    cells.push({
+      date: key,
+      count: heatmapDataByDate.value.get(key) || 0,
+      isToday: key === heatmapTodayKey.value,
+      isPadding: false,
+      inMonth: true,
+      dayOfMonth: day
+    })
+  }
+  // 后置 padding 到 7 的倍数
+  while (cells.length % 7 !== 0) {
+    cells.push({ date: '', count: 0, isToday: false, isPadding: true, inMonth: false })
+  }
+  return cells
+})
+
+const monthDoneDays = computed(() =>
+  monthCells.value.filter((c) => c.inMonth && c.count > 0).length
+)
+const monthTotalCount = computed(() =>
+  monthCells.value.reduce((acc, c) => acc + (c.inMonth ? c.count : 0), 0)
+)
+
 async function loadHeatmap() {
-  // 没登录就只渲染骨架，不打接口
+  const year = viewedYear.value
+  const month = viewedMonth.value
+  const from = formatDateKey(new Date(Date.UTC(year, month, 1)))
+  const to = formatDateKey(new Date(Date.UTC(year, month + 1, 0)))
   if (!auth.isLoggedIn) {
-    heatmapCells.value = buildEmptyHeatmap()
+    heatmapDataByDate.value = new Map()
+    heatmapTodayKey.value = formatDateKey(getTodayLocal())
     heatmapStreak.value = 0
-    heatmapMonthLabel.value = new Date().toLocaleDateString('zh-CN', { month: 'long' })
     return
   }
+  heatmapLoading.value = true
   try {
-    const res = await LearnApi.heatmap(HEATMAP_DAYS)
-    heatmapCells.value = res.items.map((item) => ({
-      date: item.date,
-      count: item.count,
-      isToday: item.date === res.todayKey,
-      isFuture: false
-    }))
+    const res = await LearnApi.heatmap({ from, to })
+    const map = new Map<string, number>()
+    for (const it of res.items) map.set(it.date, it.count)
+    heatmapDataByDate.value = map
+    heatmapTodayKey.value = res.todayKey
     heatmapStreak.value = res.streak
-    heatmapMonthLabel.value = new Date().toLocaleDateString('zh-CN', { month: 'long' })
   } catch {
-    heatmapCells.value = buildEmptyHeatmap()
+    heatmapDataByDate.value = new Map()
     heatmapStreak.value = 0
+  } finally {
+    heatmapLoading.value = false
   }
+}
+
+function shiftMonth(delta: number) {
+  let m = viewedMonth.value + delta
+  let y = viewedYear.value
+  while (m < 0) { m += 12; y -= 1 }
+  while (m > 11) { m -= 12; y += 1 }
+  // 不允许跳到未来月
+  const today = getTodayLocal()
+  if (y > today.getUTCFullYear() || (y === today.getUTCFullYear() && m > today.getUTCMonth())) return
+  viewedYear.value = y
+  viewedMonth.value = m
+  loadHeatmap()
 }
 
 const fallbackTrack: ApiLearnTrack = {
@@ -2085,20 +2162,33 @@ onUnmounted(() => {
 
       <div class="learn-sb-bottom">
         <div class="learn-heat-head">
-          <span class="learn-heat-title">近 {{ Math.round(HEATMAP_DAYS / 7) }} 周打卡</span>
-          <span class="learn-heat-month">{{ heatmapMonthLabel }}</span>
+          <button class="learn-heat-nav" :disabled="heatmapLoading" @click="shiftMonth(-1)" title="上一月">‹</button>
+          <span class="learn-heat-title">{{ viewedMonthLabel }}</span>
+          <button
+            class="learn-heat-nav"
+            :disabled="heatmapLoading || !canGoNextMonth"
+            @click="shiftMonth(1)"
+            title="下一月"
+          >›</button>
         </div>
-        <div class="learn-heatmap" :style="{ gridTemplateColumns: `repeat(${Math.ceil(HEATMAP_DAYS / 7)}, 1fr)` }">
+        <!-- 周一-周日表头 -->
+        <div class="learn-heat-weekdays">
+          <span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span>
+        </div>
+        <div class="learn-heatmap learn-heatmap-month">
           <span
-            v-for="cell in heatmapCells"
-            :key="cell.date"
+            v-for="(cell, idx) in monthCells"
+            :key="cell.date || `pad-${idx}`"
             class="learn-heat-cell"
-            :class="[heatClass(cell.count), { 'is-today': cell.isToday }]"
-            :title="`${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
+            :class="[
+              cell.isPadding ? 'is-padding' : heatClass(cell.count),
+              { 'is-today': cell.isToday }
+            ]"
+            :title="cell.isPadding ? '' : `${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
           ></span>
         </div>
         <div class="learn-heat-legend">
-          <span>少</span>
+          <span class="learn-heat-month-summary">本月 {{ monthDoneDays }} 天 · 共 {{ monthTotalCount }} 个</span>
           <div class="learn-heat-legend-scale">
             <span class="off"></span>
             <span class="lv1"></span>
@@ -2106,7 +2196,6 @@ onUnmounted(() => {
             <span class="lv3"></span>
             <span class="lv4"></span>
           </div>
-          <span>多</span>
         </div>
         <div v-if="heatmapStreak > 0" class="learn-streak">🔥 连续 {{ heatmapStreak }} 天打卡</div>
         <div v-else class="learn-streak learn-streak-empty">完成一个节点开启打卡 🌱</div>
@@ -2970,35 +3059,67 @@ onUnmounted(() => {
 
 .learn-heat-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 6px;
 }
-.learn-heat-title { font-size: 10.5px; color: var(--tx2); font-weight: 600; }
-.learn-heat-month { font-size: 9.5px; color: var(--tx3); }
+.learn-heat-title { font-size: 11.5px; color: var(--tx); font-weight: 600; flex: 1; text-align: center; }
+.learn-heat-nav {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255,255,255,0.05);
+  color: var(--tx2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, color .12s;
+}
+.learn-heat-nav:hover:not(:disabled) { background: rgba(212, 132, 74, 0.18); color: var(--al); }
+.learn-heat-nav:disabled { opacity: 0.35; cursor: not-allowed; }
 
-/* GitHub 风：方块紧贴，7 行 = 一周，列 = 周；
-   cells 用 1fr 自适应填满侧栏宽度，gap 仅 1.5px；
-   13 列 × 行高 11px → 整图高约 89px，宽度填满 */
-.learn-heatmap {
+.learn-heat-weekdays {
   display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  grid-auto-columns: 1fr;
-  gap: 1.5px;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 4px;
+}
+.learn-heat-weekdays span {
+  text-align: center;
+  font-size: 9.5px;
+  color: var(--tx3);
+  line-height: 1;
+}
+
+/* 月历模式：7 列 × 多行；方块大、紧贴 */
+.learn-heatmap-month {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 2px;
+  width: 100%;
+}
+.learn-heatmap-month .learn-heat-cell {
+  aspect-ratio: 1 / 1;
   width: 100%;
 }
 .learn-heat-cell,
 .learn-heat-legend-scale span {
-  border-radius: 2px;
+  border-radius: 3px;
   background: #2a2521;
   border: 0.5px solid rgba(255,255,255,.04);
   cursor: default;
   transition: transform .12s;
   min-width: 0;
 }
-.learn-heat-legend-scale span { width: 9px; height: 9px; display: inline-block; border-radius: 2px; }
+.learn-heat-cell.is-padding { background: transparent; border-color: transparent; }
+.learn-heat-legend-scale span { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+.learn-heat-month-summary { font-size: 10px; color: var(--tx3); flex: 1; }
 .learn-heat-cell:hover { transform: scale(1.18); border-color: rgba(212, 132, 74, 0.6); }
 .learn-heat-cell.is-today { outline: 1px solid rgba(212, 132, 74, 0.7); outline-offset: 1px; }
 .learn-heat-cell.lv1,

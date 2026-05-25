@@ -234,10 +234,16 @@ export const LearnApi = {
     apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`),
-  heatmap: (days = 35) => {
+  heatmap: (params: { days?: number; from?: string; to?: string } = {}) => {
     const tzOffsetMin = new Date().getTimezoneOffset()
-    return apiGet<{ days: number; todayKey: string; streak: number; items: Array<{ date: string; count: number }> }>(
-      `/learn/heatmap?days=${days}&tzOffsetMin=${tzOffsetMin}`
+    const qs: string[] = [`tzOffsetMin=${tzOffsetMin}`]
+    if (params.from && params.to) {
+      qs.push(`from=${params.from}`, `to=${params.to}`)
+    } else {
+      qs.push(`days=${params.days ?? 35}`)
+    }
+    return apiGet<{ todayKey: string; streak: number; items: Array<{ date: string; count: number }> }>(
+      `/learn/heatmap?${qs.join('&')}`
     )
   },
   // ── Quiz ──

@@ -1220,18 +1220,46 @@ export function registerLearnRoutes(app: FastifyInstance) {
   // 用 LearnProgress.doneAt 聚合（按用户本地日期，由前端传时区偏移）
   app.get('/learn/heatmap', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
-    const query = (req.query as { days?: string; tzOffsetMin?: string }) || {}
-    const days = Math.max(1, Math.min(120, Number(query.days) || 35))
-    // 浏览器 getTimezoneOffset() 返回的是 UTC - local 的分钟数（如 UTC+8 返回 -480），这里直接使用
+    const query = (req.query as { days?: string; tzOffsetMin?: string; from?: string; to?: string }) || {}
     const tzOffsetMin = Number.isFinite(Number(query.tzOffsetMin)) ? Number(query.tzOffsetMin) : 0
 
-    const sinceUtc = new Date(Date.now() - days * 86400000)
+    // 计算用户"今天"的本地日期键
+    const today = new Date(Date.now() - tzOffsetMin * 60000)
+    const todayKey = today.toISOString().slice(0, 10)
+
+    // 优先用 from/to（YYYY-MM-DD），否则回退到 days 滚动窗口
+    const dateKeyRe = /^\d{4}-\d{2}-\d{2}$/
+    let items: Array<{ date: string; count: number }> = []
+    let queryStartUtc: Date
+
+    if (query.from && query.to && dateKeyRe.test(query.from) && dateKeyRe.test(query.to)) {
+      // 解析为"用户本地日期 00:00"，转回 UTC 用于 doneAt 范围查询
+      const fromLocalMs = Date.parse(`${query.from}T00:00:00Z`)
+      const toLocalMs = Date.parse(`${query.to}T00:00:00Z`)
+      if (!Number.isFinite(fromLocalMs) || !Number.isFinite(toLocalMs) || toLocalMs < fromLocalMs) {
+        items = []
+        queryStartUtc = new Date(0)
+      } else {
+        queryStartUtc = new Date(fromLocalMs + tzOffsetMin * 60000)
+        const totalDays = Math.min(95, Math.round((toLocalMs - fromLocalMs) / 86400000) + 1)
+        for (let i = 0; i < totalDays; i++) {
+          const d = new Date(fromLocalMs + i * 86400000)
+          items.push({ date: d.toISOString().slice(0, 10), count: 0 })
+        }
+      }
+    } else {
+      const days = Math.max(1, Math.min(120, Number(query.days) || 35))
+      queryStartUtc = new Date(Date.now() - days * 86400000)
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(today.getTime() - i * 86400000)
+        items.push({ date: d.toISOString().slice(0, 10), count: 0 })
+      }
+    }
+
     const rows = await app.prisma.learnProgress.findMany({
-      where: { userId, done: true, doneAt: { gte: sinceUtc } },
+      where: { userId, done: true, doneAt: { gte: queryStartUtc } },
       select: { doneAt: true }
     })
-
-    // 把每条 doneAt 折算成"用户本地日期"字符串 YYYY-MM-DD
     const countByDate = new Map<string, number>()
     for (const row of rows) {
       if (!row.doneAt) continue
@@ -1239,24 +1267,27 @@ export function registerLearnRoutes(app: FastifyInstance) {
       const key = local.toISOString().slice(0, 10)
       countByDate.set(key, (countByDate.get(key) || 0) + 1)
     }
+    items = items.map((it) => ({ ...it, count: countByDate.get(it.date) || 0 }))
 
-    const today = new Date(Date.now() - tzOffsetMin * 60000)
-    const todayKey = today.toISOString().slice(0, 10)
-    const items: Array<{ date: string; count: number }> = []
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(today.getTime() - i * 86400000)
-      const key = d.toISOString().slice(0, 10)
-      items.push({ date: key, count: countByDate.get(key) || 0 })
+    // 连续打卡天数：始终基于截至今天的真实连续记录（不受 viewed 月影响）
+    const streakRows = await app.prisma.learnProgress.findMany({
+      where: { userId, done: true, doneAt: { gte: new Date(Date.now() - 95 * 86400000) } },
+      select: { doneAt: true }
+    })
+    const streakSet = new Set<string>()
+    for (const row of streakRows) {
+      if (!row.doneAt) continue
+      const local = new Date(row.doneAt.getTime() - tzOffsetMin * 60000)
+      streakSet.add(local.toISOString().slice(0, 10))
     }
-
-    // 连续打卡天数：从今天往回数连续 count > 0 的天数
     let streak = 0
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].count > 0) streak += 1
+    for (let i = 0; i < 95; i++) {
+      const d = new Date(today.getTime() - i * 86400000)
+      if (streakSet.has(d.toISOString().slice(0, 10))) streak += 1
       else break
     }
 
-    return { days, todayKey, items, streak }
+    return { todayKey, items, streak }
   })
 
 
