@@ -4,7 +4,7 @@ import { acquireKey, reportKeySuccess, reportKeyFailure, hasAvailableCapacity, t
 export type ChatRole = 'user' | 'assistant' | 'system'
 export type ChatMessage = { role: ChatRole; content: string }
 export type AiProviderId = 'deepseek' | 'kimi' | 'openai' | 'anthropic' | 'mock'
-export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
+export type AiScene = 'chat' | 'inline' | 'router'
 export type TaskComplexity = 'simple' | 'complex'
 
 export interface AvailableModel {
@@ -22,7 +22,6 @@ export interface RoutingConfigSummary {
   defaultModel: string
   simpleTaskModel: string
   complexTaskModel: string
-  ghostModel: string
   inlineModel: string
   fallbackModel: string
 }
@@ -38,11 +37,6 @@ export interface RouteResolution {
 }
 
 export interface ChatRouteResult {
-  text: string
-  route: RouteResolution
-}
-
-export interface GhostRouteResult {
   text: string
   route: RouteResolution
 }
@@ -118,7 +112,7 @@ export function normalizeModelId(input?: string | null): string {
 }
 
 export function inferTaskComplexity(taskInput = '', scene: AiScene = 'chat'): TaskComplexity {
-  if (scene === 'ghost') return 'simple'
+  void scene
   const text = taskInput.trim()
   if (!text) return 'simple'
   if (text.length > 800) return 'complex'
@@ -142,7 +136,6 @@ function buildRoutingConfigSummary(): RoutingConfigSummary {
     defaultModel: normalizeModelId(env.AI_DEFAULT_MODEL) || 'deepseek-chat',
     simpleTaskModel: normalizeModelId(env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
     complexTaskModel: normalizeModelId(env.AI_COMPLEX_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
-    ghostModel: normalizeModelId(env.AI_GHOST_MODEL || env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
     inlineModel: normalizeModelId(env.AI_INLINE_MODEL || env.AI_SIMPLE_TASK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat',
     fallbackModel: normalizeModelId(env.AI_FALLBACK_MODEL || env.AI_DEFAULT_MODEL) || 'deepseek-chat'
   }
@@ -523,7 +516,7 @@ export function listAvailableModels(): AvailableModel[] {
       provider: 'deepseek',
       enabled: true,
       kind: 'chat',
-      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+      recommendedFor: ['chat', 'inline', 'router'],
       description: '适合作为当前默认模型，成本低，延迟稳定。'
     })
     items.push({
@@ -550,7 +543,7 @@ export function listAvailableModels(): AvailableModel[] {
       provider: 'deepseek',
       enabled: true,
       kind: 'chat',
-      recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+      recommendedFor: ['chat', 'inline', 'router'],
       description: '高性价比旗舰，1M上下文，极低输入成本，适合大规模调用。'
     })
   }
@@ -610,7 +603,7 @@ export function listAvailableModels(): AvailableModel[] {
       provider: 'openai',
       enabled: true,
       kind: 'small',
-      recommendedFor: ['ghost', 'chat', 'inline'],
+      recommendedFor: ['chat', 'inline'],
       description: '适合低成本轻任务与快速响应。'
     })
   }
@@ -642,7 +635,7 @@ export function listAvailableModels(): AvailableModel[] {
     provider: 'mock',
     enabled: true,
     kind: 'fallback',
-    recommendedFor: ['chat', 'ghost', 'inline', 'router'],
+    recommendedFor: ['chat', 'inline', 'router'],
     description: '当未配置真实模型时启用的占位回退。'
   })
 
@@ -650,7 +643,6 @@ export function listAvailableModels(): AvailableModel[] {
 }
 
 function chooseSceneDefault(config: RoutingConfigSummary, scene: AiScene, complexity: TaskComplexity): string {
-  if (scene === 'ghost') return config.ghostModel
   if (scene === 'inline') return complexity === 'complex' ? config.complexTaskModel : config.inlineModel
   if (scene === 'router') return config.simpleTaskModel
   return complexity === 'complex' ? config.complexTaskModel : config.simpleTaskModel
@@ -788,30 +780,3 @@ export async function routeChat(messages: ChatMessage[], modelHint?: string, sce
   return result.text
 }
 
-export async function routeGhostResult(prefix: string, suffix: string): Promise<GhostRouteResult> {
-  const messages: ChatMessage[] = [
-    {
-      role: 'system',
-      content: '你是一个中文/英文写作助手。只输出最多 20 个字的高质量续写，避免重复用户已写内容，不要解释，不要带引号。'
-    },
-    {
-      role: 'user',
-      content: `续写下面的文本，让语言自然连贯：\n\n【上文】${prefix}\n【光标位置】▌\n【下文】${suffix.slice(0, 200)}\n\n请直接输出紧接在光标后的 1 句话：`
-    }
-  ]
-  const route = resolveModelRoute({ scene: 'ghost', taskInput: `${prefix}\n${suffix}` })
-  try {
-    const reply = await callProvider(route, messages)
-    return {
-      text: reply.replace(/^["'“”「『]+|["'“”」』]+$/g, '').slice(0, 40),
-      route
-    }
-  } catch {
-    return { text: '', route }
-  }
-}
-
-export async function routeGhost(prefix: string, suffix: string): Promise<string> {
-  const result = await routeGhostResult(prefix, suffix)
-  return result.text
-}

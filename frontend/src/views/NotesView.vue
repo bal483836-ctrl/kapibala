@@ -14,7 +14,6 @@ import type { Note, NoteFolder } from "@/types";
 import { useUiStore } from "@/stores/ui";
 import { renderMarkdown, slugifyHeading } from "@/utils/markdown";
 import {
-  aiGhostStream,
   aiChatStream,
   aiInline,
   aiInlineStream,
@@ -141,12 +140,6 @@ const noteType = computed<NoteType>(() => {
     : "markdown";
 });
 
-/* Ghost Text state */
-const ghostEnabled = true;
-const ghostText = ref("");
-const ghostStreaming = ref(false);
-const ghostVisible = ref(false);
-let ghostAbort: AbortController | null = null;
 
 /* Inline AI state */
 const inlinePopupVisible = ref(false);
@@ -263,7 +256,6 @@ const filteredSkills = computed(() => {
 
 /* Timers */
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let ghostTimer: ReturnType<typeof setTimeout> | null = null;
 let blockRenderTimer: ReturnType<typeof setTimeout> | null = null;
 let outsideClickHandler: ((e: MouseEvent) => void) | null = null;
 let cleanupResize: (() => void) | null = null;
@@ -1212,7 +1204,7 @@ function isCaretOnLastLine(el: HTMLElement, sel: Selection): boolean {
 
 function commitBlockToRendered(index: number) {
   if (focusedBlockIndex.value !== index) return;
-  syncBlockContent(index, false, true);
+  syncBlockContent(index, true);
   // Immediately flush content.value so autosave picks up the latest
   flushBlocksToContent();
   focusedBlockIndex.value = null;
@@ -1261,7 +1253,6 @@ function flushBlocksToContent() {
 
 function syncBlockContent(
   index: number,
-  shouldScheduleGhost = true,
   commitToBlocks = false,
 ) {
   let newRaw = "";
@@ -1281,7 +1272,6 @@ function syncBlockContent(
     if (contentSyncTimer) clearTimeout(contentSyncTimer);
     contentSyncTimer = setTimeout(flushBlocksToContent, 300);
   }
-  if (shouldScheduleGhost) scheduleGhost();
   return newRaw;
 }
 
@@ -1343,32 +1333,19 @@ function onBlockInput(index: number) {
 
 function onEditorCompositionStart() {
   isEditorComposing.value = true;
-  dismissGhost();
-  if (ghostTimer) clearTimeout(ghostTimer);
 }
 
 function onBlockCompositionEnd(index: number) {
   isEditorComposing.value = false;
-  const raw = syncBlockContent(index, false);
+  const raw = syncBlockContent(index);
   scheduleBlockAutoRender(index, raw);
 }
 
 function onBlockKeydown(event: KeyboardEvent, index: number) {
   if (event.isComposing || isEditorComposing.value) return;
   if (inlineAccepted.value) clearInlineAcceptedHighlight();
-  // Tab: accept ghost
-  if (event.key === "Tab" && ghostVisible.value && ghostText.value) {
-    event.preventDefault();
-    acceptGhost();
-    return;
-  }
-  // Esc: dismiss ghost or inline popup
+  // Esc: dismiss inline popup
   if (event.key === "Escape") {
-    if (ghostVisible.value) {
-      event.preventDefault();
-      dismissGhost();
-      return;
-    }
     if (inlinePopupVisible.value) {
       event.preventDefault();
       closeInlinePopup();
@@ -1388,7 +1365,7 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnFirstLine(el, sel)) {
         event.preventDefault();
-        syncBlockContent(index, false);
+        syncBlockContent(index);
         const target = index - 1;
         focusBlock(target);
         scrollBlockIntoView(target);
@@ -1403,7 +1380,7 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnLastLine(el, sel)) {
         event.preventDefault();
-        syncBlockContent(index, false);
+        syncBlockContent(index);
         const target = index + 1;
         focusBlockAtStart(target);
         scrollBlockIntoView(target);
@@ -1418,7 +1395,7 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     if (block?.type === "code") return;
     event.preventDefault();
     // Snapshot before structural change so Ctrl+Z can restore
-    syncBlockContent(index, false);
+    syncBlockContent(index);
     flushBlocksToContent();
     pushUndoSnapshot(true);
     // Get cursor position and split
@@ -1453,7 +1430,7 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       if (range.startOffset === 0 && range.collapsed && index > 0) {
         event.preventDefault();
         // Snapshot before structural change so Ctrl+Z can restore
-        syncBlockContent(index, false);
+        syncBlockContent(index);
         flushBlocksToContent();
         pushUndoSnapshot(true);
         focusedBlockIndex.value = null;
@@ -1477,12 +1454,12 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
 function onBlockKeyup(event: KeyboardEvent, index: number) {
   if (isEditorComposing.value) return;
   if (event.key === "Backspace" || event.key === "Delete") {
-    const raw = syncBlockContent(index, false);
+    const raw = syncBlockContent(index);
     scheduleBlockAutoRender(index, raw, event.key);
     return;
   }
   if (["*", "_", "`", ")", "]", "$", "~", " ", "|", "-"].includes(event.key)) {
-    const raw = syncBlockContent(index, false);
+    const raw = syncBlockContent(index);
     scheduleBlockAutoRender(index, raw, event.key);
   }
 }
@@ -1493,7 +1470,6 @@ function onSourceInput() {
     content.value = sourceEditorRef.value.value;
   }
   syncSourceScroll();
-  scheduleGhost();
 }
 
 function onSourceKeyup(event: KeyboardEvent) {
@@ -1600,7 +1576,6 @@ async function openNote(note: Note) {
   title.value = note.title;
   content.value = note.contentMarkdown;
   focusedBlockIndex.value = null;
-  dismissGhost();
   closeInlinePopup();
   aiMessages.value = [];
   aiInput.value = "";
@@ -2174,63 +2149,6 @@ watch(
     if (found) await openNote(found);
   },
 );
-
-/* ═══════════════════════════════════════════════════════════
-   Ghost Text (streaming)
-   ═══════════════════════════════════════════════════════════ */
-function dismissGhost() {
-  ghostText.value = "";
-  ghostVisible.value = false;
-  ghostStreaming.value = false;
-  if (ghostAbort) {
-    ghostAbort.abort();
-    ghostAbort = null;
-  }
-}
-
-function scheduleGhost() {
-  if (!ghostEnabled || isEditorComposing.value) return;
-  dismissGhost();
-  if (ghostTimer) clearTimeout(ghostTimer);
-  ghostTimer = setTimeout(runGhostStream, 1200);
-}
-
-function runGhostStream() {
-  if (!ghostEnabled || isEditorComposing.value) return;
-  if (!content.value.trim()) return;
-  const prefix = content.value.slice(-400);
-  ghostText.value = "";
-  ghostVisible.value = true;
-  ghostStreaming.value = true;
-
-  ghostAbort = aiGhostStream(
-    prefix,
-    "",
-    active.value?.title || "",
-    (delta) => {
-      ghostText.value += delta;
-    },
-    (_fullText) => {
-      ghostStreaming.value = false;
-    },
-    (_err) => {
-      dismissGhost();
-    },
-  );
-}
-
-function acceptGhost() {
-  if (!ghostEnabled || !ghostText.value) return;
-  pushUndoSnapshot(true);
-  content.value = content.value + ghostText.value;
-  ghostText.value = "";
-  ghostVisible.value = false;
-  ghostStreaming.value = false;
-  ghostAbort = null;
-  if (editorLayout.value === "dual" && sourceEditorRef.value) {
-    sourceEditorRef.value.value = content.value;
-  }
-}
 
 /* ═══════════════════════════════════════════════════════════
    Inline AI popup (selection isolation)
@@ -3499,9 +3417,7 @@ onBeforeUnmount(() => {
     contentSyncTimer = null;
     flushBlocksToContent();
   }
-  if (ghostTimer) clearTimeout(ghostTimer);
   if (blockRenderTimer) clearTimeout(blockRenderTimer);
-  if (ghostAbort) ghostAbort.abort();
   if (chatAbort) chatAbort.abort();
   if (outsideClickHandler)
     document.removeEventListener("click", outsideClickHandler);
@@ -3943,7 +3859,7 @@ onBeforeUnmount(() => {
               <div v-else>{{ msg.text }}</div>
               <span
                 v-if="msg.streaming"
-                class="ghost-cursor"
+                class="stream-cursor"
                 style="font-size: 12px"
                 >▌</span
               >
@@ -4407,31 +4323,8 @@ onBeforeUnmount(() => {
   padding: 12px 0;
 }
 
-/* ═══ Ghost Text ═══ */
-.ghost-text-block {
-  position: relative;
-  padding: 8px 12px;
-  margin: 8px 0;
-  border-radius: 6px;
-  background: rgba(212, 132, 74, 0.08);
-  border: 0.5px dashed rgba(212, 132, 74, 0.3);
-}
-.ghost-text-block.ghost-inline {
-  background: rgba(91, 171, 110, 0.1);
-  border-color: rgba(91, 171, 110, 0.3);
-}
-.ghost-content {
-  color: var(--tx3);
-  font-style: italic;
-  font-size: 13.5px;
-  line-height: 1.8;
-  opacity: 0.6;
-  white-space: pre-wrap;
-}
-.ghost-inline .ghost-content {
-  color: rgba(91, 171, 110, 0.8);
-}
-.ghost-cursor {
+/* ═══ Streaming cursor（AI 对话消息流式输出指示） ═══ */
+.stream-cursor {
   color: var(--amber);
   animation: blink 1s step-end infinite;
 }
@@ -4439,22 +4332,6 @@ onBeforeUnmount(() => {
   50% {
     opacity: 0;
   }
-}
-.ghost-hint {
-  margin-top: 6px;
-  font-size: 10px;
-  color: var(--tx3);
-}
-.ghost-hint .kbd {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--s2);
-  border: 0.5px solid var(--bd2);
-  font-family: monospace;
-  font-size: 9px;
-  color: var(--tx2);
 }
 
 /* ═══ Dual column mode ═══ */

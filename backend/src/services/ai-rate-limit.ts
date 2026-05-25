@@ -10,13 +10,11 @@ import { redis } from '../db/redis.js'
  * unaffected. Tune via env if commercial tier needs more headroom.
  */
 
-export type AiRateLimitScene = 'chat' | 'ghost' | 'inline'
+export type AiRateLimitScene = 'chat' | 'inline'
 
 const DAILY_LIMITS: Record<AiRateLimitScene, { authenticated: number; anonymous: number }> = {
   // Chat: deliberate user prompts, typically a few dozen/day
   chat:   { authenticated: 200, anonymous: 20 },
-  // Ghost: ambient autocomplete, fires often as user types — generous cap
-  ghost:  { authenticated: 800, anonymous: 60 },
   // Inline: cursor-driven rewrite, mid-frequency
   inline: { authenticated: 400, anonymous: 40 }
 }

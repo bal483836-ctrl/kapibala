@@ -520,7 +520,7 @@ model NoteRevision {
   contentMarkdown String
   tags            String[] @default([])
   wordCount       Int      @default(0)
-  reason          String?  // 'manual' | 'autosave' | 'restore' | 'ai-inline' | 'ai-ghost'
+  reason          String?  // 'manual' | 'autosave' | 'restore' | 'ai-inline'
   diffSize        Int      @default(0)
   createdAt       DateTime @default(now())
 

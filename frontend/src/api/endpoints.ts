@@ -1,6 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
 import type {
-  AiAvailableModel, AiChatResponse, AiGhostResponse, AiMessage, AiRouteResolution, AiScene,
+  AiAvailableModel, AiChatResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
   Post, PostListQuery, PaginatedResult, Comment, Note, NoteAttachment, NoteFolder, NoteSearchResult, Model, Dataset,
   Tool, Video, LearnTrack, LearnNode, LearnPlanDraft, LearnProposeResponse, SkillCard, McpServer, Service, ServiceOrderDetail, ServiceOrderListResponse, SearchResponse,
@@ -112,8 +112,7 @@ export const NoteApi = {
     postId: string
     postUrl: string
     publishLink: NonNullable<Note['publishLinks']>[number]
-  }>(`/notes/${id}/publish`, body),
-  ghost: (prefix: string, suffix: string, context?: string) => apiPost<{ text: string }>('/ai/ghost', { prefix, suffix, context })
+  }>(`/notes/${id}/publish`, body)
 }
 
 // -------- Models / Datasets / Tools / Skills / MCP / Video --------
@@ -418,8 +417,6 @@ const getApiBase = () => {
 export const AiApi = {
   chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
     apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),
-  completeGhost: (prefix: string, suffix: string, context?: string) =>
-    apiPost<AiGhostResponse>('/ai/ghost', { prefix, suffix, context }),
   models: () => apiGet<{ items: AiAvailableModel[] }>('/ai/models'),
   recommendRoute: (prompt: string, scene: AiScene = 'chat') =>
     apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),

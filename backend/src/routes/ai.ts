@@ -6,9 +6,7 @@ import {
   resolveModelRoute,
   routeChatResult,
   routeChatStream,
-  routeGhostResult,
-  type AiScene,
-  type ChatMessage
+  type AiScene
 } from '../services/ai.js'
 import {
   assertUserAiQuotaAvailable,
@@ -37,18 +35,12 @@ const ChatBody = z.object({
     content: z.string().min(1).max(8000)
   })).min(1),
   model: z.string().optional(),
-  scene: z.enum(['chat', 'ghost', 'inline', 'router']).optional()
-})
-
-const GhostBody = z.object({
-  prefix: z.string().default(''),
-  suffix: z.string().default(''),
-  context: z.string().optional()
+  scene: z.enum(['chat', 'inline', 'router']).optional()
 })
 
 const RecommendQuery = z.object({
   prompt: z.string().default(''),
-  scene: z.enum(['chat', 'ghost', 'inline', 'router']).default('chat')
+  scene: z.enum(['chat', 'inline', 'router']).default('chat')
 })
 
 function isCorsOriginAllowed(origin: string): boolean {
@@ -131,20 +123,6 @@ function normalizeAiStreamError(error: unknown): string {
   return message.length > 240 ? 'AI 服务暂时不可用，请稍后重试。' : message
 }
 
-function buildGhostMessages(prefix: string, suffix: string, context?: string): ChatMessage[] {
-  const contextLine = context ? `【笔记标题/上下文】${context}\n` : ''
-  return [
-    {
-      role: 'system',
-      content: '你是一个中文/英文写作助手。只输出最多 20 个字的高质量续写，避免重复用户已写内容，不要解释，不要带引号。'
-    },
-    {
-      role: 'user',
-      content: `续写下面的文本，让语言自然连贯：\n\n${contextLine}【上文】${prefix}\n【光标位置】▌\n【下文】${suffix.slice(0, 200)}\n\n请直接输出紧接在光标后的 1 句话：`
-    }
-  ]
-}
-
 export function registerAiRoutes(app: FastifyInstance) {
   app.get('/ai/models', { preHandler: app.optionalAuth }, async () => {
     return {
@@ -160,14 +138,13 @@ export function registerAiRoutes(app: FastifyInstance) {
   })
 
   app.get('/ai/rate-limit', { preHandler: app.optionalAuth }, async (req) => {
-    const [chat, ghost, inline] = await Promise.all([
+    const [chat, inline] = await Promise.all([
       getAiRateLimitUsage('chat',   req.user?.sub, req.ip),
-      getAiRateLimitUsage('ghost',  req.user?.sub, req.ip),
       getAiRateLimitUsage('inline', req.user?.sub, req.ip)
     ])
     return {
       authenticated: Boolean(req.user?.sub),
-      scenes: { chat, ghost, inline }
+      scenes: { chat, inline }
     }
   })
 
@@ -247,78 +224,6 @@ export function registerAiRoutes(app: FastifyInstance) {
       throw error
     } finally {
       releaseConcurrencySlot(userId)
-    }
-  })
-
-  app.post('/ai/ghost', { preHandler: app.optionalAuth }, async (req, reply) => {
-    const body = GhostBody.parse(req.body)
-    const messages = buildGhostMessages(body.prefix, body.suffix, body.context)
-    const taskInput = `${body.prefix}\n${body.suffix}`
-    const expectedRoute = resolveModelRoute({ scene: 'ghost', taskInput })
-    const estimatedInputTokens = estimateMessagesTokens(messages)
-    const startedAt = Date.now()
-
-    try {
-      await enforceAiRateLimit('ghost', req.user?.sub, req.ip)
-    } catch (err) {
-      if (err instanceof AiRateLimitError) {
-        reply.code(err.statusCode)
-        reply.header('Retry-After', String(err.retryAfterSeconds))
-        return { code: err.code, message: err.message, scene: err.scene, limit: err.limit }
-      }
-      throw err
-    }
-
-    await assertUserAiQuotaAvailable(app.prisma, req.user?.sub, expectedRoute.providerId, estimatedInputTokens)
-
-    try {
-      const result = await routeGhostResult(body.prefix, body.suffix)
-      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
-
-      await commitUserAiQuotaUsage(app.prisma, req.user?.sub, result.route.providerId, totalTokens)
-      await recordAiUsageLog({
-        prisma: app.prisma,
-        userId: req.user?.sub,
-        provider: result.route.providerId,
-        model: result.route.model,
-        messages,
-        responseText: result.text,
-        scene: 'ghost',
-        source: 'api.ghost',
-        latencyMs: Date.now() - startedAt,
-        status: 'success',
-        metadata: {
-          routeSource: result.route.source,
-          routeReason: result.route.reason,
-          complexity: result.route.complexity,
-          context: body.context || null
-        }
-      }).catch(() => undefined)
-
-      return {
-        text: result.text,
-        route: result.route
-      }
-    } catch (error) {
-      await recordAiUsageLog({
-        prisma: app.prisma,
-        userId: req.user?.sub,
-        provider: expectedRoute.providerId,
-        model: expectedRoute.model,
-        messages,
-        scene: 'ghost',
-        source: 'api.ghost',
-        latencyMs: Date.now() - startedAt,
-        status: 'error',
-        errorMessage: (error as Error).message,
-        metadata: {
-          routeSource: expectedRoute.source,
-          routeReason: expectedRoute.reason,
-          complexity: expectedRoute.complexity,
-          context: body.context || null
-        }
-      }).catch(() => undefined)
-      throw error
     }
   })
 

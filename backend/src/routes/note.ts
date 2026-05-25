@@ -15,7 +15,7 @@ const NoteBody = z.object({
   // If the server's current value differs, we return 409 to surface the conflict.
   expectedUpdatedAt: z.string().datetime().optional(),
   // Optional metadata for revision attribution
-  revisionReason: z.enum(['manual', 'autosave', 'ai-inline', 'ai-ghost']).optional()
+  revisionReason: z.enum(['manual', 'autosave', 'ai-inline']).optional()
 })
 
 // Snapshot heuristics

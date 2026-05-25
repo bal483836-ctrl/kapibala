@@ -458,7 +458,7 @@ export interface McpServer extends RewardStats {
 
 export type AiRole = 'user' | 'assistant' | 'system'
 export type AiProviderId = 'deepseek' | 'openai' | 'anthropic' | 'mock'
-export type AiScene = 'chat' | 'ghost' | 'inline' | 'router'
+export type AiScene = 'chat' | 'inline' | 'router'
 export type AiTaskComplexity = 'simple' | 'complex'
 
 export interface AiMessage {
@@ -487,11 +487,6 @@ export interface AiAvailableModel {
 }
 
 export interface AiChatResponse {
-  text: string
-  route: AiRouteResolution
-}
-
-export interface AiGhostResponse {
   text: string
   route: AiRouteResolution
 }

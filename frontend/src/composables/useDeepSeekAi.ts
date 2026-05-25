@@ -156,27 +156,6 @@ export async function aiChat(messages: ChatMessage[], modelId?: string): Promise
   }
 }
 
-/** 幽灵续写（默认仅走后端） */
-export async function aiGhost(prefix: string, suffix: string, noteTitle?: string, _modelId?: string): Promise<ChatResult> {
-  try {
-    const result = await AiApi.completeGhost(prefix, suffix, noteTitle)
-    return {
-      text: result.text,
-      model: result.route?.model || 'deepseek-chat',
-      provider: result.route?.providerId || 'deepseek'
-    }
-  } catch (error) {
-    if (!canUseDirectFallback()) {
-      throwBackendUnavailable(error)
-    }
-    const messages: ChatMessage[] = [
-      { role: 'system', content: '你是写作助手。只输出最多 20 个字的高质量续写，不要解释。' },
-      { role: 'user', content: `续写：\n【上文】${prefix.slice(-300)}\n【光标】▌\n【下文】${suffix.slice(0, 200)}\n请直接输出：` }
-    ]
-    return await deepseekDirect(messages, { maxTokens: 60, temperature: 0.8 })
-  }
-}
-
 export interface InlineHistoryItem {
   role: 'user' | 'assistant'
   content: string
@@ -349,22 +328,6 @@ export function aiChatStream(
   })
 
   return controller
-}
-
-/** 幽灵续写流式版本 */
-export function aiGhostStream(
-  prefix: string,
-  suffix: string,
-  noteTitle: string,
-  onDelta: (text: string) => void,
-  onDone: (fullText: string) => void,
-  onError: (err: string) => void
-): AbortController {
-  const messages: ChatMessage[] = [
-    { role: 'system', content: '你是写作助手。只输出高质量续写（1-2句话），不要解释，不要带引号。' },
-    { role: 'user', content: `${noteTitle ? `笔记：${noteTitle}\n` : ''}续写：\n【上文】${prefix.slice(-400)}\n【光标】▌\n【下文】${suffix.slice(0, 200)}\n请直接输出：` }
-  ]
-  return aiChatStream(messages, onDelta, onDone, onError, undefined, 'ghost')
 }
 
 /** 上传文件到后端 */

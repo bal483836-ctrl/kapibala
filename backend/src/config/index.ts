@@ -117,7 +117,6 @@ const EnvSchema = z.object({
   AI_DEFAULT_MODEL: z.string().default('deepseek-v3'),
   AI_SIMPLE_TASK_MODEL: z.string().optional(),
   AI_COMPLEX_TASK_MODEL: z.string().optional(),
-  AI_GHOST_MODEL: z.string().optional(),
   AI_INLINE_MODEL: z.string().optional(),
   AI_FALLBACK_MODEL: z.string().optional(),
 
