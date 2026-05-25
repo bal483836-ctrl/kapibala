@@ -168,6 +168,7 @@ model User {
   datasets     Dataset[]
   tools        Tool[]
   videos       Video[]
+  videoComments VideoComment[]
   skills       Skill[]
   mcpServers   McpServer[]
   apiKeys      ApiKey[]
@@ -701,6 +702,7 @@ model ToolReview {
 model Video {
   id         String   @id @default(cuid())
   authorId   String
+  columnId   String?
   title      String
   description String?
   cover      String
@@ -709,6 +711,7 @@ model Video {
   tags       String[]
   viewsCount Int      @default(0)
   likesCount Int      @default(0)
+  commentsCount Int   @default(0)
   rewardsCount Int    @default(0)
   rewardPoints Int    @default(0)
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
@@ -720,8 +723,31 @@ model Video {
   publishedWithSuggestion Boolean @default(false)
 
   author User @relation(fields: [authorId], references: [id])
+  column Column? @relation("ColumnVideos", fields: [columnId], references: [id], onDelete: SetNull)
+  comments VideoComment[]
   @@index([tags], type: Gin)
   @@index([reviewStatus])
+  @@index([columnId])
+}
+
+model VideoComment {
+  id         String    @id @default(cuid())
+  videoId    String
+  authorId   String
+  parentId   String?
+  content    String
+  likesCount Int       @default(0)
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  video   Video          @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  author  User           @relation(fields: [authorId], references: [id])
+  parent  VideoComment?  @relation("VideoCommentReplies", fields: [parentId], references: [id])
+  replies VideoComment[] @relation("VideoCommentReplies")
+
+  @@index([videoId, createdAt])
+  @@index([authorId])
 }
 
 model Skill {
@@ -1336,6 +1362,7 @@ model Column {
   updatedAt        DateTime @updatedAt
   author           User     @relation("ColumnAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   subscriptions    ColumnSubscription[]
+  videos           Video[]  @relation("ColumnVideos")
   @@index([authorId])
   @@index([reviewStatus])
 }

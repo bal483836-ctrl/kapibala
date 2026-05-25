@@ -365,9 +365,14 @@ export interface Video extends RewardStats {
   views: number
   likes: number
   bookmarksCount?: number
+  commentsCount?: number
   publishedAt: ISODate
   tags: string[]
   description?: string
+  liked?: boolean
+  bookmarked?: boolean
+  columnId?: string | null
+  column?: { id: string; title: string; cover?: string | null; pricing?: string; price?: string | number } | null
 }
 
 export interface LearnTrack {

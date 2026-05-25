@@ -715,19 +715,166 @@ export function registerResourceRoutes(app: FastifyInstance) {
   app.get('/videos/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const isPreview = (req.query as Record<string, string>).preview === '1'
-    const video = await app.prisma.video.findUnique({ where: { id }, include: { author: true } })
+    const video = await app.prisma.video.findUnique({
+      where: { id },
+      include: {
+        author: true,
+        column: { select: { id: true, title: true, cover: true, pricing: true, price: true } }
+      }
+    })
     if (!video || (!video.publishedAt && !isPreview)) throw app.httpErrors.notFound()
     // 先审后发：作者本人可查看未审核视频，其他人必须审核通过
     const isOwner = req.user?.sub === video.authorId
     if (!isPreview && !isOwner) await ensureResourceVisible(app, 'video', video.id)
     app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
-    const dto = { ...video } as any
+
+    // 登录态：附带当前用户的点赞/收藏状态
+    let liked = false
+    let bookmarked = false
+    if (req.user?.sub) {
+      const [likeKey, bm] = await Promise.all([
+        app.redis.get(`like:video:${id}:${req.user.sub}`),
+        app.prisma.bookmark.findUnique({
+          where: { userId_targetType_targetId: { userId: req.user.sub, targetType: 'video', targetId: id } }
+        }).catch(() => null)
+      ])
+      liked = !!likeKey
+      bookmarked = !!bm
+    }
+    const bookmarksCount = await app.prisma.bookmark.count({ where: { targetType: 'video', targetId: id } })
+
+    const dto: any = { ...video, liked, bookmarked, bookmarksCount }
     // 为作者本人附加审核状态信息
     if (isOwner) {
       dto.reviewStatus = (video as any).reviewStatus || 'pending'
       dto.reviewNote = (video as any).reviewNote || null
     }
     return dto
+  })
+
+  // ── 相关推荐 ────────────────────────────────────────────────────────────────
+  // 作者其他视频（权重较低）+ 标签重合度高的视频（权重较高）
+  app.get('/videos/:id/related', async (req) => {
+    const { id } = req.params as { id: string }
+    const limit = Math.min(20, Number((req.query as any)?.limit) || 8)
+    const base = await app.prisma.video.findUnique({
+      where: { id }, select: { id: true, authorId: true, tags: true }
+    })
+    if (!base) throw app.httpErrors.notFound()
+
+    const approvedIds = await loadApprovedResourceIds(app, 'video')
+    if (!approvedIds.length) return { items: [] }
+    const idsSet = approvedIds.filter(x => x !== id)
+    if (!idsSet.length) return { items: [] }
+
+    const candidates = await app.prisma.video.findMany({
+      where: {
+        id: { in: idsSet },
+        publishedAt: { not: null },
+        OR: [
+          { authorId: base.authorId },
+          base.tags.length ? { tags: { hasSome: base.tags } } : { id: 'never' }
+        ]
+      },
+      include: { author: true },
+      orderBy: { publishedAt: 'desc' },
+      take: 60
+    })
+
+    const baseTagSet = new Set(base.tags)
+    const scored = candidates.map((v) => {
+      const overlap = v.tags.filter((t: string) => baseTagSet.has(t)).length
+      // 权重：标签重合 *10，作者相同 +3，作为兜底加新鲜度（log of days inverse）
+      const score = overlap * 10 + (v.authorId === base.authorId ? 3 : 0)
+      return { v, score }
+    })
+    scored.sort((a, b) => b.score - a.score || (+new Date(b.v.publishedAt!) - +new Date(a.v.publishedAt!)))
+
+    // 必含至少 1 个作者其他视频（若有）
+    const result: typeof candidates = []
+    const fromAuthor = scored.filter(s => s.v.authorId === base.authorId)
+    if (fromAuthor.length) result.push(fromAuthor[0].v)
+    for (const s of scored) {
+      if (result.length >= limit) break
+      if (!result.find(r => r.id === s.v.id)) result.push(s.v)
+    }
+
+    return {
+      items: result.map((v) => ({
+        id: v.id,
+        title: v.title,
+        cover: v.cover,
+        duration: v.duration,
+        views: v.viewsCount,
+        likes: v.likesCount,
+        publishedAt: v.publishedAt || v.createdAt,
+        tags: v.tags,
+        fromSameAuthor: v.authorId === base.authorId,
+        author: v.author ? { id: v.author.id, name: v.author.nickname, nickname: v.author.nickname, avatar: v.author.avatar } : undefined
+      }))
+    }
+  })
+
+  // ── 视频评论 ────────────────────────────────────────────────────────────────
+  app.get('/videos/:id/comments', async (req) => {
+    const { id } = req.params as { id: string }
+    const q = req.query as { page?: string; pageSize?: string }
+    const page = Math.max(1, Number(q.page) || 1)
+    const pageSize = Math.min(50, Math.max(1, Number(q.pageSize) || 20))
+    const [total, items] = await Promise.all([
+      app.prisma.videoComment.count({ where: { videoId: id, parentId: null, deletedAt: null } }),
+      app.prisma.videoComment.findMany({
+        where: { videoId: id, parentId: null, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } },
+          replies: {
+            where: { deletedAt: null },
+            orderBy: { createdAt: 'asc' },
+            take: 5,
+            include: { author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } } }
+          }
+        }
+      })
+    ])
+    return { total, page, pageSize, hasMore: page * pageSize < total, items }
+  })
+
+  app.post('/videos/:id/comments', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      content: z.string().trim().min(1).max(2000),
+      parentId: z.string().optional()
+    }).parse(req.body)
+    const video = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true } })
+    if (!video || !video.publishedAt) throw app.httpErrors.notFound()
+    if (body.parentId) {
+      const parent = await app.prisma.videoComment.findUnique({ where: { id: body.parentId }, select: { videoId: true } })
+      if (!parent || parent.videoId !== id) throw app.httpErrors.badRequest('父评论不存在')
+    }
+    const created = await app.prisma.videoComment.create({
+      data: { videoId: id, authorId: req.user!.sub, content: body.content, parentId: body.parentId || null },
+      include: { author: { select: { id: true, nickname: true, avatar: true, avatarColor: true } } }
+    })
+    if (!body.parentId) {
+      await app.prisma.video.update({ where: { id }, data: { commentsCount: { increment: 1 } } }).catch(() => undefined)
+    }
+    return created
+  })
+
+  app.delete('/videos/:id/comments/:commentId', { preHandler: app.authenticate }, async (req) => {
+    const { id, commentId } = req.params as { id: string; commentId: string }
+    const c = await app.prisma.videoComment.findUnique({ where: { id: commentId } })
+    if (!c || c.videoId !== id || c.deletedAt) throw app.httpErrors.notFound()
+    // 仅作者本人可删
+    if (c.authorId !== req.user!.sub) throw app.httpErrors.forbidden('无权删除此评论')
+    await app.prisma.videoComment.update({ where: { id: commentId }, data: { deletedAt: new Date(), content: '[已删除]' } })
+    if (!c.parentId) {
+      await app.prisma.video.update({ where: { id }, data: { commentsCount: { decrement: 1 } } }).catch(() => undefined)
+    }
+    return { deleted: true }
   })
   // ── 创建模型 ──────────────────────────────────────────────────────────────
   app.post('/models', { preHandler: app.authenticate }, async (req) => {
@@ -957,7 +1104,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
       duration: z.number().int().min(0).default(0),
       playUrl: z.string().optional(),
       tags: z.array(z.string()).default([]),
+      columnId: z.string().optional(),
     }).parse(req.body)
+    // 校验专栏归属：必须是当前用户拥有的专栏
+    let columnId: string | null = null
+    if (body.columnId) {
+      const col = await app.prisma.column.findUnique({ where: { id: body.columnId }, select: { authorId: true } })
+      if (!col || col.authorId !== req.user!.sub) {
+        throw app.httpErrors.badRequest('仅能将视频加入自己创建的专栏')
+      }
+      columnId = body.columnId
+    }
     const video = await app.prisma.video.create({
       data: {
         title: body.title,
@@ -966,6 +1123,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
         duration: body.duration,
         playUrl: body.playUrl ?? '',
         tags: body.tags,
+        columnId,
         authorId: req.user!.sub
       }
     })

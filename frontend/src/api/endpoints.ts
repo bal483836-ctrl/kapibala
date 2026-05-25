@@ -151,11 +151,26 @@ export const McpApi = {
   detail: (id: string, params?: Record<string, unknown>) => apiGet<McpServer>(`/mcp/${id}`, params),
   create: (body: { name: string; slug: string; description: string; url: string; capabilities?: string[]; tags?: string[] }) => apiPost<{ id: string }>('/mcp', body)
 }
+export interface VideoCommentItem {
+  id: string
+  videoId: string
+  authorId: string
+  parentId: string | null
+  content: string
+  likesCount: number
+  createdAt: string
+  author: { id: string; nickname: string; avatar?: string | null; avatarColor?: string | null }
+  replies?: VideoCommentItem[]
+}
 export const VideoApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Video>(`/videos/${id}`, params),
-  create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[] }) => apiPost<{ id: string }>('/videos', body),
-  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`)
+  create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[]; columnId?: string }) => apiPost<{ id: string }>('/videos', body),
+  like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`),
+  related: (id: string, limit = 8) => apiGet<{ items: any[] }>(`/videos/${id}/related`, { limit }),
+  comments: (id: string, q: Record<string, unknown> = {}) => apiGet<PaginatedResult<VideoCommentItem>>(`/videos/${id}/comments`, q),
+  postComment: (id: string, body: { content: string; parentId?: string }) => apiPost<VideoCommentItem>(`/videos/${id}/comments`, body),
+  deleteComment: (id: string, commentId: string) => apiDelete<{ deleted: boolean }>(`/videos/${id}/comments/${commentId}`)
 }
 export interface IdeaCommentAuthor {
   id: string

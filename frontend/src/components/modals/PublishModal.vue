@@ -446,7 +446,7 @@ async function submit() {
         duration: videoDuration.value,    // 真实秒数；探测失败则为 0
         tags: tagList,
       }
-      if (videoColumn.value) payload.category = `column:${videoColumn.value}`
+      if (videoColumn.value) payload.columnId = videoColumn.value
       const created = await VideoApi.create(payload as any)
       ui.toast('视频已发布，已同步进入社区内容流', 'success')
       ui.closePublish(); router.push(`/video/${created.id}`); return
