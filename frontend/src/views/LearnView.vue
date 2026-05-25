@@ -1294,16 +1294,23 @@ function onNodeRightClick(node: DisplayNode, event: MouseEvent) {
 
 function onPathCardRightClick(card: PathCard, event: MouseEvent) {
   event.preventDefault()
-  if (card.isDraft || card.id === DRAFT_PATH_CARD_ID) return  // 草稿不支持右键菜单
   contextPathCardId.value = card.id
   const menuWidth = 196
-  const menuHeight = 164
+  const menuHeight = card.isDraft ? 100 : 164
   pathCardContextMenuPos.value = {
     x: Math.min(event.clientX + 8, window.innerWidth - menuWidth),
     y: Math.min(event.clientY + 8, window.innerHeight - menuHeight)
   }
   pathCardContextMenuVisible.value = true
   contextMenuVisible.value = false
+}
+
+const contextPathCardIsDraft = computed(() => contextPathCardId.value === DRAFT_PATH_CARD_ID)
+function deleteDraftCard() {
+  // 草稿删除 = 重置规划对话状态（已有的 resetPlanConversation 会同步清 localStorage）
+  resetPlanConversation()
+  pathCardContextMenuVisible.value = false
+  ui.toast('草稿已删除', 'success')
 }
 
 async function restartTrack(trackId?: string) {
@@ -2006,10 +2013,17 @@ onUnmounted(() => {
             :style="{ left: `${pathCardContextMenuPos.x}px`, top: `${pathCardContextMenuPos.y}px`, display: pathCardContextMenuVisible ? 'flex' : 'none' }"
             @click.stop
           >
-            <div class="learn-context-caption">学习目标操作</div>
-            <div class="learn-context-action" @click="restartTrack(contextPathCardId)">↺ 重新学习</div>
-            <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
-            <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            <template v-if="contextPathCardIsDraft">
+              <div class="learn-context-caption">草稿操作</div>
+              <div class="learn-context-action" @click="deleteDraftCard">✕ 删除草稿</div>
+              <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            </template>
+            <template v-else>
+              <div class="learn-context-caption">学习目标操作</div>
+              <div class="learn-context-action" @click="restartTrack(contextPathCardId)">↺ 重新学习</div>
+              <div class="learn-context-action" @click="deleteTrack(contextPathCardId)">✕ 删除目标</div>
+              <div class="learn-context-action" @click="closeContextMenu">取消</div>
+            </template>
           </div>
         </div>
 
@@ -2964,13 +2978,15 @@ onUnmounted(() => {
 .learn-heat-title { font-size: 11px; color: var(--tx2); font-weight: 600; }
 .learn-heat-month { font-size: 10px; color: var(--tx3); }
 
-/* 网格：每一"列"是一周，自动按 grid-auto-flow:column 把 7 天填一列 */
+/* 网格：每一"列"是一周，自动按 grid-auto-flow:column 把 7 天填一列；
+   保持紧凑：每格 11px，整图高 ~95px，避免占用过多侧栏空间 */
 .learn-heatmap {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 1fr);
+  grid-template-rows: repeat(7, 11px);
+  grid-auto-columns: 11px;
   gap: 3px;
-  aspect-ratio: 5 / 7; /* 5 列 × 7 行；HEATMAP_DAYS=35 时正好填满 */
+  justify-content: center;
   width: 100%;
 }
 .learn-heat-cell,
