@@ -315,6 +315,9 @@ watch(() => route.query.id, (newId) => {
                   :src="(currentVideo as any).playUrl"
                   controls
                   autoplay
+                  controlsList="nodownload noremoteplayback noplaybackrate"
+                  disablePictureInPicture
+                  @contextmenu.prevent
                   class="vd-video-el"
                   :poster="currentVideo.cover"
                 ></video>

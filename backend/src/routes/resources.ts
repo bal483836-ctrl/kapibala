@@ -726,7 +726,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
     // 先审后发：作者本人可查看未审核视频，其他人必须审核通过
     const isOwner = req.user?.sub === video.authorId
     if (!isPreview && !isOwner) await ensureResourceVisible(app, 'video', video.id)
-    app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    // 注意：播放量不再在打开详情时自增；改为前端在 <video> 真正开始播放后调用
+    // POST /videos/:id/view，Redis 去重，更贴近\"真实播放\"语义
 
     // 登录态：附带当前用户的点赞/收藏状态
     let liked = false
@@ -1078,6 +1079,22 @@ export function registerResourceRoutes(app: FastifyInstance) {
     await app.redis.set(key, '1', 'EX', 86400 * 365)
     await app.prisma.tool.update({ where: { id }, data: { stars: { increment: 1 } } })
     return { starred: true }
+  })
+
+  // ── 真实播放计数 ────────────────────────────────────────────────────────────
+  // 由前端在 <video> 元素首次触发 play 事件后调用。Redis 30 分钟窗口去重
+  // （登录用户按 userId，匿名按 IP），避免一次播放被反复刷新。
+  app.post('/videos/:id/view', { preHandler: app.optionalAuth }, async (req) => {
+    const { id } = req.params as { id: string }
+    const exists = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true } })
+    if (!exists || !exists.publishedAt) throw app.httpErrors.notFound()
+    const identity = req.user?.sub || (req.headers['x-forwarded-for'] as string) || req.ip || 'anon'
+    const key = `view:video:${id}:${identity}`
+    const already = await app.redis.get(key)
+    if (already) return { counted: false }
+    await app.redis.set(key, '1', 'EX', 1800)  // 30 分钟去重窗口
+    await app.prisma.video.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    return { counted: true }
   })
 
   // ── 点赞视频 ──────────────────────────────────────────────────────────────

@@ -167,6 +167,7 @@ export const VideoApi = {
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Video>(`/videos/${id}`, params),
   create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[]; columnId?: string }) => apiPost<{ id: string }>('/videos', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`),
+  view: (id: string) => apiPost<{ counted: boolean }>(`/videos/${id}/view`),
   related: (id: string, limit = 8) => apiGet<{ items: any[] }>(`/videos/${id}/related`, { limit }),
   comments: (id: string, q: Record<string, unknown> = {}) => apiGet<PaginatedResult<VideoCommentItem>>(`/videos/${id}/comments`, q),
   postComment: (id: string, body: { content: string; parentId?: string }) => apiPost<VideoCommentItem>(`/videos/${id}/comments`, body),

@@ -32,6 +32,7 @@ const likeBusy = ref(false)
 const descExpanded = ref(false)
 const descNeedsClamp = ref(false)
 const descEl = ref<HTMLElement | null>(null)
+const playCounted = ref(false)  // 当前会话是否已上报过 play
 const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
 const showCoinModal = ref(false)
 const followSubmitting = ref(false)
@@ -91,6 +92,7 @@ async function loadVideo(id: string) {
     liked.value = !!data.liked
     favorited.value = !!data.bookmarked
     descExpanded.value = false
+    playCounted.value = false
     resetRewardState()
     authorFollowed.value = false
     window.scrollTo(0, 0)
@@ -138,6 +140,18 @@ async function loadComments() {
   } finally {
     commentsLoading.value = false
   }
+}
+
+/* 真实播放计数：<video> 触发 play 后调用一次 */
+async function onVideoPlay() {
+  if (!video.value || playCounted.value) return
+  playCounted.value = true
+  try {
+    const result = await VideoApi.view(video.value.id)
+    if (result.counted && video.value) {
+      video.value.views = (video.value.views || 0) + 1
+    }
+  } catch { /* 静默失败，不打扰播放体验 */ }
 }
 
 function goBack() { router.back() }
@@ -399,6 +413,10 @@ watch(() => route.params.id, (newId) => {
               :src="(video as any).playUrl"
               controls
               autoplay
+              controlsList="nodownload noremoteplayback noplaybackrate"
+              disablePictureInPicture
+              @contextmenu.prevent
+              @play="onVideoPlay()"
               class="vd-video-el"
               :poster="video.cover"
             ></video>
