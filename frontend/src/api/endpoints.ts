@@ -232,6 +232,7 @@ export const LearnApi = {
     apiPost<LearnProposeResponse>('/learn/tracks/propose', body),
   confirmTrack: (body: { originalPrompt: string; conversationSummary?: string; plan: LearnPlanDraft }) =>
     apiPost<{ track: LearnTrack }>('/learn/tracks/confirm', body),
+  deleteTrack: (id: string) => apiDelete<{ ok: boolean }>(`/learn/tracks/${id}`),
   generateBranches: (id: string, prompt?: string) => apiPost<{ parentId: string; items: LearnNode[] }>(`/learn/nodes/${id}/branches`, { prompt }),
   completeNode: (id: string) => apiPost<{ progress: number }>(`/learn/nodes/${id}/complete`),
   heatmap: (params: { days?: number; from?: string; to?: string } = {}) => {

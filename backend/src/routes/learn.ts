@@ -669,6 +669,18 @@ async function extractTextFromBuffer(buffer: Buffer, mimeType: string, filename:
   throw new Error(`暂不支持的文件类型：${mimeType || ext || 'unknown'}`)
 }
 
+// 验证节点归属：返回带 track 的节点，确认 track.userId === 当前用户；否则抛 404
+async function loadOwnedNode(app: FastifyInstance, nodeId: string, userId: string) {
+  const node = await app.prisma.learnNode.findUnique({
+    where: { id: nodeId },
+    include: { track: true }
+  })
+  if (!node || !node.track || node.track.userId !== userId) {
+    throw app.httpErrors.notFound('学习节点不存在或无权访问')
+  }
+  return node
+}
+
 export function registerLearnRoutes(app: FastifyInstance) {
   // ── 附件文本抽取：用户在规划对话里上传 PDF/DOC/TXT/代码，前端先调这个拿到文本 ──
   app.post('/learn/attachments/extract', { preHandler: app.authenticate }, async (req, reply) => {
@@ -701,16 +713,15 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/learn/tracks', { preHandler: app.optionalAuth }, async (req) => {
+  app.get('/learn/tracks', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
     const tracks = await app.prisma.learnTrack.findMany({
+      where: { userId },
       orderBy: { orderIndex: 'asc' },
       include: { nodes: { orderBy: { orderIndex: 'asc' } } }
     })
 
-    const userId = req.user?.sub
-    const progressRows = userId
-      ? await app.prisma.learnProgress.findMany({ where: { userId } })
-      : []
+    const progressRows = await app.prisma.learnProgress.findMany({ where: { userId } })
     const progressMap = new Map<string, (typeof progressRows)[number]>(
       progressRows.map((progress: (typeof progressRows)[number]) => [progress.nodeId, progress])
     )
@@ -718,23 +729,22 @@ export function registerLearnRoutes(app: FastifyInstance) {
     return tracks.map((track: (typeof tracks)[number]) => mapTrackWithProgress(track, progressMap))
   })
 
-  app.get('/learn/tracks/:id', { preHandler: app.optionalAuth }, async (req) => {
+  app.get('/learn/tracks/:id', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
     const id = (req.params as { id: string }).id
     const track = await app.prisma.learnTrack.findUnique({
       where: { id },
       include: { nodes: { orderBy: { orderIndex: 'asc' } } }
     })
     if (!track) throw app.httpErrors.notFound()
+    if (track.userId !== userId) throw app.httpErrors.notFound()
 
-    const userId = req.user?.sub
-    const progressRows = userId
-      ? await app.prisma.learnProgress.findMany({
-          where: {
-            userId,
-            nodeId: { in: track.nodes.map((node: (typeof track.nodes)[number]) => node.id) }
-          }
-        })
-      : []
+    const progressRows = await app.prisma.learnProgress.findMany({
+      where: {
+        userId,
+        nodeId: { in: track.nodes.map((node: (typeof track.nodes)[number]) => node.id) }
+      }
+    })
     const progressMap = new Map<string, (typeof progressRows)[number]>(
       progressRows.map((progress: (typeof progressRows)[number]) => [progress.nodeId, progress])
     )
@@ -742,13 +752,28 @@ export function registerLearnRoutes(app: FastifyInstance) {
     return mapTrackWithProgress(track, progressMap)
   })
 
+  app.delete('/learn/tracks/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    const userId = req.user!.sub
+    const id = (req.params as { id: string }).id
+    const track = await app.prisma.learnTrack.findUnique({ where: { id }, select: { userId: true } })
+    if (!track || track.userId !== userId) return reply.code(404).send({ error: '学习路线不存在或无权访问' })
+    // 节点、Quiz、Attempt、Progress 都通过外键 onDelete: Cascade 自动清理
+    await app.prisma.learnTrack.delete({ where: { id } })
+    return { ok: true }
+  })
+
   app.post('/learn/tracks/generate', { preHandler: app.authenticate }, async (req) => {
     const body = generateTrackBody.parse(req.body)
-    const plan = await buildTrackPlan(app, req.user!.sub, body.prompt)
-    const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
+    const userId = req.user!.sub
+    const plan = await buildTrackPlan(app, userId, body.prompt)
+    const maxOrder = await app.prisma.learnTrack.aggregate({
+      where: { userId },
+      _max: { orderIndex: true }
+    })
 
     const track = await app.prisma.learnTrack.create({
       data: {
+        userId,
         title: plan.title,
         description: plan.description,
         color: '#d4844a',
@@ -813,10 +838,15 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
   app.post('/learn/tracks/confirm', { preHandler: app.authenticate }, async (req) => {
     const body = confirmTrackBody.parse(req.body)
-    const maxOrder = await app.prisma.learnTrack.aggregate({ _max: { orderIndex: true } })
+    const userId = req.user!.sub
+    const maxOrder = await app.prisma.learnTrack.aggregate({
+      where: { userId },
+      _max: { orderIndex: true }
+    })
 
     const track = await app.prisma.learnTrack.create({
       data: {
+        userId,
         title: body.plan.title,
         description: body.plan.description,
         color: '#d4844a',
@@ -850,21 +880,16 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/learn/nodes/:id', async (req) => {
+  app.get('/learn/nodes/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
-    const node = await app.prisma.learnNode.findUnique({ where: { id } })
-    if (!node) throw app.httpErrors.notFound()
+    const node = await loadOwnedNode(app, id, req.user!.sub)
     return node
   })
 
   app.post('/learn/nodes/:id/branches', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = generateBranchBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
 
     const siblingsCount = await app.prisma.learnNode.count({
       where: { trackId: node.trackId, parentId: node.id }
@@ -899,6 +924,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
   //   { id, type: 'single'|'multi'|'short', prompt, choices?, correctIndexes?:[number], referenceAnswer?, scoringHints?, explanation? }
   app.get('/learn/nodes/:id/quiz', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
+    await loadOwnedNode(app, id, req.user!.sub)
     const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
     if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
     // 不把 correctIndexes / referenceAnswer / scoringHints 直接吐给客户端
@@ -918,8 +944,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
   app.post('/learn/nodes/:id/quiz/generate', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
-    const node = await app.prisma.learnNode.findUnique({ where: { id }, include: { track: true } })
-    if (!node) return reply.code(404).send({ error: '学习节点不存在' })
+    const node = await loadOwnedNode(app, id, req.user!.sub)
 
     const trackContext = `当前学习路线：${node.track.title}\n${node.track.description || ''}`
     const nodeContext = `节点：${node.title}\n${node.description || ''}`
@@ -1068,6 +1093,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
       })).max(20),
       durationMs: z.number().int().min(0).max(36_00_000).optional()
     }).parse(req.body)
+    await loadOwnedNode(app, id, req.user!.sub)
 
     const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
     if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
@@ -1181,6 +1207,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
   app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const userId = req.user!.sub
+    await loadOwnedNode(app, id, userId)
 
     const existing = await app.prisma.learnProgress.findUnique({
       where: { userId_nodeId: { userId, nodeId: id } }
@@ -1295,11 +1322,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
   app.post('/learn/nodes/:id/content', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = nodeContentBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const isMainNode = !node.parentId
     const systemPrompt = isMainNode
@@ -1478,11 +1501,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
   app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = generateWidgetBody.parse(req.body)
-    const node = await app.prisma.learnNode.findUnique({
-      where: { id },
-      include: { track: true }
-    })
-    if (!node) throw app.httpErrors.notFound('学习节点不存在')
+    const node = await loadOwnedNode(app, id, req.user!.sub)
 
     const { widgetType, widgetOutline, nodeContext } = body
     const concept = (widgetOutline as any).concept || node.title

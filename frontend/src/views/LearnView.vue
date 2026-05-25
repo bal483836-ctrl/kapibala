@@ -1424,7 +1424,19 @@ async function restartTrack(trackId?: string) {
 async function deleteTrack(trackId?: string) {
   const targetId = trackId || contextPathCardId.value
   if (!targetId) return
-  if (!deletedTrackIds.value.includes(targetId)) deletedTrackIds.value = [...deletedTrackIds.value, targetId]
+  // 真删（后端用户独立拥有了），fallback 是本地兜底 ID，不打接口
+  const isLocalFallback = targetId === 'llm-practice-fallback'
+  if (!isLocalFallback) {
+    try {
+      await LearnApi.deleteTrack(targetId)
+    } catch (err: any) {
+      ui.toast(err?.message || '删除失败', 'error')
+      return
+    }
+  } else {
+    // 仅 fallback 还沿用本地软删除，避免示例数据反复出现
+    if (!deletedTrackIds.value.includes(targetId)) deletedTrackIds.value = [...deletedTrackIds.value, targetId]
+  }
   tracks.value = tracks.value.filter((track) => track.id !== targetId)
   if (currentTrackId.value === targetId) currentTrackId.value = tracks.value[0]?.id || ''
   setInitialPathCards()
@@ -1432,7 +1444,7 @@ async function deleteTrack(trackId?: string) {
   previewVisible.value = !!tracks.value.length
   if (!tracks.value.length) viewMode.value = 'chat'
   closeContextMenu()
-  ui.toast('该学习目标已从左侧目标栏移除', 'success')
+  ui.toast('该学习目标已删除', 'success')
   await nextTick()
   centerTree()
 }
