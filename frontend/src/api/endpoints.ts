@@ -168,6 +168,10 @@ export const VideoApi = {
   create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[]; columnId?: string }) => apiPost<{ id: string }>('/videos', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`),
   view: (id: string) => apiPost<{ counted: boolean }>(`/videos/${id}/view`),
+  update: (id: string, body: { chapters?: { time: number; title: string }[]; description?: string; tags?: string[] }) =>
+    apiPatch<{ id: string; chapters: any; description: string | null; tags: string[] }>(`/videos/${id}`, body),
+  aiChapters: (id: string) =>
+    apiPost<{ chapters: { time: number; title: string }[]; suggested: boolean }>(`/videos/${id}/ai-chapters`),
   related: (id: string, limit = 8) => apiGet<{ items: any[] }>(`/videos/${id}/related`, { limit }),
   comments: (id: string, q: Record<string, unknown> = {}) => apiGet<PaginatedResult<VideoCommentItem>>(`/videos/${id}/comments`, q),
   postComment: (id: string, body: { content: string; parentId?: string }) => apiPost<VideoCommentItem>(`/videos/${id}/comments`, body),

@@ -355,12 +355,18 @@ export interface Tool extends RewardStats {
   reviewsList?: ToolReviewItem[]
 }
 
+export interface VideoChapter { time: number; title: string }
+export interface VideoSource { quality: string; url: string; bandwidth: number }
 export interface Video extends RewardStats {
   id: Id
   title: string
   cover: string
   duration: number
   playUrl?: string
+  hlsUrl?: string | null
+  sources?: VideoSource[] | null
+  chapters?: VideoChapter[] | null
+  transcodingStatus?: 'none' | 'pending' | 'processing' | 'done' | 'failed'
   author: UserProfile | { name: string; avatar?: string }
   views: number
   likes: number

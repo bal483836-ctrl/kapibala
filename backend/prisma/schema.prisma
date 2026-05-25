@@ -708,6 +708,11 @@ model Video {
   cover      String
   duration   Int
   playUrl    String
+  hlsUrl     String?               // HLS master playlist (m3u8) URL；转码完成后填入
+  sources    Json?                 // 多码率源信息：[{quality:"720p", url, bandwidth}]
+  chapters   Json?                 // 视频章节：[{time:number(秒), title:string}]
+  transcodingStatus String @default("none")  // none | pending | processing | done | failed
+  transcodingError  String?
   tags       String[]
   viewsCount Int      @default(0)
   likesCount Int      @default(0)

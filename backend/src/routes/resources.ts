@@ -816,6 +816,90 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── 修改视频（仅作者：章节编辑等） ─────────────────────────────────────────
+  app.patch('/videos/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      chapters: z.array(z.object({
+        time: z.number().min(0),
+        title: z.string().min(1).max(120)
+      })).max(50).optional(),
+      description: z.string().max(5000).optional(),
+      tags: z.array(z.string()).max(20).optional(),
+    }).parse(req.body)
+
+    const v = await app.prisma.video.findUnique({ where: { id }, select: { authorId: true } })
+    if (!v) throw app.httpErrors.notFound()
+    if (v.authorId !== req.user!.sub) throw app.httpErrors.forbidden('仅作者可修改')
+
+    const updated = await app.prisma.video.update({
+      where: { id },
+      data: {
+        ...(body.chapters !== undefined ? { chapters: body.chapters as any } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.tags !== undefined ? { tags: body.tags } : {}),
+      }
+    })
+    return { id: updated.id, chapters: updated.chapters, description: updated.description, tags: updated.tags }
+  })
+
+  // ── AI 生成章节草稿（基于标题/简介/时长，由作者审阅后保存） ──────────────────
+  app.post('/videos/:id/ai-chapters', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const v = await app.prisma.video.findUnique({
+      where: { id }, select: { authorId: true, title: true, description: true, duration: true, tags: true }
+    })
+    if (!v) throw app.httpErrors.notFound()
+    if (v.authorId !== req.user!.sub) throw app.httpErrors.forbidden('仅作者可生成')
+    if (!v.duration || v.duration < 30) throw app.httpErrors.badRequest('视频时长过短，无需章节')
+
+    const { routeChatResult } = await import('../services/ai.js')
+    const prompt = `你是视频内容编辑助手。仅根据下面的视频元信息，给出合理的章节大纲草稿（不要编造未提及的细节）。
+- 视频时长：${v.duration} 秒
+- 标题：${v.title}
+- 简介：${v.description || '(无)'}
+- 标签：${(v.tags || []).join('、') || '(无)'}
+
+要求：
+1. 输出 3–8 个章节
+2. 每个章节: { "time": 秒数(整数,从0开始递增), "title": "10–20字小标题" }
+3. 最后一个章节起始时间不超过 ${Math.max(0, v.duration - 30)} 秒
+4. 严格输出 JSON 数组，不要包裹 markdown、不要解释`
+
+    let result
+    try {
+      result = await routeChatResult([
+        { role: 'system', content: '只输出严格的 JSON 数组，不要解释。' },
+        { role: 'user', content: prompt }
+      ], undefined, 'chat')
+    } catch (err: any) {
+      throw app.httpErrors.serviceUnavailable(`AI 调用失败：${err?.message || '未知错误'}`)
+    }
+
+    // 解析模型返回
+    let raw = result.text.trim()
+    const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/)
+    if (fenceMatch) raw = fenceMatch[1].trim()
+    let parsed: any
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw app.httpErrors.badGateway('AI 返回的章节格式无法解析，请稍后重试或手工填写')
+    }
+    if (!Array.isArray(parsed)) throw app.httpErrors.badGateway('AI 返回非数组')
+    const chapters = parsed
+      .map((c: any) => ({
+        time: Math.max(0, Math.floor(Number(c.time) || 0)),
+        title: String(c.title || '').trim().slice(0, 120)
+      }))
+      .filter((c: any) => c.title)
+      .sort((a: any, b: any) => a.time - b.time)
+      .slice(0, 8)
+    // 截断超出时长的章节
+    const valid = chapters.filter((c: any) => c.time < v.duration)
+    return { chapters: valid, suggested: true }
+  })
+
   // ── 视频评论 ────────────────────────────────────────────────────────────────
   app.get('/videos/:id/comments', async (req) => {
     const { id } = req.params as { id: string }
@@ -1122,6 +1206,10 @@ export function registerResourceRoutes(app: FastifyInstance) {
       playUrl: z.string().optional(),
       tags: z.array(z.string()).default([]),
       columnId: z.string().optional(),
+      chapters: z.array(z.object({
+        time: z.number().min(0),
+        title: z.string().min(1).max(120)
+      })).max(50).optional(),
     }).parse(req.body)
     // 校验专栏归属：必须是当前用户拥有的专栏
     let columnId: string | null = null
@@ -1141,9 +1229,20 @@ export function registerResourceRoutes(app: FastifyInstance) {
         playUrl: body.playUrl ?? '',
         tags: body.tags,
         columnId,
-        authorId: req.user!.sub
+        authorId: req.user!.sub,
+        chapters: (body.chapters && body.chapters.length) ? (body.chapters as any) : undefined,
+        transcodingStatus: body.playUrl ? 'pending' : 'none'
       }
     })
+    // 异步入队转码（失败不影响发布）
+    if (body.playUrl && body.playUrl.startsWith('/uploads/')) {
+      try {
+        const { enqueueVideoTranscode } = await import('../queue/video-transcode.js')
+        await enqueueVideoTranscode({ videoId: video.id, sourceUrl: body.playUrl })
+      } catch (err) {
+        app.log.warn({ err, videoId: video.id }, '入队转码任务失败，视频仍可用原画质播放')
+      }
+    }
     await createPendingProjection(app, {
       sourceType: 'video',
       sourceId: video.id,

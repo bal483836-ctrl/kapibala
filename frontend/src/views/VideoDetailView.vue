@@ -3,6 +3,8 @@ import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { UserApi, VideoApi, BookmarkApi, type VideoCommentItem } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
+import VideoPlayer from '@/components/video/VideoPlayer.vue'
+import type { VideoChapter } from '@/types'
 import { useRewardAction } from '@/composables/useRewardAction'
 import CoinRewardModal from '@/components/global/CoinRewardModal.vue'
 import { useUiStore } from '@/stores/ui'
@@ -33,6 +35,12 @@ const descExpanded = ref(false)
 const descNeedsClamp = ref(false)
 const descEl = ref<HTMLElement | null>(null)
 const playCounted = ref(false)  // 当前会话是否已上报过 play
+const playerRef = ref<InstanceType<typeof VideoPlayer> | null>(null)
+const currentTime = ref(0)
+const showChapterEditor = ref(false)
+const editedChapters = ref<VideoChapter[]>([])
+const savingChapters = ref(false)
+const generatingChapters = ref(false)
 const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
 const showCoinModal = ref(false)
 const followSubmitting = ref(false)
@@ -40,10 +48,20 @@ const authorFollowed = ref(false)
 
 /* ── 工具 ── */
 function fmtDuration(sec: number) {
-  if (!sec || sec <= 0) return ''
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
+  if (!sec || sec <= 0) return '00:00'
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = Math.floor(sec % 60)
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+function parseDuration(text: string): number {
+  // 接受 "ss" / "mm:ss" / "hh:mm:ss"
+  const parts = text.trim().split(':').map((x) => parseInt(x, 10))
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0
+  if (parts.length === 1) return parts[0]
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  return parts[0] * 3600 + parts[1] * 60 + parts[2]
 }
 function fmtCount(n: number) {
   if (n >= 10000) return (n / 10000).toFixed(1) + 'w'
@@ -139,6 +157,83 @@ async function loadComments() {
     commentsTotal.value = 0
   } finally {
     commentsLoading.value = false
+  }
+}
+
+/* 章节工具 */
+const sortedChapters = computed<VideoChapter[]>(() => {
+  const arr = (video.value?.chapters || []) as VideoChapter[]
+  return [...arr].sort((a, b) => a.time - b.time)
+})
+const activeChapterIndex = computed(() => {
+  const arr = sortedChapters.value
+  if (!arr.length) return -1
+  let idx = 0
+  for (let i = 0; i < arr.length; i++) {
+    if (currentTime.value >= arr[i].time) idx = i
+    else break
+  }
+  return idx
+})
+const isAuthor = computed(() => {
+  const aid = (video.value?.author as any)?.id
+  return auth.isLoggedIn && aid && aid === auth.user?.id
+})
+function jumpToChapter(c: VideoChapter) {
+  playerRef.value?.seekTo(c.time)
+}
+function openChapterEditor() {
+  editedChapters.value = JSON.parse(JSON.stringify(sortedChapters.value))
+  showChapterEditor.value = true
+}
+function addChapterRow() {
+  editedChapters.value.push({ time: Math.floor(currentTime.value), title: '新章节' })
+}
+function removeChapterRow(i: number) {
+  editedChapters.value.splice(i, 1)
+}
+async function saveChapters() {
+  if (!video.value) return
+  // 校验
+  const clean = editedChapters.value
+    .map((c) => ({ time: Math.max(0, Math.floor(Number(c.time) || 0)), title: String(c.title || '').trim() }))
+    .filter((c) => c.title)
+    .sort((a, b) => a.time - b.time)
+  if (video.value.duration > 0 && clean.some((c) => c.time >= video.value!.duration)) {
+    ui.toast('存在章节时间超过视频总时长', 'warning')
+    return
+  }
+  savingChapters.value = true
+  try {
+    await VideoApi.update(video.value.id, { chapters: clean })
+    video.value.chapters = clean as any
+    showChapterEditor.value = false
+    ui.toast('章节已保存', 'success')
+  } catch (e: any) {
+    ui.toast(e?.message || '保存失败', 'warning')
+  } finally {
+    savingChapters.value = false
+  }
+}
+async function generateAiChapters() {
+  if (!video.value || generatingChapters.value) return
+  generatingChapters.value = true
+  try {
+    const res = await VideoApi.aiChapters(video.value.id)
+    if (!res.chapters?.length) {
+      ui.toast('AI 未返回有效章节，请手工填写', 'warning')
+      return
+    }
+    // 合并：保留已编辑的，追加 AI 草稿后去重（按时间）
+    const merged = [...editedChapters.value, ...res.chapters]
+    const map = new Map<number, VideoChapter>()
+    for (const c of merged) map.set(c.time, c as VideoChapter)
+    editedChapters.value = Array.from(map.values()).sort((a, b) => a.time - b.time)
+    ui.toast(`AI 已生成 ${res.chapters.length} 个章节草稿，请审阅后保存`, 'success')
+  } catch (e: any) {
+    ui.toast(e?.message || 'AI 生成失败', 'warning')
+  } finally {
+    generatingChapters.value = false
   }
 }
 
@@ -408,23 +503,25 @@ watch(() => route.params.id, (newId) => {
         <div class="vd-main">
           <!-- 播放器 -->
           <div class="vd-player">
-            <video
-              v-if="(video as any).playUrl"
-              :src="(video as any).playUrl"
-              controls
-              autoplay
-              controlsList="nodownload noremoteplayback noplaybackrate"
-              disablePictureInPicture
-              @contextmenu.prevent
-              @play="onVideoPlay()"
-              class="vd-video-el"
+            <VideoPlayer
+              v-if="(video as any).playUrl || (video as any).hlsUrl"
+              ref="playerRef"
+              :play-url="(video as any).playUrl"
+              :hls-url="(video as any).hlsUrl"
+              :sources="(video as any).sources"
               :poster="video.cover"
-            ></video>
+              :autoplay="true"
+              @play="onVideoPlay()"
+              @timeupdate="(t: number) => currentTime = t"
+            />
             <div v-else class="vd-player-empty">
               <img v-if="video.cover" :src="video.cover" class="vd-player-poster" />
               <div class="vd-player-overlay">
                 <span class="vd-player-chip">暂无播放源</span>
               </div>
+            </div>
+            <div v-if="(video as any).transcodingStatus === 'processing' || (video as any).transcodingStatus === 'pending'" class="vd-tc-hint">
+              ⚙️ 正在生成多码率版本，稍后刷新可切换画质
             </div>
           </div>
 
@@ -556,6 +653,29 @@ watch(() => route.params.id, (newId) => {
             </div>
           </div>
 
+          <!-- 视频目录 -->
+          <div v-if="sortedChapters.length || isAuthor" class="vd-side-card">
+            <div class="vd-side-head">
+              <div class="vd-side-title" style="margin-bottom:0">视频目录</div>
+              <button v-if="isAuthor" class="vd-side-link" @click="openChapterEditor()">{{ sortedChapters.length ? '编辑' : '添加' }}</button>
+            </div>
+            <div v-if="sortedChapters.length" class="vd-chapter-list">
+              <button
+                v-for="(c, i) in sortedChapters"
+                :key="i"
+                class="vd-chapter-item"
+                :class="{ on: i === activeChapterIndex }"
+                @click="jumpToChapter(c)"
+              >
+                <span class="vd-chapter-time">{{ fmtDuration(c.time) }}</span>
+                <span class="vd-chapter-title">{{ c.title }}</span>
+              </button>
+            </div>
+            <div v-else style="font-size:11px;color:var(--tx3);padding:6px 0">
+              暂无章节，点击右上角{{ isAuthor ? '"添加"' : '' }}创建
+            </div>
+          </div>
+
           <!-- 相关推荐 -->
           <div class="vd-side-card">
             <div class="vd-side-title">相关推荐</div>
@@ -578,6 +698,41 @@ watch(() => route.params.id, (newId) => {
         </aside>
       </div>
     </template>
+
+    <!-- 章节编辑器（作者） -->
+    <div v-if="showChapterEditor" class="vd-modal-mask" @click.self="showChapterEditor = false">
+      <div class="vd-modal">
+        <div class="vd-modal-head">
+          <strong>编辑视频目录</strong>
+          <button class="vd-modal-close" @click="showChapterEditor = false">✕</button>
+        </div>
+        <div class="vd-modal-body">
+          <p class="vd-modal-tip">章节时间支持 mm:ss 或 hh:mm:ss；点"插入当前时间"按钮可填入当前播放位置。</p>
+          <div v-for="(c, i) in editedChapters" :key="i" class="vd-chapter-row">
+            <input
+              class="fi vd-time-input"
+              :value="fmtDuration(c.time)"
+              @change="(e) => c.time = parseDuration((e.target as HTMLInputElement).value)"
+              placeholder="00:00"
+            />
+            <input class="fi" v-model="c.title" placeholder="章节标题" maxlength="120" />
+            <button class="vd-mini-btn" @click="c.time = Math.floor(currentTime)" title="设为当前时间">⏱</button>
+            <button class="vd-mini-btn danger" @click="removeChapterRow(i)" title="删除">✕</button>
+          </div>
+          <div class="vd-modal-actions">
+            <button class="btn btn-g btn-sm" @click="addChapterRow()">+ 新增章节</button>
+            <button class="btn btn-g btn-sm" :disabled="generatingChapters" @click="generateAiChapters()">
+              {{ generatingChapters ? 'AI 生成中…' : '🪄 AI 补全' }}
+            </button>
+            <div style="flex:1"></div>
+            <button class="btn btn-g btn-sm" @click="showChapterEditor = false">取消</button>
+            <button class="btn btn-p btn-sm" :disabled="savingChapters" @click="saveChapters()">
+              {{ savingChapters ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <BookmarkModal
       v-if="video"
@@ -829,6 +984,71 @@ watch(() => route.params.id, (newId) => {
   .vd-topbar-title { font-size: 16px; }
   .vd-player { border-radius: 12px; }
 }
+
+/* ── 转码提示 / 章节 / 编辑器 ── */
+.vd-tc-hint {
+  position: absolute; left: 12px; bottom: 12px;
+  padding: 4px 10px; border-radius: 999px;
+  background: rgba(0,0,0,.62); color: #fff;
+  font-size: 11px; backdrop-filter: blur(6px);
+  z-index: 4; pointer-events: none;
+}
+.vd-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.vd-side-link {
+  background: none; border: none; padding: 0;
+  color: var(--amber); font-size: 12px; cursor: pointer; font-family: var(--fn);
+}
+.vd-side-link:hover { text-decoration: underline; }
+.vd-chapter-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.vd-chapter-item {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 8px 10px; border-radius: 8px;
+  background: transparent; border: none;
+  color: var(--tx2); font-family: var(--fn); font-size: 12px;
+  text-align: left; cursor: pointer; transition: background .12s, color .12s;
+}
+.vd-chapter-item:hover { background: rgba(255,255,255,.04); color: var(--tx); }
+.vd-chapter-item.on { background: rgba(212,132,74,.14); color: var(--al); }
+.vd-chapter-time {
+  flex-shrink: 0; font-variant-numeric: tabular-nums;
+  font-size: 11px; color: var(--tx3); padding-top: 1px; min-width: 42px;
+}
+.vd-chapter-item.on .vd-chapter-time { color: var(--al); }
+.vd-chapter-title {
+  flex: 1; line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* 章节编辑器 */
+.vd-modal-mask {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(0,0,0,.55); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.vd-modal {
+  width: min(560px, 100%); max-height: 80vh; display: flex; flex-direction: column;
+  background: var(--bg); border: .5px solid var(--bd); border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.4); overflow: hidden;
+}
+.vd-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: .5px solid var(--bd); }
+.vd-modal-head strong { font-size: 14px; color: var(--tx); font-weight: 600; }
+.vd-modal-close {
+  width: 26px; height: 26px; border-radius: 6px;
+  background: transparent; border: none; color: var(--tx2); font-size: 16px; cursor: pointer;
+}
+.vd-modal-close:hover { background: var(--s2); color: var(--tx); }
+.vd-modal-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.vd-modal-tip { font-size: 11px; color: var(--tx3); margin: 0 0 6px; line-height: 1.6; }
+.vd-chapter-row { display: flex; gap: 8px; align-items: center; }
+.vd-time-input { width: 100px; font-variant-numeric: tabular-nums; }
+.vd-mini-btn {
+  flex-shrink: 0; width: 30px; height: 30px; border-radius: 6px;
+  background: var(--s2); border: .5px solid var(--bd); color: var(--tx2);
+  font-size: 13px; cursor: pointer;
+}
+.vd-mini-btn:hover { background: var(--s3); color: var(--tx); }
+.vd-mini-btn.danger:hover { color: #ef4444; }
+.vd-modal-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 
 .preview-mode-bar {
   position: sticky; top: 0; z-index: 100;

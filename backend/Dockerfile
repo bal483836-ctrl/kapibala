@@ -32,13 +32,14 @@ RUN npx prisma generate && npm run build
 # ============================================================
 FROM node:20-alpine AS runtime
 
-# 安装运行时必要工具
+# 安装运行时必要工具（含 ffmpeg 用于视频转码）
 RUN apk add --no-cache \
     openssl \
     libc6-compat \
     tini \
     curl \
-    dumb-init
+    dumb-init \
+    ffmpeg
 
 WORKDIR /app
 
