@@ -328,6 +328,21 @@ export function aiChatStream(
         }
       }
     }
+    // 处理 stream 结束后残留在 buffer 中、尚未以换行符结尾的最后一帧
+    if (buffer.startsWith('data: ')) {
+      const payload = buffer.slice(6).trim()
+      if (payload && payload !== '[DONE]') {
+        try {
+          const parsed = JSON.parse(payload)
+          if (parsed.delta) {
+            fullText += parsed.delta
+            onDelta(parsed.delta)
+          }
+        } catch {
+          // skip malformed
+        }
+      }
+    }
     if (fullText) onDone(fullText)
   }).catch((err) => {
     if (err.name !== 'AbortError') onError(normalizeAiClientError(err))

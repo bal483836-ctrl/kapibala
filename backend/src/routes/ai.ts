@@ -131,7 +131,8 @@ function normalizeAiStreamError(error: unknown): string {
   return message.length > 240 ? 'AI 服务暂时不可用，请稍后重试。' : message
 }
 
-function buildGhostMessages(prefix: string, suffix: string): ChatMessage[] {
+function buildGhostMessages(prefix: string, suffix: string, context?: string): ChatMessage[] {
+  const contextLine = context ? `【笔记标题/上下文】${context}\n` : ''
   return [
     {
       role: 'system',
@@ -139,7 +140,7 @@ function buildGhostMessages(prefix: string, suffix: string): ChatMessage[] {
     },
     {
       role: 'user',
-      content: `续写下面的文本，让语言自然连贯：\n\n【上文】${prefix}\n【光标位置】▌\n【下文】${suffix.slice(0, 200)}\n\n请直接输出紧接在光标后的 1 句话：`
+      content: `续写下面的文本，让语言自然连贯：\n\n${contextLine}【上文】${prefix}\n【光标位置】▌\n【下文】${suffix.slice(0, 200)}\n\n请直接输出紧接在光标后的 1 句话：`
     }
   ]
 }
@@ -251,7 +252,7 @@ export function registerAiRoutes(app: FastifyInstance) {
 
   app.post('/ai/ghost', { preHandler: app.optionalAuth }, async (req, reply) => {
     const body = GhostBody.parse(req.body)
-    const messages = buildGhostMessages(body.prefix, body.suffix)
+    const messages = buildGhostMessages(body.prefix, body.suffix, body.context)
     const taskInput = `${body.prefix}\n${body.suffix}`
     const expectedRoute = resolveModelRoute({ scene: 'ghost', taskInput })
     const estimatedInputTokens = estimateMessagesTokens(messages)

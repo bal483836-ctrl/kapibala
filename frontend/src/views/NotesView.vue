@@ -142,7 +142,7 @@ const noteType = computed<NoteType>(() => {
 });
 
 /* Ghost Text state */
-const ghostEnabled = false;
+const ghostEnabled = true;
 const ghostText = ref("");
 const ghostStreaming = ref(false);
 const ghostVisible = ref(false);
@@ -3010,7 +3010,7 @@ async function submitInlineAi() {
       inlineAbortCtrl = null;
       renderInlinePreview();
     },
-    selectedModel.value === "deepseek-chat" ? "deepseek-reasoner" : selectedModel.value,
+    selectedModel.value,
   );
 }
 

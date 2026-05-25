@@ -269,6 +269,7 @@ class DeepSeekProvider implements AiProvider {
     for await (const payload of iterateSseLines(body as any)) {
       if (!payload) continue
       if (payload === '[DONE]') {
+        streamSuccess = true
         yield { delta: '', done: true }
         return
       }
@@ -277,6 +278,7 @@ class DeepSeekProvider implements AiProvider {
         const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
         if (delta) yield { delta: String(delta), done: false }
         if (parsed?.choices?.[0]?.finish_reason) {
+          streamSuccess = true
           yield { delta: '', done: true }
           return
         }
@@ -284,8 +286,8 @@ class DeepSeekProvider implements AiProvider {
         // skip malformed
       }
     }
-    yield { delta: '', done: true }
     streamSuccess = true
+    yield { delta: '', done: true }
     } finally {
       if (streamSuccess) { reportKeySuccess('deepseek', key) }
       else { reportKeyFailure('deepseek', key, 'stream failed') }
@@ -442,6 +444,7 @@ class KimiProvider implements AiProvider {
     for await (const payload of iterateSseLines(body as any)) {
       if (!payload) continue
       if (payload === '[DONE]') {
+        streamSuccess = true
         yield { delta: '', done: true }
         return
       }
@@ -450,6 +453,7 @@ class KimiProvider implements AiProvider {
         const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
         if (delta) yield { delta: String(delta), done: false }
         if (parsed?.choices?.[0]?.finish_reason) {
+          streamSuccess = true
           yield { delta: '', done: true }
           return
         }
@@ -457,8 +461,8 @@ class KimiProvider implements AiProvider {
         // skip malformed
       }
     }
-    yield { delta: '', done: true }
     streamSuccess = true
+    yield { delta: '', done: true }
     } finally {
       if (streamSuccess) { reportKeySuccess('kimi', key) }
       else { reportKeyFailure('kimi', key, 'stream failed') }
