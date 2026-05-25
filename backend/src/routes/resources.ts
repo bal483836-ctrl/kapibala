@@ -744,7 +744,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
     }
     const bookmarksCount = await app.prisma.bookmark.count({ where: { targetType: 'video', targetId: id } })
 
-    const dto: any = { ...video, liked, bookmarked, bookmarksCount }
+    // 统一与列表接口同名字段：views/likes（而非 Prisma 的 viewsCount/likesCount），
+    // 这样前端 Video 类型在列表与详情通用
+    const dto: any = {
+      ...video,
+      views: (video as any).viewsCount,
+      likes: (video as any).likesCount,
+      rewardAmount: Number((video as any).rewardAmount),
+      liked,
+      bookmarked,
+      bookmarksCount
+    }
     // 为作者本人附加审核状态信息
     if (isOwner) {
       dto.reviewStatus = (video as any).reviewStatus || 'pending'
