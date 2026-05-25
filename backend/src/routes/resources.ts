@@ -910,6 +910,53 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return { chapters: valid, suggested: true }
   })
 
+  // ── 视频弹幕 ────────────────────────────────────────────────────────────────
+  app.get('/videos/:id/danmaku', async (req) => {
+    const { id } = req.params as { id: string }
+    const limit = Math.min(5000, Math.max(50, Number((req.query as any)?.limit) || 2000))
+    const items = await app.prisma.danmaku.findMany({
+      where: { videoId: id, deletedAt: null },
+      orderBy: { time: 'asc' },
+      take: limit,
+      select: { id: true, content: true, time: true, color: true, type: true, userId: true, createdAt: true }
+    })
+    return { items }
+  })
+
+  app.post('/videos/:id/danmaku', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const body = z.object({
+      content: z.string().trim().min(1).max(100),
+      time: z.number().min(0),
+      color: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).default('#ffffff'),
+      type: z.enum(['scroll', 'top', 'bottom']).default('scroll')
+    }).parse(req.body)
+    const v = await app.prisma.video.findUnique({ where: { id }, select: { id: true, publishedAt: true, duration: true } })
+    if (!v || !v.publishedAt) throw app.httpErrors.notFound()
+    // 节流：同一用户对同一视频 2 秒内最多 1 条
+    const throttleKey = `dm:throttle:${id}:${req.user!.sub}`
+    if (await app.redis.get(throttleKey)) throw app.httpErrors.tooManyRequests('发送过于频繁，请稍后再试')
+    await app.redis.set(throttleKey, '1', 'EX', 2)
+    const t = Math.max(0, Math.min(body.time, v.duration || body.time))
+    const dm = await app.prisma.danmaku.create({
+      data: { videoId: id, userId: req.user!.sub, content: body.content, time: t, color: body.color, type: body.type },
+      select: { id: true, content: true, time: true, color: true, type: true, userId: true, createdAt: true }
+    })
+    return dm
+  })
+
+  app.delete('/videos/:id/danmaku/:dmId', { preHandler: app.authenticate }, async (req) => {
+    const { id, dmId } = req.params as { id: string; dmId: string }
+    const dm = await app.prisma.danmaku.findUnique({ where: { id: dmId } })
+    if (!dm || dm.videoId !== id || dm.deletedAt) throw app.httpErrors.notFound()
+    // 视频作者 / 弹幕发送者本人可删
+    const video = await app.prisma.video.findUnique({ where: { id }, select: { authorId: true } })
+    const canDelete = dm.userId === req.user!.sub || video?.authorId === req.user!.sub
+    if (!canDelete) throw app.httpErrors.forbidden('无权删除此弹幕')
+    await app.prisma.danmaku.update({ where: { id: dmId }, data: { deletedAt: new Date() } })
+    return { deleted: true }
+  })
+
   // ── 视频评论 ────────────────────────────────────────────────────────────────
   app.get('/videos/:id/comments', async (req) => {
     const { id } = req.params as { id: string }

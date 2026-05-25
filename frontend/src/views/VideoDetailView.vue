@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { UserApi, VideoApi, BookmarkApi, type VideoCommentItem } from '@/api/endpoints'
+import { UserApi, VideoApi, BookmarkApi, type VideoCommentItem, type DanmakuItem } from '@/api/endpoints'
 import BookmarkModal from '@/components/global/BookmarkModal.vue'
 import VideoPlayer from '@/components/video/VideoPlayer.vue'
 import type { VideoChapter } from '@/types'
@@ -41,6 +41,7 @@ const showChapterEditor = ref(false)
 const editedChapters = ref<VideoChapter[]>([])
 const savingChapters = ref(false)
 const generatingChapters = ref(false)
+const danmaku = ref<DanmakuItem[]>([])
 const { rewarding, rewarded, resetRewardState, submitReward } = useRewardAction()
 const showCoinModal = ref(false)
 const followSubmitting = ref(false)
@@ -123,6 +124,7 @@ async function loadVideo(id: string) {
     }
     void loadRecs()
     void loadComments()
+    void loadDanmaku()
     nextTick(() => {
       if (descEl.value) {
         descNeedsClamp.value = descEl.value.scrollHeight > descEl.value.clientHeight + 2
@@ -132,6 +134,26 @@ async function loadVideo(id: string) {
     ui.toast('视频加载失败', 'error')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadDanmaku() {
+  if (!video.value) return
+  try {
+    const res = await VideoApi.danmaku(video.value.id)
+    danmaku.value = res.items
+  } catch { danmaku.value = [] }
+}
+async function sendDanmaku(payload: { content: string; time: number; color: string; type: 'scroll' | 'top' | 'bottom' }) {
+  if (!video.value) return
+  if (!auth.isLoggedIn) { ui.openLogin(); return }
+  try {
+    const dm = await VideoApi.sendDanmaku(video.value.id, payload)
+    danmaku.value = [...danmaku.value, dm]
+    // 让当前播放器立即显示
+    playerRef.value?.pushDanmaku?.(dm)
+  } catch (e: any) {
+    ui.toast(e?.message || '发送失败', 'warning')
   }
 }
 
@@ -509,10 +531,14 @@ watch(() => route.params.id, (newId) => {
               :play-url="(video as any).playUrl"
               :hls-url="(video as any).hlsUrl"
               :sources="(video as any).sources"
+              :chapters="sortedChapters"
+              :danmaku="danmaku"
+              :duration="video.duration"
               :poster="video.cover"
               :autoplay="true"
               @play="onVideoPlay()"
               @timeupdate="(t: number) => currentTime = t"
+              @send-danmaku="sendDanmaku"
             />
             <div v-else class="vd-player-empty">
               <img v-if="video.cover" :src="video.cover" class="vd-player-poster" />

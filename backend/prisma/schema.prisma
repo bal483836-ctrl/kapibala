@@ -169,6 +169,7 @@ model User {
   tools        Tool[]
   videos       Video[]
   videoComments VideoComment[]
+  danmaku      Danmaku[]
   skills       Skill[]
   mcpServers   McpServer[]
   apiKeys      ApiKey[]
@@ -730,9 +731,28 @@ model Video {
   author User @relation(fields: [authorId], references: [id])
   column Column? @relation("ColumnVideos", fields: [columnId], references: [id], onDelete: SetNull)
   comments VideoComment[]
+  danmaku  Danmaku[]
   @@index([tags], type: Gin)
   @@index([reviewStatus])
   @@index([columnId])
+}
+
+model Danmaku {
+  id        String   @id @default(cuid())
+  videoId   String
+  userId    String
+  content   String
+  time      Float    // 视频时间点（秒），可有小数
+  color     String   @default("#ffffff")
+  type      String   @default("scroll")  // scroll | top | bottom
+  createdAt DateTime @default(now())
+  deletedAt DateTime?
+
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([videoId, time])
+  @@index([userId])
 }
 
 model VideoComment {
