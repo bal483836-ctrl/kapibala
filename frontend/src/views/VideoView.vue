@@ -274,14 +274,19 @@ watch(() => route.query.id, (newId) => {
             <div class="vid-thumb">
               <img v-if="v.cover" :src="v.cover" alt="" class="vid-thumb-img" />
               <div v-else class="vid-thumb-placeholder">🎬</div>
-              <div class="vid-dur">{{ fmtDuration(v.duration) }}</div>
+              <div class="vid-thumb-overlay">
+                <div class="vid-thumb-stats">
+                  <span>▶ {{ fmtCount(v.views) }}</span>
+                  <span>⭐ {{ fmtCount(v.bookmarksCount || 0) }}</span>
+                </div>
+                <span class="vid-thumb-dur">{{ fmtDuration(v.duration) }}</span>
+              </div>
             </div>
             <div class="vid-meta">
               <div class="vid-title">{{ v.title }}</div>
-              <div class="vid-footer">
-                <span>▶ {{ fmtCount(v.views) }}</span>
-                <span>·</span>
-                <span>⭐ {{ fmtCount(v.bookmarksCount || 0) }}</span>
+              <div class="vid-author-row">
+                <span class="vid-up-tag">UP</span>
+                <span class="vid-up-name">{{ authorName(v) }}</span>
                 <span>·</span>
                 <span>{{ fmtDate(v.publishedAt) }}</span>
               </div>
@@ -542,19 +547,26 @@ watch(() => route.query.id, (newId) => {
   font-size: 48px;
   opacity: .5;
 }
-.vid-dur {
+.vid-thumb-overlay {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 2;
-  background: rgba(0,0,0,.72);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 10px 8px;
+  background: linear-gradient(0deg, rgba(0,0,0,.72), rgba(0,0,0,0));
   color: #fff;
-  font-weight: 500;
+  font-size: 11px;
+  pointer-events: none;
 }
-.vid-meta { padding: 10px 4px 4px; }
+.vid-thumb-stats { display: flex; gap: 10px; align-items: center; }
+.vid-thumb-stats span { display: inline-flex; align-items: center; gap: 3px; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.vid-thumb-dur { font-weight: 500; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.vid-meta { padding: 8px 2px 4px; }
 .vid-title {
   font-size: 14px;
   font-weight: 600;
@@ -566,13 +578,27 @@ watch(() => route.query.id, (newId) => {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.vid-footer {
+.vid-author-row {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 11px;
   color: var(--tx3);
 }
+.vid-up-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(212,132,74,.18);
+  color: var(--amber);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .5px;
+}
+.vid-up-name { color: var(--tx2); }
 
 /* ── 加载更多 ── */
 .load-more {
