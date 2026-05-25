@@ -321,7 +321,7 @@ const aiMessages = ref<AiBubble[]>([
 ])
 
 // 真实打卡热力图（从后端 /learn/heatmap 拉取）
-const HEATMAP_DAYS = 35
+const HEATMAP_DAYS = 91 // 13 周 × 7 天，跟 GitHub 那种密集网格观感对齐
 type HeatmapCell = { date: string; count: number; isToday: boolean; isFuture: boolean }
 const heatmapCells = ref<HeatmapCell[]>([])
 const heatmapStreak = ref<number>(0)
@@ -2085,7 +2085,7 @@ onUnmounted(() => {
 
       <div class="learn-sb-bottom">
         <div class="learn-heat-head">
-          <span class="learn-heat-title">近 {{ HEATMAP_DAYS }} 天打卡</span>
+          <span class="learn-heat-title">近 {{ Math.round(HEATMAP_DAYS / 7) }} 周打卡</span>
           <span class="learn-heat-month">{{ heatmapMonthLabel }}</span>
         </div>
         <div class="learn-heatmap" :style="{ gridTemplateColumns: `repeat(${Math.ceil(HEATMAP_DAYS / 7)}, 1fr)` }">
@@ -2978,15 +2978,15 @@ onUnmounted(() => {
 .learn-heat-title { font-size: 10.5px; color: var(--tx2); font-weight: 600; }
 .learn-heat-month { font-size: 9.5px; color: var(--tx3); }
 
-/* GitHub 风：小圆角方块、紧间距；7 行 = 一周，列 = 周。
-   每格 9px + 2px gap → 整图高 7*9+6*2 = 75px */
+/* GitHub 风：方块紧贴，7 行 = 一周，列 = 周；
+   cells 用 1fr 自适应填满侧栏宽度，gap 仅 1.5px；
+   13 列 × 行高 11px → 整图高约 89px，宽度填满 */
 .learn-heatmap {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 9px);
-  grid-auto-columns: 9px;
-  gap: 2px;
-  justify-content: center;
+  grid-template-rows: repeat(7, 11px);
+  grid-auto-columns: 1fr;
+  gap: 1.5px;
   width: 100%;
 }
 .learn-heat-cell,
@@ -2996,8 +2996,9 @@ onUnmounted(() => {
   border: 0.5px solid rgba(255,255,255,.04);
   cursor: default;
   transition: transform .12s;
+  min-width: 0;
 }
-.learn-heat-legend-scale span { width: 8px; height: 8px; display: inline-block; border-radius: 2px; }
+.learn-heat-legend-scale span { width: 9px; height: 9px; display: inline-block; border-radius: 2px; }
 .learn-heat-cell:hover { transform: scale(1.18); border-color: rgba(212, 132, 74, 0.6); }
 .learn-heat-cell.is-today { outline: 1px solid rgba(212, 132, 74, 0.7); outline-offset: 1px; }
 .learn-heat-cell.lv1,
