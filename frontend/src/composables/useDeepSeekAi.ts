@@ -109,34 +109,53 @@ function throwBackendUnavailable(error: unknown): never {
   throw new Error(normalizeAiClientError(error))
 }
 
+export type AiStreamErrorCode = 'AI_RATE_LIMIT' | 'AI_AUTH_REQUIRED' | ''
+
+export interface AiStreamErrorPayload {
+  message: string
+  code: AiStreamErrorCode
+}
+
 /**
  * 将后端 SSE 错误事件 `{ error, code?, retryAfterSeconds? }` 格式化成用户可见消息。
  *
- * - AI_RATE_LIMIT：保留服务端文案 + 追加倒计时（自动选择秒/分钟），引导用户稍后再试。
- * - 配额耗尽 / 钱包余额不足：保留服务端文案（已包含「请前往「钱包」充值」提示）。
+ * - AI_AUTH_REQUIRED：返回服务端"请先登录…"，调用方应据 code 触发登录引导。
+ * - AI_RATE_LIMIT：保留服务端文案 + 追加倒计时（自动选择秒/分钟），引导稍后再试。
+ * - 配额耗尽 / 钱包余额不足：保留服务端文案（已含「请前往「钱包」充值」提示）。
  * - 其它：走通用 normalizeAiClientError。
  */
-function formatAiStreamError(parsed: { error?: unknown; code?: unknown; retryAfterSeconds?: unknown }): string {
+function formatAiStreamError(parsed: {
+  error?: unknown
+  code?: unknown
+  retryAfterSeconds?: unknown
+}): AiStreamErrorPayload {
   const raw = typeof parsed.error === 'string' ? parsed.error : ''
   const code = typeof parsed.code === 'string' ? parsed.code : ''
   const retryAfter = typeof parsed.retryAfterSeconds === 'number'
     ? parsed.retryAfterSeconds
     : Number(parsed.retryAfterSeconds) || 0
 
+  if (code === 'AI_AUTH_REQUIRED') {
+    return { message: raw || '请先登录后再使用 AI 功能。', code: 'AI_AUTH_REQUIRED' }
+  }
+
   if (code === 'AI_RATE_LIMIT') {
     const base = raw || 'AI 调用频次已达每日上限'
+    let message: string
     if (retryAfter > 0) {
       const human = retryAfter >= 3600
         ? `约 ${Math.ceil(retryAfter / 3600)} 小时`
         : retryAfter >= 60
           ? `约 ${Math.ceil(retryAfter / 60)} 分钟`
           : `${retryAfter} 秒`
-      return `${base}（${human}后可继续）。`
+      message = `${base}（${human}后可继续）。`
+    } else {
+      message = `${base}。`
     }
-    return `${base}。`
+    return { message, code: 'AI_RATE_LIMIT' }
   }
 
-  return normalizeAiClientError(raw || parsed)
+  return { message: normalizeAiClientError(raw || parsed), code: '' }
 }
 
 /* ── DeepSeek 浏览器端直连 fallback（仅显式启用时可用） ── */
@@ -213,13 +232,19 @@ export interface InlineContext {
 }
 
 /** SSE 流式 AI 对话 */
+export interface AiStreamOptions {
+  /** 当后端返回 AI_AUTH_REQUIRED 时优先触发。未提供时回退到 onError(message)。 */
+  onAuthRequired?: (message: string) => void
+}
+
 export function aiChatStream(
   messages: ChatMessage[],
   onDelta: (text: string) => void,
   onDone: (fullText: string) => void,
   onError: (err: string) => void,
   model?: string,
-  scene: AiScene = 'chat'
+  scene: AiScene = 'chat',
+  opts: AiStreamOptions = {}
 ): AbortController {
   const controller = new AbortController()
   const streamUrl = AiApi.streamUrl()
@@ -266,7 +291,12 @@ export function aiChatStream(
             onDelta(parsed.delta)
           }
           if (parsed.error) {
-            onError(formatAiStreamError(parsed))
+            const formatted = formatAiStreamError(parsed)
+            if (formatted.code === 'AI_AUTH_REQUIRED' && opts.onAuthRequired) {
+              opts.onAuthRequired(formatted.message)
+            } else {
+              onError(formatted.message)
+            }
             return
           }
         } catch {
@@ -313,7 +343,8 @@ export function aiInlineStream(
   onDelta: (text: string) => void,
   onDone: (fullText: string) => void,
   onError: (err: string) => void,
-  modelId?: string
+  modelId?: string,
+  opts: AiStreamOptions = {}
 ): AbortController {
   const hasSelection = Boolean(context.selection && context.selection.trim())
   const systemPrompt = hasSelection
@@ -365,5 +396,5 @@ export function aiInlineStream(
     { role: 'user', content: userParts.join('\n\n') }
   ]
 
-  return aiChatStream(messages, onDelta, onDone, onError, modelId, 'inline')
+  return aiChatStream(messages, onDelta, onDone, onError, modelId, 'inline', opts)
 }

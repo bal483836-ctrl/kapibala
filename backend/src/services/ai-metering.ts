@@ -207,6 +207,19 @@ async function chargeWallet(
 
 /* ── 公开 API ── */
 
+/**
+ * 调用方未携带有效 JWT 时由 assertUserAiQuotaAvailable 抛出。
+ * 路由层应识别此类错误并以 401 + 结构化 code 返回（HTTP）/ 发送 SSE 错误事件附带 code，
+ * 便于前端区分"配置/网络故障"与"需要登录"，引导用户进入登录流程。
+ */
+export class AiAuthRequiredError extends Error {
+  readonly code = 'AI_AUTH_REQUIRED'
+  readonly statusCode = 401
+  constructor(message = '请先登录后再使用 AI 功能。') {
+    super(message)
+  }
+}
+
 export async function assertUserAiQuotaAvailable(
   prisma: PrismaClient,
   userId: string | null | undefined,
@@ -214,7 +227,7 @@ export async function assertUserAiQuotaAvailable(
   estimatedTokens: number
 ) {
   if (!userId) {
-    throw new Error('请先登录后再使用 AI 功能。')
+    throw new AiAuthRequiredError()
   }
   if (estimatedTokens <= 0) return null
 

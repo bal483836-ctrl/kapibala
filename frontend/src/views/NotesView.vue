@@ -2956,6 +2956,15 @@ async function submitInlineAi() {
       renderInlinePreview();
     },
     selectedModel.value,
+    {
+      onAuthRequired: (message) => {
+        inlineErr.value = message || "请先登录后再使用 AI 功能。";
+        inlineBusy.value = false;
+        inlineAbortCtrl = null;
+        renderInlinePreview();
+        ui.openLogin();
+      },
+    },
   );
 }
 
@@ -3207,6 +3216,15 @@ async function sendAiMessage() {
       chatAbort = null;
     },
     selectedModel.value,
+    "chat",
+    {
+      onAuthRequired: (message) => {
+        updateLastBotMessage(message || "请先登录后再使用 AI 功能。", false);
+        aiLoading.value = false;
+        chatAbort = null;
+        ui.openLogin();
+      },
+    },
   );
 }
 

@@ -12,7 +12,8 @@ import {
   assertUserAiQuotaAvailable,
   commitUserAiQuotaUsage,
   estimateMessagesTokens,
-  recordAiUsageLog
+  recordAiUsageLog,
+  AiAuthRequiredError
 } from '../services/ai-metering.js'
 import {
   acquireConcurrencySlot,
@@ -203,6 +204,10 @@ export function registerAiRoutes(app: FastifyInstance) {
         route: result.route
       }
     } catch (error) {
+      if (error instanceof AiAuthRequiredError) {
+        reply.code(error.statusCode)
+        return { code: error.code, message: error.message }
+      }
       app.log.error(
         { err: error, provider: expectedRoute.providerId, model: expectedRoute.model, scene },
         '[ai.route] upstream/infra failure'
@@ -307,10 +312,13 @@ export function registerAiRoutes(app: FastifyInstance) {
 
       reply.raw.write('data: [DONE]\n\n')
     } catch (error) {
-      app.log.error(
-        { err: error, provider: expectedRoute.providerId, model: expectedRoute.model, scene },
-        '[ai.route] upstream/infra failure'
-      )
+      // Auth required 是用户态问题，按 user-facing 处理，不算 infra failure
+      if (!(error instanceof AiAuthRequiredError)) {
+        app.log.error(
+          { err: error, provider: expectedRoute.providerId, model: expectedRoute.model, scene },
+          '[ai.route] upstream/infra failure'
+        )
+      }
       reportProviderFailure(expectedRoute.providerId)
       await recordAiUsageLog({
         prisma: app.prisma,
@@ -329,7 +337,11 @@ export function registerAiRoutes(app: FastifyInstance) {
           complexity: expectedRoute.complexity
         }
       }).catch(() => undefined)
-      send({ error: normalizeAiStreamError(error) })
+      if (error instanceof AiAuthRequiredError) {
+        send({ error: error.message, code: error.code })
+      } else {
+        send({ error: normalizeAiStreamError(error) })
+      }
     } finally {
       releaseConcurrencySlot(userId)
       try { reply.raw.end() } catch { /* ignore */ }

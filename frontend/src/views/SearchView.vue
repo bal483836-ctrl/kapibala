@@ -5,9 +5,14 @@ import { SearchApi } from '@/api/endpoints'
 import type { SearchResponse } from '@/types'
 import { aiChatStream, type ChatMessage } from '@/composables/useDeepSeekAi'
 import { renderMarkdown } from '@/utils/markdown'
+import { useUiStore } from '@/stores/ui'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUiStore()
+const auth = useAuthStore()
+const aiAuthRequired = ref(false)
 
 // ─── 搜索状态 ───────────────────────────────────────────────
 type SearchMode = 'kw' | 'ai'
@@ -282,10 +287,18 @@ function stopAiStream() {
 
 function startAiStream() {
   if (!query.value.trim()) return
+  // 未登录：直接弹登录框，省去一次往返
+  if (!auth.isLoggedIn) {
+    aiAuthRequired.value = true
+    aiError.value = '请先登录后再使用 AI 搜索。'
+    ui.openLogin()
+    return
+  }
   stopAiStream()
   const seq = ++aiStreamSeq
   aiAnswer.value = ''
   aiError.value = ''
+  aiAuthRequired.value = false
   aiLoading.value = true
   aiDone.value = false
 
@@ -310,7 +323,19 @@ function startAiStream() {
       aiAbort = null
     },
     'deepseek-chat',
-    'chat'
+    'chat',
+    {
+      // session 过期等场景：后端返 AI_AUTH_REQUIRED → 这里直接拉登录
+      onAuthRequired: (message) => {
+        if (seq !== aiStreamSeq) return
+        aiLoading.value = false
+        aiDone.value = false
+        aiAuthRequired.value = true
+        aiError.value = message
+        aiAbort = null
+        ui.openLogin()
+      }
+    }
   )
 }
 
@@ -580,7 +605,8 @@ watch(() => route.query.q, (newQ) => {
           <!-- AI 回答正文 -->
           <div v-if="aiError" class="sr-ai-error">
             <span>{{ aiError }}</span>
-            <button @click="startAiStream">重试</button>
+            <button v-if="aiAuthRequired" @click="ui.openLogin()">去登录</button>
+            <button v-else @click="startAiStream">重试</button>
           </div>
           <div class="sr-ai-answer-wrap">
             <div class="sr-ai-body" v-html="renderAiMd(aiAnswer)"></div>
