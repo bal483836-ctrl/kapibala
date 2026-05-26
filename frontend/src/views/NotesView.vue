@@ -2181,6 +2181,28 @@ function escapeInlineHtml(text: string) {
     .replace(/\n/g, "<br>");
 }
 
+// 把"加粗 / 斜体 / 行内代码 / 删除线"等行内 markdown 渲染出来，
+// 用于蓝色预显示框中显示 AI 已经按 markdown 语法返回的内容
+// （之前直接展示 `**xx**` 字面量给用户）。
+function renderInlinePreviewMarkdown(text: string): string {
+  // 先 HTML 转义
+  let s = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  // 行内代码（先匹配，避免 ** ` 互相干扰）
+  s = s.replace(/`([^`\n]+?)`/g, '<code class="ip-code">$1</code>');
+  // 加粗 + 斜体（粗斜 > 粗 > 斜）
+  s = s.replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+  // 删除线
+  s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+  // 换行
+  s = s.replace(/\n/g, "<br>");
+  return s;
+}
+
 function getFocusedBlockSourceEl(blockIndex?: number) {
   if (typeof blockIndex !== "number") return null;
   return editorRef.value?.querySelector(
@@ -2189,7 +2211,13 @@ function getFocusedBlockSourceEl(blockIndex?: number) {
 }
 
 function setSourceElHtml(el: HTMLElement, html: string) {
-  el.innerHTML = html || "<br>";
+  // contentEditable 在末尾是 <br> 或为空时，最后一条空白行光标无法显示，
+  // 需要额外的 sentinel <br> 让光标可以落到末行
+  let out = html || ""
+  if (out === "" || out.endsWith("<br>")) {
+    out += "<br>"
+  }
+  el.innerHTML = out
 }
 
 function placeCaretInSourceEl(el: HTMLElement, offset: number) {
@@ -2333,7 +2361,7 @@ function renderRichInlinePreview() {
     const block = editorBlocks.value[blockIdx];
     if (!block) return;
     const previewHtml = preview
-      ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
+      ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${renderInlinePreviewMarkdown(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
       : "";
     const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
     const highlightHtml = `<span class="inline-selection-lock inline-selection-lock--injected" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapeInlineHtml(selected)}${spacer}${previewHtml}</span>`;
@@ -2355,7 +2383,7 @@ function renderRichInlinePreview() {
     ? `<span class="inline-selection-lock" style="background:var(--ad2,rgba(201,120,82,0.22));color:inherit">${escapeInlineHtml(selected)}</span>`
     : escapeInlineHtml(selected);
   const previewHtml = preview
-    ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${escapeInlineHtml(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
+    ? `<span class="inline-preview ${isLinePreview ? "inline-preview--line" : "inline-preview--inline"}" aria-label="AI 预显示内容">${renderInlinePreviewMarkdown(preview)}${inlineBusy.value ? '<span class="inline-preview-caret">|</span>' : ""}</span>`
     : "";
   const spacer = isLinePreview && before.trim() && !before.endsWith("\n") ? "<br>" : "";
   setSourceElHtml(el, `${escapeInlineHtml(before)}${selectedHtml}${spacer}${previewHtml}${escapeInlineHtml(after)}`);
@@ -5097,6 +5125,19 @@ onBeforeUnmount(() => {
   font-weight: 700;
   animation: iap-blink 0.7s step-end infinite;
 }
+/* 预显示框中的行内 markdown 渲染样式：加粗 / 斜体走 <strong>/<em> 默认样式即可，
+   行内代码 / 删除线给一点辨识度，但保持与预显示框的蓝色基调协调 */
+.editor-block-main :deep(.inline-preview .ip-code) {
+  font-family: "Fira Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(42, 77, 83, 0.10);
+  border: 0.5px solid rgba(42, 77, 83, 0.18);
+}
+.editor-block-main :deep(.inline-preview strong) { font-weight: 700; }
+.editor-block-main :deep(.inline-preview em) { font-style: italic; }
+.editor-block-main :deep(.inline-preview del) { text-decoration: line-through; opacity: 0.78; }
 .editor-block-main :deep(.inline-accepted) {
   background: #9fdce5;
   color: inherit;
