@@ -56,13 +56,13 @@ export async function enforceAiRateLimit(
   const limit = getLimit(scene, authenticated)
   const key = getBucketKey(scene, principal)
 
-  // Single round-trip: INCR + EXPIRE (NX to avoid extending on every hit)
-  const pipeline = redis.multi()
-  pipeline.incr(key)
-  pipeline.expire(key, 86400, 'NX')
-  const results = await pipeline.exec()
-
-  const count = Number(results?.[0]?.[1] ?? 0)
+  // Atomic INCR; on the very first hit (count===1) the key has no TTL yet,
+  // so we set it then. EXPIRE without flags works on all Redis versions;
+  // `EXPIRE ... NX` would be Redis 7.0+ only and aborts the MULTI on 6.x.
+  const count = await redis.incr(key)
+  if (count === 1) {
+    await redis.expire(key, 86400).catch(() => undefined)
+  }
   if (count > limit) {
     const ttl = await redis.ttl(key).catch(() => 3600)
     throw new AiRateLimitError(scene, limit, Math.max(60, ttl))
