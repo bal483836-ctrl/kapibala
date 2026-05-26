@@ -93,6 +93,76 @@ type AiBubble = {
 
 const viewMode = ref<ViewMode>('tree')
 const sidebarCollapsed = ref(false)
+
+// 侧栏宽度持久化 + 拖动调整
+const SIDEBAR_DEFAULT_WIDTH = 224
+const SIDEBAR_MIN_WIDTH = 200
+const SIDEBAR_MAX_WIDTH = 1100
+const SIDEBAR_WIDTH_KEY = 'kapibala.learn.sidebarWidth'
+const sidebarWidth = ref<number>((() => {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY)
+    if (raw) {
+      const n = Number(raw)
+      if (Number.isFinite(n)) return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, n))
+    }
+  } catch { /* noop */ }
+  return SIDEBAR_DEFAULT_WIDTH
+})())
+watch(sidebarWidth, (v) => {
+  try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(v))) } catch { /* noop */ }
+})
+// 列数：根据当前侧栏宽度推断（240/480/720/960 阶梯）
+const sidebarColumns = computed<number>(() => {
+  const w = sidebarWidth.value
+  if (w >= 960) return 4
+  if (w >= 720) return 3
+  if (w >= 480) return 2
+  return 1
+})
+
+// 侧栏拖拽调整尺寸
+const isResizingSidebar = ref(false)
+const resizeStart = { x: 0, w: 0 }
+function startSidebarResize(event: MouseEvent) {
+  if (sidebarCollapsed.value) return
+  event.preventDefault()
+  isResizingSidebar.value = true
+  resizeStart.x = event.clientX
+  resizeStart.w = sidebarWidth.value
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+}
+function onSidebarResizing(event: MouseEvent) {
+  if (!isResizingSidebar.value) return
+  const dx = event.clientX - resizeStart.x
+  const next = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, resizeStart.w + dx))
+  sidebarWidth.value = next
+}
+function stopSidebarResize() {
+  if (!isResizingSidebar.value) return
+  isResizingSidebar.value = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+}
+
+// 多选模式
+const pickMode = ref(false)
+const pickedTrackIds = ref<Set<string>>(new Set())
+function togglePickMode() {
+  pickMode.value = !pickMode.value
+  if (!pickMode.value) pickedTrackIds.value = new Set()
+}
+function toggleTrackPicked(id: string) {
+  const next = new Set(pickedTrackIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  pickedTrackIds.value = next
+}
+
+// 拖拽重排
+const dragTrackId = ref<string | null>(null)
+const dragOverTrackId = ref<string | null>(null)
 const aiCollapsed = ref(false)
 const loading = ref(false)
 const generatingTrack = ref(false)
@@ -410,6 +480,72 @@ const monthCells = computed<HeatmapCell[]>(() => {
   return cells
 })
 
+// 侧栏拉宽后切换到 GitHub 风滚动周视图（7 行 × N 列）
+const HEATMAP_CELL_PX = 12
+const HEATMAP_GAP_PX = 2
+const heatmapMode = computed<'month' | 'rolling'>(() => sidebarWidth.value >= 480 ? 'rolling' : 'month')
+const heatmapWeeks = computed<number>(() => {
+  if (heatmapMode.value !== 'rolling') return 0
+  const inner = sidebarWidth.value - 56 // 估算 padding + weekday labels 占位
+  const w = Math.floor(inner / (HEATMAP_CELL_PX + HEATMAP_GAP_PX))
+  return Math.max(8, Math.min(53, w))
+})
+
+const rollingCells = computed<HeatmapCell[]>(() => {
+  if (heatmapMode.value !== 'rolling') return []
+  const today = getTodayLocal()
+  const todayWeekdayMon = (today.getUTCDay() + 6) % 7
+  const weeks = heatmapWeeks.value
+  const cells: HeatmapCell[] = []
+  // 起始日（最左上）：今天 - (weeks-1)*7 - todayWeekdayMon
+  const startDay = new Date(today.getTime())
+  startDay.setUTCDate(startDay.getUTCDate() - (weeks - 1) * 7 - todayWeekdayMon)
+  // 按列优先填，每列 7 行（周一到周日）
+  for (let col = 0; col < weeks; col++) {
+    for (let row = 0; row < 7; row++) {
+      const d = new Date(startDay.getTime())
+      d.setUTCDate(startDay.getUTCDate() + col * 7 + row)
+      const key = formatDateKey(d)
+      const isFuture = d.getTime() > today.getTime()
+      cells.push({
+        date: isFuture ? '' : key,
+        count: heatmapDataByDate.value.get(key) || 0,
+        isToday: !isFuture && key === heatmapTodayKey.value,
+        isPadding: isFuture,
+        inMonth: !isFuture,
+        dayOfMonth: d.getUTCDate()
+      })
+    }
+  }
+  return cells
+})
+
+// 滚动视图顶部的月份标签：找每个 column 的第一行（星期一）日期，月号发生变化的列上标月名
+type RollingMonthLabel = { col: number; label: string }
+const rollingMonthLabels = computed<RollingMonthLabel[]>(() => {
+  if (heatmapMode.value !== 'rolling') return []
+  const labels: RollingMonthLabel[] = []
+  let prevMonth = -1
+  for (let col = 0; col < heatmapWeeks.value; col++) {
+    const firstCell = rollingCells.value[col * 7]
+    if (!firstCell || !firstCell.date) continue
+    const d = new Date(`${firstCell.date}T00:00:00Z`)
+    const m = d.getUTCMonth()
+    if (m !== prevMonth) {
+      labels.push({ col: col + 1, label: d.toLocaleDateString('zh-CN', { month: 'short' }) })
+      prevMonth = m
+    }
+  }
+  return labels
+})
+
+const rollingDoneDays = computed(() =>
+  rollingCells.value.filter((c) => c.inMonth && c.count > 0).length
+)
+const rollingTotalCount = computed(() =>
+  rollingCells.value.reduce((acc, c) => acc + (c.inMonth ? c.count : 0), 0)
+)
+
 const monthDoneDays = computed(() =>
   monthCells.value.filter((c) => c.inMonth && c.count > 0).length
 )
@@ -418,10 +554,21 @@ const monthTotalCount = computed(() =>
 )
 
 async function loadHeatmap() {
-  const year = viewedYear.value
-  const month = viewedMonth.value
-  const from = formatDateKey(new Date(Date.UTC(year, month, 1)))
-  const to = formatDateKey(new Date(Date.UTC(year, month + 1, 0)))
+  let from: string
+  let to: string
+  if (heatmapMode.value === 'rolling') {
+    const today = getTodayLocal()
+    const todayWeekdayMon = (today.getUTCDay() + 6) % 7
+    const start = new Date(today.getTime())
+    start.setUTCDate(start.getUTCDate() - (heatmapWeeks.value - 1) * 7 - todayWeekdayMon)
+    from = formatDateKey(start)
+    to = formatDateKey(today)
+  } else {
+    const year = viewedYear.value
+    const month = viewedMonth.value
+    from = formatDateKey(new Date(Date.UTC(year, month, 1)))
+    to = formatDateKey(new Date(Date.UTC(year, month + 1, 0)))
+  }
   if (!auth.isLoggedIn) {
     heatmapDataByDate.value = new Map()
     heatmapTodayKey.value = formatDateKey(getTodayLocal())
@@ -1451,6 +1598,76 @@ async function deleteTrack(trackId?: string) {
   centerTree()
 }
 
+async function batchDeletePicked() {
+  if (!pickedTrackIds.value.size) {
+    ui.toast('请先勾选要删除的目标', 'info')
+    return
+  }
+  const ids = Array.from(pickedTrackIds.value)
+  const remoteIds = ids.filter((id) => id !== 'llm-practice-fallback')
+  const localIds = ids.filter((id) => id === 'llm-practice-fallback')
+  try {
+    if (remoteIds.length) await LearnApi.batchDeleteTracks(remoteIds)
+    for (const id of localIds) {
+      if (!deletedTrackIds.value.includes(id)) deletedTrackIds.value = [...deletedTrackIds.value, id]
+    }
+  } catch (err: any) {
+    ui.toast(err?.message || '批量删除失败', 'error')
+    return
+  }
+  const removedSet = new Set(ids)
+  tracks.value = tracks.value.filter((t) => !removedSet.has(t.id))
+  if (currentTrackId.value && removedSet.has(currentTrackId.value)) {
+    currentTrackId.value = tracks.value[0]?.id || ''
+  }
+  setInitialPathCards()
+  syncPreviewAndLearning()
+  previewVisible.value = !!tracks.value.length
+  if (!tracks.value.length) viewMode.value = 'chat'
+  pickedTrackIds.value = new Set()
+  pickMode.value = false
+  ui.toast(`已删除 ${ids.length} 个学习目标`, 'success')
+}
+
+function onCardDragStart(event: DragEvent, card: PathCard) {
+  if (pickMode.value) return
+  if (card.isDraft) { event.preventDefault(); return }
+  dragTrackId.value = card.id
+  event.dataTransfer?.setData('text/plain', card.id)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+}
+function onCardDragOver(event: DragEvent, card: PathCard) {
+  if (!dragTrackId.value || card.isDraft) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dragOverTrackId.value = card.id
+}
+function onCardDragLeave(card: PathCard) {
+  if (dragOverTrackId.value === card.id) dragOverTrackId.value = null
+}
+async function onCardDrop(_event: DragEvent, target: PathCard) {
+  const sourceId = dragTrackId.value
+  dragTrackId.value = null
+  dragOverTrackId.value = null
+  if (!sourceId || sourceId === target.id || target.isDraft) return
+  // 真正的可拖排顺序就是 tracks（草稿是计算属性头部置顶，不在 tracks 里）
+  const arr = [...tracks.value]
+  const fromIdx = arr.findIndex((t) => t.id === sourceId)
+  const toIdx = arr.findIndex((t) => t.id === target.id)
+  if (fromIdx < 0 || toIdx < 0) return
+  const [picked] = arr.splice(fromIdx, 1)
+  arr.splice(toIdx, 0, picked)
+  tracks.value = arr
+  setInitialPathCards()
+  // 持久化到后端（fallback 这个 id 不发，不属于服务端）
+  const order = arr.map((t) => t.id).filter((id) => id !== 'llm-practice-fallback')
+  if (order.length) {
+    try { await LearnApi.reorderTracks(order) } catch (err: any) {
+      ui.toast(err?.message || '排序保存失败', 'error')
+    }
+  }
+}
+
 function onCanvasMouseDown(event: MouseEvent) {
   if ((event.target as HTMLElement)?.closest('.learn-preview, .learn-context-menu, .learn-inline-ai')) return
   isDraggingCanvas.value = true
@@ -2065,11 +2282,23 @@ onMounted(async () => {
   nowTimer = window.setInterval(() => { nowTick.value = Date.now() }, 1000)
   document.addEventListener('mousemove', onCanvasMouseMove)
   document.addEventListener('mouseup', onCanvasMouseUp)
+  document.addEventListener('mousemove', onSidebarResizing)
+  document.addEventListener('mouseup', stopSidebarResize)
   document.addEventListener('keydown', keyboardHandler)
 })
 
 // 任意未确认的规划对话状态变更都自动写回 localStorage，
 // 直到用户点击"确认生成"成功或主动"重新开始"。
+// 侧栏宽度变化（导致 heatmapMode / heatmapWeeks 变）时，按 200ms 防抖重新拉数据
+let heatmapReloadTimer: number | null = null
+watch([heatmapMode, heatmapWeeks], () => {
+  if (heatmapReloadTimer !== null) clearTimeout(heatmapReloadTimer)
+  heatmapReloadTimer = window.setTimeout(() => {
+    heatmapReloadTimer = null
+    loadHeatmap()
+  }, 200)
+})
+
 watch([planMessages, planOriginalPrompt, planDraft, planReady, planSummary, lockedNodeTitles], () => {
   savePlanConversationToStorage()
 }, { deep: true })
@@ -2078,13 +2307,19 @@ onUnmounted(() => {
   if (nowTimer !== null) { clearInterval(nowTimer); nowTimer = null }
   document.removeEventListener('mousemove', onCanvasMouseMove)
   document.removeEventListener('mouseup', onCanvasMouseUp)
+  document.removeEventListener('mousemove', onSidebarResizing)
+  document.removeEventListener('mouseup', stopSidebarResize)
   document.removeEventListener('keydown', keyboardHandler)
 })
 </script>
 
 <template>
   <div id="page-learn" class="page on" :class="{ 'study-mode': isStudyMode() }" @click="closeContextMenu">
-    <aside class="learn-sidebar" :class="{ collapsed: sidebarCollapsed }">
+    <aside
+      class="learn-sidebar"
+      :class="{ collapsed: sidebarCollapsed, 'is-wide': sidebarColumns > 1 }"
+      :style="!sidebarCollapsed ? { width: sidebarWidth + 'px', minWidth: sidebarWidth + 'px' } : undefined"
+    >
       <div class="learn-sb-head">
         <div class="learn-sb-hero">
           <div class="learn-sb-hero-icon">
@@ -2103,18 +2338,62 @@ onUnmounted(() => {
 
       <div class="learn-sb-main">
           <div ref="sidebarOverviewRef" class="learn-sidebar-overview">
-            <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
+            <div class="learn-side-actions">
+              <button class="btn btn-p learn-side-btn" @click="viewMode = 'chat'">✦ 新建目标</button>
+              <button
+                v-if="sidebarColumns > 1 || pickMode"
+                class="btn btn-g learn-side-btn-secondary"
+                :class="{ 'is-active': pickMode }"
+                @click="togglePickMode"
+                :title="pickMode ? '退出多选' : '进入多选模式以批量删除'"
+              >
+                {{ pickMode ? '✕ 退出多选' : '☑ 多选' }}
+              </button>
+              <button
+                v-if="pickMode"
+                class="btn btn-g learn-side-btn-danger"
+                :disabled="!pickedTrackIds.size"
+                @click="batchDeletePicked"
+                :title="`删除 ${pickedTrackIds.size} 个已选目标`"
+              >
+                删除 ({{ pickedTrackIds.size }})
+              </button>
+            </div>
 
-          <div class="learn-path-stack">
+          <div
+            class="learn-path-stack"
+            :class="{ 'is-grid': sidebarColumns > 1, 'is-pick-mode': pickMode }"
+            :style="sidebarColumns > 1 ? { gridTemplateColumns: `repeat(${sidebarColumns}, minmax(0, 1fr))` } : undefined"
+          >
 
               <div
                 v-for="card in allPathCards"
                 :key="card.id"
                 class="learn-path-card"
-                :class="{ active: card.active, 'is-draft': card.isDraft }"
-                @click="switchTrack(card)"
+                :class="{
+                  active: card.active,
+                  'is-draft': card.isDraft,
+                  'is-dragging': dragTrackId === card.id,
+                  'is-drag-over': dragOverTrackId === card.id,
+                  'is-picked': pickMode && pickedTrackIds.has(card.id)
+                }"
+                :draggable="!pickMode && !card.isDraft"
+                @click="pickMode && !card.isDraft ? toggleTrackPicked(card.id) : switchTrack(card)"
                 @contextmenu.prevent="onPathCardRightClick(card, $event)"
+                @dragstart="onCardDragStart($event, card)"
+                @dragover="onCardDragOver($event, card)"
+                @dragleave="onCardDragLeave(card)"
+                @drop="onCardDrop($event, card)"
+                @dragend="dragTrackId = null; dragOverTrackId = null"
               >
+                <input
+                  v-if="pickMode && !card.isDraft"
+                  type="checkbox"
+                  class="learn-path-pick"
+                  :checked="pickedTrackIds.has(card.id)"
+                  @click.stop
+                  @change="toggleTrackPicked(card.id)"
+                />
 
               <div class="learn-path-name">
                 <span v-if="card.isDraft" class="learn-path-draft-tag">草稿</span>
@@ -2202,48 +2481,105 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="learn-sb-bottom">
-        <div class="learn-heat-head">
-          <button class="learn-heat-nav" :disabled="heatmapLoading" @click="shiftMonth(-1)" title="上一月">‹</button>
-          <span class="learn-heat-title">{{ viewedMonthLabel }}</span>
-          <button
-            class="learn-heat-nav"
-            :disabled="heatmapLoading || !canGoNextMonth"
-            @click="shiftMonth(1)"
-            title="下一月"
-          >›</button>
-        </div>
-        <!-- 周一-周日表头 -->
-        <div class="learn-heat-weekdays">
-          <span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span>
-        </div>
-        <div class="learn-heatmap learn-heatmap-month">
-          <span
-            v-for="(cell, idx) in monthCells"
-            :key="cell.date || `pad-${idx}`"
-            class="learn-heat-cell"
-            :class="[
-              cell.isPadding ? 'is-padding' : heatClass(cell.count),
-              { 'is-today': cell.isToday }
-            ]"
-            :title="cell.isPadding ? '' : `${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
-          ></span>
-        </div>
-        <div class="learn-heat-legend">
-          <span class="learn-heat-month-summary">本月 {{ monthDoneDays }} 天 · 共 {{ monthTotalCount }} 个</span>
-          <div class="learn-heat-legend-scale">
-            <span class="off"></span>
-            <span class="lv1"></span>
-            <span class="lv2"></span>
-            <span class="lv3"></span>
-            <span class="lv4"></span>
+      <div class="learn-sb-bottom" :class="{ 'is-rolling': heatmapMode === 'rolling' }">
+        <!-- 月历模式（侧栏窄） -->
+        <template v-if="heatmapMode === 'month'">
+          <div class="learn-heat-head">
+            <button class="learn-heat-nav" :disabled="heatmapLoading" @click="shiftMonth(-1)" title="上一月">‹</button>
+            <span class="learn-heat-title">{{ viewedMonthLabel }}</span>
+            <button
+              class="learn-heat-nav"
+              :disabled="heatmapLoading || !canGoNextMonth"
+              @click="shiftMonth(1)"
+              title="下一月"
+            >›</button>
           </div>
-        </div>
+          <div class="learn-heat-weekdays">
+            <span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span>
+          </div>
+          <div class="learn-heatmap learn-heatmap-month">
+            <span
+              v-for="(cell, idx) in monthCells"
+              :key="cell.date || `pad-${idx}`"
+              class="learn-heat-cell"
+              :class="[
+                cell.isPadding ? 'is-padding' : heatClass(cell.count),
+                { 'is-today': cell.isToday }
+              ]"
+              :title="cell.isPadding ? '' : `${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
+            ></span>
+          </div>
+          <div class="learn-heat-legend">
+            <span class="learn-heat-month-summary">本月 {{ monthDoneDays }} 天 · 共 {{ monthTotalCount }} 个</span>
+            <div class="learn-heat-legend-scale">
+              <span class="off"></span><span class="lv1"></span><span class="lv2"></span><span class="lv3"></span><span class="lv4"></span>
+            </div>
+          </div>
+        </template>
+
+        <!-- 滚动周视图（侧栏宽，GitHub 风） -->
+        <template v-else>
+          <!-- 月份顶部标签 -->
+          <div
+            class="learn-heat-rolling-months"
+            :style="{ gridTemplateColumns: `auto repeat(${heatmapWeeks}, 1fr)` }"
+          >
+            <span class="learn-heat-spacer"></span>
+            <span
+              v-for="lbl in rollingMonthLabels"
+              :key="`m-${lbl.col}`"
+              class="learn-heat-rolling-month"
+              :style="{ gridColumnStart: lbl.col + 1 }"
+            >{{ lbl.label }}</span>
+          </div>
+          <div class="learn-heat-rolling-grid">
+            <!-- 左侧 Mon/Wed/Fri 标签 -->
+            <div class="learn-heat-rolling-weekdays">
+              <span></span><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span>
+            </div>
+            <div
+              class="learn-heatmap learn-heatmap-rolling"
+              :style="{ gridTemplateColumns: `repeat(${heatmapWeeks}, 1fr)` }"
+            >
+              <span
+                v-for="(cell, idx) in rollingCells"
+                :key="cell.date || `r-pad-${idx}`"
+                class="learn-heat-cell"
+                :class="[
+                  cell.isPadding ? 'is-padding' : heatClass(cell.count),
+                  { 'is-today': cell.isToday }
+                ]"
+                :title="cell.isPadding ? '' : `${cell.date}：完成 ${cell.count} 个节点${cell.isToday ? '（今天）' : ''}`"
+              ></span>
+            </div>
+          </div>
+          <div class="learn-heat-legend">
+            <span class="learn-heat-month-summary">近 {{ heatmapWeeks }} 周 · {{ rollingDoneDays }} 天 · 共 {{ rollingTotalCount }} 个</span>
+            <div class="learn-heat-legend-scale">
+              <span>少</span>
+              <span class="off"></span><span class="lv1"></span><span class="lv2"></span><span class="lv3"></span><span class="lv4"></span>
+              <span>多</span>
+            </div>
+          </div>
+        </template>
+
         <div v-if="heatmapStreak > 0" class="learn-streak">🔥 连续 {{ heatmapStreak }} 天打卡</div>
       </div>
+      <!-- 右边缘拖动手柄：拖宽侧栏 -->
+      <div
+        v-if="!sidebarCollapsed"
+        class="learn-sidebar-resizer"
+        :class="{ 'is-active': isResizingSidebar }"
+        @mousedown="startSidebarResize"
+        :title="'拖动可调整侧栏宽度（当前 ' + Math.round(sidebarWidth) + 'px）'"
+      ></div>
     </aside>
 
-    <button class="learn-expand-strip" @click.stop="sidebarCollapsed = !sidebarCollapsed">
+    <button
+      class="learn-expand-strip"
+      :style="!sidebarCollapsed ? { left: sidebarWidth + 'px' } : undefined"
+      @click.stop="sidebarCollapsed = !sidebarCollapsed"
+    >
       <svg viewBox="0 0 24 24" fill="none"><path d="M15 6L9 12L15 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
 
@@ -2962,9 +3298,14 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   position: relative;
-  transition: width 0.22s ease, min-width 0.22s ease, opacity 0.22s ease;
-  overflow: hidden;
+  /* width 由 inline style 控制，拖动时若有 transition 会卡顿；折叠时另设 collapsed 类做动画 */
+  overflow: visible;
 }
+.learn-sidebar.collapsed {
+  transition: width 0.22s ease, min-width 0.22s ease, opacity 0.22s ease;
+}
+/* 让 sb-main / overview 内部仍可滚动而不至于裸露 */
+.learn-sb-main { overflow: hidden; }
 
 .learn-sidebar.collapsed {
   width: 0 !important;
@@ -3093,8 +3434,118 @@ onUnmounted(() => {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
-
+.learn-path-stack.is-grid {
+  display: grid;
+  /* grid-template-columns 由 inline style 提供 */
+  grid-auto-rows: min-content;
+  align-content: start;
+}
 .learn-path-stack::-webkit-scrollbar { display: none; }
+
+/* 顶部多选 / 删除按钮区域 */
+.learn-side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.learn-side-actions .learn-side-btn { margin-bottom: 0; flex: 1 1 auto; min-width: 0; }
+.learn-side-btn-secondary,
+.learn-side-btn-danger {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.learn-side-btn-secondary.is-active {
+  background: rgba(212, 132, 74, 0.22);
+  border-color: rgba(212, 132, 74, 0.55);
+  color: var(--al);
+}
+.learn-side-btn-danger {
+  background: rgba(232, 137, 106, 0.16);
+  border-color: rgba(232, 137, 106, 0.42);
+  color: #e8896a;
+}
+.learn-side-btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 卡片：拖动/选中态视觉 */
+.learn-path-card { position: relative; cursor: grab; user-select: none; }
+.learn-path-card:active { cursor: grabbing; }
+.learn-path-card.is-dragging { opacity: 0.42; transform: scale(0.97); }
+.learn-path-card.is-drag-over { box-shadow: 0 0 0 2px rgba(212,132,74,0.55); }
+.learn-path-card.is-picked {
+  background: linear-gradient(180deg, rgba(212, 132, 74, 0.20), rgba(212, 132, 74, 0.08));
+  border-color: rgba(212, 132, 74, 0.65);
+}
+.learn-path-pick {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--al);
+  cursor: pointer;
+  margin: 0;
+}
+.learn-path-stack.is-pick-mode .learn-path-card { cursor: pointer; }
+
+/* 拖动手柄：侧栏右边缘 */
+.learn-sidebar-resizer {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+  background: transparent;
+  transition: background 0.12s;
+}
+.learn-sidebar-resizer:hover,
+.learn-sidebar-resizer.is-active {
+  background: linear-gradient(to right, transparent 33%, rgba(212, 132, 74, 0.55) 50%, transparent 67%);
+}
+
+/* 滚动周视图（GitHub 风） */
+.learn-heat-rolling-months {
+  display: grid;
+  margin-bottom: 4px;
+  align-items: end;
+  font-size: 9.5px;
+  color: var(--tx3);
+  line-height: 1;
+  height: 12px;
+}
+.learn-heat-rolling-month { white-space: nowrap; }
+.learn-heat-spacer { width: 18px; }
+.learn-heat-rolling-grid {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 4px;
+}
+.learn-heat-rolling-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 2px;
+  font-size: 9.5px;
+  color: var(--tx3);
+  line-height: 1;
+  align-items: center;
+}
+.learn-heatmap-rolling {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 2px;
+  width: 100%;
+}
+.learn-heatmap-rolling .learn-heat-cell {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+}
 .learn-path-card {
   background: linear-gradient(180deg, rgba(35, 31, 28, 0.94), rgba(22, 20, 18, 0.96));
   border: 0.5px solid rgba(255, 255, 255, 0.05);

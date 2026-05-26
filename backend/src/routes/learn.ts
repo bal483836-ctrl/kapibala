@@ -776,6 +776,41 @@ export function registerLearnRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 批量删除：传一组用户拥有的 trackId，只会删命中条件的，未命中的静默跳过
+  app.post('/learn/tracks/batch-delete', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const body = z.object({ ids: z.array(z.string().min(1)).min(1).max(50) }).parse(req.body)
+    const result = await app.prisma.learnTrack.deleteMany({
+      where: { id: { in: body.ids }, userId }
+    })
+    return { ok: true, deleted: result.count }
+  })
+
+  // 拖拽重排：客户端给出全部本人 track 的 id 顺序，服务端按顺序覆盖 orderIndex
+  app.patch('/learn/tracks/reorder', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const body = z.object({ order: z.array(z.string().min(1)).min(1).max(200) }).parse(req.body)
+    // 只接受用户自己的 track
+    const owned = await app.prisma.learnTrack.findMany({
+      where: { userId, id: { in: body.order } },
+      select: { id: true }
+    })
+    const ownedSet = new Set(owned.map((t) => t.id))
+    // 按客户端顺序写 orderIndex（跳过不属于本人的 id）
+    let nextIndex = 1
+    const ops: Promise<unknown>[] = []
+    for (const id of body.order) {
+      if (!ownedSet.has(id)) continue
+      ops.push(app.prisma.learnTrack.update({
+        where: { id },
+        data: { orderIndex: nextIndex }
+      }))
+      nextIndex += 1
+    }
+    await Promise.all(ops)
+    return { ok: true, count: ops.length }
+  })
+
   app.post('/learn/tracks/generate', { preHandler: app.authenticate }, async (req) => {
     const body = generateTrackBody.parse(req.body)
     const userId = req.user!.sub
