@@ -182,69 +182,6 @@ export interface InlineContext {
   uploadedFiles?: InlineUploadedAttachment[]
 }
 
-/** 内联 AI 处理（默认仅走后端） */
-export async function aiInline(
-  instruction: string,
-  context: InlineContext,
-  modelId?: string
-): Promise<ChatResult> {
-  const hasSelection = Boolean(context.selection && context.selection.trim())
-  const systemPrompt = hasSelection
-    ? [
-        '你是编辑助手。',
-        '规则（按权重降序）：',
-        '1. ⭐⭐⭐ 高权重：用户提供的【选中文本】是本次操作的主要目标，仅输出对选区的改写/续写/翻译等结果，不要重复无关内容。',
-        '2. ⭐ 低权重：【笔记摘要】与【选区位置】仅用于理解上下文与保持风格，不要直接输出其内容。',
-        '3. 直接输出最终替换选区的文本，不要加引号、解释或额外前缀。'
-      ].join('\n')
-    : [
-        '你是写作助手。',
-        '规则：',
-        '1. ⭐ 低权重：将整篇【笔记内容】与【光标位置】作为上下文参考。',
-        '2. 在光标位置插入一段符合指令的新内容，风格与全文一致。',
-        '3. 直接输出要插入的文本，不要解释或重复已有段落。'
-      ].join('\n')
-
-  const userParts: string[] = []
-  if (context.noteTitle) userParts.push(`笔记标题：${context.noteTitle}`)
-  if (hasSelection) {
-    userParts.push(`【选中文本】（⭐⭐⭐ 高权重）：\n${context.selection}`)
-    if (context.positionHint) {
-      userParts.push(`【选区位置】（⭐ 低权重）：${context.positionHint}`)
-    }
-    if (context.articleSummary) {
-      userParts.push(`【笔记摘要】（⭐ 低权重，可省略）：\n${context.articleSummary.slice(0, 800)}`)
-    }
-  } else {
-    if (context.positionHint) {
-      userParts.push(`【光标位置】（⭐ 低权重）：${context.positionHint}`)
-    }
-    if (context.beforeCursor) {
-      userParts.push(`【光标前文】：\n${context.beforeCursor.slice(-400)}`)
-    }
-    if (context.afterCursor) {
-      userParts.push(`【光标后文】：\n${context.afterCursor.slice(0, 200)}`)
-    }
-    if (context.articleSummary) {
-      userParts.push(`【笔记内容】（⭐ 低权重）：\n${context.articleSummary.slice(0, 1200)}`)
-    }
-  }
-  userParts.push(`【操作指令】：${instruction}`)
-
-  const messages: ChatMessage[] = [
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userParts.join('\n\n') }
-  ]
-  try {
-    return await backendChat(messages, modelId, 'inline')
-  } catch (error) {
-    if (canUseDirectFallback()) {
-      return await deepseekDirect(messages, { maxTokens: 1500, temperature: 0.6 })
-    }
-    throwBackendUnavailable(error)
-  }
-}
-
 /** SSE 流式 AI 对话 */
 export function aiChatStream(
   messages: ChatMessage[],
@@ -379,8 +316,8 @@ export function aiInlineStream(
     if (context.nearCursorText) userParts.push(`【光标上下 50 字】：\n${context.nearCursorText}`)
     if (context.currentParagraph) userParts.push(`【光标所在段落全文】：\n${context.currentParagraph.slice(0, 1200)}`)
     if (context.positionHint) userParts.push(`【光标位置】：${context.positionHint}`)
-    if (context.beforeCursor) userParts.push(`【光标前文补充】：\n${context.beforeCursor.slice(-200)}`)
-    if (context.afterCursor) userParts.push(`【光标后文补充】：\n${context.afterCursor.slice(0, 200)}`)
+    if (context.beforeCursor) userParts.push(`【光标前 100 字】：\n${context.beforeCursor.slice(-100)}`)
+    if (context.afterCursor) userParts.push(`【光标后 100 字】：\n${context.afterCursor.slice(0, 100)}`)
   }
   if (context.uploadedFiles?.length) {
     userParts.push(`【用户上传的参考文件】：\n${context.uploadedFiles.map((file) => `- ${file.name}: ${file.url}`).join('\n')}`)

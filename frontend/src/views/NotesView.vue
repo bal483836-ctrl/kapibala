@@ -15,7 +15,6 @@ import { useUiStore } from "@/stores/ui";
 import { renderMarkdown, slugifyHeading } from "@/utils/markdown";
 import {
   aiChatStream,
-  aiInline,
   aiInlineStream,
   uploadFile,
   getAllModels,
@@ -2236,10 +2235,10 @@ function restoreInlineSourceDom() {
 function shouldUseLinePreview(before: string, after: string, preview: string) {
   if (inlineIsSelectionMode.value) return false;
   if (!preview) return false;
-  const previewLooksStandalone = /\n|^\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|\|)/.test(preview);
-  const cursorAtEmptyBlock = !before.trim() && !after.trim();
-  const cursorAtParagraphEnd = Boolean(before.trim()) && !after.trim();
-  return cursorAtEmptyBlock || (cursorAtParagraphEnd && previewLooksStandalone);
+  // 用户规则：光标所在行为空（段落首行无字）才采用整行预览，
+  // 否则一律 inline。把判断收敛到「当前块为空」即可——
+  // 编辑器以 markdown 段落为块，empty block 等价于「光标位于独立空段落」。
+  return !before.trim() && !after.trim();
 }
 
 let savedRenderedHtml: string | null = null;
@@ -2896,8 +2895,8 @@ async function submitInlineAi() {
       selection: inlineIsSelectionMode.value ? inlineSelection.value : "",
       articleSummary,
       positionHint,
-      beforeCursor: inlineIsSelectionMode.value ? beforeCursor.slice(-100) : beforeCursor,
-      afterCursor: inlineIsSelectionMode.value ? afterCursor.slice(0, 100) : afterCursor,
+      beforeCursor: beforeCursor.slice(-100),
+      afterCursor: afterCursor.slice(0, 100),
       noteTitle: active.value?.title || title.value,
       articleHeadings: extractArticleHeadings(),
       currentSectionHeading: currentSectionHeading(blockIndex),
