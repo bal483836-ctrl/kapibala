@@ -4,6 +4,8 @@ import { AiApi, LearnApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
+import MarkdownText from '@/components/MarkdownText.vue'
+import MermaidBlock from '@/components/MermaidBlock.vue'
 
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -30,24 +32,18 @@ type StudySection = {
   keyPoints: string[]
 }
 
-type StudyExercise = {
-  type: string
-  title: string
-  description: string
-  hints?: string[]
-}
-
 type StudyDoc = {
   subtitle: string
   overview: string
   sections: StudySection[]
-  practiceExercises: StudyExercise[]
   summary: string
   nextSteps: string[]
   commonMistakes: string[]
   deepDiveQuestions: string[]
+  // deepDive 问题逐题的 AI 答案缓存（M3 接入，M2 预留字段）
+  deepDiveAnswers?: Record<string, string>
   // Widget 描述（AI 在生成节点内容时输出，用于后续按需渲染）
-  widgetType?: 'simulation' | 'diagram' | 'code' | 'none' | string
+  widgetType?: 'simulation' | 'diagram' | 'code' | 'mindmap' | 'none' | string
   widgetOutline?: Record<string, any>
   // legacy fields for backward compatibility
   paragraphs: string[]
@@ -628,7 +624,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '建立 token、embedding、位置编码与自注意力的基础认知。',
       overview: '这一节点的重点不是背诵术语，而是先把 token 表示、embedding、位置编码与自注意力放进同一条计算链路里理解。只有建立统一的输入到输出视角，后续看高效注意力、KV Cache 或并行训练时，才不会把知识割裂成技巧碎片。',
       sections: [],
-      practiceExercises: [],
       summary: '建议先把最上面的主线理解成“模型如何建立上下文关系”的总问题，再去看下面的帖子和视频。',
       nextSteps: ['完成本节后继续学习高效注意力机制', '尝试手动推演一次 attention 权重计算'],
       commonMistakes: ['只背公式而不理解计算链路的实际含义', '把位置编码当成可有可无的细节'],
@@ -666,7 +661,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '围绕显存占用、访存与吞吐，理解高效注意力族谱。',
       overview: '高效注意力这一层的本质，是在不明显损伤效果的前提下，重新平衡显存占用、带宽瓶颈与延迟。',
       sections: [],
-      practiceExercises: [],
       summary: '不要只盯住“更快”这个结果，而要关注速度提升到底来自减少显存、减少访存，还是减少重复计算。',
       nextSteps: ['学完后尝试在实际推理场景中选择注意力优化方案', '继续学习 KV Cache 压缩策略'],
       commonMistakes: ['把 MQA/GQA/FlashAttention 当成独立技巧而不是系统设计选择', '忽视硬件条件对优化方案的影响'],
@@ -703,7 +697,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '建立预训练、监督微调与轻量适配之间的工程闭环。',
       overview: '这一阶段需要把“数据目标—训练方式—评测信号”串起来看。预训练并不是一套独立知识，而是为后续 SFT、LoRA 与对齐打基础的能力底座。',
       sections: [],
-      practiceExercises: [],
       summary: '学这部分时，建议先别急着比较“谁更强”，而是先把训练目标和可用资源写清楚。',
       nextSteps: ['尝试用一次小实验记录超参、loss 和人工评估结果', '继续学习对齐阶段'],
       commonMistakes: ['把 LoRA 简单理解为“便宜版微调”而忽视其低秩增量本质', '只看 loss 下降就认为微调成功'],
@@ -740,7 +733,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '从奖励建模、偏好数据到行为约束，理解模型为什么会“更像人类想要的样子”。',
       overview: '对齐阶段真正要解决的是“模型会不会朝着任务想要的方向变化”，而不是继续提升语言流畅度。',
       sections: [],
-      practiceExercises: [],
       summary: '当你开始考虑对齐时，说明你已经从“模型能不能学会”进入“模型会不会稳定服务”的问题域了。',
       nextSteps: ['把偏好数据、奖励模型和策略优化写成三阶段流程图', '继续学习推理部署优化'],
       commonMistakes: ['只把 RLHF 当成训练名词而忽视背后的产品目标', '认为偏好数据“像人”就代表奖励一定合理'],
@@ -777,7 +769,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '从延迟、吞吐和成本出发，把推理优化当成完整系统工程来理解。',
       overview: '推理优化不是只做量化或者缓存，而是要在延迟、吞吐、成本和效果之间找到可接受的平衡。',
       sections: [],
-      practiceExercises: [],
       summary: '很多部署问题不是“不会调参”，而是没有先把系统目标说清楚。',
       nextSteps: ['为同一任务设计“成本优先”和“体验优先”两套推理方案', '尝试实际部署一个小型模型并测量延迟'],
       commonMistakes: ['只关注单一指标而忽视系统整体平衡', '认为量化总是最优解而不考虑场景适配性'],
@@ -829,13 +820,6 @@ function createGenericDoc(node: DisplayNode): StudyDoc {
         heading: '实践建议',
         content: `如果你已经完成了前置节点，可以尝试把 ${node.title} 与上一个主线节点连接起来，写出它们在工程链路中的承接关系。`,
         keyPoints: ['用最小实践把知识落地', '为自己写检验理解的问题']
-      }
-    ],
-    practiceExercises: [
-      {
-        type: 'thinking',
-        title: `总结 ${node.title} 的一句话定义`,
-        description: `阅读节点说明并总结 ${node.title} 的核心定义，把关键术语整理成一张小卡片。`
       }
     ],
     summary: '当你觉得内容太散时，请回到主线目标：这一节点到底在帮你解决哪一类问题。',
@@ -1760,7 +1744,102 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let rawText = ''
+
+    // ── 构造初始空 doc 的工厂；outline 阶段就开始把 doc 注入 reactive ref，UI 渐进展示 ──
+    const createEmptyDoc = (): StudyDoc => ({
+      subtitle: '',
+      overview: '',
+      sections: [],
+      summary: '',
+      nextSteps: [],
+      commonMistakes: [],
+      deepDiveQuestions: [],
+      deepDiveAnswers: {},
+      widgetType: 'none',
+      widgetOutline: {},
+      paragraphs: [],
+      bullets: [],
+      steps: [],
+      note: '',
+      videos: [],
+      posts: [],
+      assistantHints: [
+        `帮我总结${displayNodes.value.find((n) => n.id === nodeId)?.title || '本节点'}`,
+        `为本节点生成测验题`,
+        `扩展支线`
+      ]
+    })
+    let doc: StudyDoc | null = null
+
+    const applyOutline = (outline: any) => {
+      doc = doc || createEmptyDoc()
+      doc.subtitle = String(outline?.subtitle || '')
+      doc.overview = String(outline?.overview || '')
+      doc.deepDiveQuestions = Array.isArray(outline?.deepDiveQuestions)
+        ? outline.deepDiveQuestions.map((q: any) => String(q)).slice(0, 8)
+        : []
+      const wt = outline?.widgetType
+      doc.widgetType = (typeof wt === 'string' && ['simulation', 'diagram', 'code', 'mindmap', 'none'].includes(wt)) ? wt : 'none'
+      doc.widgetOutline = (outline?.widgetOutline && typeof outline.widgetOutline === 'object') ? outline.widgetOutline : {}
+      // 用 sectionPlans 创建占位 sections（content 留空，section 阶段陆续填）
+      if (Array.isArray(outline?.sectionPlans)) {
+        doc.sections = outline.sectionPlans.map((plan: any) => ({
+          heading: String(plan?.heading || ''),
+          content: '',
+          keyPoints: []
+        }))
+      }
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applySection = (index: number, section: any) => {
+      doc = doc || createEmptyDoc()
+      const normalized: StudySection = {
+        heading: String(section?.heading || ''),
+        content: String(section?.content || ''),
+        keyPoints: Array.isArray(section?.keyPoints) ? section.keyPoints.map((p: any) => String(p)) : []
+      }
+      // sections 数组若没初始化或长度不够则补齐
+      while (doc.sections.length <= index) doc.sections.push({ heading: '', content: '', keyPoints: [] })
+      doc.sections[index] = normalized
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applyFinal = (final: any) => {
+      doc = doc || createEmptyDoc()
+      doc.summary = String(final?.summary || '')
+      doc.commonMistakes = Array.isArray(final?.commonMistakes) ? final.commonMistakes.map((s: any) => String(s)) : []
+      doc.nextSteps = Array.isArray(final?.nextSteps) ? final.nextSteps.map((s: any) => String(s)) : []
+      doc.note = doc.summary
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applyCached = (content: any) => {
+      doc = createEmptyDoc()
+      doc.subtitle = String(content?.subtitle || '')
+      doc.overview = String(content?.overview || '')
+      doc.summary = String(content?.summary || '')
+      doc.note = doc.summary
+      doc.sections = Array.isArray(content?.sections)
+        ? content.sections.map((s: any) => ({
+            heading: String(s?.heading || ''),
+            content: String(s?.content || ''),
+            keyPoints: Array.isArray(s?.keyPoints) ? s.keyPoints.map((p: any) => String(p)) : []
+          }))
+        : []
+      doc.commonMistakes = Array.isArray(content?.commonMistakes) ? content.commonMistakes.map((s: any) => String(s)) : []
+      doc.nextSteps = Array.isArray(content?.nextSteps) ? content.nextSteps.map((s: any) => String(s)) : []
+      doc.deepDiveQuestions = Array.isArray(content?.deepDiveQuestions) ? content.deepDiveQuestions.map((q: any) => String(q)) : []
+      doc.deepDiveAnswers = (content?.deepDiveAnswers && typeof content.deepDiveAnswers === 'object') ? content.deepDiveAnswers : {}
+      const wt = content?.widgetType
+      doc.widgetType = (typeof wt === 'string' && ['simulation', 'diagram', 'code', 'mindmap', 'none'].includes(wt)) ? wt : 'none'
+      doc.widgetOutline = (content?.widgetOutline && typeof content.widgetOutline === 'object') ? content.widgetOutline : {}
+      doc.bullets = doc.sections.flatMap((s) => s.keyPoints)
+      doc.paragraphs = doc.sections.map((s) => s.content)
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    let streamError = ''
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -1771,70 +1850,29 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
         if (!line.startsWith('data: ')) continue
         try {
           const event = JSON.parse(line.slice(6))
-          if (event.delta) rawText += event.delta
-          if (event.error) throw new Error(event.error)
-        } catch (e) { /* ignore */ }
+          if (event.error) { streamError = event.error; continue }
+          if (event.stage === 'cached' && event.content) {
+            applyCached(event.content)
+          } else if (event.stage === 'outline' && event.outline) {
+            applyOutline(event.outline)
+          } else if (event.stage === 'section' && typeof event.index === 'number' && event.section) {
+            applySection(event.index, event.section)
+          } else if (event.stage === 'final') {
+            applyFinal(event)
+          }
+        } catch (e) { /* ignore non-JSON keepalives */ }
       }
     }
-    // parse JSON block from rawText
-    let parsed: any = null
-    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) || rawText.match(/\{[\s\S]*\}/)
-    if (jsonMatch) {
-      try { parsed = JSON.parse(jsonMatch[1] || jsonMatch[0]) } catch { /* ignore */ }
-    }
-    if (!parsed) {
-      try { parsed = JSON.parse(rawText.trim()) } catch { /* ignore */ }
-    }
-    if (parsed && (parsed.subtitle || parsed.sections)) {
-      // 构建 sections
-      const sections: StudySection[] = Array.isArray(parsed.sections)
-        ? parsed.sections.map((s: any) => ({
-            heading: s.heading || '',
-            content: s.content || '',
-            keyPoints: Array.isArray(s.keyPoints) ? s.keyPoints : []
-          }))
-        : []
-      // 构建 exercises
-      const exercises: StudyExercise[] = Array.isArray(parsed.practiceExercises)
-        ? parsed.practiceExercises.map((e: any) => ({
-            type: e.type || 'thinking',
-            title: e.title || '',
-            description: e.description || '',
-            hints: Array.isArray(e.hints) ? e.hints : []
-          }))
-        : []
-      // 兼容旧格式：如果没有 sections 但有 paragraphs，转换为 sections
-      if (!sections.length && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length) {
-        parsed.paragraphs.forEach((p: string, i: number) => {
-          sections.push({ heading: `第 ${i + 1} 部分`, content: p, keyPoints: [] })
-        })
-      }
-      const doc: StudyDoc = {
-        subtitle: parsed.subtitle || '',
-        overview: parsed.overview || '',
-        sections,
-        practiceExercises: exercises,
-        summary: parsed.summary || parsed.note || '',
-        nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
-        commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
-        deepDiveQuestions: Array.isArray(parsed.deepDiveQuestions) ? parsed.deepDiveQuestions : [],
-        widgetType: typeof parsed.widgetType === 'string' ? parsed.widgetType : 'none',
-        widgetOutline: (parsed.widgetOutline && typeof parsed.widgetOutline === 'object') ? parsed.widgetOutline : {},
-        // legacy fields
-        paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : sections.map((s) => s.content),
-        bullets: Array.isArray(parsed.bullets) ? parsed.bullets : sections.flatMap((s) => s.keyPoints),
-        steps: Array.isArray(parsed.steps) ? parsed.steps : [],
-        note: parsed.note || parsed.summary || '',
-        videos: [],
-        posts: [],
-        assistantHints: [
-          `帮我总结${displayNodes.value.find((n) => n.id === nodeId)?.title || '本节点'}`,
-          `为本节点生成测验题`,
-          `扩展支线`
-        ]
-      }
-      nodeContentCache.value.set(nodeId, doc)
-      aiNodeDoc.value = doc
+
+    if (streamError) throw new Error(streamError)
+
+    // TS 在闭包里赋值给外层 let 时不会窄化类型，这里显式断言一次
+    const finalDoc = doc as StudyDoc | null
+    if (finalDoc) {
+      finalDoc.paragraphs = finalDoc.sections.map((s) => s.content)
+      finalDoc.bullets = finalDoc.sections.flatMap((s) => s.keyPoints)
+      nodeContentCache.value.set(nodeId, finalDoc)
+      aiNodeDoc.value = { ...finalDoc, sections: [...finalDoc.sections] }
     }
   } catch (error: any) {
     // fall back to generic doc
@@ -2923,14 +2961,18 @@ onUnmounted(() => {
             <div class="learn-study-richtext">
               <!-- 导读 -->
               <div v-if="studyDoc.overview" class="learn-study-overview-block">
-                <p>{{ studyDoc.overview }}</p>
+                <MarkdownText :markdown="studyDoc.overview" />
               </div>
 
               <!-- 分节内容 -->
               <div v-for="(section, sIdx) in studyDoc.sections" :key="`section-${sIdx}`" class="learn-study-section">
                 <h3>{{ section.heading }}</h3>
                 <template v-for="block in parseContentBlocks(section.content, `s${sIdx}`)" :key="block.id">
-                  <p v-if="block.type === 'text'" class="learn-study-section-content">{{ block.content }}</p>
+                  <!-- 文本块：渲染为 Markdown（含粗体/列表/表格/行内代码/数学公式） -->
+                  <MarkdownText v-if="block.type === 'text'" :markdown="block.content" />
+                  <!-- mermaid 代码块：交给 MermaidBlock 渲染为 SVG -->
+                  <MermaidBlock v-else-if="block.language === 'mermaid'" :code="block.content" />
+                  <!-- 其他语言代码块：保留 AI 解释按钮 -->
                   <div v-else class="learn-code-block">
                     <div class="learn-code-block-head">
                       <span class="learn-code-block-lang">{{ block.language || 'code' }}</span>
@@ -2959,44 +3001,35 @@ onUnmounted(() => {
                   </div>
                 </template>
                 <ul v-if="section.keyPoints.length" class="learn-study-keypoints">
-                  <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">{{ kp }}</li>
+                  <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">
+                    <MarkdownText :markdown="kp" />
+                  </li>
                 </ul>
-              </div>
-
-              <!-- 练习 -->
-              <div v-if="studyDoc.practiceExercises.length" class="learn-study-exercises">
-                <h3>📝 练习与实践</h3>
-                <div v-for="(ex, eIdx) in studyDoc.practiceExercises" :key="`ex-${eIdx}`" class="learn-study-exercise-card">
-                  <div class="learn-study-exercise-head">
-                    <span class="learn-study-exercise-type">{{ ex.type }}</span>
-                    <strong>{{ ex.title }}</strong>
-                  </div>
-                  <p>{{ ex.description }}</p>
-                  <ul v-if="ex.hints && ex.hints.length" class="learn-study-exercise-hints">
-                    <li v-for="(hint, hIdx) in ex.hints" :key="`hint-${eIdx}-${hIdx}`">💡 {{ hint }}</li>
-                  </ul>
-                </div>
               </div>
 
               <!-- 常见误区 -->
               <div v-if="studyDoc.commonMistakes.length" class="learn-study-mistakes">
                 <h3>⚠️ 常见误区</h3>
                 <ul>
-                  <li v-for="(m, mIdx) in studyDoc.commonMistakes" :key="`mistake-${mIdx}`">{{ m }}</li>
+                  <li v-for="(m, mIdx) in studyDoc.commonMistakes" :key="`mistake-${mIdx}`">
+                    <MarkdownText :markdown="m" />
+                  </li>
                 </ul>
               </div>
 
               <!-- 本节总结 -->
               <div v-if="studyDoc.summary" class="learn-study-summary-block">
                 <h3>📌 本节总结</h3>
-                <p>{{ studyDoc.summary }}</p>
+                <MarkdownText :markdown="studyDoc.summary" />
               </div>
 
-              <!-- 深入思考 -->
+              <!-- 深入思考（每题旁边的「查看 AI 答案」按钮走 M3） -->
               <div v-if="studyDoc.deepDiveQuestions.length" class="learn-study-deepdive">
                 <h3>🧠 深入思考</h3>
                 <ul>
-                  <li v-for="(q, qIdx) in studyDoc.deepDiveQuestions" :key="`dq-${qIdx}`">{{ q }}</li>
+                  <li v-for="(q, qIdx) in studyDoc.deepDiveQuestions" :key="`dq-${qIdx}`">
+                    <MarkdownText :markdown="q" />
+                  </li>
                 </ul>
               </div>
 
@@ -3004,7 +3037,9 @@ onUnmounted(() => {
               <div v-if="studyDoc.nextSteps.length" class="learn-study-nextsteps">
                 <h3>→ 下一步建议</h3>
                 <ol>
-                  <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">{{ ns }}</li>
+                  <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">
+                    <MarkdownText :markdown="ns" />
+                  </li>
                 </ol>
               </div>
 
@@ -4551,13 +4586,6 @@ onUnmounted(() => {
 }
 .learn-study-keypoints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 .learn-study-keypoints li { font-size: 13px; color: var(--tx2); line-height: 1.7; padding: 4px 0; border-bottom: 0.5px dashed rgba(255,255,255,.06); }
-.learn-study-exercises { margin-top: 28px; }
-.learn-study-exercise-card { margin: 12px 0; padding: 14px 16px; background: rgba(255,255,255,.025); border: 0.5px solid rgba(255,255,255,.08); border-radius: 12px; }
-.learn-study-exercise-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.learn-study-exercise-type { font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(212,132,74,.12); color: var(--al); font-weight: 600; text-transform: uppercase; }
-.learn-study-exercise-card p { margin: 0 0 8px; font-size: 13.5px; color: var(--tx2); line-height: 1.8; }
-.learn-study-exercise-hints { margin: 0; padding-left: 16px; list-style: none; }
-.learn-study-exercise-hints li { font-size: 12.5px; color: var(--tx3); line-height: 1.7; margin: 4px 0; }
 .learn-study-mistakes { margin-top: 24px; }
 .learn-study-mistakes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-mistakes li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
