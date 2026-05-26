@@ -203,6 +203,10 @@ export function registerAiRoutes(app: FastifyInstance) {
         route: result.route
       }
     } catch (error) {
+      app.log.error(
+        { err: error, provider: expectedRoute.providerId, model: expectedRoute.model, scene },
+        '[ai.route] upstream/infra failure'
+      )
       reportProviderFailure(expectedRoute.providerId)
       await recordAiUsageLog({
         prisma: app.prisma,
@@ -303,6 +307,10 @@ export function registerAiRoutes(app: FastifyInstance) {
 
       reply.raw.write('data: [DONE]\n\n')
     } catch (error) {
+      app.log.error(
+        { err: error, provider: expectedRoute.providerId, model: expectedRoute.model, scene },
+        '[ai.route] upstream/infra failure'
+      )
       reportProviderFailure(expectedRoute.providerId)
       await recordAiUsageLog({
         prisma: app.prisma,
