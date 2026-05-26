@@ -109,6 +109,36 @@ function throwBackendUnavailable(error: unknown): never {
   throw new Error(normalizeAiClientError(error))
 }
 
+/**
+ * 将后端 SSE 错误事件 `{ error, code?, retryAfterSeconds? }` 格式化成用户可见消息。
+ *
+ * - AI_RATE_LIMIT：保留服务端文案 + 追加倒计时（自动选择秒/分钟），引导用户稍后再试。
+ * - 配额耗尽 / 钱包余额不足：保留服务端文案（已包含「请前往「钱包」充值」提示）。
+ * - 其它：走通用 normalizeAiClientError。
+ */
+function formatAiStreamError(parsed: { error?: unknown; code?: unknown; retryAfterSeconds?: unknown }): string {
+  const raw = typeof parsed.error === 'string' ? parsed.error : ''
+  const code = typeof parsed.code === 'string' ? parsed.code : ''
+  const retryAfter = typeof parsed.retryAfterSeconds === 'number'
+    ? parsed.retryAfterSeconds
+    : Number(parsed.retryAfterSeconds) || 0
+
+  if (code === 'AI_RATE_LIMIT') {
+    const base = raw || 'AI 调用频次已达每日上限'
+    if (retryAfter > 0) {
+      const human = retryAfter >= 3600
+        ? `约 ${Math.ceil(retryAfter / 3600)} 小时`
+        : retryAfter >= 60
+          ? `约 ${Math.ceil(retryAfter / 60)} 分钟`
+          : `${retryAfter} 秒`
+      return `${base}（${human}后可继续）。`
+    }
+    return `${base}。`
+  }
+
+  return normalizeAiClientError(raw || parsed)
+}
+
 /* ── DeepSeek 浏览器端直连 fallback（仅显式启用时可用） ── */
 async function deepseekDirect(messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number } = {}): Promise<ChatResult> {
   if (!canUseDirectFallback()) {
@@ -236,7 +266,7 @@ export function aiChatStream(
             onDelta(parsed.delta)
           }
           if (parsed.error) {
-            onError(normalizeAiClientError(parsed.error))
+            onError(formatAiStreamError(parsed))
             return
           }
         } catch {
