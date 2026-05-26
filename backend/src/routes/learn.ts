@@ -1097,19 +1097,39 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
   // ── 测验 Quiz：用户主动触发，不自动生成 ──
   // 题目结构（DB 里 LearnNodeQuiz.questions JSON）：
-  //   { id, type: 'single'|'multi'|'short', prompt, choices?, correctIndexes?:[number], referenceAnswer?, scoringHints?, explanation? }
+  //   short：{ id, type:'short', prompt, referenceAnswer, scoringHints, explanation? }
+  //   code： { id, type:'code',  prompt, language:'python'|'javascript', starterCode, testCases:[{input,expectedOutput,description?,hidden?}], referenceSolution, explanation? }
   app.get('/learn/nodes/:id/quiz', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     await loadOwnedNode(app, id, req.user!.sub)
     const quiz = await app.prisma.learnNodeQuiz.findUnique({ where: { nodeId: id } })
     if (!quiz) return reply.code(404).send({ error: '该节点尚未生成测验' })
-    // 不把 correctIndexes / referenceAnswer / scoringHints 直接吐给客户端
-    const sanitized = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q: any) => ({
-      id: q.id,
-      type: q.type || 'single',
-      prompt: q.prompt,
-      choices: q.choices || undefined
-    }))
+    // 不把 referenceAnswer / scoringHints / referenceSolution / 隐藏测试用例直接吐给客户端
+    const sanitized = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q: any) => {
+      if (q.type === 'code') {
+        // 隐藏测试也下发给前端（前端执行），UI 自己决定如何展示——只显示 pass/fail，不显示 input/expected
+        const testCases = (Array.isArray(q.testCases) ? q.testCases : []).map((tc: any) => ({
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          description: tc.description,
+          hidden: !!tc.hidden
+        }))
+        return {
+          id: q.id,
+          type: 'code',
+          prompt: q.prompt,
+          language: q.language || 'python',
+          starterCode: q.starterCode || '',
+          testCases
+        }
+      }
+      // 老数据可能仍是 single/multi —— 一律降级为 short，避免前端报错
+      return {
+        id: q.id,
+        type: 'short',
+        prompt: q.prompt
+      }
+    })
     return {
       quizId: quiz.id,
       passScore: quiz.passScore,
@@ -1130,26 +1150,45 @@ export function registerLearnRoutes(app: FastifyInstance) {
       {
         role: 'system' as const,
         content:
-          '你是 Kapibala 测验出题助手。请围绕给定学习节点生成 5-7 道中文测验题，覆盖该节点的核心概念与常见易错点。\n' +
-          '题型组合（必须包含至少 1 道每种类型）：\n' +
-          '- single 单选题：4 个选项，恰 1 个正确\n' +
-          '- multi 多选题：4-5 个选项，2-3 个正确\n' +
-          '- short 简答题：用户用 30-150 字作答，需提供参考答案与评分要点\n' +
+          '你是 Kapibala 测验出题助手。请围绕给定学习节点生成 5-7 道全简答制中文测验题，覆盖该节点的核心概念与常见易错点。\n' +
+          '\n' +
+          '题型只有两种（**严禁**生成 single/multi 选择题）：\n' +
+          '- short 简答题：用户用 30-200 字作答，必须提供 referenceAnswer 与 scoringHints\n' +
+          '- code 代码题：用户在浏览器内编写代码（仅支持 python 或 javascript），必须提供 language / starterCode / testCases / referenceSolution\n' +
+          '\n' +
+          '题型配比建议：\n' +
+          '- 若节点主题适合编程/算法/数据处理：4-5 道 short + 1-2 道 code\n' +
+          '- 若节点主题是纯理论/历史/概念，不适合编程：全部 short 题，0 道 code\n' +
+          '- 不允许 code 题超过 2 道\n' +
           '\n' +
           '只输出 JSON，不要任何额外说明。结构为：\n' +
           '{"questions":[\n' +
-          '  {"id":"q1","type":"single","prompt":"题干","choices":["选项A","选项B","选项C","选项D"],"correctIndexes":[2],"explanation":"解析"},\n' +
-          '  {"id":"q2","type":"multi","prompt":"题干","choices":["A","B","C","D"],"correctIndexes":[0,2],"explanation":"解析"},\n' +
-          '  {"id":"q3","type":"short","prompt":"题干","referenceAnswer":"参考答案（200字以内）","scoringHints":"评分时重点看是否提到 X、Y、Z","explanation":"解析"}\n' +
+          '  {"id":"q1","type":"short","prompt":"题干","referenceAnswer":"参考答案（150字以内）","scoringHints":"评分时重点看是否提到 X、Y、Z","explanation":"解析（可选）"},\n' +
+          '  {"id":"q2","type":"code","prompt":"用 Python 实现一个函数 solve(n)，返回 1..n 的乘积。","language":"python","starterCode":"def solve(n: int) -> int:\\n    # TODO\\n    return 0\\n","testCases":[{"input":"solve(5)","expectedOutput":"120","description":"基础场景","hidden":false},{"input":"solve(0)","expectedOutput":"1","hidden":true},{"input":"solve(1)","expectedOutput":"1","hidden":true}],"referenceSolution":"def solve(n):\\n    r = 1\\n    for i in range(1, n+1):\\n        r *= i\\n    return r\\n","explanation":"考察阶乘的边界处理"}\n' +
           ']}\n' +
           '\n' +
-          '规则：\n' +
-          '- id 用 q1/q2/q3... 顺序编号\n' +
+          'short 题规则：\n' +
           '- prompt 不少于 20 字，包含具体情境，避免空泛\n' +
-          '- 选择题的干扰项要看起来都合理，不要明显错误\n' +
-          '- 多选题严禁全选或仅一选，必须 2-3 个正确\n' +
-          '- explanation 50-150 字，解释为什么对/错以及背景知识\n' +
-          '- 简答题的 referenceAnswer 是模型给出的"标准答案"用于对照；scoringHints 列出关键要点便于后续评分'
+          '- referenceAnswer 是标准答案（≤150 字），用于对照\n' +
+          '- scoringHints 是评分要点（≤120 字），列出必须命中的关键概念\n' +
+          '\n' +
+          'code 题规则（**严格遵守**）：\n' +
+          '- language 只能是 "python" 或 "javascript"，不允许其它值\n' +
+          '- starterCode 必须给出函数签名 + // TODO 或 # TODO 注释，**不要泄露答案**\n' +
+          '- testCases 数量 3-5；至少 1 个 hidden=true 的隐藏用例（防止用户硬编码）\n' +
+          '- testCases[i].input 是一段可直接执行的"调用表达式"：\n' +
+          '    python 例：`print(solve(5))` 或 `solve(5)` （前端会用 print 包裹后比较）\n' +
+          '    javascript 例：`console.log(solve(5))` 或 `solve(5)` （前端会把表达式结果转成字符串比较）\n' +
+          '- expectedOutput 是期望输出的字符串（前端按 trim 后做严格相等比较）\n' +
+          '- referenceSolution 是完整解答，必须能跑通所有 testCases\n' +
+          '- 不要使用任何第三方库依赖（python 只能用标准库；javascript 只能用 ES2020 标准内置）\n' +
+          '- 不要包含 I/O 交互（input()、readline()）\n' +
+          '- 不要包含网络/文件 I/O（open、fetch、requests）\n' +
+          '\n' +
+          '通用规则：\n' +
+          '- id 用 q1/q2/q3... 顺序编号\n' +
+          '- prompt 包含具体情境，避免空泛\n' +
+          '- explanation 50-150 字（可选）'
       },
       {
         role: 'user' as const,
@@ -1189,7 +1228,9 @@ export function registerLearnRoutes(app: FastifyInstance) {
       const rawQuestions = Array.isArray(parsed?.questions) ? parsed!.questions : []
       const normalized = rawQuestions
         .map((q, idx) => {
-          const type = ['single', 'multi', 'short'].includes(q?.type) ? q.type : 'single'
+          // 强制只接受 short / code 两种；其它类型（单选/多选等）一律转为 short
+          const rawType = String(q?.type || '').toLowerCase()
+          const type = (rawType === 'code') ? 'code' : 'short'
           const base: any = {
             id: String(q?.id || `q${idx + 1}`),
             type,
@@ -1200,16 +1241,28 @@ export function registerLearnRoutes(app: FastifyInstance) {
             base.referenceAnswer = String(q?.referenceAnswer || '').trim().slice(0, 600)
             base.scoringHints = String(q?.scoringHints || '').trim().slice(0, 400)
           } else {
-            const choices = Array.isArray(q?.choices) ? q.choices.map((c: any) => String(c).trim().slice(0, 240)).filter(Boolean) : []
-            const correctIndexes = Array.isArray(q?.correctIndexes)
-              ? q.correctIndexes.filter((n: any) => typeof n === 'number' && n >= 0 && n < choices.length)
-              : (typeof q?.correctIndex === 'number' ? [q.correctIndex] : [])
-            base.choices = choices
-            base.correctIndexes = correctIndexes
+            const language = (q?.language === 'python' || q?.language === 'javascript') ? q.language : 'python'
+            const starterCode = String(q?.starterCode || '').slice(0, 4000)
+            const referenceSolution = String(q?.referenceSolution || '').slice(0, 8000)
+            const testCases = Array.isArray(q?.testCases)
+              ? q.testCases.map((tc: any) => ({
+                  input: String(tc?.input || '').slice(0, 1000),
+                  expectedOutput: String(tc?.expectedOutput || '').slice(0, 4000),
+                  description: tc?.description ? String(tc.description).trim().slice(0, 200) : undefined,
+                  hidden: !!tc?.hidden
+                })).filter((tc: any) => tc.input && (tc.expectedOutput !== ''))
+              : []
+            base.language = language
+            base.starterCode = starterCode
+            base.referenceSolution = referenceSolution
+            base.testCases = testCases
           }
           return base
         })
-        .filter((q) => q.prompt && (q.type === 'short' || (q.choices?.length >= 2 && q.correctIndexes?.length >= 1)))
+        .filter((q) => q.prompt && (
+          (q.type === 'short') ||
+          (q.type === 'code' && q.starterCode && q.testCases?.length >= 1)
+        ))
 
       if (!normalized.length) {
         return reply.code(502).send({ error: '生成的题目格式不合规，请稍后重试' })
@@ -1231,10 +1284,23 @@ export function registerLearnRoutes(app: FastifyInstance) {
         }
       })
 
-      // 返回不含答案的客户端版
-      const sanitized = normalized.map((q) => ({
-        id: q.id, type: q.type, prompt: q.prompt, choices: q.choices
-      }))
+      // 返回不含 referenceAnswer / referenceSolution / scoringHints 的客户端版
+      const sanitized = normalized.map((q) => {
+        if (q.type === 'short') {
+          return { id: q.id, type: 'short', prompt: q.prompt }
+        }
+        const testCases = (q.testCases || []).map((tc: any) => ({
+          input: tc.input, expectedOutput: tc.expectedOutput, description: tc.description, hidden: !!tc.hidden
+        }))
+        return {
+          id: q.id,
+          type: 'code',
+          prompt: q.prompt,
+          language: q.language,
+          starterCode: q.starterCode,
+          testCases
+        }
+      })
       return {
         quizId: upserted.id,
         passScore: upserted.passScore,
@@ -1264,8 +1330,19 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const body = z.object({
       answers: z.array(z.object({
         questionId: z.string(),
-        selectedIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional(),
-        text: z.string().max(2000).optional()
+        // short 题：text 是用户作答文本
+        text: z.string().max(4000).optional(),
+        // code 题：code 是用户提交的代码；testResults 是前端运行得到的每个用例 pass/fail
+        code: z.string().max(20000).optional(),
+        testResults: z.array(z.object({
+          index: z.number().int().min(0).max(50),
+          passed: z.boolean(),
+          actualOutput: z.string().max(8000).optional(),
+          error: z.string().max(2000).optional(),
+          hidden: z.boolean().optional()
+        })).max(50).optional(),
+        // 兼容字段：旧前端可能仍传 selectedIndexes，丢弃即可
+        selectedIndexes: z.array(z.number().int().min(0).max(20)).max(20).optional()
       })).max(20),
       durationMs: z.number().int().min(0).max(36_00_000).optional()
     }).parse(req.body)
@@ -1276,7 +1353,16 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const questions = Array.isArray(quiz.questions) ? (quiz.questions as any[]) : []
     if (!questions.length) return reply.code(400).send({ error: '题目数据异常' })
 
-    type ScoreItem = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+    type ScoreItem = {
+      questionId: string
+      type: string
+      correct: boolean
+      partial?: number
+      userAnswer: any
+      explanation?: string
+      referenceAnswer?: string
+      testReport?: { total: number; passed: number; failed: number; hiddenPassed: number; hiddenTotal: number }
+    }
     const breakdown: ScoreItem[] = []
     let totalWeight = 0
     let weightedCorrect = 0
@@ -1285,24 +1371,48 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
     // 准备简答题需要 AI 评分的列表（一次调用搞定，避免每题一次请求）
     const shortItems: Array<{ q: any; userText: string }> = []
+    // code 题用客户端 testResults 算分，但额外请 AI 给一段定性点评
+    const codeItems: Array<{ q: any; userCode: string; report: ScoreItem['testReport']; score: number }> = []
     for (const q of questions) {
       totalWeight += 1
       const userAns = answerMap.get(q.id)
       if (q.type === 'short') {
         shortItems.push({ q, userText: String(userAns?.text || '').trim() })
+      } else if (q.type === 'code') {
+        // 用 server 端 testCases 数量作为分母，客户端 testResults 的 passed 作为分子（不信任 hidden 字段，重新对齐）
+        const serverCases: any[] = Array.isArray(q.testCases) ? q.testCases : []
+        const total = serverCases.length || 0
+        const results = Array.isArray(userAns?.testResults) ? userAns!.testResults! : []
+        const indexed = new Map(results.map((r) => [r.index, r]))
+        let passed = 0
+        let hiddenPassed = 0
+        let hiddenTotal = 0
+        for (let i = 0; i < total; i++) {
+          const r = indexed.get(i)
+          const isHidden = !!serverCases[i].hidden
+          if (isHidden) hiddenTotal += 1
+          if (r?.passed) {
+            passed += 1
+            if (isHidden) hiddenPassed += 1
+          }
+        }
+        const codeScore = total > 0 ? (passed / total) : 0
+        weightedCorrect += codeScore
+        codeItems.push({
+          q,
+          userCode: String(userAns?.code || ''),
+          report: { total, passed, failed: total - passed, hiddenPassed, hiddenTotal },
+          score: codeScore
+        })
       } else {
-        const expected = new Set<number>(Array.isArray(q.correctIndexes) ? q.correctIndexes : (typeof q.correctIndex === 'number' ? [q.correctIndex] : []))
-        const picked = new Set<number>(Array.isArray(userAns?.selectedIndexes) ? userAns!.selectedIndexes : [])
-        // 完全匹配才算对（多选不允许漏选/多选）
-        const correct = expected.size === picked.size && [...expected].every((n) => picked.has(n))
-        if (correct) weightedCorrect += 1
+        // 兜底（理论不该出现）：旧选择题数据 → 按 0 分计
         breakdown.push({
           questionId: q.id,
           type: q.type,
-          correct,
-          userAnswer: userAns?.selectedIndexes || [],
-          explanation: q.explanation,
-          referenceAnswer: undefined
+          correct: false,
+          partial: 0,
+          userAnswer: null,
+          explanation: '题型已废弃，按 0 分计'
         })
       }
     }
@@ -1357,6 +1467,58 @@ export function registerLearnRoutes(app: FastifyInstance) {
             userAnswer: userText,
             explanation: 'AI 评分服务暂时不可用，本题按 0 分计',
             referenceAnswer: q.referenceAnswer
+          })
+        }
+      }
+    }
+
+    // 代码题：分数已由前端 testResults 决定；这里加一段 AI 定性点评（不影响分数）
+    if (codeItems.length) {
+      const commentMessages = [
+        {
+          role: 'system' as const,
+          content:
+            '你是代码评审助手。我会给你若干道编程题、参考解答、用户代码、以及该用户代码在测试用例上的通过情况。请只对用户代码本身做定性评价（80-150 字中文），不要重新打分。\n' +
+            '只输出 JSON：{"items":[{"id":"q2","feedback":"中文点评：可读性 / 边界处理 / 复杂度 / 改进建议"}]}'
+        },
+        {
+          role: 'user' as const,
+          content: codeItems.map(({ q, userCode, report }) =>
+            `[${q.id}]\n题干：${q.prompt}\n语言：${q.language}\n参考解答：\n${q.referenceSolution || ''}\n\n用户代码：\n${userCode || '(空)'}\n\n测试通过：${report?.passed}/${report?.total}（含隐藏 ${report?.hiddenPassed}/${report?.hiddenTotal}）`
+          ).join('\n\n---\n\n')
+        }
+      ]
+      try {
+        const { text: commentText } = await routeChatResult(commentMessages, undefined, 'chat')
+        const parsedComment = parseJsonBlock<{ items: Array<{ id: string; feedback: string }> }>(commentText)
+        const commentMap = new Map<string, string>()
+        for (const it of (parsedComment?.items || [])) {
+          commentMap.set(String(it.id), String(it.feedback || '').slice(0, 400))
+        }
+        for (const { q, userCode, report, score } of codeItems) {
+          const feedback = commentMap.get(q.id) || ''
+          breakdown.push({
+            questionId: q.id,
+            type: 'code',
+            correct: report ? report.passed === report.total && report.total > 0 : false,
+            partial: score,
+            userAnswer: userCode,
+            explanation: feedback,
+            referenceAnswer: q.referenceSolution,
+            testReport: report
+          })
+        }
+      } catch {
+        for (const { q, userCode, report, score } of codeItems) {
+          breakdown.push({
+            questionId: q.id,
+            type: 'code',
+            correct: report ? report.passed === report.total && report.total > 0 : false,
+            partial: score,
+            userAnswer: userCode,
+            explanation: 'AI 点评服务暂时不可用，本题按测试用例通过情况计分',
+            referenceAnswer: q.referenceSolution,
+            testReport: report
           })
         }
       }

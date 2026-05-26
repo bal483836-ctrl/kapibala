@@ -1116,15 +1116,37 @@ const studyNodePendingInfo = computed(() => {
 })
 
 // ──────── Quiz（测验：用户主动点按钮触发） ────────
-type QuizQuestion = { id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }
-type QuizBreakdown = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+// M4 起：仅 short 简答题 / code 代码题
+type QuizCodeTestCase = { input: string; expectedOutput: string; description?: string; hidden?: boolean }
+type QuizQuestion =
+  | { id: string; type: 'short'; prompt: string }
+  | { id: string; type: 'code'; prompt: string; language: 'python' | 'javascript'; starterCode: string; testCases: QuizCodeTestCase[] }
+type QuizTestResult = { index: number; passed: boolean; actualOutput?: string; error?: string; hidden?: boolean; description?: string }
+type QuizBreakdown = {
+  questionId: string
+  type: string
+  correct: boolean
+  partial?: number
+  userAnswer: any
+  explanation?: string
+  referenceAnswer?: string
+  testReport?: { total: number; passed: number; failed: number; hiddenPassed: number; hiddenTotal: number }
+}
+type QuizAnswer = {
+  // short
+  text?: string
+  // code
+  code?: string
+  testResults?: QuizTestResult[]
+  running?: boolean
+  runError?: string
+}
 type QuizState = {
   loading: boolean
   generating: boolean
   submitting: boolean
   questions: QuizQuestion[]
-  // user answers keyed by question id
-  answers: Record<string, { selectedIndexes?: number[]; text?: string }>
+  answers: Record<string, QuizAnswer>
   result: { score: number; passed: boolean; passScore: number; breakdown: QuizBreakdown[] } | null
   error?: string
   startedAt?: number
@@ -1146,6 +1168,19 @@ const currentQuiz = computed<QuizState | null>(() => {
   const id = currentStudyNode.value?.id
   return id ? getQuizState(id) : null
 })
+// 把后端返回的题目预填入 answers（code 题用 starterCode 作为初始 code）
+function buildInitialQuizAnswers(questions: QuizQuestion[]): Record<string, QuizAnswer> {
+  const out: Record<string, QuizAnswer> = {}
+  for (const q of questions) {
+    if (q.type === 'code') {
+      out[q.id] = { code: q.starterCode || '' }
+    } else {
+      out[q.id] = { text: '' }
+    }
+  }
+  return out
+}
+
 async function loadOrGenerateQuiz(forceRegen = false) {
   const nodeId = currentStudyNode.value?.id
   if (!nodeId) return
@@ -1155,7 +1190,9 @@ async function loadOrGenerateQuiz(forceRegen = false) {
     setQuizState(nodeId, { generating: true, error: undefined, result: null, answers: {}, questions: [], startedAt: Date.now() })
     try {
       const res = await LearnApi.generateNodeQuiz(nodeId)
-      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+      const qs = res.questions as unknown as QuizQuestion[]
+      setQuizState(nodeId, { generating: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+      warmQuizRuntimes(qs)
     } catch (e: any) {
       setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
     }
@@ -1165,55 +1202,115 @@ async function loadOrGenerateQuiz(forceRegen = false) {
   setQuizState(nodeId, { loading: true, error: undefined, answers: {}, result: null })
   try {
     const existing = await LearnApi.getNodeQuiz(nodeId)
-    setQuizState(nodeId, { loading: false, questions: existing.questions, startedAt: Date.now() })
+    const qs = existing.questions as unknown as QuizQuestion[]
+    setQuizState(nodeId, { loading: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+    warmQuizRuntimes(qs)
   } catch {
     setQuizState(nodeId, { loading: false, generating: true })
     try {
       const res = await LearnApi.generateNodeQuiz(nodeId)
-      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+      const qs = res.questions as unknown as QuizQuestion[]
+      setQuizState(nodeId, { generating: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+      warmQuizRuntimes(qs)
     } catch (e: any) {
       setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
     }
   }
 }
-function toggleQuizChoice(nodeId: string, q: QuizQuestion, index: number) {
-  const st = getQuizState(nodeId)
-  const cur = st.answers[q.id]?.selectedIndexes || []
-  let next: number[]
-  if (q.type === 'single') {
-    next = [index]
-  } else {
-    next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index]
-  }
-  setQuizState(nodeId, { answers: { ...st.answers, [q.id]: { selectedIndexes: next } } })
-}
 function setQuizShortAnswer(nodeId: string, qid: string, text: string) {
   const st = getQuizState(nodeId)
-  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { text } } })
+  const cur = st.answers[qid] || {}
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...cur, text } } })
 }
+function setQuizCodeAnswer(nodeId: string, qid: string, code: string) {
+  const st = getQuizState(nodeId)
+  const cur = st.answers[qid] || {}
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...cur, code } } })
+}
+
+async function runQuizCodeQuestion(qid: string) {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const st = getQuizState(nodeId)
+  const q = st.questions.find((qq) => qq.id === qid)
+  if (!q || q.type !== 'code') return
+  const ans = st.answers[qid] || {}
+  if (ans.running) return
+  const code = ans.code ?? q.starterCode ?? ''
+  if (!code.trim()) { ui.toast('请先填写代码再运行', 'info'); return }
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...ans, code, running: true, runError: undefined, testResults: undefined } } })
+  try {
+    // 懒加载执行器，避免首屏多打包
+    const mod = await import('@/utils/quiz-runner')
+    const results = await mod.runCodeTests({
+      language: q.language,
+      code,
+      testCases: q.testCases || [],
+      timeoutMsPerCase: 5000
+    })
+    const stNow = getQuizState(nodeId)
+    setQuizState(nodeId, {
+      answers: {
+        ...stNow.answers,
+        [qid]: { ...(stNow.answers[qid] || {}), code, running: false, testResults: results }
+      }
+    })
+  } catch (err: any) {
+    const stNow = getQuizState(nodeId)
+    setQuizState(nodeId, {
+      answers: {
+        ...stNow.answers,
+        [qid]: { ...(stNow.answers[qid] || {}), running: false, runError: err?.message || '运行失败' }
+      }
+    })
+  }
+}
+
+// 进入测验时预热运行时（用户进入页面就开始懒加载，避免首次点 RUN 等很久）
+async function warmQuizRuntimes(questions: QuizQuestion[]) {
+  const needPython = questions.some((q) => q.type === 'code' && q.language === 'python')
+  const needJs = questions.some((q) => q.type === 'code' && q.language === 'javascript')
+  if (!needPython && !needJs) return
+  try {
+    const mod = await import('@/utils/quiz-runner')
+    if (needPython) mod.warmupRuntime('python').catch(() => undefined)
+    if (needJs) mod.warmupRuntime('javascript').catch(() => undefined)
+  } catch { /* swallow */ }
+}
+
 async function submitQuiz() {
   const nodeId = currentStudyNode.value?.id
   if (!nodeId) return
   const st = getQuizState(nodeId)
   if (st.submitting || !st.questions.length) return
-  // 校验：每题都至少有作答（防止空提交）
-  for (const q of st.questions) {
+  // 校验：每题都至少有作答
+  for (let i = 0; i < st.questions.length; i++) {
+    const q = st.questions[i]
     const a = st.answers[q.id]
     if (q.type === 'short') {
-      if (!a?.text?.trim()) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题（简答题）未作答`, 'info'); return }
+      if (!a?.text?.trim()) { ui.toast(`第 ${i + 1} 题（简答题）未作答`, 'info'); return }
     } else {
-      if (!a?.selectedIndexes?.length) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题未作答`, 'info'); return }
+      if (!a?.code?.trim()) { ui.toast(`第 ${i + 1} 题（代码题）未填写代码`, 'info'); return }
+      if (!a.testResults?.length) { ui.toast(`第 ${i + 1} 题请先点「运行测试」`, 'info'); return }
     }
   }
   setQuizState(nodeId, { submitting: true })
   try {
     const durationMs = st.startedAt ? Date.now() - st.startedAt : undefined
     const res = await LearnApi.submitQuizAttempt(nodeId, {
-      answers: st.questions.map((q) => ({
-        questionId: q.id,
-        selectedIndexes: st.answers[q.id]?.selectedIndexes,
-        text: st.answers[q.id]?.text
-      })),
+      answers: st.questions.map((q) => {
+        const a = st.answers[q.id] || {}
+        if (q.type === 'short') {
+          return { questionId: q.id, text: a.text }
+        }
+        return {
+          questionId: q.id,
+          code: a.code,
+          testResults: (a.testResults || []).map((r) => ({
+            index: r.index, passed: r.passed, actualOutput: r.actualOutput, error: r.error, hidden: r.hidden
+          }))
+        }
+      }),
       durationMs
     })
     setQuizState(nodeId, { submitting: false, result: res })
@@ -3223,7 +3320,7 @@ onUnmounted(() => {
                   </div>
                 </div>
                 <div v-if="!currentQuiz?.questions.length && !currentQuiz?.generating && !currentQuiz?.loading" class="learn-study-quiz-empty">
-                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（单选 / 多选 / 简答），帮你检验掌握情况。
+                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（简答 / 可在浏览器里跑的 Python·JS 代码题），帮你检验掌握情况。
                 </div>
                 <div v-if="currentQuiz?.error" class="learn-study-quiz-error">{{ currentQuiz.error }}</div>
                 <div v-if="currentQuiz?.questions.length" class="learn-study-quiz-body">
@@ -3234,41 +3331,68 @@ onUnmounted(() => {
                   >
                     <div class="learn-quiz-stem">
                       <span class="learn-quiz-index">{{ qi + 1 }}.</span>
-                      <span class="learn-quiz-type">{{ q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答' }}</span>
-                      <span>{{ q.prompt }}</span>
+                      <span class="learn-quiz-type">{{ q.type === 'code' ? `代码 · ${q.language}` : '简答' }}</span>
+                      <MarkdownText :markdown="q.prompt" />
                     </div>
-                    <!-- 单选 / 多选 -->
-                    <div v-if="q.type !== 'short'" class="learn-quiz-choices">
-                      <label
-                        v-for="(opt, oi) in q.choices"
-                        :key="`${q.id}-c${oi}`"
-                        class="learn-quiz-choice"
-                        :class="{
-                          'is-selected': (currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi),
-                          'is-readonly': !!currentQuiz.result
-                        }"
-                      >
-                        <input
-                          :type="q.type === 'single' ? 'radio' : 'checkbox'"
-                          :name="`quiz-${q.id}`"
-                          :checked="(currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi)"
-                          :disabled="!!currentQuiz.result"
-                          @change="toggleQuizChoice(currentStudyNode!.id, q, oi)"
-                        />
-                        <span class="learn-quiz-choice-letter">{{ String.fromCharCode(65 + oi) }}</span>
-                        <span class="learn-quiz-choice-text">{{ opt }}</span>
-                      </label>
-                    </div>
-                    <!-- 简答 -->
+                    <!-- 简答题：textarea -->
                     <textarea
-                      v-else
+                      v-if="q.type === 'short'"
                       class="learn-quiz-short"
-                      rows="3"
-                      :placeholder="`请用 30-150 字作答…`"
+                      rows="4"
+                      placeholder="请用 30-200 字作答…"
                       :value="currentQuiz.answers[q.id]?.text || ''"
                       :disabled="!!currentQuiz.result"
                       @input="setQuizShortAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
                     ></textarea>
+                    <!-- 代码题：编辑器 + 运行按钮 + 测试用例可视化 -->
+                    <template v-else>
+                      <textarea
+                        class="learn-quiz-code"
+                        :rows="Math.min(Math.max((currentQuiz.answers[q.id]?.code || q.starterCode || '').split('\n').length + 1, 6), 20)"
+                        :placeholder="q.language === 'python' ? '在这里写 Python 代码…' : '在这里写 JavaScript 代码…'"
+                        :value="currentQuiz.answers[q.id]?.code ?? q.starterCode ?? ''"
+                        :disabled="!!currentQuiz.result"
+                        spellcheck="false"
+                        @input="setQuizCodeAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
+                      ></textarea>
+                      <div class="learn-quiz-code-toolbar">
+                        <button
+                          class="btn btn-g btn-sm"
+                          :disabled="currentQuiz.answers[q.id]?.running || !!currentQuiz.result"
+                          @click="runQuizCodeQuestion(q.id)"
+                        >
+                          {{ currentQuiz.answers[q.id]?.running ? '运行中…' : '▶ 运行测试' }}
+                        </button>
+                        <span v-if="currentQuiz.answers[q.id]?.testResults?.length" class="learn-quiz-code-runsum">
+                          {{ currentQuiz.answers[q.id]!.testResults!.filter((r) => r.passed).length }} / {{ currentQuiz.answers[q.id]!.testResults!.length }} 通过
+                        </span>
+                      </div>
+                      <div v-if="currentQuiz.answers[q.id]?.runError" class="learn-quiz-code-runerror">
+                        运行失败：{{ currentQuiz.answers[q.id]!.runError }}
+                      </div>
+                      <ul v-if="currentQuiz.answers[q.id]?.testResults?.length" class="learn-quiz-tests">
+                        <li
+                          v-for="(r, ri) in currentQuiz.answers[q.id]!.testResults!"
+                          :key="`tr-${q.id}-${ri}`"
+                          class="learn-quiz-test"
+                          :class="{ 'is-passed': r.passed, 'is-failed': !r.passed }"
+                        >
+                          <div class="learn-quiz-test-head">
+                            <span class="learn-quiz-test-badge">{{ r.passed ? '✓ 通过' : '✗ 失败' }}</span>
+                            <span class="learn-quiz-test-label">
+                              测试 {{ ri + 1 }}<template v-if="r.hidden"> · 隐藏</template>
+                              <template v-if="r.description && !r.hidden"> · {{ r.description }}</template>
+                            </span>
+                          </div>
+                          <template v-if="!r.hidden">
+                            <div class="learn-quiz-test-row"><span>输入</span><code>{{ q.testCases?.[ri]?.input || '' }}</code></div>
+                            <div class="learn-quiz-test-row"><span>期望</span><code>{{ q.testCases?.[ri]?.expectedOutput || '' }}</code></div>
+                            <div class="learn-quiz-test-row"><span>实际</span><code>{{ r.actualOutput || '(无输出)' }}</code></div>
+                          </template>
+                          <div v-if="r.error" class="learn-quiz-test-error">错误：{{ r.error }}</div>
+                        </li>
+                      </ul>
+                    </template>
                     <!-- 提交后逐题反馈 -->
                     <template v-if="currentQuiz.result && findQuizBreakdown(q.id)">
                       <div
@@ -3281,12 +3405,20 @@ onUnmounted(() => {
                           <span v-if="typeof findQuizBreakdown(q.id)!.partial === 'number'">
                             （得分 {{ Math.round(findQuizBreakdown(q.id)!.partial! * 100) }}%）
                           </span>
+                          <span v-if="findQuizBreakdown(q.id)!.testReport">
+                            · 测试 {{ findQuizBreakdown(q.id)!.testReport!.passed }} / {{ findQuizBreakdown(q.id)!.testReport!.total }}
+                            （隐藏 {{ findQuizBreakdown(q.id)!.testReport!.hiddenPassed }} / {{ findQuizBreakdown(q.id)!.testReport!.hiddenTotal }}）
+                          </span>
                         </div>
-                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer" class="learn-quiz-feedback-ref">
-                          参考答案：{{ findQuizBreakdown(q.id)!.referenceAnswer }}
+                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer && q.type === 'short'" class="learn-quiz-feedback-ref">
+                          参考答案：<MarkdownText :markdown="findQuizBreakdown(q.id)!.referenceAnswer!" />
                         </div>
+                        <details v-else-if="findQuizBreakdown(q.id)!.referenceAnswer && q.type === 'code'" class="learn-quiz-feedback-ref-code">
+                          <summary>查看参考解答</summary>
+                          <pre><code>{{ findQuizBreakdown(q.id)!.referenceAnswer }}</code></pre>
+                        </details>
                         <div v-if="findQuizBreakdown(q.id)!.explanation" class="learn-quiz-feedback-explain">
-                          {{ findQuizBreakdown(q.id)!.explanation }}
+                          <MarkdownText :markdown="findQuizBreakdown(q.id)!.explanation!" />
                         </div>
                       </div>
                     </template>
@@ -4807,6 +4939,69 @@ onUnmounted(() => {
 }
 .learn-quiz-short:focus { outline: none; border-color: rgba(212,132,74,.55); }
 .learn-quiz-short:disabled { opacity: 0.85; }
+
+/* 代码题 */
+.learn-quiz-code {
+  width: 100%;
+  min-height: 140px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  color: var(--tx);
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  tab-size: 4;
+  resize: vertical;
+}
+.learn-quiz-code:focus { outline: none; border-color: rgba(212,132,74,.55); }
+.learn-quiz-code:disabled { opacity: 0.85; }
+.learn-quiz-code-toolbar { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.learn-quiz-code-runsum { font-size: 12px; color: var(--tx3, rgba(255,255,255,0.55)); }
+.learn-quiz-code-runerror {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 0.5px solid rgba(220, 38, 38, 0.25);
+  color: #fca5a5;
+  font-size: 12px;
+}
+.learn-quiz-tests { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.learn-quiz-test {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+.learn-quiz-test.is-passed { border-color: rgba(91, 171, 110, 0.35); background: rgba(91, 171, 110, 0.06); }
+.learn-quiz-test.is-failed { border-color: rgba(220, 38, 38, 0.30); background: rgba(220, 38, 38, 0.04); }
+.learn-quiz-test-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.learn-quiz-test-badge { font-weight: 600; }
+.learn-quiz-test.is-passed .learn-quiz-test-badge { color: #9ee6b0; }
+.learn-quiz-test.is-failed .learn-quiz-test-badge { color: #fca5a5; }
+.learn-quiz-test-label { color: var(--tx3, rgba(255, 255, 255, 0.6)); }
+.learn-quiz-test-row { display: flex; gap: 8px; margin-top: 3px; }
+.learn-quiz-test-row > span:first-child { flex: none; width: 44px; color: var(--tx3, rgba(255, 255, 255, 0.55)); }
+.learn-quiz-test-row code {
+  flex: 1; min-width: 0;
+  background: rgba(0, 0, 0, 0.25); padding: 2px 6px; border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+  overflow-x: auto; white-space: pre;
+}
+.learn-quiz-test-error {
+  margin-top: 6px;
+  padding: 4px 8px;
+  background: rgba(220, 38, 38, 0.10);
+  color: #fca5a5;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+}
+.learn-quiz-feedback-ref-code summary { cursor: pointer; user-select: none; font-size: 12px; color: var(--tx3, rgba(255, 255, 255, 0.55)); }
+.learn-quiz-feedback-ref-code pre { margin: 6px 0 0; padding: 8px 10px; background: rgba(0,0,0,0.30); border-radius: 6px; font-size: 11.5px; overflow-x: auto; }
+
 .learn-quiz-feedback {
   margin-top: 10px; padding: 9px 12px; border-radius: 9px;
   font-size: 12px; line-height: 1.7;
