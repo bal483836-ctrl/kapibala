@@ -846,6 +846,9 @@ model LearnNode {
   description String?
   contentUrl  String?
   resources   Json?
+  // 缓存 AI 生成的学习内容：第一次生成入库，再次进入直接复用，避免重复调 AI
+  cachedContent       Json?
+  cachedContentAt     DateTime?
 
   track    LearnTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
   parent   LearnNode? @relation("LearnChildren", fields: [parentId], references: [id])

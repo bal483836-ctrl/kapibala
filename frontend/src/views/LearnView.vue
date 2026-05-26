@@ -137,7 +137,7 @@ const deletedTrackIds = ref<string[]>(readIdList(LEARN_DELETED_KEY))
 watch(restartedTrackIds, (v) => writeIdList(LEARN_RESTARTED_KEY, v), { deep: true })
 watch(deletedTrackIds, (v) => writeIdList(LEARN_DELETED_KEY, v), { deep: true })
 
-type PlanMessage = { role: 'user' | 'assistant'; content: string }
+type PlanMessage = { role: 'user' | 'assistant'; content: string; options?: string[] }
 const planMessages = ref<PlanMessage[]>([])
 const planOriginalPrompt = ref<string>('')
 const planDraft = ref<LearnPlanDraft | null>(null)
@@ -800,6 +800,8 @@ const focusNode = computed(() => displayNodes.value.find((node) => node.id === (
 const currentStudyNode = computed(() => displayNodes.value.find((node) => node.id === learningNodeId.value) || focusNode.value || mainNodes.value[0] || null)
 const previewNode = computed(() => displayNodes.value.find((node) => node.id === previewNodeId.value) || mainNodes.value[0] || null)
 const studyDoc = computed(() => aiNodeDoc.value || buildNodeDoc(currentStudyNode.value))
+// AI 真实生成的内容（缓存命中或刚生成完）才认为是"有内容"；buildNodeDoc 的 mock 不算
+const hasRealStudyDoc = computed(() => !!aiNodeDoc.value)
 
 // 解析章节内容里的 ```code 块 ```，把内容拆成 text/code 交替的块
 type ContentBlock =
@@ -1491,13 +1493,14 @@ async function switchTrack(card: PathCard) {
   centerTree()
 }
 
-async function fetchNodeContent(nodeId: string) {
-  if (nodeContentCache.value.has(nodeId)) {
+async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {}) {
+  // 命中内存缓存（同次会话），且不是强制重生成 —— 直接返回
+  if (!options.force && nodeContentCache.value.has(nodeId)) {
     aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
     return
   }
   // 已经在后台生成中：复用同一次请求的等待（避免重复打 API）
-  if (nodeContentPending.value.has(nodeId)) {
+  if (!options.force && nodeContentPending.value.has(nodeId)) {
     // 等待直到 pending 集合中移除该 id（轮询 200ms）
     await new Promise<void>((resolve) => {
       const check = () => {
@@ -1533,7 +1536,7 @@ async function fetchNodeContent(nodeId: string) {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({ conversationSummary: summary }),
+      body: JSON.stringify({ conversationSummary: summary, force: options.force === true }),
       credentials: 'include'
     })
     if (!response.ok || !response.body) throw new Error('内容生成失败')
@@ -1792,6 +1795,7 @@ async function sendPlanMessage() {
     let finalOriginalPrompt = ''
     let finalReady = false
     let finalSummary = ''
+    let finalOptions: string[] = []
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -1812,6 +1816,7 @@ async function sendPlanMessage() {
             finalOriginalPrompt = event.originalPrompt || ''
             finalReady = event.ready === true
             finalSummary = event.summary || ''
+            finalOptions = Array.isArray(event.options) ? event.options : []
           }
           if (event.error) throw new Error(event.error)
         } catch (e) { /* ignore parse errors */ }
@@ -1830,7 +1835,14 @@ async function sendPlanMessage() {
       }
       lockedNodeTitles.value = next
     }
-    planMessages.value = [...nextMessages, { role: 'assistant', content: finalReply || extractStreamingReplyText(streamingReply.value) }]
+    planMessages.value = [
+      ...nextMessages,
+      {
+        role: 'assistant',
+        content: finalReply || extractStreamingReplyText(streamingReply.value),
+        options: finalOptions.length ? finalOptions : undefined
+      }
+    ]
     streamingReply.value = ''
   } catch (error: any) {
     planMessages.value = [...nextMessages, { role: 'assistant', content: '抱歉，这一轮规划没能顺利生成，你可以换个描述再试一次，或重新开启对话。' }]
@@ -2254,15 +2266,33 @@ onUnmounted(() => {
             </div>
           </template>
           <template v-else>
-            <div
-              v-for="(message, index) in planMessages"
-              :key="`plan-msg-${index}`"
-              class="learn-chat-msg"
-              :class="message.role === 'user' ? 'user' : 'bot'"
-            >
-              <div v-if="message.role === 'assistant'" class="learn-chat-bot-avatar">✦</div>
-              <div class="learn-chat-msg-content">{{ message.content }}</div>
-            </div>
+            <template v-for="(message, index) in planMessages" :key="`plan-msg-${index}`">
+              <div
+                class="learn-chat-msg"
+                :class="message.role === 'user' ? 'user' : 'bot'"
+              >
+                <div v-if="message.role === 'assistant'" class="learn-chat-bot-avatar">✦</div>
+                <div class="learn-chat-msg-content">{{ message.content }}</div>
+              </div>
+              <!-- AI 给的可选项 chips：仅最后一条 assistant 消息显示，被点过/已发了消息后自动消失 -->
+              <div
+                v-if="message.role === 'assistant'
+                  && message.options
+                  && message.options.length
+                  && index === planMessages.length - 1
+                  && !isStreaming
+                  && !generatingTrack"
+                class="learn-chat-options"
+              >
+                <button
+                  v-for="opt in message.options"
+                  :key="opt"
+                  class="learn-chat-option-chip"
+                  :disabled="generatingTrack || isStreaming"
+                  @click="chatInput = opt; sendPlanMessage()"
+                >{{ opt }}</button>
+              </div>
+            </template>
             <!-- 流式打字中 -->
             <div v-if="isStreaming && streamingReplyDisplay" class="learn-chat-msg bot">
               <div class="learn-chat-bot-avatar">✦</div>
@@ -2309,13 +2339,24 @@ onUnmounted(() => {
                 </div>
               </li>
             </ol>
-            <div class="learn-plan-draft-actions">
-              <button class="btn btn-p btn-sm" :disabled="confirmingTrack" @click="confirmPlan">
-                {{ confirmingTrack ? '生成中…' : lockedNodesForApi.length ? `✅ 确认生成（仅保留 ${lockedNodesForApi.length} 项）` : '✅ 确认生成目标树' }}
+            <div class="learn-plan-draft-actions" :class="{ 'is-confirming': confirmingTrack }">
+              <button class="btn btn-p btn-sm learn-plan-confirm-btn" :disabled="confirmingTrack" @click="confirmPlan">
+                <span v-if="confirmingTrack" class="learn-plan-confirm-spinner"></span>
+                <span>
+                  {{ confirmingTrack
+                    ? '目标生成中…'
+                    : lockedNodesForApi.length
+                      ? `✅ 确认生成（仅保留 ${lockedNodesForApi.length} 项）`
+                      : '✅ 确认生成目标树' }}
+                </span>
               </button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('我还想补充一些信息，先不生成')">继续补全</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="refinePlan('帮我换一版思路再给我一份学习路径')">换个思路</button>
               <button class="btn btn-g btn-sm" :disabled="confirmingTrack" @click="resetPlanConversation">重新开始</button>
+            </div>
+            <div v-if="confirmingTrack" class="learn-plan-confirm-status">
+              <span class="learn-plan-confirm-status-dot"></span>
+              正在为你的目标创建学习树并为第一个节点生成专属内容，预计 30-90 秒…
             </div>
             <div class="learn-plan-draft-hint">不满意可以继续对话调整，例如：“第 3 步换成工程实践”“加入一节关于评估的内容”“我基础较差，前面加一些入门节点”。勾选保留的节点会在下一轮优化中被原样保留，确认生成时也只会写入勾选项。</div>
           </div>
@@ -2500,7 +2541,31 @@ onUnmounted(() => {
             <span>AI 正在为本节点生成专属内容…</span>
           </div>
         </div>
-        <div v-if="currentStudyNode && studyDoc" class="learn-study-shell">
+        <!-- 内容尚未生成且当前没有 pending / loading：显示可爱空状态而不是 mock 数据 -->
+        <div
+          v-if="currentStudyNode && !hasRealStudyDoc && !nodeContentLoading && !studyNodePendingInfo"
+          class="learn-study-empty"
+        >
+          <div class="learn-study-empty-art">
+            <div class="learn-study-empty-mascot">
+              <span class="emoji-wave">🦫</span>
+            </div>
+            <div class="learn-study-empty-sparkles">
+              <span>✦</span><span>✧</span><span>✦</span>
+            </div>
+          </div>
+          <h3 class="learn-study-empty-title">{{ currentStudyNode.title }}</h3>
+          <p class="learn-study-empty-msg">
+            这一节的内容还没有为你生成 —— 点下方按钮，AI 会基于你的对话上下文，
+            为这个节点定制专属的学习材料。
+          </p>
+          <button class="btn btn-p" @click="fetchNodeContent(currentStudyNode.id)">
+            ✦ 开始生成本节内容
+          </button>
+          <p class="learn-study-empty-hint">生成需要约 30-90 秒，期间你可以先逛逛别的节点 ~</p>
+        </div>
+
+        <div v-else-if="currentStudyNode && studyDoc" class="learn-study-shell">
           <div class="learn-study-header">
             <div class="learn-study-topline">
               <div>
@@ -3285,6 +3350,38 @@ onUnmounted(() => {
   color: var(--tx2);
   border-radius: 4px 16px 16px 16px;
 }
+.learn-chat-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 12px 36px;
+}
+.learn-chat-option-chip {
+  border: 1px solid rgba(212, 132, 74, 0.42);
+  background: rgba(212, 132, 74, 0.08);
+  color: var(--tx);
+  font-size: 12.5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .12s, transform .08s, border-color .12s;
+  font-family: inherit;
+}
+.learn-chat-option-chip:hover:not(:disabled) {
+  background: rgba(212, 132, 74, 0.18);
+  border-color: rgba(212, 132, 74, 0.62);
+  transform: translateY(-1px);
+}
+.learn-chat-option-chip:active:not(:disabled) { transform: translateY(0); }
+.learn-chat-option-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+:root[data-theme='light'] #page-learn .learn-chat-option-chip {
+  background: rgba(255, 240, 226, 0.85);
+  border-color: rgba(201, 120, 82, 0.42);
+}
+:root[data-theme='light'] #page-learn .learn-chat-option-chip:hover:not(:disabled) {
+  background: rgba(255, 232, 210, 1);
+  border-color: rgba(201, 120, 82, 0.65);
+}
 .learn-chat-msg.user .learn-chat-msg-content {
   background: linear-gradient(135deg, rgba(212, 132, 74, 0.22), rgba(241, 191, 119, 0.16));
   color: var(--tx);
@@ -3498,6 +3595,125 @@ onUnmounted(() => {
   animation: spin 0.7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.learn-plan-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.learn-plan-confirm-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid rgba(255,255,255,0.32);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+.learn-plan-confirm-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(212, 132, 74, 0.10);
+  border: 0.5px solid rgba(212, 132, 74, 0.28);
+  font-size: 12px;
+  color: var(--al);
+  line-height: 1.6;
+}
+.learn-plan-confirm-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--al);
+  box-shadow: 0 0 0 3px rgba(212, 132, 74, 0.22);
+  animation: pulse-dot 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* 学习节点空状态（未生成内容、未在生成中） */
+.learn-study-empty {
+  max-width: 520px;
+  margin: 60px auto 0;
+  padding: 36px 28px;
+  text-align: center;
+  background: linear-gradient(180deg, rgba(212, 132, 74, 0.08), rgba(212, 132, 74, 0.02));
+  border: 0.5px dashed rgba(212, 132, 74, 0.32);
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.learn-study-empty-art {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.learn-study-empty-mascot {
+  font-size: 64px;
+  line-height: 1;
+  animation: capy-wave 2.6s ease-in-out infinite;
+  filter: drop-shadow(0 6px 16px rgba(212, 132, 74, 0.22));
+}
+.learn-study-empty-mascot .emoji-wave { display: inline-block; }
+.learn-study-empty-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: var(--al);
+}
+.learn-study-empty-sparkles span {
+  position: absolute;
+  font-size: 18px;
+  opacity: 0;
+  animation: capy-spark 3.2s ease-in-out infinite;
+}
+.learn-study-empty-sparkles span:nth-child(1) { left: -8px; top: 4px; animation-delay: 0s; }
+.learn-study-empty-sparkles span:nth-child(2) { right: -10px; top: 18px; animation-delay: 0.7s; font-size: 14px; }
+.learn-study-empty-sparkles span:nth-child(3) { left: 50%; bottom: -4px; transform: translateX(-50%); animation-delay: 1.4s; font-size: 12px; }
+@keyframes capy-wave {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
+}
+@keyframes capy-spark {
+  0%, 100% { opacity: 0; transform: scale(0.6); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+.learn-study-empty-title {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--tx);
+}
+.learn-study-empty-msg {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--tx2);
+  line-height: 1.85;
+  max-width: 420px;
+}
+.learn-study-empty-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--tx3);
+}
+:root[data-theme='light'] #page-learn .learn-study-empty {
+  background: linear-gradient(180deg, rgba(255, 245, 234, .96), rgba(252, 247, 240, .92));
+  border-color: rgba(201, 120, 82, 0.32);
+}
 .learn-chat-input-hint { font-size: 11px; color: var(--tx3); margin-top: 7px; text-align: center; max-width: 820px; margin-left: auto; margin-right: auto; }
 :root[data-theme='light'] #page-learn .learn-chat-input-wrap {
   background: rgba(255,255,255,.55);

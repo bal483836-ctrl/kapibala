@@ -13,7 +13,9 @@ const generateTrackBody = z.object({
 })
 
 const nodeContentBody = z.object({
-  conversationSummary: z.string().trim().max(2000).optional()
+  conversationSummary: z.string().trim().max(2000).optional(),
+  // 强制重新生成（忽略缓存，重新调用 AI 并覆盖入库）
+  force: z.boolean().optional()
 })
 
 const generateWidgetBody = z.object({
@@ -93,6 +95,15 @@ type ProposedTrack = PlannedTrack & {
   reply: string
   ready: boolean
   summary: string
+  options?: string[]
+}
+
+function extractOptions(parsed: any): string[] {
+  if (!parsed || !Array.isArray(parsed.options)) return []
+  return parsed.options
+    .map((o: any) => String(o ?? '').trim())
+    .filter((o: string) => o.length > 0 && o.length <= 64)
+    .slice(0, 4)
 }
 
 export function parseJsonBlock<T>(raw: string): T | null {
@@ -253,7 +264,7 @@ const PROPOSE_SYSTEM_PROMPT =
   '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，每天 1 小时"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
   '3. **不要在已经回答过的问题上重复反问**。回顾全部对话历史，确认哪些信息（基础、目标、时间、偏好）已经获取，仅就缺失项发问。\n' +
   '4. 反问问题要"具体、收敛、可选项化"：不要问"你想怎么学"这种开放问题；优先给出 2-3 个选项让用户挑（例如"你想偏理论还是偏实战？A 理论为主 / B 实战为主 / C 平衡"）。\n' +
-  '5. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户"我已经收集到足够信息，可以为你生成学习目标树了"，同时输出完整的 nodes。\n' +
+  '5. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户"我已经收集到足够信息，可以为你生成学习目标树了"，并**在 reply 结尾轻量提示**：之后在每个节点学习页底部可以点"✦ 生成测验"自测一下掌握情况（不要长篇大论，一两句即可）；同时输出完整的 nodes。\n' +
   '6. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
   '7. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
   '8. 用户若用"嗯/好/可以/随便"等模糊回应，主动给出默认建议并询问是否接受，而不是再次反问。\n' +
@@ -261,9 +272,11 @@ const PROPOSE_SYSTEM_PROMPT =
   '## 输出格式（极其重要）\n' +
   '**每一轮回复（不管是第一轮、反问轮、还是最终给出方案）都必须只输出 JSON，绝对不能输出任何 JSON 以外的文字、解释、思考过程或 Markdown。**\n' +
   'JSON 结构必须为以下两种之一：\n' +
-  '{"ready":false,"reply":"给用户的自然语言回复，可以包含反问、确认或说明"}\n' +
+  '{"ready":false,"reply":"给用户的自然语言回复，可以包含反问、确认或说明","options":["可选答案1","可选答案2","可选答案3"]}\n' +
   '或者（信息充足时）：\n' +
   '{"ready":true,"reply":"告知用户方案已就绪，可以确认生成","title":"AI 总结后的主题标题(10-24字)","description":"路径一句话描述","summary":"对话上下文总结，包含用户基础、目标、偏好等关键信息(100-300字)","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}\n' +
+  '\n' +
+  '**options 字段（仅 ready=false 时可用）**：当你的反问适合让用户从一组候选答案里选时（如"你的基础是？" / "你想偏理论还是偏实战？"），输出 2-4 个简短选项（每个不超过 16 字）到 options，前端会把它们渲染为可点击的按钮；如果反问是开放问题（如"还有什么补充？"），就**不要**输出 options。\n' +
   '\n' +
   '## 规则\n' +
   '- 即使在多轮对话中、用户只是闲聊或追问，你的回答仍然必须是上述 JSON 结构（把回复内容放进 reply 字段）\n' +
@@ -461,7 +474,8 @@ async function buildProposedTrack(
         summary: '',
         title: '',
         description: '',
-        nodes: []
+        nodes: [],
+        options: extractOptions(parsed)
       }
     }
 
@@ -828,6 +842,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
       ready: proposal.ready,
       reply: proposal.reply,
       summary: proposal.summary,
+      options: proposal.options || [],
       plan: proposal.ready ? {
         title: proposal.title,
         description: proposal.description,
@@ -1323,6 +1338,23 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const body = nodeContentBody.parse(req.body)
     const node = await loadOwnedNode(app, id, req.user!.sub)
+
+    // ── 命中缓存就直接吐出，不再调 AI（用户希望"一次生成、长期复用"）──
+    if (!body.force && (node as any).cachedContent) {
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      })
+      const cached = (node as any).cachedContent
+      const cachedStr = typeof cached === 'string' ? cached : JSON.stringify(cached)
+      reply.raw.write(`data: ${JSON.stringify({ delta: cachedStr })}\n\n`)
+      reply.raw.write(`data: ${JSON.stringify({ done: true, cached: true })}\n\n`)
+      reply.raw.end()
+      return
+    }
+
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const isMainNode = !node.parentId
     const systemPrompt = isMainNode
@@ -1476,6 +1508,14 @@ export function registerLearnRoutes(app: FastifyInstance) {
         status: 'success',
         metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
       }).catch(() => undefined)
+      // 解析 JSON 并入库 —— 只在 looks-like-valid 时才缓存，避免存坏数据导致下次复用错乱
+      const parsedCache = parseJsonBlock<any>(responseText)
+      if (parsedCache && (parsedCache.sections || parsedCache.subtitle)) {
+        await app.prisma.learnNode.update({
+          where: { id },
+          data: { cachedContent: parsedCache, cachedContentAt: new Date() }
+        }).catch(() => undefined)
+      }
       send({ done: true })
     } catch (error) {
       await recordAiUsageLog({
@@ -1666,6 +1706,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
           ready: false,
           reply: replyText || '我还需要再多了解一下你的情况，能告诉我你目前的基础和每天可投入的时间吗？',
           summary: '',
+          options: extractOptions(parsed),
           plan: null
         })
       } else {
