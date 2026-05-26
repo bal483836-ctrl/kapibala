@@ -695,6 +695,127 @@ async function loadOwnedNode(app: FastifyInstance, nodeId: string, userId: strin
   return node
 }
 
+// ── 节点学习内容（v2） prompt builders：两阶段生成 + Markdown 渲染 + Mermaid 辅助图 ──
+//
+// Stage 1: 大纲（subtitle / overview / sectionPlans / deepDiveQuestions / widgetType）
+// Stage 2: 每个小节单独生成（heading / content[Markdown] / keyPoints）
+// Stage 3: 收尾（summary / commonMistakes / nextSteps）
+// 取消了原来的 practiceExercises 字段；content 中按需嵌入 ```mermaid``` 代码块作为辅助理解图。
+
+function buildOutlinePrompt(isMainNode: boolean): string {
+  const lengthHint = isMainNode
+    ? '主线节点：sectionPlans 需要 4-6 项，整篇阅读时长 10-30 分钟'
+    : '支线节点：sectionPlans 需要 2-3 项，整篇阅读时长约 10 分钟'
+  return [
+    '你是 Kapibala 高质量学习内容生成器。本轮只生成"节点大纲"，不要生成正文。',
+    '',
+    `任务：${lengthHint}。`,
+    '',
+    '输出 JSON 结构（只输出 JSON，不要任何额外说明文字）：',
+    '{',
+    '  "subtitle": "本节核心问题一句话概括（20-60字）",',
+    '  "overview": "本节导读（80-200字）。可以使用 Markdown 语法。",',
+    '  "sectionPlans": [',
+    '    {',
+    '      "heading": "小节标题",',
+    '      "brief": "本小节计划讲的核心点（一句话，20-60字）",',
+    '      "keyPointsHint": "本小节计划覆盖的关键术语或要点提示，逗号分隔"',
+    '    }',
+    '  ],',
+    '  "deepDiveQuestions": ["引导深入思考的问题 3-5 个，每个 20-60 字"],',
+    '  "widgetType": "simulation | diagram | code | mindmap | none",',
+    '  "widgetOutline": {',
+    '    "concept": "该交互组件要演示的核心概念",',
+    '    "keyVariables": ["simulation 类型时：可调节的关键变量名"],',
+    '    "diagramType": "diagram 类型时：flowchart | mindmap | hierarchy | system",',
+    '    "language": "code 类型时：python | javascript"',
+    '  }',
+    '}',
+    '',
+    '规则：',
+    '- sectionPlans 之间要有递进逻辑：从概念建立到机制拆解再到关键应用，避免重复',
+    '- widgetType 选择：',
+    '  - simulation：物理/化学/数学/算法动画类主题',
+    '  - diagram：流程、架构、关系图类主题',
+    '  - mindmap：知识脉络梳理、概念分类型主题',
+    '  - code：编程、算法、数据处理类主题',
+    '  - none：纯理论、历史、文学等不适合交互的主题',
+    '- widgetOutline 只需提供与所选 widgetType 相关的字段，其他可省略',
+    '- overview 可以使用 Markdown（粗体、列表、行内代码、$公式$），但不要写"本节将……"这类空洞导读'
+  ].join('\n')
+}
+
+function buildSectionPrompt(isMainNode: boolean, outline: any): string {
+  const contentLength = isMainNode
+    ? '小节正文 content 不少于 400 字，可达 600 字'
+    : '小节正文 content 不少于 200 字，可达 400 字'
+  const planList = Array.isArray(outline?.sectionPlans)
+    ? outline.sectionPlans.map((p: any, idx: number) => `${idx + 1}. ${p?.heading || ''}（${p?.brief || ''}）`).join('；')
+    : ''
+  return [
+    '你是 Kapibala 高质量学习内容生成器。本轮生成单个学习小节的"详细正文"。',
+    '',
+    '输出 JSON 结构（只输出 JSON，不要任何额外说明文字）：',
+    '{',
+    '  "heading": "本小节最终标题（可与计划标题相同或微调）",',
+    '  "content": "本小节正文，必须使用 GFM Markdown 语法。",',
+    '  "keyPoints": ["本小节关键要点 3-5 条，每条 15-50 字"]',
+    '}',
+    '',
+    `字数要求：${contentLength}。`,
+    '',
+    'content 的 Markdown 语法约束（请严格遵守）：',
+    '- 段落用空行分隔；要点列表用 `- `；编号列表用 `1. `；引用用 `> `；强调用 `**粗体**` 或 `*斜体*`',
+    '- 行内代码用反引号；代码块用三反引号 + 语言名，例如：',
+    '  ```python',
+    '  def add(a, b):',
+    '      return a + b',
+    '  ```',
+    '- 数学公式：行内用 $E=mc^2$，块级用 $$ ... $$',
+    '- 表格用 GFM 表格语法',
+    '- **辅助理解图**（重要）：当本小节有"不出图就讲不清"的关键概念（流程、结构、关系、时序）时，',
+    '  插入一段 ```mermaid 代码块，使用 flowchart / sequenceDiagram / classDiagram / mindmap 等语法。',
+    '  规则：',
+    '    a) 图必须"简单、准确"：节点数 ≤ 12，避免堆砌；',
+    '    b) 标签使用中文且简洁（≤ 8 字）；',
+    '    c) 本小节不需要图时不要硬塞，留空即可；',
+    '    d) 整篇正文最多包含 1 个 mermaid 图。',
+    '- JSON 字符串内的换行用 \\n 转义，双引号用 \\" 转义',
+    '',
+    '教学规则：',
+    '- 内容要有实质性教学价值：具体例子、原理解释、关键术语定义、与已学内容衔接',
+    '- 主动使用比喻、生活类比、对比说明三种讲解手法',
+    '- 根据用户背景调整深度：初学者多用类比与例子；进阶者直接讲原理与边界情况',
+    '- 编程类主题至少包含一段可运行、有注释的代码示例（不要伪代码）',
+    '- 禁止空洞套话，禁止"本节将介绍……"、"通过本节你将学到……"这类导读重复',
+    '- **不要**输出"练习"、"练一练"、"动手实践"等条目（练习已从本系统移除）',
+    '',
+    '上下文（避免与其他小节重复）：',
+    `节点子标题：${outline?.subtitle || ''}`,
+    `所有小节计划：${planList}`
+  ].join('\n')
+}
+
+function buildFinalPrompt(isMainNode: boolean): string {
+  return [
+    '你是 Kapibala 高质量学习内容生成器。本轮基于已生成的小节，生成本节点的"收尾内容"。',
+    '',
+    '输出 JSON 结构（只输出 JSON，不要任何额外说明文字）：',
+    '{',
+    `  "summary": "本节总结，串联所有小节核心要点（${isMainNode ? '150-300字' : '80-150字'}）。可以使用 Markdown。",`,
+    '  "commonMistakes": ["学习过程中常见的误区 3-5 条，每条 30-80 字"],',
+    '  "nextSteps": ["学完本节后建议的下一步 2-4 条，每条 20-50 字"]',
+    '}',
+    '',
+    '规则：',
+    '- summary 需要真正"串联"，不要把每节标题罗列一遍',
+    '- summary 可以使用 Markdown（粗体、列表、行内代码、行内数学公式 $...$）',
+    '- commonMistakes 要写"实战中真的会踩的坑"，不要写"要认真学习"这种空话',
+    '- nextSteps 要可执行，例如"读 XXX 章节"、"动手做 YYY 实验"，不要空泛',
+    '- **不要**生成 practiceExercises 字段（练习已从本系统移除）'
+  ].join('\n')
+}
+
 export function registerLearnRoutes(app: FastifyInstance) {
   // ── 附件文本抽取：用户在规划对话里上传 PDF/DOC/TXT/代码，前端先调这个拿到文本 ──
   app.post('/learn/attachments/extract', { preHandler: app.authenticate }, async (req, reply) => {
@@ -1373,18 +1494,19 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id
     const body = nodeContentBody.parse(req.body)
     const node = await loadOwnedNode(app, id, req.user!.sub)
+    const userId = req.user!.sub
 
-    // ── 命中缓存就直接吐出，不再调 AI（用户希望"一次生成、长期复用"）──
-    if (!body.force && (node as any).cachedContent) {
+    // ── 命中 v2 缓存就直接吐出，不再调 AI；旧版（无 contentSchemaVersion）一律视为未生成 ──
+    const cachedRaw = (node as any).cachedContent
+    const isCachedV2 = cachedRaw && typeof cachedRaw === 'object' && (cachedRaw as any).contentSchemaVersion === 2
+    if (!body.force && isCachedV2) {
       reply.raw.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no'
       })
-      const cached = (node as any).cachedContent
-      const cachedStr = typeof cached === 'string' ? cached : JSON.stringify(cached)
-      reply.raw.write(`data: ${JSON.stringify({ delta: cachedStr })}\n\n`)
+      reply.raw.write(`data: ${JSON.stringify({ stage: 'cached', content: cachedRaw })}\n\n`)
       reply.raw.write(`data: ${JSON.stringify({ done: true, cached: true })}\n\n`)
       reply.raw.end()
       return
@@ -1392,123 +1514,18 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const isMainNode = !node.parentId
-    const systemPrompt = isMainNode
-      ? (
-        '你是 Kapibala 高质量学习内容生成器。请为指定的主线学习节点生成深度、结构化的学习内容。\n' +
-        '目标：生成的内容应让用户花 10-30 分钟认真阅读和学习，内容要有实质性的教学价值。\n' +
-        '\n' +
-        '输出 JSON 结构：\n' +
-        '{\n' +
-        '  "subtitle": "本节核心问题一句话概括（30-60字）",\n' +
-        '  "overview": "本节导读，说明为什么这个主题重要、学完后能获得什么能力（100-200字）",\n' +
-        '  "sections": [\n' +
-        '    {\n' +
-        '      "heading": "小节标题",\n' +
-        '      "content": "该小节的详细讲解内容，要求深入浅出、举例说明、逻辑清晰（300-600字）",\n' +
-        '      "keyPoints": ["本小节的重点总结，每条 20-50 字"]\n' +
-        '    }\n' +
-        '  ],\n' +
-        '  "practiceExercises": [\n' +
-        '    {\n' +
-        '      "type": "thinking|编程|analysis|design",\n' +
-        '      "title": "练习标题",\n' +
-        '      "description": "练习说明，包含具体要求和预期产出（50-150字）",\n' +
-        '      "hints": ["提示1", "提示2"]\n' +
-        '    }\n' +
-        '  ],\n' +
-        '  "summary": "本节总结，串联所有小节的核心要点，帮助用户建立整体认知（150-300字）",\n' +
-        '  "nextSteps": ["学完本节后的建议下一步，每条 20-40 字"],\n' +
-        '  "commonMistakes": ["学习过程中常见的误区或坑，每条 30-60 字"],\n' +
-        '  "deepDiveQuestions": ["引导深入思考的问题，每个 20-50 字"],\n' +
-        '  "widgetType": "simulation | diagram | code | none",\n' +
-        '  "widgetOutline": {\n' +
-        '    "concept": "该交互组件要演示的核心概念",\n' +
-        '    "keyVariables": ["simulation 类型时：可调节的关键变量名"],\n' +
-        '    "diagramType": "diagram 类型时：flowchart | mindmap | hierarchy | system",\n' +
-        '    "language": "code 类型时：python | javascript"\n' +
-        '  }\n' +
-        '}\n' +
-        '\n' +
-        '规则（要求更高，请严格执行）：\n' +
-        '- sections 必须有 **4-6 个小节**，每个小节 content **不少于 400 字**，总内容量 **不少于 2400 字**\n' +
-        '- 每个小节 content 中**应至少包含一段代码示例**（适用主题时），用三个反引号 + 语言名包裹，例如：\n' +
-        '  ```python\n  def add(a, b):\n      return a + b\n  ```\n' +
-        '- 代码示例要真实可运行、有注释，体现该小节讲解的核心概念，不要"伪代码"\n' +
-        '- 每个 section 的 keyPoints 有 3-5 条\n' +
-        '- practiceExercises 有 **3-5 个练习**，难度从易到难递进，至少 1 个是编程实战类\n' +
-        '- commonMistakes 有 3-5 条\n' +
-        '- deepDiveQuestions 有 3-5 个\n' +
-        '- nextSteps 有 2-3 条\n' +
-        '- 内容要有实质性的教学价值，**禁止空洞套话**。要有：具体例子、类比、原理解释、关键术语定义、与已学内容的衔接\n' +
-        '- 在合适的位置主动使用 **比喻**、**生活类比**、**对比说明** 三种讲解手法\n' +
-        '- 根据用户背景调整语言难度和深度，初学者多用类比和生活例子，进阶者直接深入原理与边界情况\n' +
-        '- widgetType 选择规则：\n' +
-        '  - simulation：适合物理/化学/数学等可视化模拟的主题（力学、电路、化学反应、数据结构动画等）\n' +
-        '  - diagram：适合流程、架构、系统关系、知识脉络等需要图形化展示的主题\n' +
-        '  - code：适合编程、算法、数据处理等需要动手写代码的主题\n' +
-        '  - none：当主题不适合任何交互组件时（纯理论、历史、文学等）\n' +
-        '- widgetOutline 只需提供对应 widgetType 的字段，无关字段省略\n' +
-        '- 只输出 JSON，不要有任何额外说明文字。代码块用反引号围起来后整段作为 JSON 字符串放入 content 字段（注意正确转义换行 \\n 和双引号 \\")'
-      )
-      : (
-        '你是 Kapibala 高质量学习内容生成器。请为指定的支线学习节点生成深度、结构化的学习内容。\n' +
-        '目标：支线节点内容应让用户花约 10 分钟认真阅读和学习（简单主题可略短，复杂主题可略长）。\n' +
-        '\n' +
-        '输出 JSON 结构：\n' +
-        '{\n' +
-        '  "subtitle": "本节核心问题一句话概括（20-40字）",\n' +
-        '  "overview": "本节导读，说明学习这个支线的目的和价值（60-120字）",\n' +
-        '  "sections": [\n' +
-        '    {\n' +
-        '      "heading": "小节标题",\n' +
-        '      "content": "该小节的详细讲解内容（200-400字）",\n' +
-        '      "keyPoints": ["本小节的重点总结"]\n' +
-        '    }\n' +
-        '  ],\n' +
-        '  "practiceExercises": [\n' +
-        '    {\n' +
-        '      "type": "thinking|编程|analysis",\n' +
-        '      "title": "练习标题",\n' +
-        '      "description": "练习说明（50-100字）"\n' +
-        '    }\n' +
-        '  ],\n' +
-        '  "summary": "本节总结（80-150字）",\n' +
-        '  "nextSteps": ["建议下一步"],\n' +
-        '  "widgetType": "simulation | diagram | code | none",\n' +
-        '  "widgetOutline": {\n' +
-        '    "concept": "该交互组件要演示的核心概念",\n' +
-        '    "keyVariables": ["simulation 类型时：可调节的关键变量名"],\n' +
-        '    "diagramType": "diagram 类型时：flowchart | mindmap | hierarchy | system",\n' +
-        '    "language": "code 类型时：python | javascript"\n' +
-        '  }\n' +
-        '}\n' +
-        '\n' +
-        '规则：\n' +
-        '- sections 有 2-3 个小节，每个小节 content 不少于 200 字，总内容量不少于 600 字\n' +
-        '- practiceExercises 有 1-2 个\n' +
-        '- 内容要有实质性的教学价值，不要空洞的套话\n' +
-        '- 根据用户背景调整语言难度\n' +
-        '- widgetType 选择规则同主线节点，支线也可以有交互组件\n' +
-        '- widgetOutline 只需提供对应 widgetType 的字段\n' +
-        '- 只输出 JSON，不要有任何额外说明文字'
-      )
-    const userContent = [
+    const baseContext = [
       `学习路线：${node.track.title}`,
       `当前节点：${node.title}`,
-      `节点类型：${isMainNode ? '主线节点（需要深度内容，10-30分钟阅读量）' : '支线节点（约10分钟阅读量）'}`,
+      `节点类型：${isMainNode ? '主线节点（深度内容，10-30分钟阅读量）' : '支线节点（约10分钟阅读量）'}`,
       node.description ? `节点说明：${node.description}` : '',
       node.kind ? `节点风格：${node.kind}` : '',
       conversationSummary ? `用户学习背景（来自对话）：${conversationSummary}` : ''
     ].filter(Boolean).join('\n')
-    const messages = [
-      { role: 'system' as const, content: systemPrompt },
-      { role: 'user' as const, content: userContent }
-    ]
-    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: userContent })
-    const estimatedInputTokens = estimateMessagesTokens(messages)
-    const startedAt = Date.now()
+
     const abortController = new AbortController()
     req.raw.on('close', () => abortController.abort())
+
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -1518,59 +1535,151 @@ export function registerLearnRoutes(app: FastifyInstance) {
     const send = (event: Record<string, unknown>) => {
       reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
     }
-    try {
-      await assertUserAiQuotaAvailable(app.prisma, req.user!.sub, expectedRoute.providerId, estimatedInputTokens)
-      const { route, iterator, getText } = routeChatStream(messages, undefined, 'chat', abortController.signal)
-      send({ route })
-      for await (const chunk of iterator) {
-        if (abortController.signal.aborted) break
-        if (chunk.delta) send({ delta: chunk.delta })
-        if (chunk.done) break
-      }
-      const responseText = getText()
-      const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(responseText.length / 4))
-      await commitUserAiQuotaUsage(app.prisma, req.user!.sub, route.providerId, totalTokens)
-      await recordAiUsageLog({
-        prisma: app.prisma,
-        userId: req.user!.sub,
-        provider: route.providerId,
-        model: route.model,
-        messages,
-        responseText,
-        scene: 'chat',
-        source: 'learn.node.content',
-        latencyMs: Date.now() - startedAt,
-        status: 'success',
-        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
-      }).catch(() => undefined)
-      // 解析 JSON 并入库 —— 只在 looks-like-valid 时才缓存，避免存坏数据导致下次复用错乱
-      const parsedCache = parseJsonBlock<any>(responseText)
-      if (parsedCache && (parsedCache.sections || parsedCache.subtitle)) {
-        await app.prisma.learnNode.update({
-          where: { id },
-          data: { cachedContent: parsedCache, cachedContentAt: new Date() }
+
+    // 单次 AI 调用：包含 quota 检查 + 计费 + 日志记录；失败时抛出供上层捕获
+    const callAi = async (sys: string, user: string, source: string) => {
+      const messages = [
+        { role: 'system' as const, content: sys },
+        { role: 'user' as const, content: user }
+      ]
+      const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: user })
+      const estIn = estimateMessagesTokens(messages)
+      await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estIn)
+      const startedAt = Date.now()
+      try {
+        const result = await routeChatResult(messages, undefined, 'chat')
+        const totalTokens = estIn + Math.max(0, Math.ceil(result.text.length / 4))
+        await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
+        await recordAiUsageLog({
+          prisma: app.prisma,
+          userId,
+          provider: result.route.providerId,
+          model: result.route.model,
+          messages,
+          responseText: result.text,
+          scene: 'chat',
+          source,
+          latencyMs: Date.now() - startedAt,
+          status: 'success',
+          metadata: { routeSource: result.route.source, routeReason: result.route.reason, complexity: result.route.complexity }
         }).catch(() => undefined)
+        return result
+      } catch (err) {
+        await recordAiUsageLog({
+          prisma: app.prisma,
+          userId,
+          provider: expectedRoute.providerId,
+          model: expectedRoute.model,
+          messages,
+          scene: 'chat',
+          source,
+          latencyMs: Date.now() - startedAt,
+          status: 'error',
+          errorMessage: (err as Error).message,
+          metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
+        }).catch(() => undefined)
+        throw err
       }
+    }
+
+    try {
+      // ── Stage 1：节点大纲 ──
+      const outlineRes = await callAi(buildOutlinePrompt(isMainNode), baseContext, 'learn.node.content.outline')
+      if (abortController.signal.aborted) return
+      const outline = parseJsonBlock<any>(outlineRes.text)
+      if (!outline || !Array.isArray(outline.sectionPlans) || outline.sectionPlans.length === 0) {
+        throw new Error('节点大纲生成失败：未返回合法的 sectionPlans')
+      }
+      // 限制最大小节数（防御 AI 失控）
+      outline.sectionPlans = outline.sectionPlans.slice(0, isMainNode ? 6 : 3)
+      send({ stage: 'outline', outline, route: outlineRes.route })
+
+      // ── Stage 2：逐个小节生成 ──
+      const sections: Array<{ heading: string; content: string; keyPoints: string[] }> = []
+      for (let i = 0; i < outline.sectionPlans.length; i++) {
+        if (abortController.signal.aborted) break
+        const plan = outline.sectionPlans[i] || {}
+        const userPayload = [
+          baseContext,
+          '',
+          `节点大纲：${outline.subtitle || ''}`,
+          `已生成小节：${sections.map((s, idx) => `${idx + 1}. ${s.heading}`).join('；') || '（首小节）'}`,
+          '',
+          `请生成第 ${i + 1} 个小节：`,
+          `  标题：${plan.heading || ''}`,
+          plan.brief ? `  本节聚焦：${plan.brief}` : '',
+          plan.keyPointsHint ? `  关键要点提示：${plan.keyPointsHint}` : ''
+        ].filter(Boolean).join('\n')
+        const sectionRes = await callAi(buildSectionPrompt(isMainNode, outline), userPayload, 'learn.node.content.section')
+        if (abortController.signal.aborted) break
+        const parsed = parseJsonBlock<any>(sectionRes.text)
+        if (!parsed || typeof parsed.content !== 'string') {
+          throw new Error(`第 ${i + 1} 个小节生成失败：未返回合法的 content`)
+        }
+        const normalized = {
+          heading: String(parsed.heading || plan.heading || `小节 ${i + 1}`).slice(0, 80),
+          content: String(parsed.content),
+          keyPoints: Array.isArray(parsed.keyPoints)
+            ? parsed.keyPoints.map((p: any) => String(p).slice(0, 120)).slice(0, 6)
+            : []
+        }
+        sections.push(normalized)
+        send({ stage: 'section', index: i, section: normalized })
+      }
+      if (abortController.signal.aborted) return
+
+      // ── Stage 3：收尾内容（summary / commonMistakes / nextSteps） ──
+      const finalUser = [
+        baseContext,
+        '',
+        `节点子标题：${outline.subtitle || ''}`,
+        '已生成小节摘要：',
+        ...sections.map((s, idx) => `  ${idx + 1}. ${s.heading} — ${(s.keyPoints || []).join('；').slice(0, 160)}`)
+      ].join('\n')
+      const finalRes = await callAi(buildFinalPrompt(isMainNode), finalUser, 'learn.node.content.final')
+      const finalParsed = parseJsonBlock<any>(finalRes.text) || {}
+      const finalBlock = {
+        summary: String(finalParsed.summary || ''),
+        commonMistakes: Array.isArray(finalParsed.commonMistakes)
+          ? finalParsed.commonMistakes.map((s: any) => String(s).slice(0, 200)).slice(0, 6)
+          : [],
+        nextSteps: Array.isArray(finalParsed.nextSteps)
+          ? finalParsed.nextSteps.map((s: any) => String(s).slice(0, 200)).slice(0, 5)
+          : []
+      }
+      send({ stage: 'final', ...finalBlock })
+
+      // ── 入库（v2 schema） ──
+      const widgetType: string = ['simulation', 'diagram', 'code', 'mindmap', 'none'].includes(outline.widgetType)
+        ? outline.widgetType
+        : 'none'
+      const fullDoc = {
+        contentSchemaVersion: 2,
+        subtitle: String(outline.subtitle || '').slice(0, 200),
+        overview: String(outline.overview || ''),
+        sections,
+        summary: finalBlock.summary,
+        commonMistakes: finalBlock.commonMistakes,
+        nextSteps: finalBlock.nextSteps,
+        deepDiveQuestions: Array.isArray(outline.deepDiveQuestions)
+          ? outline.deepDiveQuestions.map((s: any) => String(s).slice(0, 200)).slice(0, 6)
+          : [],
+        deepDiveAnswers: {} as Record<string, string>,
+        widgetType,
+        widgetOutline: (outline.widgetOutline && typeof outline.widgetOutline === 'object') ? outline.widgetOutline : {}
+      }
+      await app.prisma.learnNode.update({
+        where: { id },
+        data: { cachedContent: fullDoc, cachedContentAt: new Date() }
+      }).catch(() => undefined)
       send({ done: true })
     } catch (error) {
-      await recordAiUsageLog({
-        prisma: app.prisma,
-        userId: req.user!.sub,
-        provider: expectedRoute.providerId,
-        model: expectedRoute.model,
-        messages,
-        scene: 'chat',
-        source: 'learn.node.content',
-        latencyMs: Date.now() - startedAt,
-        status: 'error',
-        errorMessage: (error as Error).message,
-        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
-      }).catch(() => undefined)
       send({ error: (error as Error).message })
     } finally {
       try { reply.raw.end() } catch { /* ignore */ }
     }
   })
+
 
   // ── Widget 生成接口（根据 widgetType + widgetOutline 生成自包含 HTML + Teacher Actions）──
   app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
