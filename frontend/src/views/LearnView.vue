@@ -965,6 +965,105 @@ function parseContentBlocks(raw: string, keyPrefix: string): ContentBlock[] {
   return blocks
 }
 
+// 深入思考问题的 AI 答案状态：key = `${nodeId}:${questionIndex}`
+type DeepDiveState = { loading: boolean; answer: string; error?: string; expanded: boolean }
+const deepDiveAnswerState = ref<Map<string, DeepDiveState>>(new Map())
+function deepDiveKey(nodeId: string, index: number) { return `${nodeId}:${index}` }
+
+// 当 studyDoc 切换（点不同节点）时，把 cached doc 里已有的 deepDiveAnswers 预填到 state
+watch(() => aiNodeDoc.value, (doc) => {
+  if (!doc || !currentStudyNode.value) return
+  const nodeId = currentStudyNode.value.id
+  const cachedAnswers = doc.deepDiveAnswers || {}
+  const next = new Map(deepDiveAnswerState.value)
+  for (const [idxStr, ans] of Object.entries(cachedAnswers)) {
+    const idx = Number(idxStr)
+    if (!Number.isFinite(idx) || typeof ans !== 'string' || !ans) continue
+    const key = deepDiveKey(nodeId, idx)
+    const existing = next.get(key)
+    if (!existing || !existing.answer) {
+      next.set(key, { loading: false, answer: ans, expanded: false })
+    }
+  }
+  deepDiveAnswerState.value = next
+})
+
+async function toggleDeepDiveAnswer(qIdx: number) {
+  if (!currentStudyNode.value) return
+  const nodeId = currentStudyNode.value.id
+  const key = deepDiveKey(nodeId, qIdx)
+  const current = deepDiveAnswerState.value.get(key)
+  // 已有答案则切换展开/收起
+  if (current?.answer && !current.loading) {
+    const next = new Map(deepDiveAnswerState.value)
+    next.set(key, { ...current, expanded: !current.expanded })
+    deepDiveAnswerState.value = next
+    return
+  }
+  if (current?.loading) return
+  const startNext = new Map(deepDiveAnswerState.value)
+  startNext.set(key, { loading: true, answer: '', expanded: true })
+  deepDiveAnswerState.value = startNext
+
+  const token = localStorage.getItem('kapibala.accessToken') || ''
+  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/deepdive`
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ index: qIdx }),
+      credentials: 'include'
+    })
+    if (!response.ok || !response.body) throw new Error('深入思考答案生成失败')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let answer = ''
+    let streamError = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        try {
+          const event = JSON.parse(line.slice(6))
+          if (event.error) { streamError = event.error; continue }
+          if (event.stage === 'cached' && typeof event.answer === 'string') {
+            answer = event.answer
+            const tickNext = new Map(deepDiveAnswerState.value)
+            tickNext.set(key, { loading: false, answer, expanded: true })
+            deepDiveAnswerState.value = tickNext
+          } else if (event.stage === 'delta' && typeof event.delta === 'string') {
+            answer += event.delta
+            const tickNext = new Map(deepDiveAnswerState.value)
+            tickNext.set(key, { loading: true, answer, expanded: true })
+            deepDiveAnswerState.value = tickNext
+          } else if (event.stage === 'final' && typeof event.answer === 'string') {
+            answer = event.answer
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    if (streamError) throw new Error(streamError)
+    const doneNext = new Map(deepDiveAnswerState.value)
+    doneNext.set(key, { loading: false, answer, expanded: true })
+    deepDiveAnswerState.value = doneNext
+    // 同步到 studyDoc.deepDiveAnswers 让 UI 各处一致
+    if (aiNodeDoc.value && currentStudyNode.value && currentStudyNode.value.id === nodeId) {
+      const nextDoc = { ...aiNodeDoc.value }
+      nextDoc.deepDiveAnswers = { ...(nextDoc.deepDiveAnswers || {}), [String(qIdx)]: answer }
+      aiNodeDoc.value = nextDoc
+    }
+  } catch (err: any) {
+    const errNext = new Map(deepDiveAnswerState.value)
+    errNext.set(key, { loading: false, answer: '', expanded: true, error: String(err?.message || '生成失败') })
+    deepDiveAnswerState.value = errNext
+  }
+}
+
 // 代码块"解释"状态：每个 code block 一份缓存（annotated 版本 + loading）
 const codeBlockAnnotations = ref<Map<string, { loading: boolean; annotated?: string; error?: string }>>(new Map())
 async function explainCodeBlock(block: Extract<ContentBlock, { type: 'code' }>) {
@@ -1159,7 +1258,7 @@ const currentWidget = computed<WidgetState | null>(() => {
 })
 const currentNodeWidgetType = computed<string>(() => {
   const wt = (studyDoc.value?.widgetType || 'none') as string
-  return ['simulation', 'diagram', 'code'].includes(wt) ? wt : 'none'
+  return ['simulation', 'diagram', 'code', 'mindmap'].includes(wt) ? wt : 'none'
 })
 async function ensureWidgetForCurrentNode(force = false) {
   const node = currentStudyNode.value
@@ -3023,12 +3122,41 @@ onUnmounted(() => {
                 <MarkdownText :markdown="studyDoc.summary" />
               </div>
 
-              <!-- 深入思考（每题旁边的「查看 AI 答案」按钮走 M3） -->
+              <!-- 深入思考：每题可点击展开 AI 答案，按需流式生成 + 缓存到后端 -->
               <div v-if="studyDoc.deepDiveQuestions.length" class="learn-study-deepdive">
                 <h3>🧠 深入思考</h3>
                 <ul>
-                  <li v-for="(q, qIdx) in studyDoc.deepDiveQuestions" :key="`dq-${qIdx}`">
-                    <MarkdownText :markdown="q" />
+                  <li
+                    v-for="(q, qIdx) in studyDoc.deepDiveQuestions"
+                    :key="`dq-${qIdx}`"
+                    class="learn-study-deepdive-item"
+                  >
+                    <div class="learn-study-deepdive-q">
+                      <MarkdownText :markdown="q" />
+                      <button
+                        class="learn-study-deepdive-btn"
+                        :disabled="(currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.loading) || false"
+                        @click="toggleDeepDiveAnswer(qIdx)"
+                      >
+                        <template v-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.loading">生成中…</template>
+                        <template v-else-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.expanded && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer">▾ 收起答案</template>
+                        <template v-else-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer">▸ 展开答案</template>
+                        <template v-else>✦ 查看 AI 答案</template>
+                      </button>
+                    </div>
+                    <div
+                      v-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.expanded"
+                      class="learn-study-deepdive-answer"
+                    >
+                      <div
+                        v-if="deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.error"
+                        class="learn-study-deepdive-error"
+                      >{{ deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))!.error }}</div>
+                      <MarkdownText
+                        v-else
+                        :markdown="deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer || ''"
+                      />
+                    </div>
                   </li>
                 </ul>
               </div>
@@ -3048,7 +3176,8 @@ onUnmounted(() => {
                 <div class="learn-study-widget-head">
                   <h3>
                     <span v-if="currentNodeWidgetType === 'simulation'">🧪 互动模拟</span>
-                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 思维导图</span>
+                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 架构图</span>
+                    <span v-else-if="currentNodeWidgetType === 'mindmap'">🧠 思维导图</span>
                     <span v-else-if="currentNodeWidgetType === 'code'">💻 代码窗口</span>
                   </h3>
                   <button
@@ -4592,8 +4721,39 @@ onUnmounted(() => {
 .learn-study-summary-block { margin-top: 24px; padding: 16px 18px; background: rgba(212,132,74,.04); border-radius: 12px; border: 1px solid rgba(212,132,74,.10); }
 .learn-study-summary-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
 .learn-study-deepdive { margin-top: 24px; }
-.learn-study-deepdive ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
-.learn-study-deepdive li { font-size: 13px; color: var(--tx2); line-height: 1.8; font-style: italic; }
+.learn-study-deepdive ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 12px; }
+.learn-study-deepdive li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+.learn-study-deepdive-item { list-style: disc; }
+.learn-study-deepdive-q { display: flex; align-items: flex-start; gap: 10px; }
+.learn-study-deepdive-q > :first-child { flex: 1; min-width: 0; font-style: italic; }
+.learn-study-deepdive-btn {
+  flex: none;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(212, 132, 74, 0.12);
+  border: 1px solid rgba(212, 132, 74, 0.28);
+  color: var(--al, #d4844a);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.learn-study-deepdive-btn:hover:not(:disabled) { background: rgba(212, 132, 74, 0.22); }
+.learn-study-deepdive-btn:disabled { opacity: 0.6; cursor: wait; }
+.learn-study-deepdive-answer {
+  margin-top: 8px;
+  margin-left: -18px;
+  padding: 12px 14px;
+  background: rgba(212, 132, 74, 0.04);
+  border-radius: 8px;
+  border-left: 3px solid rgba(212, 132, 74, 0.5);
+  font-style: normal;
+}
+.learn-study-deepdive-error {
+  font-size: 12px;
+  color: #b91c1c;
+  padding: 6px 0;
+}
 .learn-study-nextsteps { margin-top: 24px; }
 .learn-study-nextsteps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-nextsteps li { font-size: 13px; color: var(--tx2); line-height: 1.8; }

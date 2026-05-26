@@ -297,7 +297,7 @@ export const LearnApi = {
     apiPost<{ score: number; passed: boolean; passScore: number; breakdown: Array<{ questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }> }>(`/learn/nodes/${nodeId}/quiz/attempt`, body),
 
   // ── Widget（互动 HTML / 流程图 / 代码窗口） ──
-  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
+  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code' | 'mindmap'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
     apiPost<{ widgetType: string; html: string; widgetConfig: any; teacherActions: any }>(`/learn/nodes/${nodeId}/widget`, body),
 
   extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {

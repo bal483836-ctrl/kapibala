@@ -19,9 +19,14 @@ const nodeContentBody = z.object({
 })
 
 const generateWidgetBody = z.object({
-  widgetType: z.enum(['simulation', 'diagram', 'code']),
+  widgetType: z.enum(['simulation', 'diagram', 'code', 'mindmap']),
   widgetOutline: z.record(z.unknown()),
   nodeContext: z.string().trim().max(3000).optional()
+})
+
+const deepDiveBody = z.object({
+  index: z.number().int().min(0).max(20),
+  force: z.boolean().optional()
 })
 
 const generateBranchBody = z.object({
@@ -1680,6 +1685,118 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── DeepDive 问题答案生成（SSE，按 question index，按需 / 可缓存） ──
+  app.post('/learn/nodes/:id/deepdive', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = deepDiveBody.parse(req.body)
+    const node = await loadOwnedNode(app, id, req.user!.sub)
+    const userId = req.user!.sub
+
+    const cached = (node as any).cachedContent
+    if (!cached || typeof cached !== 'object' || cached.contentSchemaVersion !== 2) {
+      throw app.httpErrors.badRequest('请先生成节点内容（contentSchemaVersion=2）后再使用深入思考答案功能')
+    }
+    const questions: string[] = Array.isArray(cached.deepDiveQuestions) ? cached.deepDiveQuestions : []
+    const question = questions[body.index]
+    if (!question) {
+      throw app.httpErrors.badRequest('问题索引超出范围或节点没有该深入思考问题')
+    }
+    const existingAnswers: Record<string, string> =
+      (cached.deepDiveAnswers && typeof cached.deepDiveAnswers === 'object') ? cached.deepDiveAnswers : {}
+    const cacheKey = String(body.index)
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    })
+    const send = (event: Record<string, unknown>) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
+
+    // 命中缓存
+    if (!body.force && typeof existingAnswers[cacheKey] === 'string' && existingAnswers[cacheKey].length > 0) {
+      send({ stage: 'cached', answer: existingAnswers[cacheKey], index: body.index })
+      send({ done: true, cached: true })
+      reply.raw.end()
+      return
+    }
+
+    const abortController = new AbortController()
+    req.raw.on('close', () => abortController.abort())
+
+    // 拼装上下文：节点标题 + 子标题 + 已生成内容摘要
+    const sectionDigest = Array.isArray(cached.sections)
+      ? cached.sections.map((s: any, idx: number) => `${idx + 1}. ${String(s?.heading || '')} — ${(s?.keyPoints || []).join('；').slice(0, 120)}`).join('\n')
+      : ''
+    const systemPrompt = [
+      '你是 Kapibala 高质量学习助手。请针对学习节点的一个「深入思考问题」，给出深度但易读的答案。',
+      '',
+      '输出要求：',
+      '- 直接给答案，不要重复问题；不要套话',
+      '- 使用 GFM Markdown：粗体、列表、行内代码、行内数学公式 $...$、必要时表格、必要时三反引号代码块',
+      '- 当需要图示理解时可嵌入一段 ```mermaid 代码块（flowchart / sequenceDiagram / mindmap），节点 ≤ 10 个',
+      '- 字数控制：300-700 字',
+      '- 结构建议：①直接回答 ②原理/机制 ③典型例子或反例 ④可继续追问的方向',
+      '- 不要编造事实；不确定的地方明确写「不确定」或「以官方文档为准」'
+    ].join('\n')
+    const userPayload = [
+      `学习路线：${node.track.title}`,
+      `当前节点：${node.title}`,
+      cached.subtitle ? `节点子标题：${cached.subtitle}` : '',
+      sectionDigest ? `已学到的小节摘要：\n${sectionDigest}` : '',
+      '',
+      `深入思考问题：${question}`
+    ].filter(Boolean).join('\n')
+
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      { role: 'user' as const, content: userPayload }
+    ]
+    const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: userPayload })
+    const estIn = estimateMessagesTokens(messages)
+    const startedAt = Date.now()
+    try {
+      await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estIn)
+      const { route, iterator, getText } = routeChatStream(messages, undefined, 'chat', abortController.signal)
+      send({ stage: 'start', route, index: body.index })
+      for await (const chunk of iterator) {
+        if (abortController.signal.aborted) break
+        if (chunk.delta) send({ stage: 'delta', delta: chunk.delta, index: body.index })
+        if (chunk.done) break
+      }
+      const answer = getText()
+      const totalTokens = estIn + Math.max(0, Math.ceil(answer.length / 4))
+      await commitUserAiQuotaUsage(app.prisma, userId, route.providerId, totalTokens)
+      await recordAiUsageLog({
+        prisma: app.prisma, userId, provider: route.providerId, model: route.model,
+        messages, responseText: answer, scene: 'chat', source: 'learn.node.deepdive',
+        latencyMs: Date.now() - startedAt, status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity, questionIndex: body.index }
+      }).catch(() => undefined)
+      // 写回缓存
+      if (answer && answer.trim()) {
+        const nextAnswers = { ...existingAnswers, [cacheKey]: answer }
+        const nextDoc = { ...cached, deepDiveAnswers: nextAnswers }
+        await app.prisma.learnNode.update({
+          where: { id },
+          data: { cachedContent: nextDoc, cachedContentAt: new Date() }
+        }).catch(() => undefined)
+      }
+      send({ stage: 'final', index: body.index, answer })
+      send({ done: true })
+    } catch (error) {
+      await recordAiUsageLog({
+        prisma: app.prisma, userId, provider: expectedRoute.providerId, model: expectedRoute.model,
+        messages, scene: 'chat', source: 'learn.node.deepdive',
+        latencyMs: Date.now() - startedAt, status: 'error',
+        errorMessage: (error as Error).message,
+        metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity, questionIndex: body.index }
+      }).catch(() => undefined)
+      send({ error: (error as Error).message })
+    } finally {
+      try { reply.raw.end() } catch { /* ignore */ }
+    }
+  })
 
   // ── Widget 生成接口（根据 widgetType + widgetOutline 生成自包含 HTML + Teacher Actions）──
   app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
@@ -1701,6 +1818,9 @@ export function registerLearnRoutes(app: FastifyInstance) {
         break
       case 'code':
         widgetSystemPrompt = buildCodePrompt(concept, widgetOutline)
+        break
+      case 'mindmap':
+        widgetSystemPrompt = buildMindmapPrompt(concept, widgetOutline)
         break
       default:
         throw app.httpErrors.badRequest(`不支持的 widgetType: ${widgetType}`)
@@ -1991,6 +2111,53 @@ function buildDiagramPrompt(concept: string, outline: Record<string, unknown>): 
     '- 节点不重叠\n' +
     '- 连线不穿过其他节点\n' +
     '- 移动端可用\n' +
+    '- 只输出 HTML，不要 markdown 代码块包裹\n' +
+    '- 使用中文标签和说明'
+  )
+}
+
+function buildMindmapPrompt(concept: string, outline: Record<string, unknown>): string {
+  const focus = (outline.concept as string) || concept
+  return (
+    '你是一个交互式思维导图组件生成器。请生成一个自包含的 HTML 文件，使用 Mermaid mindmap 渲染知识脉络，并叠加可交互的折叠/展开层。\n' +
+    '\n' +
+    '## 核心要求\n' +
+    `- 主题：${focus}\n` +
+    '- 单一 HTML 文档，含 <!DOCTYPE html>\n' +
+    '- 通过 CDN 引入 mermaid 11：<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>\n' +
+    '- 页面打开后调用 mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "default", mindmap: { padding: 20 } }) 渲染 mindmap\n' +
+    '- mindmap 节点数 8-18 个；层级 3-4 层；每层节点用 mermaid mindmap 语法的缩进表达层级\n' +
+    '- 中文节点标签必须放在 (("..."))、["..."]、(..) 等 mermaid 兼容包裹中，避免特殊字符破坏语法\n' +
+    '- 渲染完成后（mermaid 渲染回调 / setTimeout 700ms 后）：\n' +
+    '  - 找到所有 .mindmap-node g.section（即 2 级以下节点），为它们绑定 click：toggle "collapsed" 类，让该节点的子树（连出的 edge 与节点）display:none / display:block\n' +
+    '  - 把 1 级根节点设为始终展开\n' +
+    '  - 折叠状态用一个 [+] / [-] 数字角标提示，加在节点 right-top\n' +
+    '- 节点点击高亮：toggle "highlighted" 类，highlighted 时 stroke:#ffaa33 stroke-width:3\n' +
+    '- 顶部右上角放一个「全部展开 / 全部收起」按钮\n' +
+    '- 深色背景 #0b0f1a + 白色节点文字 + #ffaa33 主色调；连线浅灰半透明\n' +
+    '- 移动端 viewport meta 必加；mindmap SVG 宽度 100% 自适应\n' +
+    '\n' +
+    '## 嵌入 Widget Config\n' +
+    '在 HTML 中嵌入 <script type="application/json" id="widget-config">：\n' +
+    '```json\n' +
+    '{\n' +
+    '  "type": "mindmap",\n' +
+    '  "description": "本思维导图覆盖 XXX 的主要分支与关键概念",\n' +
+    '  "rootLabel": "...",\n' +
+    '  "branches": [{ "id": "b1", "label": "...", "children": [{ "id": "b1-1", "label": "..." }] }]\n' +
+    '}\n' +
+    '```\n' +
+    '\n' +
+    '## postMessage 监听器（必须包含）\n' +
+    '父页面会通过 window.postMessage 发送以下事件，请监听并响应：\n' +
+    '- { type: "HIGHLIGHT_ELEMENT", target: "<节点 label 或 id>" } → 找到匹配节点添加 highlighted 类 3 秒后清除\n' +
+    '- { type: "REVEAL_ELEMENT", target: "<节点 label 或 id>" } → 若该节点的祖先链有 collapsed，逐级展开\n' +
+    '- { type: "SET_WIDGET_STATE", state: { collapse: ["<id>", ...] } } → 设置折叠态\n' +
+    '\n' +
+    '## 质量检查\n' +
+    '- mermaid mindmap 语法务必正确，节点缩进对齐\n' +
+    '- 所有 click 监听器在 mermaid 渲染回调里绑定，不能在 SVG 还没出来前绑定\n' +
+    '- 节点不允许重叠（mermaid 自动布局即可）\n' +
     '- 只输出 HTML，不要 markdown 代码块包裹\n' +
     '- 使用中文标签和说明'
   )
