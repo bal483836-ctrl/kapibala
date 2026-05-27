@@ -327,6 +327,26 @@ export const LearnApi = {
   generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code' | 'mindmap'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
     apiPost<{ widgetType: string; html: string; widgetConfig: any; teacherActions: any }>(`/learn/nodes/${nodeId}/widget`, body),
 
+  // ── 节点学习内容相关的推荐（社区帖子 + 视频，按关键词匹配 + 视频语义分） ──
+  getNodeRecommendations: (nodeId: string, body?: { force?: boolean }) =>
+    apiPost<{
+      cached: boolean
+      keywords: string[]
+      posts: Array<{
+        kind: 'post'; id: string; title: string; excerpt: string; cover?: string | null; category?: string | null
+        tags: string[]; likesCount: number; viewsCount: number; publishedAt?: string | null
+        author: { id: string; username: string; nickname: string; avatar?: string | null }
+        matchScore: number
+      }>
+      videos: Array<{
+        kind: 'video'; id: string; title: string; description?: string | null; cover: string
+        duration: number; tags: string[]; viewsCount: number; likesCount: number; publishedAt?: string | null
+        semanticSummary?: string | null; semanticTopics?: string[]
+        author: { id: string; username: string; nickname: string; avatar?: string | null }
+        matchScore: number
+      }>
+    }>(`/learn/nodes/${nodeId}/recommendations`, body || {}),
+
   extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {
     const form = new FormData()
     form.append('file', file)

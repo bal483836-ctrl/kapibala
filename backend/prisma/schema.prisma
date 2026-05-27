@@ -728,11 +728,19 @@ model Video {
   reviewNote   String?                        // 审核建议/原因
   publishedWithSuggestion Boolean @default(false)
 
+  // ── 语义信息（用于学习节点的真实推荐 + 全站语义搜索）─────────────────
+  // 由 AI 基于 title + description + tags + chapters 生成；不依赖 ASR
+  semanticSummary       String?     // 视频内容的中文摘要（150-300 字）
+  semanticTopics        String[]    @default([])  // AI 提取的核心主题词 5-10 个
+  semanticGeneratedAt   DateTime?
+  semanticModel         String?     // 生成模型标识，便于后续重生
+
   author User @relation(fields: [authorId], references: [id])
   column Column? @relation("ColumnVideos", fields: [columnId], references: [id], onDelete: SetNull)
   comments VideoComment[]
   danmaku  Danmaku[]
   @@index([tags], type: Gin)
+  @@index([semanticTopics], type: Gin)
   @@index([reviewStatus])
   @@index([columnId])
 }

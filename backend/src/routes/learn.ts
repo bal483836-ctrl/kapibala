@@ -1960,6 +1960,190 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── 节点推荐：根据已生成的节点内容，从社区帖子 + 视频里找相关学习资源 ──
+  app.post('/learn/nodes/:id/recommendations', { preHandler: app.authenticate }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    const body = z.object({ force: z.boolean().optional() }).parse(req.body || {})
+    const node = await loadOwnedNode(app, id, req.user!.sub)
+    const userId = req.user!.sub
+
+    const cached: any = (node as any).cachedContent
+    if (!cached || typeof cached !== 'object' || cached.contentSchemaVersion !== 2) {
+      throw app.httpErrors.badRequest('请先生成节点学习内容后再获取推荐')
+    }
+
+    // 命中节点级缓存
+    if (!body.force && cached.recommendations && typeof cached.recommendations === 'object'
+        && Array.isArray(cached.recommendations.posts) && Array.isArray(cached.recommendations.videos)) {
+      return {
+        cached: true,
+        keywords: cached.recommendations.keywords || [],
+        posts: cached.recommendations.posts,
+        videos: cached.recommendations.videos
+      }
+    }
+
+    // 1) AI 从节点内容提炼 3-5 个推荐关键词（用作社区检索的种子）
+    const sectionDigest = Array.isArray(cached.sections)
+      ? cached.sections.map((s: any) => `${s?.heading || ''}：${(s?.keyPoints || []).join('、').slice(0, 120)}`).filter(Boolean).join('\n')
+      : ''
+    const kwMessages = [
+      {
+        role: 'system' as const,
+        content:
+          '你是社区检索关键词生成助手。基于一个学习节点的内容，输出 3-5 个用于「检索社区帖子 / 视频」的关键词。\n' +
+          '\n' +
+          '只输出 JSON：{"keywords":["...","..."]}\n' +
+          '\n' +
+          '规则：\n' +
+          '- 每个关键词 2-6 个字，必须是具体概念（如「FlashAttention」「LoRA 微调」），避免「学习」「教程」这类无信息量词\n' +
+          '- 关键词面向中文社区，可以用通用术语\n' +
+          '- 关键词数量 3-5 个'
+      },
+      {
+        role: 'user' as const,
+        content: [
+          `节点标题：${node.title}`,
+          cached.subtitle ? `节点子标题：${cached.subtitle}` : '',
+          sectionDigest ? `小节摘要：\n${sectionDigest}` : ''
+        ].filter(Boolean).join('\n')
+      }
+    ]
+    let keywords: string[] = []
+    try {
+      const { text: kwText, route } = await routeChatResult(kwMessages, undefined, 'chat')
+      const parsed = parseJsonBlock<{ keywords?: string[] }>(kwText)
+      keywords = Array.isArray(parsed?.keywords)
+        ? parsed!.keywords.map((k) => String(k).trim()).filter((k) => k && k.length >= 2 && k.length <= 32).slice(0, 6)
+        : []
+      await recordAiUsageLog({
+        prisma: app.prisma, userId, provider: route.providerId, model: route.model,
+        messages: kwMessages, responseText: kwText, scene: 'chat', source: 'learn.node.recommendations.keywords',
+        latencyMs: 0, status: 'success',
+        metadata: { routeSource: route.source, routeReason: route.reason }
+      }).catch(() => undefined)
+    } catch (err: any) {
+      app.log.warn({ err, nodeId: id }, '推荐关键词生成失败，退化为节点标题作单关键词')
+    }
+    // 兜底：用节点标题里有意义的部分
+    if (keywords.length === 0) {
+      const fallback = String(node.title).replace(/[\s,，、。\-—_/]+/g, ' ').trim().slice(0, 24)
+      if (fallback) keywords = [fallback]
+    }
+    if (keywords.length === 0) {
+      return { cached: false, keywords: [], posts: [], videos: [] }
+    }
+
+    // 2) 检索帖子（限 PUBLIC、未删除、已 approved/suggested）
+    const escapeForIlike = (s: string) => s.replace(/[%_]/g, (m) => `\\${m}`)
+    const orConditionsPost: any[] = []
+    for (const kw of keywords) {
+      const esc = escapeForIlike(kw)
+      orConditionsPost.push({ title: { contains: esc, mode: 'insensitive' } })
+      orConditionsPost.push({ excerpt: { contains: esc, mode: 'insensitive' } })
+    }
+    // tag overlap（任意关键词在 tags 数组里出现就算命中）
+    orConditionsPost.push({ tags: { hasSome: keywords } })
+
+    const candidatePosts = await app.prisma.post.findMany({
+      where: {
+        deletedAt: null,
+        visibility: 'PUBLIC' as any,
+        reviewStatus: { in: ['approved', 'suggested'] },
+        OR: orConditionsPost
+      },
+      select: {
+        id: true, title: true, excerpt: true, cover: true, category: true, tags: true,
+        score: true, likesCount: true, viewsCount: true, publishedAt: true, createdAt: true,
+        author: { select: { id: true, username: true, nickname: true, avatar: true } }
+      },
+      orderBy: [{ score: 'desc' }, { publishedAt: 'desc' }],
+      take: 24
+    })
+
+    // 3) 检索视频（含 semanticSummary / semanticTopics）
+    const orConditionsVideo: any[] = []
+    for (const kw of keywords) {
+      const esc = escapeForIlike(kw)
+      orConditionsVideo.push({ title: { contains: esc, mode: 'insensitive' } })
+      orConditionsVideo.push({ description: { contains: esc, mode: 'insensitive' } })
+      orConditionsVideo.push({ semanticSummary: { contains: esc, mode: 'insensitive' } } as any)
+    }
+    orConditionsVideo.push({ tags: { hasSome: keywords } })
+    orConditionsVideo.push({ semanticTopics: { hasSome: keywords } } as any)
+
+    const candidateVideos = await app.prisma.video.findMany({
+      where: {
+        reviewStatus: { in: ['approved', 'suggested'] },
+        publishedAt: { not: null },
+        OR: orConditionsVideo
+      },
+      select: {
+        id: true, title: true, description: true, cover: true, duration: true, tags: true,
+        viewsCount: true, likesCount: true, publishedAt: true,
+        // @ts-ignore（运行时 prisma 已 generate）
+        semanticSummary: true, semanticTopics: true,
+        author: { select: { id: true, username: true, nickname: true, avatar: true } }
+      } as any,
+      orderBy: [{ viewsCount: 'desc' }, { publishedAt: 'desc' }],
+      take: 24
+    })
+
+    // 4) 评分：tag/topic 命中权重高，标题命中次之，正文/描述命中再次
+    const scoreItem = (
+      fields: { title?: string; excerpt?: string; description?: string; tags?: string[]; semanticTopics?: string[]; semanticSummary?: string }
+    ): number => {
+      let s = 0
+      const title = (fields.title || '').toLowerCase()
+      const body = ((fields.excerpt || '') + ' ' + (fields.description || '') + ' ' + (fields.semanticSummary || '')).toLowerCase()
+      const tags = (fields.tags || []).map((t) => t.toLowerCase())
+      const topics = (fields.semanticTopics || []).map((t) => t.toLowerCase())
+      for (const kw of keywords) {
+        const k = kw.toLowerCase()
+        if (topics.includes(k)) s += 5
+        if (tags.includes(k)) s += 3
+        if (title.includes(k)) s += 2
+        if (body.includes(k)) s += 1
+      }
+      return s
+    }
+    const scoredPosts = candidatePosts.map((p) => ({ raw: p, s: scoreItem({ title: p.title, excerpt: p.excerpt, tags: p.tags || [] }) }))
+      .filter((p) => p.s > 0)
+      .sort((a, b) => b.s - a.s || ((b.raw.score || 0) - (a.raw.score || 0)))
+      .slice(0, 6)
+      .map((p) => ({
+        kind: 'post' as const,
+        id: p.raw.id, title: p.raw.title, excerpt: p.raw.excerpt, cover: p.raw.cover, category: p.raw.category,
+        tags: p.raw.tags, likesCount: p.raw.likesCount, viewsCount: p.raw.viewsCount,
+        publishedAt: p.raw.publishedAt, author: p.raw.author, matchScore: p.s
+      }))
+
+    const scoredVideos = candidateVideos.map((v: any) => ({
+      raw: v,
+      s: scoreItem({ title: v.title, description: v.description, tags: v.tags || [], semanticTopics: v.semanticTopics || [], semanticSummary: v.semanticSummary || '' })
+    }))
+      .filter((v: any) => v.s > 0)
+      .sort((a: any, b: any) => b.s - a.s || ((b.raw.viewsCount || 0) - (a.raw.viewsCount || 0)))
+      .slice(0, 6)
+      .map((v: any) => ({
+        kind: 'video' as const,
+        id: v.raw.id, title: v.raw.title, description: v.raw.description,
+        cover: v.raw.cover, duration: v.raw.duration, tags: v.raw.tags,
+        viewsCount: v.raw.viewsCount, likesCount: v.raw.likesCount, publishedAt: v.raw.publishedAt,
+        semanticSummary: v.raw.semanticSummary, semanticTopics: v.raw.semanticTopics,
+        author: v.raw.author, matchScore: v.s
+      }))
+
+    // 5) 写回节点缓存
+    const nextDoc = { ...cached, recommendations: { keywords, posts: scoredPosts, videos: scoredVideos, generatedAt: new Date().toISOString() } }
+    await app.prisma.learnNode.update({
+      where: { id },
+      data: { cachedContent: nextDoc, cachedContentAt: new Date() }
+    }).catch(() => undefined)
+
+    return { cached: false, keywords, posts: scoredPosts, videos: scoredVideos }
+  })
+
   // ── Widget 生成接口（根据 widgetType + widgetOutline 生成自包含 HTML + Teacher Actions）──
   app.post('/learn/nodes/:id/widget', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id

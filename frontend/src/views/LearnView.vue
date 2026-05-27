@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { AiApi, LearnApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -9,6 +10,7 @@ import MermaidBlock from '@/components/MermaidBlock.vue'
 
 const ui = useUiStore()
 const auth = useAuthStore()
+const router = useRouter()
 
 type ViewMode = 'chat' | 'tree' | 'study'
 type DisplayNodeType = 'main' | 'branch'
@@ -24,6 +26,9 @@ type StudyResource = {
   tag: string
   coverLabel?: string
   coverTone?: 'video-alt-1' | 'video-alt-2' | 'video-alt-3' | 'video-alt-4'
+  // 推荐功能填入：用于跳转到对应资源详情
+  id?: string
+  routeTo?: string
 }
 
 type StudySection = {
@@ -1062,6 +1067,94 @@ async function toggleDeepDiveAnswer(qIdx: number) {
     errNext.set(key, { loading: false, answer: '', expanded: true, error: String(err?.message || '生成失败') })
     deepDiveAnswerState.value = errNext
   }
+}
+
+// ──────── 节点推荐：社区帖子 + 视频（基于关键词匹配 + 视频语义） ────────
+const TONE_POOL: Array<NonNullable<StudyResource['coverTone']>> = ['video-alt-1', 'video-alt-2', 'video-alt-3', 'video-alt-4']
+const nodeRecommendLoading = ref<Set<string>>(new Set())
+const nodeRecommendError = ref<Map<string, string>>(new Map())
+
+function formatDuration(sec?: number | null): string {
+  if (!sec || sec <= 0) return ''
+  const m = Math.floor(sec / 60)
+  if (m >= 1) return `${m} 分钟`
+  return `${Math.max(1, Math.floor(sec))} 秒`
+}
+
+async function fetchNodeRecommendations(nodeId: string, options: { force?: boolean } = {}) {
+  if (nodeRecommendLoading.value.has(nodeId)) return
+  const next = new Set(nodeRecommendLoading.value)
+  next.add(nodeId)
+  nodeRecommendLoading.value = next
+  const errMap = new Map(nodeRecommendError.value)
+  errMap.delete(nodeId)
+  nodeRecommendError.value = errMap
+  try {
+    const res = await LearnApi.getNodeRecommendations(nodeId, { force: options.force })
+    const videos: StudyResource[] = (res.videos || []).map((v, idx) => ({
+      kind: 'video',
+      id: v.id,
+      routeTo: `/video/${v.id}`,
+      title: v.title,
+      author: v.author?.nickname || v.author?.username || '匿名',
+      meta: [formatDuration(v.duration), v.viewsCount ? `${v.viewsCount} 播放` : ''].filter(Boolean).join(' · '),
+      description: v.semanticSummary || v.description || '（视频语义摘要正在生成）',
+      tag: '视频',
+      coverLabel: (v.title || '').slice(0, 12),
+      coverTone: TONE_POOL[idx % TONE_POOL.length]
+    }))
+    const posts: StudyResource[] = (res.posts || []).map((p) => ({
+      kind: 'post',
+      id: p.id,
+      routeTo: `/post/${p.id}`,
+      title: p.title,
+      author: p.author?.nickname || p.author?.username || '匿名',
+      meta: p.viewsCount ? `${p.viewsCount} 阅读` : '',
+      description: p.excerpt || '',
+      tag: '帖子'
+    }))
+    // 把推荐结果合并到当前 doc，并写入缓存，确保切回这个节点时不重复请求
+    const cached = nodeContentCache.value.get(nodeId)
+    if (cached) {
+      cached.videos = videos
+      cached.posts = posts
+      nodeContentCache.value.set(nodeId, cached)
+    }
+    if (aiNodeDoc.value && currentStudyNode.value?.id === nodeId) {
+      aiNodeDoc.value = { ...aiNodeDoc.value, videos, posts }
+    }
+  } catch (err: any) {
+    const e = new Map(nodeRecommendError.value)
+    e.set(nodeId, String(err?.message || '推荐失败'))
+    nodeRecommendError.value = e
+  } finally {
+    const remove = new Set(nodeRecommendLoading.value)
+    remove.delete(nodeId)
+    nodeRecommendLoading.value = remove
+  }
+}
+
+// 进入新节点 + 内容已生成完 → 拉取推荐（仅在没有现成推荐时拉一次；force 走「换一批」）
+watch(() => aiNodeDoc.value?.summary, (summary) => {
+  if (!summary) return
+  const node = currentStudyNode.value
+  if (!node) return
+  // 简单判定：doc 已有 summary（M2 流程 final 阶段完成）且 doc.videos 为空时就拉一次
+  if ((aiNodeDoc.value?.videos?.length || 0) === 0 && (aiNodeDoc.value?.posts?.length || 0) === 0) {
+    fetchNodeRecommendations(node.id).catch(() => undefined)
+  }
+})
+
+function openRecommendation(item: StudyResource) {
+  if (!item.routeTo) return
+  // 用现有 router push；router 已通过 import 注入到组件
+  router.push(item.routeTo).catch(() => undefined)
+}
+
+async function refreshRecommendations() {
+  const node = currentStudyNode.value
+  if (!node) return
+  await fetchNodeRecommendations(node.id, { force: true })
 }
 
 // 代码块"解释"状态：每个 code block 一份缓存（annotated 版本 + loading）
@@ -3450,16 +3543,32 @@ onUnmounted(() => {
             <div class="learn-resource-group">
               <div class="learn-resource-group-head">
                 <div class="learn-side-label">视频推荐</div>
-                <div class="learn-resource-group-actions"><span>{{ studyDoc.videos.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+                <div class="learn-resource-group-actions">
+                  <span v-if="currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id)">推荐生成中…</span>
+                  <span v-else>{{ studyDoc.videos.length }} 个相关</span>
+                  <button class="learn-resource-refresh" :disabled="!!(currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id))" @click="refreshRecommendations()">换一批</button>
+                </div>
+              </div>
+              <div v-if="currentStudyNode && nodeRecommendError.get(currentStudyNode.id)" class="learn-resource-empty">
+                推荐获取失败：{{ nodeRecommendError.get(currentStudyNode.id) }}
+              </div>
+              <div v-else-if="!studyDoc.videos.length && currentStudyNode && !nodeRecommendLoading.has(currentStudyNode.id)" class="learn-resource-empty">
+                没有匹配的视频。可以发布相关视频后点「换一批」再试。
               </div>
               <div class="learn-resource-grid">
-                <div v-for="(item, index) in studyDoc.videos" :key="`video-${index}`" class="learn-resource-card">
+                <div
+                  v-for="(item, index) in studyDoc.videos"
+                  :key="`video-${item.id || index}`"
+                  class="learn-resource-card"
+                  :class="{ 'is-clickable': !!item.routeTo }"
+                  @click="openRecommendation(item)"
+                >
                   <div class="learn-resource-cover" :class="item.coverTone || 'video-alt-1'">{{ item.coverLabel || item.title }}</div>
                   <div class="learn-resource-body">
                     <div class="learn-resource-meta">
                       <span class="learn-resource-tag">{{ item.tag }}</span>
                       <span class="learn-resource-author">作者：{{ item.author }}</span>
-                      <span>{{ item.meta }}</span>
+                      <span v-if="item.meta">{{ item.meta }}</span>
                     </div>
                     <strong>{{ item.title }}</strong>
                     <p>{{ item.description }}</p>
@@ -3471,16 +3580,29 @@ onUnmounted(() => {
             <div class="learn-resource-group">
               <div class="learn-resource-group-head">
                 <div class="learn-side-label">帖子推荐</div>
-                <div class="learn-resource-group-actions"><span>{{ studyDoc.posts.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+                <div class="learn-resource-group-actions">
+                  <span v-if="currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id)">推荐生成中…</span>
+                  <span v-else>{{ studyDoc.posts.length }} 个相关</span>
+                  <button class="learn-resource-refresh" :disabled="!!(currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id))" @click="refreshRecommendations()">换一批</button>
+                </div>
+              </div>
+              <div v-if="!studyDoc.posts.length && currentStudyNode && !nodeRecommendLoading.has(currentStudyNode.id) && !nodeRecommendError.get(currentStudyNode.id)" class="learn-resource-empty">
+                没有匹配的帖子。可以发布相关内容后点「换一批」再试。
               </div>
               <div class="learn-resource-grid">
-                <div v-for="(item, index) in studyDoc.posts" :key="`post-${index}`" class="learn-resource-card">
+                <div
+                  v-for="(item, index) in studyDoc.posts"
+                  :key="`post-${item.id || index}`"
+                  class="learn-resource-card"
+                  :class="{ 'is-clickable': !!item.routeTo }"
+                  @click="openRecommendation(item)"
+                >
                   <div class="learn-resource-post-badge">帖</div>
                   <div class="learn-resource-body">
                     <div class="learn-resource-meta">
                       <span class="learn-resource-tag">{{ item.tag }}</span>
                       <span class="learn-resource-author">作者：{{ item.author }}</span>
-                      <span>{{ item.meta }}</span>
+                      <span v-if="item.meta">{{ item.meta }}</span>
                     </div>
                     <strong>{{ item.title }}</strong>
                     <p>{{ item.description }}</p>
@@ -5052,7 +5174,19 @@ onUnmounted(() => {
 .learn-resource-group-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .learn-resource-group-actions { display: flex; align-items: center; gap: 8px; color: var(--tx3); font-size: 10.5px; }
 .learn-resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.learn-resource-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.028); border: 0.5px solid rgba(255,255,255,.05); }
+.learn-resource-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.028); border: 0.5px solid rgba(255,255,255,.05); transition: background 0.15s, transform 0.15s; }
+.learn-resource-card.is-clickable { cursor: pointer; }
+.learn-resource-card.is-clickable:hover { background: rgba(255,255,255,.05); transform: translateY(-1px); }
+.learn-resource-empty {
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.02);
+  border: 0.5px dashed rgba(255,255,255,.08);
+  font-size: 12.5px;
+  color: var(--tx3, rgba(255,255,255,0.55));
+  margin: 6px 0 0;
+}
+.learn-resource-refresh:disabled { opacity: 0.5; cursor: wait; }
 .learn-resource-cover { width: 96px; height: 62px; border-radius: 10px; flex-shrink: 0; display: flex; align-items: flex-end; justify-content: flex-start; padding: 10px; color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; white-space: pre-line; }
 .learn-resource-cover.video-alt-1 { background: linear-gradient(135deg, #273861, #192238); }
 .learn-resource-cover.video-alt-2 { background: linear-gradient(135deg, #553522, #2d1f18); }

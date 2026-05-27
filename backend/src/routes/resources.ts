@@ -854,6 +854,21 @@ export function registerResourceRoutes(app: FastifyInstance) {
   })
 
   // ── AI 生成章节草稿（基于标题/简介/时长，由作者审阅后保存） ──────────────────
+  // ── 语义信息：作者或管理员可手动重新生成（视频上传时已自动触发一次） ──
+  app.post('/videos/:id/semantic/regenerate', { preHandler: app.authenticate }, async (req) => {
+    const { id } = req.params as { id: string }
+    const v = await app.prisma.video.findUnique({ where: { id }, select: { authorId: true } })
+    if (!v) throw app.httpErrors.notFound()
+    const me = await app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { role: true } })
+    const isAuthor = v.authorId === req.user!.sub
+    const isAdmin = me?.role === 'ADMIN'
+    if (!isAuthor && !isAdmin) throw app.httpErrors.forbidden('仅作者或管理员可重新生成视频语义')
+    const { generateVideoSemantic } = await import('../services/video-semantic.js')
+    const result = await generateVideoSemantic({ prisma: app.prisma, videoId: id, triggeredByUserId: req.user!.sub })
+    if (!result) throw app.httpErrors.badGateway('AI 语义生成失败，请稍后重试')
+    return { ok: true, summary: result.summary, topics: result.topics }
+  })
+
   app.post('/videos/:id/ai-chapters', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const v = await app.prisma.video.findUnique({
@@ -1300,6 +1315,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
         app.log.warn({ err, videoId: video.id }, '入队转码任务失败，视频仍可用原画质播放')
       }
     }
+    // 后台触发语义信息生成（不依赖 ASR；纯基于元数据 + AI 推断）；失败不影响发布
+    void (async () => {
+      try {
+        const { generateVideoSemantic } = await import('../services/video-semantic.js')
+        await generateVideoSemantic({ prisma: app.prisma, videoId: video.id, triggeredByUserId: req.user!.sub })
+      } catch (err) {
+        app.log.warn({ err, videoId: video.id }, '视频语义信息生成失败，可稍后由作者手动触发')
+      }
+    })()
     await createPendingProjection(app, {
       sourceType: 'video',
       sourceId: video.id,
