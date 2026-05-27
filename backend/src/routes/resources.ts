@@ -4,6 +4,16 @@ import { rateLimitCheck } from '../db/redis.js'
 import { publishTrackEvent } from '../services/community-events.js'
 import { getIdeaRuntime } from '../services/idea-runtime.js'
 import { publishGlobalRealtimeEvent } from './ws.js'
+import {
+  isPurchasableType,
+  loadResourceForPurchase,
+  loadUserPurchaseSet,
+  checkResourceAccess,
+  purchaseResource,
+  applyPurchaseGate,
+  PURCHASABLE_RESOURCE_TYPES,
+  type PurchasableResourceType,
+} from '../services/resource-purchase.js'
 
 export const IdeaCommentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -163,7 +173,7 @@ async function buildToolReviewPayload(app: FastifyInstance, toolId: string, curr
 }
 
 export function registerResourceRoutes(app: FastifyInstance) {
-  app.get('/models', async (req) => {
+  app.get('/models', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
     const approvedIds = await loadApprovedResourceIds(app, 'model')
@@ -187,6 +197,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const purchasedSet = await loadUserPurchaseSet(app.prisma, req.user?.sub, 'model', items.map((i: any) => i.id))
+
     return {
       total,
       page: q.page,
@@ -208,6 +220,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         rewardsCount: model.rewardsCount,
         rewardPoints: model.rewardPoints,
         rewardAmount: Number(model.rewardAmount),
+        pricing: (model as any).pricing ?? 'free',
+        price: Number((model as any).price ?? 0),
+        isPurchased: purchasedSet.has(model.id),
         createdAt: model.createdAt,
         updatedAt: model.updatedAt,
         author: normalizeAuthor(model.author)
@@ -225,7 +240,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const isPreview = (req.query as Record<string, string>).preview === '1'
     if (!isOwner && !isPreview) await ensureResourceVisible(app, 'model', model.id)
 
-    return {
+    const pricing = (model as any).pricing ?? 'free'
+    const price = Number((model as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: model.id, type: 'model', authorId: model.authorId, pricing, price },
+      viewerId: req.user?.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+
+    const dto: any = {
       id: model.id,
       name: model.name,
       displayName: model.displayName,
@@ -241,6 +264,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       rewardsCount: model.rewardsCount,
       rewardPoints: model.rewardPoints,
       rewardAmount: Number(model.rewardAmount),
+      pricing, price,
       files: model.files,
       benchmarks: model.benchmarks,
       providers: ['DeepSeek API', 'vLLM', 'TGI', 'Ollama'],
@@ -253,10 +277,24 @@ export function registerResourceRoutes(app: FastifyInstance) {
       createdAt: model.createdAt,
       updatedAt: model.updatedAt
     }
+    // 付费未购：清空下载/仓库相关字段，由前端按 locked 状态展示购买入口
+    return applyPurchaseGate(dto, access, ['repoUrl', 'files', 'paper'])
   })
 
   app.post('/models/:id/download', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
+    const model = await app.prisma.model.findUnique({ where: { id }, select: { id: true, authorId: true, pricing: true, price: true } as any })
+    if (!model) throw app.httpErrors.notFound()
+    const pricing = (model as any).pricing ?? 'free'
+    const price = Number((model as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: model.id, type: 'model', authorId: model.authorId, pricing, price },
+      viewerId: req.user!.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    if (!access.hasAccess) {
+      throw app.httpErrors.forbidden('该模型为付费资源，请先购买后再下载')
+    }
     await app.prisma.model.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
     void publishTrackEvent({
       eventName: 'resource.downloaded',
@@ -267,7 +305,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return { url: `/uploads/models/${id}.tar.gz` }
   })
 
-  app.get('/datasets', async (req) => {
+  app.get('/datasets', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
     const approvedIds = await loadApprovedResourceIds(app, 'dataset')
@@ -290,6 +328,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const purchasedSet = await loadUserPurchaseSet(app.prisma, req.user?.sub, 'dataset', items.map((i: any) => i.id))
+
     return {
       total,
       page: q.page,
@@ -309,6 +349,9 @@ export function registerResourceRoutes(app: FastifyInstance) {
         rewardsCount: dataset.rewardsCount,
         rewardPoints: dataset.rewardPoints,
         rewardAmount: Number(dataset.rewardAmount),
+        pricing: (dataset as any).pricing ?? 'free',
+        price: Number((dataset as any).price ?? 0),
+        isPurchased: purchasedSet.has(dataset.id),
         createdAt: dataset.createdAt,
         updatedAt: dataset.updatedAt,
         author: normalizeAuthor(dataset.author)
@@ -326,7 +369,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const isPreview = (req.query as Record<string, string>).preview === '1'
     if (!isOwner && !isPreview) await ensureResourceVisible(app, 'dataset', dataset.id)
     const fields = inferDatasetFields(dataset.tags)
-    return {
+    const pricing = (dataset as any).pricing ?? 'free'
+    const price = Number((dataset as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: dataset.id, type: 'dataset', authorId: dataset.authorId, pricing, price },
+      viewerId: req.user?.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    const dto: any = {
       id: dataset.id,
       name: dataset.name,
       description: dataset.description,
@@ -341,6 +391,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       rewardsCount: dataset.rewardsCount,
       rewardPoints: dataset.rewardPoints,
       rewardAmount: Number(dataset.rewardAmount),
+      pricing, price,
       fields,
       previewRows: [
         Object.fromEntries(fields.map((field, index) => [field, index === 0 ? '示例值' : `${field}-sample`])),
@@ -355,6 +406,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
       createdAt: dataset.createdAt,
       updatedAt: dataset.updatedAt
     }
+    // 付费未购：隐藏下载 url + previewRows + files
+    return applyPurchaseGate(dto, access, ['url', 'previewRows', 'files'])
   })
 
   app.get('/tools/categories', async () => {
@@ -366,7 +419,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return rows.map((row: (typeof rows)[number]) => ({ key: row.category, name: row.category, count: Number(row.count) }))
   })
 
-  app.get('/tools', async (req) => {
+  app.get('/tools', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = { status: 'published' }
     // 工具可见性以 Tool.status 为唯一真源：
@@ -394,29 +447,40 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const purchasedSet = await loadUserPurchaseSet(app.prisma, req.user?.sub, 'tool', items.map((i: any) => i.id))
+
     return {
       total,
       page: q.page,
       pageSize: q.pageSize,
       hasMore: q.page * q.pageSize < total,
-      items: items.map((tool: (typeof items)[number]) => ({
-        id: tool.id,
-        name: tool.name,
-        slug: tool.slug,
-        tagline: tool.tagline,
-        description: tool.description,
-        category: tool.category,
-        pricing: tool.pricing,
-        url: tool.url,
-        stars: tool.stars,
-        reviews: tool.reviewsCount,
-        rewardsCount: tool.rewardsCount,
-        rewardPoints: tool.rewardPoints,
-        rewardAmount: Number(tool.rewardAmount),
-        tags: tool.tags,
-        cover: tool.cover,
-        icon: tool.icon
-      }))
+      items: items.map((tool: (typeof items)[number]) => {
+        const price = Number((tool as any).price ?? 0)
+        const isPurchased = purchasedSet.has(tool.id)
+        const isPaid = tool.pricing !== 'free' && price > 0
+        return {
+          id: tool.id,
+          name: tool.name,
+          slug: tool.slug,
+          tagline: tool.tagline,
+          description: tool.description,
+          category: tool.category,
+          pricing: tool.pricing,
+          price,
+          // 列表不直接给跳转 url，避免付费工具被无购买地刷取
+          url: isPaid && !isPurchased ? null : tool.url,
+          isPurchased,
+          isPaid,
+          stars: tool.stars,
+          reviews: tool.reviewsCount,
+          rewardsCount: tool.rewardsCount,
+          rewardPoints: tool.rewardPoints,
+          rewardAmount: Number(tool.rewardAmount),
+          tags: tool.tags,
+          cover: tool.cover,
+          icon: tool.icon
+        }
+      })
     }
   })
 
@@ -440,7 +504,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
       throw app.httpErrors.notFound()
     }
     const reviewPayload = await buildToolReviewPayload(app, tool.id)
-    return {
+    const price = Number((tool as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: tool.id, type: 'tool', authorId: tool.authorId || '', pricing: tool.pricing, price },
+      viewerId: req.user?.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    const dto: any = {
       id: tool.id,
       name: tool.name,
       slug: tool.slug,
@@ -448,6 +518,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       description: tool.description,
       category: tool.category,
       pricing: tool.pricing,
+      price,
       url: tool.url,
       stars: tool.stars,
       reviews: tool.reviewsCount,
@@ -461,6 +532,8 @@ export function registerResourceRoutes(app: FastifyInstance) {
       reviewSummary: reviewPayload.summary,
       reviewsList: reviewPayload.items
     }
+    // 付费未购：隐藏工具跳转 URL；其它详情/评测保留以便用户做购买决策
+    return applyPurchaseGate(dto, access, ['url'])
   })
 
   app.get('/tools/:id/reviews', async (req) => {
@@ -500,7 +573,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
     return buildToolReviewPayload(app, tool.id, req.user!.sub)
   })
 
-  app.get('/skills', async (req) => {
+  app.get('/skills', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
     const approvedIds = await loadApprovedResourceIds(app, 'skill')
@@ -523,28 +596,40 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const purchasedSet = await loadUserPurchaseSet(app.prisma, req.user?.sub, 'skill', items.map((i: any) => i.id))
+
     return {
       total,
       page: q.page,
       pageSize: q.pageSize,
       hasMore: q.page * q.pageSize < total,
-      items: items.map((skill: (typeof items)[number]) => ({
-        id: skill.id,
-        name: skill.name,
-        description: skill.description,
-        category: skill.category,
-        tags: skill.tags,
-        prompt: skill.prompt,
-        examples: toStringArray(skill.examples),
-        downloads: skill.downloadsCount,
-        likes: skill.likesCount,
-        rewardsCount: skill.rewardsCount,
-        rewardPoints: skill.rewardPoints,
-        rewardAmount: Number(skill.rewardAmount),
-        createdAt: skill.createdAt,
-        updatedAt: skill.updatedAt,
-        author: normalizeAuthor(skill.author)
-      }))
+      items: items.map((skill: (typeof items)[number]) => {
+        const pricing = (skill as any).pricing ?? 'free'
+        const price = Number((skill as any).price ?? 0)
+        const isPurchased = purchasedSet.has(skill.id)
+        const isPaid = pricing !== 'free' && price > 0
+        return {
+          id: skill.id,
+          name: skill.name,
+          description: skill.description,
+          category: skill.category,
+          tags: skill.tags,
+          // 付费 + 未购：列表预览也不返回核心内容
+          prompt: isPaid && !isPurchased ? null : skill.prompt,
+          examples: isPaid && !isPurchased ? [] : toStringArray(skill.examples),
+          downloads: skill.downloadsCount,
+          likes: skill.likesCount,
+          rewardsCount: skill.rewardsCount,
+          rewardPoints: skill.rewardPoints,
+          rewardAmount: Number(skill.rewardAmount),
+          pricing, price,
+          isPurchased,
+          isPaid,
+          createdAt: skill.createdAt,
+          updatedAt: skill.updatedAt,
+          author: normalizeAuthor(skill.author)
+        }
+      })
     }
   })
 
@@ -557,7 +642,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const isOwner = req.user?.sub === skill.authorId
     const isPreview = (req.query as Record<string, string>).preview === '1'
     if (!isOwner && !isPreview) await ensureResourceVisible(app, 'skill', skill.id)
-    return {
+    const pricing = (skill as any).pricing ?? 'free'
+    const price = Number((skill as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: skill.id, type: 'skill', authorId: skill.authorId, pricing, price },
+      viewerId: req.user?.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    const dto: any = {
       id: skill.id,
       name: skill.name,
       description: skill.description,
@@ -570,6 +662,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       rewardsCount: skill.rewardsCount,
       rewardPoints: skill.rewardPoints,
       rewardAmount: Number(skill.rewardAmount),
+      pricing, price,
       relatedImports: inferSkillImports(skill.category, skill.tags),
       files: [
         { name: 'SKILL.md', size: '8 KB' },
@@ -580,9 +673,11 @@ export function registerResourceRoutes(app: FastifyInstance) {
       createdAt: skill.createdAt,
       updatedAt: skill.updatedAt
     }
+    // 付费未购：技能的 prompt/examples/relatedImports 是核心内容
+    return applyPurchaseGate(dto, access, ['prompt', 'examples', 'relatedImports', 'files'])
   })
 
-  app.get('/mcp', async (req) => {
+  app.get('/mcp', { preHandler: app.optionalAuth }, async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
     const where: any = {}
     const approvedIds = await loadApprovedResourceIds(app, 'mcp')
@@ -604,26 +699,38 @@ export function registerResourceRoutes(app: FastifyInstance) {
       })
     ])
 
+    const purchasedSet = await loadUserPurchaseSet(app.prisma, req.user?.sub, 'mcp', items.map((i: any) => i.id))
+
     return {
       total,
       page: q.page,
       pageSize: q.pageSize,
       hasMore: q.page * q.pageSize < total,
-      items: items.map((server: (typeof items)[number]) => ({
-        id: server.id,
-        name: server.name,
-        slug: server.slug,
-        description: server.description,
-        url: server.url,
-        capabilities: server.capabilities,
-        tags: server.tags,
-        status: server.status,
-        rewardsCount: server.rewardsCount,
-        rewardPoints: server.rewardPoints,
-        rewardAmount: Number(server.rewardAmount),
-        createdAt: server.createdAt,
-        updatedAt: server.updatedAt
-      }))
+      items: items.map((server: (typeof items)[number]) => {
+        const pricing = (server as any).pricing ?? 'free'
+        const price = Number((server as any).price ?? 0)
+        const isPurchased = purchasedSet.has(server.id)
+        const isPaid = pricing !== 'free' && price > 0
+        return {
+          id: server.id,
+          name: server.name,
+          slug: server.slug,
+          description: server.description,
+          // 付费 + 未购：列表不直接给 url，避免被刷
+          url: isPaid && !isPurchased ? null : server.url,
+          capabilities: server.capabilities,
+          tags: server.tags,
+          status: server.status,
+          rewardsCount: server.rewardsCount,
+          rewardPoints: server.rewardPoints,
+          rewardAmount: Number(server.rewardAmount),
+          pricing, price,
+          isPurchased,
+          isPaid,
+          createdAt: server.createdAt,
+          updatedAt: server.updatedAt
+        }
+      })
     }
   })
 
@@ -636,7 +743,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
     const isOwner = req.user?.sub === server.authorId
     const isPreview = (req.query as Record<string, string>).preview === '1'
     if (!isOwner && !isPreview) await ensureResourceVisible(app, 'mcp', server.id)
-    return {
+    const pricing = (server as any).pricing ?? 'free'
+    const price = Number((server as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: server.id, type: 'mcp', authorId: server.authorId, pricing, price },
+      viewerId: req.user?.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    const dto: any = {
       id: server.id,
       name: server.name,
       slug: server.slug,
@@ -648,12 +762,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
       rewardsCount: server.rewardsCount,
       rewardPoints: server.rewardPoints,
       rewardAmount: Number(server.rewardAmount),
+      pricing, price,
       installCommand: server.url || `npx ${server.slug}`,
       related: inferMcpRelated(server.capabilities),
       author: normalizeAuthor(server.author),
       createdAt: server.createdAt,
       updatedAt: server.updatedAt
     }
+    // 付费未购：MCP 的 url 与 installCommand 是真正的接入入口
+    return applyPurchaseGate(dto, access, ['url', 'installCommand'])
   })
 
   app.get('/videos', async (req) => {
@@ -1051,9 +1168,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
       repoUrl: z.string().url().optional(),
       modality: z.string().optional(),
       tags: z.array(z.string()).default([]),
+      pricing: z.enum(['free', 'paid']).default('free'),
+      price: z.number().min(0).max(99999).multipleOf(0.01).default(0),
     }).parse(req.body)
+    if (body.pricing !== 'free' && body.price <= 0) {
+      throw app.httpErrors.badRequest('付费资源必须设置价格 > 0')
+    }
     const model = await app.prisma.model.create({
-      data: { ...body, authorId: req.user!.sub }
+      data: { ...body, authorId: req.user!.sub } as any
     })
     await createPendingProjection(app, {
       sourceType: 'model',
@@ -1091,9 +1213,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
       format: z.string().optional(),
       license: z.string().default('CC-BY-4.0'),
       tags: z.array(z.string()).default([]),
+      pricing: z.enum(['free', 'paid']).default('free'),
+      price: z.number().min(0).max(99999).multipleOf(0.01).default(0),
     }).parse(req.body)
+    if (body.pricing !== 'free' && body.price <= 0) {
+      throw app.httpErrors.badRequest('付费资源必须设置价格 > 0')
+    }
     const dataset = await app.prisma.dataset.create({
-      data: { ...body, authorId: req.user!.sub }
+      data: { ...body, authorId: req.user!.sub } as any
     })
     await createPendingProjection(app, {
       sourceType: 'dataset',
@@ -1129,9 +1256,14 @@ export function registerResourceRoutes(app: FastifyInstance) {
       prompt: z.string().optional(),
       examples: z.array(z.string()).default([]),
       tags: z.array(z.string()).default([]),
+      pricing: z.enum(['free', 'paid']).default('free'),
+      price: z.number().min(0).max(99999).multipleOf(0.01).default(0),
     }).parse(req.body)
+    if (body.pricing !== 'free' && body.price <= 0) {
+      throw app.httpErrors.badRequest('付费资源必须设置价格 > 0')
+    }
     const skill = await app.prisma.skill.create({
-      data: { ...body, authorId: req.user!.sub }
+      data: { ...body, authorId: req.user!.sub } as any
     })
     await createPendingProjection(app, {
       sourceType: 'skill',
@@ -1148,9 +1280,20 @@ export function registerResourceRoutes(app: FastifyInstance) {
   // ── 使用 Skill（下载计数）────────────────────────────────────────────────
   app.post('/skills/:id/use', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
+    const skill = await app.prisma.skill.findUnique({ where: { id }, select: { id: true, authorId: true, prompt: true, examples: true, pricing: true, price: true } as any })
+    if (!skill) throw app.httpErrors.notFound()
+    const pricing = (skill as any).pricing ?? 'free'
+    const price = Number((skill as any).price ?? 0)
+    const access = await checkResourceAccess(app.prisma, {
+      resource: { id: skill.id, type: 'skill', authorId: skill.authorId, pricing, price },
+      viewerId: req.user!.sub,
+      viewerRole: (req.user as any)?.role,
+    })
+    if (!access.hasAccess) {
+      throw app.httpErrors.forbidden('该 Skill 为付费资源，请先购买后再使用')
+    }
     await app.prisma.skill.update({ where: { id }, data: { downloadsCount: { increment: 1 } } })
-    const skill = await app.prisma.skill.findUnique({ where: { id } })
-    return { prompt: skill?.prompt, examples: skill?.examples }
+    return { prompt: skill.prompt, examples: skill.examples }
   })
 
   // ── 点赞 Skill ────────────────────────────────────────────────────────────
@@ -1177,12 +1320,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
       url: z.string().url().optional(),
       capabilities: z.array(z.string()).default([]),
       tags: z.array(z.string()).default([]),
+      pricing: z.enum(['free', 'paid']).default('free'),
+      price: z.number().min(0).max(99999).multipleOf(0.01).default(0),
     }).parse(req.body)
+    if (body.pricing !== 'free' && body.price <= 0) {
+      throw app.httpErrors.badRequest('付费资源必须设置价格 > 0')
+    }
     // 生成唯一 slug：优先使用用户提供的，否则从 name 生成，并追加随机后缀避免冲突
     const baseSlug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mcp'
     const slug = `${baseSlug}-${Date.now().toString(36)}`
     const server = await app.prisma.mcpServer.create({
-      data: { ...body, slug, authorId: req.user!.sub }
+      data: { ...body, slug, authorId: req.user!.sub } as any
     })
     await createPendingProjection(app, {
       sourceType: 'mcp',
@@ -1205,11 +1353,15 @@ export function registerResourceRoutes(app: FastifyInstance) {
       description: z.string().max(5000),
       category: z.string().default('general'),
       pricing: z.enum(['free', 'freemium', 'paid']).default('free'),
+      price: z.number().min(0).max(99999).multipleOf(0.01).default(0),
       url: z.string().url(),
       tags: z.array(z.string()).default([]),
       cover: z.string().optional(),
       icon: z.string().optional(),
     }).parse(req.body)
+    if (body.pricing === 'paid' && body.price <= 0) {
+      throw app.httpErrors.badRequest('付费工具必须设置价格 > 0')
+    }
     // 生成唯一 slug
     const baseSlug = body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tool'
     const slug = `${baseSlug}-${Date.now().toString(36)}`
@@ -1989,6 +2141,73 @@ export function registerResourceRoutes(app: FastifyInstance) {
     if (body.containerEnv !== undefined) data.containerEnv = body.containerEnv
     await app.prisma.idea.update({ where: { id }, data })
     return { ok: true }
+  })
+
+  // ── 通用资源购买 ───────────────────────────────────────────────────────────
+  // POST /resources/:type/:id/purchase  type ∈ model|dataset|skill|mcp|tool
+  // 即时结算（与 reward 投币一致，无 7 天冻结）。已购则幂等返回。
+  app.post('/resources/:type/:id/purchase', { preHandler: app.authenticate }, async (req) => {
+    const params = req.params as { type: string; id: string }
+    if (!isPurchasableType(params.type)) {
+      throw app.httpErrors.badRequest(`不支持的资源类型：${params.type}，仅支持 ${PURCHASABLE_RESOURCE_TYPES.join('/')}`)
+    }
+    const resource = await loadResourceForPurchase(app.prisma, params.type, params.id)
+    if (!resource) throw app.httpErrors.notFound('资源不存在')
+    if (resource.pricing === 'free' || resource.price <= 0) {
+      throw app.httpErrors.badRequest('该资源为免费资源，无需购买')
+    }
+    if (!resource.authorId) {
+      throw app.httpErrors.badRequest('该资源没有作者，无法购买')
+    }
+
+    let result
+    try {
+      result = await app.prisma.$transaction((tx) => purchaseResource(tx, { resource, buyerId: req.user!.sub }))
+    } catch (e: any) {
+      if (e?.code === 'INSUFFICIENT_BALANCE') throw app.httpErrors.badRequest(e.message)
+      if (e?.code === 'SELF_PURCHASE') throw app.httpErrors.badRequest(e.message)
+      if (e?.code === 'NOT_PAID') throw app.httpErrors.badRequest(e.message)
+      throw e
+    }
+
+    if (result.isNewPurchase) {
+      void publishTrackEvent({
+        eventName: 'resource.purchased' as any,
+        category: 'resource',
+        userId: req.user!.sub,
+        properties: { resourceType: resource.type, resourceId: resource.id, amount: result.amount, sellerId: resource.authorId },
+      })
+      // 通知作者
+      await app.prisma.notification.create({
+        data: {
+          userId: resource.authorId,
+          type: 'SYSTEM' as any,
+          title: `新付费购买 💰`,
+          body: `《${resource.title}》获得新的购买，收入 ¥${result.amount.toFixed(2)}（已入账可提现）`,
+          refUrl: `/${resource.type === 'mcp' ? 'mcp' : resource.type + 's'}/${resource.id}`,
+          metadata: { resourceType: resource.type, resourceId: resource.id, amount: result.amount } as any,
+        },
+      }).catch(() => undefined)
+    }
+
+    return {
+      ok: true,
+      purchaseId: result.purchaseId,
+      amount: result.amount,
+      isNewPurchase: result.isNewPurchase,
+      message: result.isNewPurchase ? '购买成功' : '你已购买过该资源',
+    }
+  })
+
+  // 查询当前用户的购买状态（轻量查询，前端在详情/列表外的场景使用）
+  app.get('/resources/:type/:id/purchase-status', { preHandler: app.optionalAuth }, async (req) => {
+    const params = req.params as { type: string; id: string }
+    if (!isPurchasableType(params.type)) {
+      throw app.httpErrors.badRequest(`不支持的资源类型：${params.type}`)
+    }
+    if (!req.user?.sub) return { isPurchased: false }
+    const set = await loadUserPurchaseSet(app.prisma, req.user.sub, params.type, [params.id])
+    return { isPurchased: set.has(params.id) }
   })
 
 }

@@ -602,6 +602,9 @@ model Model {
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
   files       Json?
   benchmarks  Json?
+  // 付费：free | paid（pricing 与 price 与 Column 字段语义保持一致）
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -625,6 +628,9 @@ model Dataset {
   rewardsCount Int @default(0)
   rewardPoints Int @default(0)
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -640,7 +646,8 @@ model Tool {
   tagline      String?
   description  String
   category     String
-  pricing      String   @default("free")
+  pricing      String   @default("free")  // free | freemium | paid
+  price        Decimal  @default(0) @db.Decimal(10,2)
   url          String
   stars        Int      @default(0)
   reviewsCount Int      @default(0)
@@ -797,6 +804,9 @@ model Skill {
   rewardsCount Int     @default(0)
   rewardPoints Int     @default(0)
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -817,6 +827,9 @@ model McpServer {
   rewardsCount Int      @default(0)
   rewardPoints Int      @default(0)
   rewardAmount Decimal  @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing      String   @default("free")
+  price        Decimal  @default(0) @db.Decimal(10,2)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -1446,16 +1459,22 @@ model ColumnSubscriptionPayout {
 }
 
 // ===== Resource Purchase =====
+// 单次购买（model/dataset/skill/mcp/tool）：付款即时结算给作者（与 reward 投币一致）
+// 唯一约束保证幂等：同一用户对同一资源只会有 1 条记录，前端可拿来做 isPurchased 判断
 model ResourcePurchase {
-  id           String   @id @default(cuid())
-  userId       String
-  resourceId   String
-  resourceType String
-  amount       Decimal  @db.Decimal(10,2)
-  createdAt    DateTime @default(now())
-  user         User     @relation(fields: [userId], references: [id])
+  id            String   @id @default(cuid())
+  userId        String
+  resourceId    String
+  resourceType  String   // model | dataset | skill | mcp | tool
+  sellerId      String?  // 作者 ID（便于审计/反查）
+  amount        Decimal  @db.Decimal(10,2)
+  transactionId String?  // 买家 BUY Transaction
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id])
   @@unique([userId, resourceId, resourceType])
   @@index([userId])
+  @@index([resourceType, resourceId])
+  @@index([sellerId])
 }
 
 
