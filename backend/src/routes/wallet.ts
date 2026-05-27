@@ -229,6 +229,12 @@ export function registerWalletRoutes(app: FastifyInstance) {
 
   // ── 钱包余额 ──────────────────────────────────────────────────────────────
   app.get('/wallet/balance', { preHandler: app.authenticate }, async (req) => {
+    // 懒释放：本人名下任何已到期的付费专栏冻结收入，在查询余额时一并解锁
+    try {
+      const { releaseDueColumnPayouts } = await import('../services/column-subscription-settlement.js')
+      await releaseDueColumnPayouts(app.prisma, { sellerId: req.user!.sub, limit: 50 })
+    } catch { /* lazy release best-effort，失败不影响余额查询 */ }
+
     let wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
     if (!wallet) {
       wallet = await app.prisma.wallet.create({ data: { userId: req.user!.sub } })
@@ -1634,5 +1640,61 @@ export function registerWalletRoutes(app: FastifyInstance) {
         updatedAt: o.updatedAt,
       }))
     }
+  })
+
+  // ── 付费专栏：我的订阅 + 收入冻结列表 ───────────────────────────────────
+  app.get('/wallet/column-subscriptions', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const [subscriptions, payouts] = await Promise.all([
+      (app.prisma as any).columnSubscription.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { column: { select: { id: true, title: true, cover: true, pricing: true, price: true, authorId: true } } },
+      }),
+      (app.prisma as any).columnSubscriptionPayout.findMany({
+        where: { sellerId: userId },
+        orderBy: { freezeUntil: 'desc' },
+        take: 100,
+        include: { column: { select: { id: true, title: true } } },
+      }),
+    ])
+    return {
+      subscriptions: (subscriptions as any[]).map((s) => ({
+        id: s.id,
+        columnId: s.columnId,
+        columnTitle: s.column?.title,
+        columnCover: s.column?.cover,
+        pricing: s.column?.pricing,
+        price: s.column?.price ? Number(s.column.price) : 0,
+        expiresAt: s.expiresAt,
+        lastPaidAt: s.lastPaidAt,
+        isActive: !s.expiresAt || new Date(s.expiresAt) > new Date(),
+        createdAt: s.createdAt,
+      })),
+      payouts: (payouts as any[]).map((p) => ({
+        id: p.id,
+        columnId: p.columnId,
+        columnTitle: p.column?.title,
+        amount: Number(p.amount),
+        months: p.months,
+        status: p.status,
+        freezeUntil: p.freezeUntil,
+        releasedAt: p.releasedAt,
+        createdAt: p.createdAt,
+      })),
+    }
+  })
+
+  // ── 管理员：手动触发到期专栏付款释放（兜底，正常由 /wallet/balance 懒触发） ─
+  app.post('/admin/column-payouts/release', { preHandler: app.authenticate }, async (req) => {
+    if (!ensureAdmin(req.user as any)) throw app.httpErrors.forbidden('需要管理员权限')
+    const body = z.object({
+      sellerId: z.string().optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    }).parse(req.body || {})
+    const { releaseDueColumnPayouts } = await import('../services/column-subscription-settlement.js')
+    const result = await releaseDueColumnPayouts(app.prisma, body)
+    return { ok: true, ...result }
   })
 }

@@ -177,9 +177,51 @@ export function registerPostRoutes(app: FastifyInstance) {
       throw app.httpErrors.notFound()
     }
 
-    app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    // 付费专栏内的帖子：未订阅用户只能看到元信息，正文 / 投币区不返回
+    let columnAccess: { hasAccess: boolean; reason: string; column?: { id: string; title: string; pricing: string; price: number; subscriptionPlans: any } } | null = null
+    if (!isOwner && !isPreview && post.category && post.category.startsWith('column:')) {
+      const columnId = post.category.slice('column:'.length)
+      const col = await app.prisma.column.findUnique({ where: { id: columnId } })
+      if (col && col.pricing !== 'free') {
+        const { checkColumnAccess, resolveSubscriptionPlans } = await import('../services/column-subscription-settlement.js')
+        const access = await checkColumnAccess(app.prisma, {
+          columnId: col.id,
+          pricing: col.pricing,
+          authorId: col.authorId,
+          viewerId: req.user?.sub,
+          viewerRole: (req.user as any)?.role,
+        })
+        columnAccess = {
+          hasAccess: access.hasAccess,
+          reason: access.reason,
+          column: {
+            id: col.id,
+            title: col.title,
+            pricing: col.pricing,
+            price: Number(col.price),
+            subscriptionPlans: resolveSubscriptionPlans((col as any).subscriptionPlans, Number(col.price)),
+          },
+        }
+      }
+    }
+
+    // 只有有访问权才计入阅读数，避免 paywall 撞墙也计 +1
+    if (!columnAccess || columnAccess.hasAccess) {
+      app.prisma.post.update({ where: { id }, data: { viewsCount: { increment: 1 } } }).catch(() => undefined)
+    }
 
     const dto = postToDto(post) as any
+    if (columnAccess && !columnAccess.hasAccess) {
+      // 撞 paywall：只保留摘要 + 封面 + 标题 + 作者，删除正文
+      dto.contentMarkdown = ''
+      dto.contentHtml = ''
+      dto.locked = true
+      dto.lockReason = 'paid_column'
+      dto.column = columnAccess.column
+    } else if (columnAccess) {
+      dto.locked = false
+      dto.column = columnAccess.column
+    }
     if (dto.author) {
       const [authorLikes, publicPostsCount, followersCount, followingRel] = await Promise.all([
         app.prisma.post.aggregate({ _sum: { likesCount: true }, where: { authorId: post.authorId, deletedAt: null, type: { not: 'ANNOUNCEMENT' }, visibility: 'PUBLIC', reviewStatus: 'approved' } }),

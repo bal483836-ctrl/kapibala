@@ -1387,6 +1387,9 @@ model Column {
   cover            String?
   pricing          String   @default("free")
   price            Decimal  @default(0) @db.Decimal(10,2)
+  // 作者自定义的订阅方案：[{months:1, price:9.9, label:'月度'}, {months:12, price:99, label:'年度', discountTip:'立省 ¥20'}]
+  // 当 pricing != 'free' 而 subscriptionPlans 为空时，回退为「单一月度方案，价格 = column.price」
+  subscriptionPlans Json?
   frequency        String?
   subscribersCount Int      @default(0)
   postsCount       Int      @default(0)
@@ -1399,20 +1402,47 @@ model Column {
   author           User     @relation("ColumnAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   subscriptions    ColumnSubscription[]
   videos           Video[]  @relation("ColumnVideos")
+  payouts          ColumnSubscriptionPayout[]
   @@index([authorId])
   @@index([reviewStatus])
 }
 
 model ColumnSubscription {
-  id        String    @id @default(cuid())
-  columnId  String
-  userId    String
-  expiresAt DateTime?
-  createdAt DateTime  @default(now())
-  column    Column    @relation(fields: [columnId], references: [id])
-  user      User      @relation(fields: [userId], references: [id])
+  id          String    @id @default(cuid())
+  columnId    String
+  userId      String
+  expiresAt   DateTime?
+  // 最近一次付费续订时间（免费订阅为 null）
+  lastPaidAt  DateTime?
+  createdAt   DateTime  @default(now())
+  column      Column    @relation(fields: [columnId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+  payouts     ColumnSubscriptionPayout[]
   @@unique([columnId, userId])
   @@index([userId])
+  @@index([expiresAt])
+}
+
+// 付费订阅收入冻结：买家付款后金额计入作者钱包（cashCny + frozenCny）
+// freezeUntil 到期后由懒释放/admin 触发，frozenCny 减回，作者可提现
+model ColumnSubscriptionPayout {
+  id              String    @id @default(cuid())
+  subscriptionId  String
+  columnId        String
+  sellerId        String
+  buyerId         String
+  amount          Decimal   @db.Decimal(14,2)
+  months          Int       @default(1)
+  freezeUntil     DateTime
+  status          String    @default("frozen")  // frozen | released | reversed
+  createdAt       DateTime  @default(now())
+  releasedAt      DateTime?
+  transactionId   String?                       // 关联买家 BUY Transaction，便于审计
+  subscription    ColumnSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  column          Column             @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  @@index([sellerId, status, freezeUntil])
+  @@index([buyerId])
+  @@index([columnId])
 }
 
 // ===== Resource Purchase =====
