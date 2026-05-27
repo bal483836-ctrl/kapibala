@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { AiApi, LearnApi } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
+import MarkdownText from '@/components/MarkdownText.vue'
+import MermaidBlock from '@/components/MermaidBlock.vue'
 
 const ui = useUiStore()
 const auth = useAuthStore()
+const router = useRouter()
 
 type ViewMode = 'chat' | 'tree' | 'study'
 type DisplayNodeType = 'main' | 'branch'
@@ -22,6 +26,9 @@ type StudyResource = {
   tag: string
   coverLabel?: string
   coverTone?: 'video-alt-1' | 'video-alt-2' | 'video-alt-3' | 'video-alt-4'
+  // 推荐功能填入：用于跳转到对应资源详情
+  id?: string
+  routeTo?: string
 }
 
 type StudySection = {
@@ -30,24 +37,18 @@ type StudySection = {
   keyPoints: string[]
 }
 
-type StudyExercise = {
-  type: string
-  title: string
-  description: string
-  hints?: string[]
-}
-
 type StudyDoc = {
   subtitle: string
   overview: string
   sections: StudySection[]
-  practiceExercises: StudyExercise[]
   summary: string
   nextSteps: string[]
   commonMistakes: string[]
   deepDiveQuestions: string[]
+  // deepDive 问题逐题的 AI 答案缓存（M3 接入，M2 预留字段）
+  deepDiveAnswers?: Record<string, string>
   // Widget 描述（AI 在生成节点内容时输出，用于后续按需渲染）
-  widgetType?: 'simulation' | 'diagram' | 'code' | 'none' | string
+  widgetType?: 'simulation' | 'diagram' | 'code' | 'mindmap' | 'none' | string
   widgetOutline?: Record<string, any>
   // legacy fields for backward compatibility
   paragraphs: string[]
@@ -628,7 +629,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '建立 token、embedding、位置编码与自注意力的基础认知。',
       overview: '这一节点的重点不是背诵术语，而是先把 token 表示、embedding、位置编码与自注意力放进同一条计算链路里理解。只有建立统一的输入到输出视角，后续看高效注意力、KV Cache 或并行训练时，才不会把知识割裂成技巧碎片。',
       sections: [],
-      practiceExercises: [],
       summary: '建议先把最上面的主线理解成“模型如何建立上下文关系”的总问题，再去看下面的帖子和视频。',
       nextSteps: ['完成本节后继续学习高效注意力机制', '尝试手动推演一次 attention 权重计算'],
       commonMistakes: ['只背公式而不理解计算链路的实际含义', '把位置编码当成可有可无的细节'],
@@ -666,7 +666,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '围绕显存占用、访存与吞吐，理解高效注意力族谱。',
       overview: '高效注意力这一层的本质，是在不明显损伤效果的前提下，重新平衡显存占用、带宽瓶颈与延迟。',
       sections: [],
-      practiceExercises: [],
       summary: '不要只盯住“更快”这个结果，而要关注速度提升到底来自减少显存、减少访存，还是减少重复计算。',
       nextSteps: ['学完后尝试在实际推理场景中选择注意力优化方案', '继续学习 KV Cache 压缩策略'],
       commonMistakes: ['把 MQA/GQA/FlashAttention 当成独立技巧而不是系统设计选择', '忽视硬件条件对优化方案的影响'],
@@ -703,7 +702,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '建立预训练、监督微调与轻量适配之间的工程闭环。',
       overview: '这一阶段需要把“数据目标—训练方式—评测信号”串起来看。预训练并不是一套独立知识，而是为后续 SFT、LoRA 与对齐打基础的能力底座。',
       sections: [],
-      practiceExercises: [],
       summary: '学这部分时，建议先别急着比较“谁更强”，而是先把训练目标和可用资源写清楚。',
       nextSteps: ['尝试用一次小实验记录超参、loss 和人工评估结果', '继续学习对齐阶段'],
       commonMistakes: ['把 LoRA 简单理解为“便宜版微调”而忽视其低秩增量本质', '只看 loss 下降就认为微调成功'],
@@ -740,7 +738,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '从奖励建模、偏好数据到行为约束，理解模型为什么会“更像人类想要的样子”。',
       overview: '对齐阶段真正要解决的是“模型会不会朝着任务想要的方向变化”，而不是继续提升语言流畅度。',
       sections: [],
-      practiceExercises: [],
       summary: '当你开始考虑对齐时，说明你已经从“模型能不能学会”进入“模型会不会稳定服务”的问题域了。',
       nextSteps: ['把偏好数据、奖励模型和策略优化写成三阶段流程图', '继续学习推理部署优化'],
       commonMistakes: ['只把 RLHF 当成训练名词而忽视背后的产品目标', '认为偏好数据“像人”就代表奖励一定合理'],
@@ -777,7 +774,6 @@ const presetDocs: Array<{ test: (title: string) => boolean; value: StudyDoc }> =
       subtitle: '从延迟、吞吐和成本出发，把推理优化当成完整系统工程来理解。',
       overview: '推理优化不是只做量化或者缓存，而是要在延迟、吞吐、成本和效果之间找到可接受的平衡。',
       sections: [],
-      practiceExercises: [],
       summary: '很多部署问题不是“不会调参”，而是没有先把系统目标说清楚。',
       nextSteps: ['为同一任务设计“成本优先”和“体验优先”两套推理方案', '尝试实际部署一个小型模型并测量延迟'],
       commonMistakes: ['只关注单一指标而忽视系统整体平衡', '认为量化总是最优解而不考虑场景适配性'],
@@ -829,13 +825,6 @@ function createGenericDoc(node: DisplayNode): StudyDoc {
         heading: '实践建议',
         content: `如果你已经完成了前置节点，可以尝试把 ${node.title} 与上一个主线节点连接起来，写出它们在工程链路中的承接关系。`,
         keyPoints: ['用最小实践把知识落地', '为自己写检验理解的问题']
-      }
-    ],
-    practiceExercises: [
-      {
-        type: 'thinking',
-        title: `总结 ${node.title} 的一句话定义`,
-        description: `阅读节点说明并总结 ${node.title} 的核心定义，把关键术语整理成一张小卡片。`
       }
     ],
     summary: '当你觉得内容太散时，请回到主线目标：这一节点到底在帮你解决哪一类问题。',
@@ -981,6 +970,193 @@ function parseContentBlocks(raw: string, keyPrefix: string): ContentBlock[] {
   return blocks
 }
 
+// 深入思考问题的 AI 答案状态：key = `${nodeId}:${questionIndex}`
+type DeepDiveState = { loading: boolean; answer: string; error?: string; expanded: boolean }
+const deepDiveAnswerState = ref<Map<string, DeepDiveState>>(new Map())
+function deepDiveKey(nodeId: string, index: number) { return `${nodeId}:${index}` }
+
+// 当 studyDoc 切换（点不同节点）时，把 cached doc 里已有的 deepDiveAnswers 预填到 state
+watch(() => aiNodeDoc.value, (doc) => {
+  if (!doc || !currentStudyNode.value) return
+  const nodeId = currentStudyNode.value.id
+  const cachedAnswers = doc.deepDiveAnswers || {}
+  const next = new Map(deepDiveAnswerState.value)
+  for (const [idxStr, ans] of Object.entries(cachedAnswers)) {
+    const idx = Number(idxStr)
+    if (!Number.isFinite(idx) || typeof ans !== 'string' || !ans) continue
+    const key = deepDiveKey(nodeId, idx)
+    const existing = next.get(key)
+    if (!existing || !existing.answer) {
+      next.set(key, { loading: false, answer: ans, expanded: false })
+    }
+  }
+  deepDiveAnswerState.value = next
+})
+
+async function toggleDeepDiveAnswer(qIdx: number) {
+  if (!currentStudyNode.value) return
+  const nodeId = currentStudyNode.value.id
+  const key = deepDiveKey(nodeId, qIdx)
+  const current = deepDiveAnswerState.value.get(key)
+  // 已有答案则切换展开/收起
+  if (current?.answer && !current.loading) {
+    const next = new Map(deepDiveAnswerState.value)
+    next.set(key, { ...current, expanded: !current.expanded })
+    deepDiveAnswerState.value = next
+    return
+  }
+  if (current?.loading) return
+  const startNext = new Map(deepDiveAnswerState.value)
+  startNext.set(key, { loading: true, answer: '', expanded: true })
+  deepDiveAnswerState.value = startNext
+
+  const token = localStorage.getItem('kapibala.accessToken') || ''
+  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/deepdive`
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ index: qIdx }),
+      credentials: 'include'
+    })
+    if (!response.ok || !response.body) throw new Error('深入思考答案生成失败')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let answer = ''
+    let streamError = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        try {
+          const event = JSON.parse(line.slice(6))
+          if (event.error) { streamError = event.error; continue }
+          if (event.stage === 'cached' && typeof event.answer === 'string') {
+            answer = event.answer
+            const tickNext = new Map(deepDiveAnswerState.value)
+            tickNext.set(key, { loading: false, answer, expanded: true })
+            deepDiveAnswerState.value = tickNext
+          } else if (event.stage === 'delta' && typeof event.delta === 'string') {
+            answer += event.delta
+            const tickNext = new Map(deepDiveAnswerState.value)
+            tickNext.set(key, { loading: true, answer, expanded: true })
+            deepDiveAnswerState.value = tickNext
+          } else if (event.stage === 'final' && typeof event.answer === 'string') {
+            answer = event.answer
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    if (streamError) throw new Error(streamError)
+    const doneNext = new Map(deepDiveAnswerState.value)
+    doneNext.set(key, { loading: false, answer, expanded: true })
+    deepDiveAnswerState.value = doneNext
+    // 同步到 studyDoc.deepDiveAnswers 让 UI 各处一致
+    if (aiNodeDoc.value && currentStudyNode.value && currentStudyNode.value.id === nodeId) {
+      const nextDoc = { ...aiNodeDoc.value }
+      nextDoc.deepDiveAnswers = { ...(nextDoc.deepDiveAnswers || {}), [String(qIdx)]: answer }
+      aiNodeDoc.value = nextDoc
+    }
+  } catch (err: any) {
+    const errNext = new Map(deepDiveAnswerState.value)
+    errNext.set(key, { loading: false, answer: '', expanded: true, error: String(err?.message || '生成失败') })
+    deepDiveAnswerState.value = errNext
+  }
+}
+
+// ──────── 节点推荐：社区帖子 + 视频（基于关键词匹配 + 视频语义） ────────
+const TONE_POOL: Array<NonNullable<StudyResource['coverTone']>> = ['video-alt-1', 'video-alt-2', 'video-alt-3', 'video-alt-4']
+const nodeRecommendLoading = ref<Set<string>>(new Set())
+const nodeRecommendError = ref<Map<string, string>>(new Map())
+
+function formatDuration(sec?: number | null): string {
+  if (!sec || sec <= 0) return ''
+  const m = Math.floor(sec / 60)
+  if (m >= 1) return `${m} 分钟`
+  return `${Math.max(1, Math.floor(sec))} 秒`
+}
+
+async function fetchNodeRecommendations(nodeId: string, options: { force?: boolean } = {}) {
+  if (nodeRecommendLoading.value.has(nodeId)) return
+  const next = new Set(nodeRecommendLoading.value)
+  next.add(nodeId)
+  nodeRecommendLoading.value = next
+  const errMap = new Map(nodeRecommendError.value)
+  errMap.delete(nodeId)
+  nodeRecommendError.value = errMap
+  try {
+    const res = await LearnApi.getNodeRecommendations(nodeId, { force: options.force })
+    const videos: StudyResource[] = (res.videos || []).map((v, idx) => ({
+      kind: 'video',
+      id: v.id,
+      routeTo: `/video/${v.id}`,
+      title: v.title,
+      author: v.author?.nickname || v.author?.username || '匿名',
+      meta: [formatDuration(v.duration), v.viewsCount ? `${v.viewsCount} 播放` : ''].filter(Boolean).join(' · '),
+      description: v.semanticSummary || v.description || '（视频语义摘要正在生成）',
+      tag: '视频',
+      coverLabel: (v.title || '').slice(0, 12),
+      coverTone: TONE_POOL[idx % TONE_POOL.length]
+    }))
+    const posts: StudyResource[] = (res.posts || []).map((p) => ({
+      kind: 'post',
+      id: p.id,
+      routeTo: `/post/${p.id}`,
+      title: p.title,
+      author: p.author?.nickname || p.author?.username || '匿名',
+      meta: p.viewsCount ? `${p.viewsCount} 阅读` : '',
+      description: p.excerpt || '',
+      tag: '帖子'
+    }))
+    // 把推荐结果合并到当前 doc，并写入缓存，确保切回这个节点时不重复请求
+    const cached = nodeContentCache.value.get(nodeId)
+    if (cached) {
+      cached.videos = videos
+      cached.posts = posts
+      nodeContentCache.value.set(nodeId, cached)
+    }
+    if (aiNodeDoc.value && currentStudyNode.value?.id === nodeId) {
+      aiNodeDoc.value = { ...aiNodeDoc.value, videos, posts }
+    }
+  } catch (err: any) {
+    const e = new Map(nodeRecommendError.value)
+    e.set(nodeId, String(err?.message || '推荐失败'))
+    nodeRecommendError.value = e
+  } finally {
+    const remove = new Set(nodeRecommendLoading.value)
+    remove.delete(nodeId)
+    nodeRecommendLoading.value = remove
+  }
+}
+
+// 进入新节点 + 内容已生成完 → 拉取推荐（仅在没有现成推荐时拉一次；force 走「换一批」）
+watch(() => aiNodeDoc.value?.summary, (summary) => {
+  if (!summary) return
+  const node = currentStudyNode.value
+  if (!node) return
+  // 简单判定：doc 已有 summary（M2 流程 final 阶段完成）且 doc.videos 为空时就拉一次
+  if ((aiNodeDoc.value?.videos?.length || 0) === 0 && (aiNodeDoc.value?.posts?.length || 0) === 0) {
+    fetchNodeRecommendations(node.id).catch(() => undefined)
+  }
+})
+
+function openRecommendation(item: StudyResource) {
+  if (!item.routeTo) return
+  // 用现有 router push；router 已通过 import 注入到组件
+  router.push(item.routeTo).catch(() => undefined)
+}
+
+async function refreshRecommendations() {
+  const node = currentStudyNode.value
+  if (!node) return
+  await fetchNodeRecommendations(node.id, { force: true })
+}
+
 // 代码块"解释"状态：每个 code block 一份缓存（annotated 版本 + loading）
 const codeBlockAnnotations = ref<Map<string, { loading: boolean; annotated?: string; error?: string }>>(new Map())
 async function explainCodeBlock(block: Extract<ContentBlock, { type: 'code' }>) {
@@ -1033,15 +1209,37 @@ const studyNodePendingInfo = computed(() => {
 })
 
 // ──────── Quiz（测验：用户主动点按钮触发） ────────
-type QuizQuestion = { id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }
-type QuizBreakdown = { questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }
+// M4 起：仅 short 简答题 / code 代码题
+type QuizCodeTestCase = { input: string; expectedOutput: string; description?: string; hidden?: boolean }
+type QuizQuestion =
+  | { id: string; type: 'short'; prompt: string }
+  | { id: string; type: 'code'; prompt: string; language: 'python' | 'javascript'; starterCode: string; testCases: QuizCodeTestCase[] }
+type QuizTestResult = { index: number; passed: boolean; actualOutput?: string; error?: string; hidden?: boolean; description?: string }
+type QuizBreakdown = {
+  questionId: string
+  type: string
+  correct: boolean
+  partial?: number
+  userAnswer: any
+  explanation?: string
+  referenceAnswer?: string
+  testReport?: { total: number; passed: number; failed: number; hiddenPassed: number; hiddenTotal: number }
+}
+type QuizAnswer = {
+  // short
+  text?: string
+  // code
+  code?: string
+  testResults?: QuizTestResult[]
+  running?: boolean
+  runError?: string
+}
 type QuizState = {
   loading: boolean
   generating: boolean
   submitting: boolean
   questions: QuizQuestion[]
-  // user answers keyed by question id
-  answers: Record<string, { selectedIndexes?: number[]; text?: string }>
+  answers: Record<string, QuizAnswer>
   result: { score: number; passed: boolean; passScore: number; breakdown: QuizBreakdown[] } | null
   error?: string
   startedAt?: number
@@ -1063,6 +1261,19 @@ const currentQuiz = computed<QuizState | null>(() => {
   const id = currentStudyNode.value?.id
   return id ? getQuizState(id) : null
 })
+// 把后端返回的题目预填入 answers（code 题用 starterCode 作为初始 code）
+function buildInitialQuizAnswers(questions: QuizQuestion[]): Record<string, QuizAnswer> {
+  const out: Record<string, QuizAnswer> = {}
+  for (const q of questions) {
+    if (q.type === 'code') {
+      out[q.id] = { code: q.starterCode || '' }
+    } else {
+      out[q.id] = { text: '' }
+    }
+  }
+  return out
+}
+
 async function loadOrGenerateQuiz(forceRegen = false) {
   const nodeId = currentStudyNode.value?.id
   if (!nodeId) return
@@ -1072,7 +1283,9 @@ async function loadOrGenerateQuiz(forceRegen = false) {
     setQuizState(nodeId, { generating: true, error: undefined, result: null, answers: {}, questions: [], startedAt: Date.now() })
     try {
       const res = await LearnApi.generateNodeQuiz(nodeId)
-      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+      const qs = res.questions as unknown as QuizQuestion[]
+      setQuizState(nodeId, { generating: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+      warmQuizRuntimes(qs)
     } catch (e: any) {
       setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
     }
@@ -1082,55 +1295,115 @@ async function loadOrGenerateQuiz(forceRegen = false) {
   setQuizState(nodeId, { loading: true, error: undefined, answers: {}, result: null })
   try {
     const existing = await LearnApi.getNodeQuiz(nodeId)
-    setQuizState(nodeId, { loading: false, questions: existing.questions, startedAt: Date.now() })
+    const qs = existing.questions as unknown as QuizQuestion[]
+    setQuizState(nodeId, { loading: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+    warmQuizRuntimes(qs)
   } catch {
     setQuizState(nodeId, { loading: false, generating: true })
     try {
       const res = await LearnApi.generateNodeQuiz(nodeId)
-      setQuizState(nodeId, { generating: false, questions: res.questions, startedAt: Date.now() })
+      const qs = res.questions as unknown as QuizQuestion[]
+      setQuizState(nodeId, { generating: false, questions: qs, answers: buildInitialQuizAnswers(qs), startedAt: Date.now() })
+      warmQuizRuntimes(qs)
     } catch (e: any) {
       setQuizState(nodeId, { generating: false, error: e?.message || '生成失败' })
     }
   }
 }
-function toggleQuizChoice(nodeId: string, q: QuizQuestion, index: number) {
-  const st = getQuizState(nodeId)
-  const cur = st.answers[q.id]?.selectedIndexes || []
-  let next: number[]
-  if (q.type === 'single') {
-    next = [index]
-  } else {
-    next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index]
-  }
-  setQuizState(nodeId, { answers: { ...st.answers, [q.id]: { selectedIndexes: next } } })
-}
 function setQuizShortAnswer(nodeId: string, qid: string, text: string) {
   const st = getQuizState(nodeId)
-  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { text } } })
+  const cur = st.answers[qid] || {}
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...cur, text } } })
 }
+function setQuizCodeAnswer(nodeId: string, qid: string, code: string) {
+  const st = getQuizState(nodeId)
+  const cur = st.answers[qid] || {}
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...cur, code } } })
+}
+
+async function runQuizCodeQuestion(qid: string) {
+  const nodeId = currentStudyNode.value?.id
+  if (!nodeId) return
+  const st = getQuizState(nodeId)
+  const q = st.questions.find((qq) => qq.id === qid)
+  if (!q || q.type !== 'code') return
+  const ans = st.answers[qid] || {}
+  if (ans.running) return
+  const code = ans.code ?? q.starterCode ?? ''
+  if (!code.trim()) { ui.toast('请先填写代码再运行', 'info'); return }
+  setQuizState(nodeId, { answers: { ...st.answers, [qid]: { ...ans, code, running: true, runError: undefined, testResults: undefined } } })
+  try {
+    // 懒加载执行器，避免首屏多打包
+    const mod = await import('@/utils/quiz-runner')
+    const results = await mod.runCodeTests({
+      language: q.language,
+      code,
+      testCases: q.testCases || [],
+      timeoutMsPerCase: 5000
+    })
+    const stNow = getQuizState(nodeId)
+    setQuizState(nodeId, {
+      answers: {
+        ...stNow.answers,
+        [qid]: { ...(stNow.answers[qid] || {}), code, running: false, testResults: results }
+      }
+    })
+  } catch (err: any) {
+    const stNow = getQuizState(nodeId)
+    setQuizState(nodeId, {
+      answers: {
+        ...stNow.answers,
+        [qid]: { ...(stNow.answers[qid] || {}), running: false, runError: err?.message || '运行失败' }
+      }
+    })
+  }
+}
+
+// 进入测验时预热运行时（用户进入页面就开始懒加载，避免首次点 RUN 等很久）
+async function warmQuizRuntimes(questions: QuizQuestion[]) {
+  const needPython = questions.some((q) => q.type === 'code' && q.language === 'python')
+  const needJs = questions.some((q) => q.type === 'code' && q.language === 'javascript')
+  if (!needPython && !needJs) return
+  try {
+    const mod = await import('@/utils/quiz-runner')
+    if (needPython) mod.warmupRuntime('python').catch(() => undefined)
+    if (needJs) mod.warmupRuntime('javascript').catch(() => undefined)
+  } catch { /* swallow */ }
+}
+
 async function submitQuiz() {
   const nodeId = currentStudyNode.value?.id
   if (!nodeId) return
   const st = getQuizState(nodeId)
   if (st.submitting || !st.questions.length) return
-  // 校验：每题都至少有作答（防止空提交）
-  for (const q of st.questions) {
+  // 校验：每题都至少有作答
+  for (let i = 0; i < st.questions.length; i++) {
+    const q = st.questions[i]
     const a = st.answers[q.id]
     if (q.type === 'short') {
-      if (!a?.text?.trim()) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题（简答题）未作答`, 'info'); return }
+      if (!a?.text?.trim()) { ui.toast(`第 ${i + 1} 题（简答题）未作答`, 'info'); return }
     } else {
-      if (!a?.selectedIndexes?.length) { ui.toast(`第 ${st.questions.indexOf(q) + 1} 题未作答`, 'info'); return }
+      if (!a?.code?.trim()) { ui.toast(`第 ${i + 1} 题（代码题）未填写代码`, 'info'); return }
+      if (!a.testResults?.length) { ui.toast(`第 ${i + 1} 题请先点「运行测试」`, 'info'); return }
     }
   }
   setQuizState(nodeId, { submitting: true })
   try {
     const durationMs = st.startedAt ? Date.now() - st.startedAt : undefined
     const res = await LearnApi.submitQuizAttempt(nodeId, {
-      answers: st.questions.map((q) => ({
-        questionId: q.id,
-        selectedIndexes: st.answers[q.id]?.selectedIndexes,
-        text: st.answers[q.id]?.text
-      })),
+      answers: st.questions.map((q) => {
+        const a = st.answers[q.id] || {}
+        if (q.type === 'short') {
+          return { questionId: q.id, text: a.text }
+        }
+        return {
+          questionId: q.id,
+          code: a.code,
+          testResults: (a.testResults || []).map((r) => ({
+            index: r.index, passed: r.passed, actualOutput: r.actualOutput, error: r.error, hidden: r.hidden
+          }))
+        }
+      }),
       durationMs
     })
     setQuizState(nodeId, { submitting: false, result: res })
@@ -1175,7 +1448,7 @@ const currentWidget = computed<WidgetState | null>(() => {
 })
 const currentNodeWidgetType = computed<string>(() => {
   const wt = (studyDoc.value?.widgetType || 'none') as string
-  return ['simulation', 'diagram', 'code'].includes(wt) ? wt : 'none'
+  return ['simulation', 'diagram', 'code', 'mindmap'].includes(wt) ? wt : 'none'
 })
 async function ensureWidgetForCurrentNode(force = false) {
   const node = currentStudyNode.value
@@ -1760,7 +2033,102 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let rawText = ''
+
+    // ── 构造初始空 doc 的工厂；outline 阶段就开始把 doc 注入 reactive ref，UI 渐进展示 ──
+    const createEmptyDoc = (): StudyDoc => ({
+      subtitle: '',
+      overview: '',
+      sections: [],
+      summary: '',
+      nextSteps: [],
+      commonMistakes: [],
+      deepDiveQuestions: [],
+      deepDiveAnswers: {},
+      widgetType: 'none',
+      widgetOutline: {},
+      paragraphs: [],
+      bullets: [],
+      steps: [],
+      note: '',
+      videos: [],
+      posts: [],
+      assistantHints: [
+        `帮我总结${displayNodes.value.find((n) => n.id === nodeId)?.title || '本节点'}`,
+        `为本节点生成测验题`,
+        `扩展支线`
+      ]
+    })
+    let doc: StudyDoc | null = null
+
+    const applyOutline = (outline: any) => {
+      doc = doc || createEmptyDoc()
+      doc.subtitle = String(outline?.subtitle || '')
+      doc.overview = String(outline?.overview || '')
+      doc.deepDiveQuestions = Array.isArray(outline?.deepDiveQuestions)
+        ? outline.deepDiveQuestions.map((q: any) => String(q)).slice(0, 8)
+        : []
+      const wt = outline?.widgetType
+      doc.widgetType = (typeof wt === 'string' && ['simulation', 'diagram', 'code', 'mindmap', 'none'].includes(wt)) ? wt : 'none'
+      doc.widgetOutline = (outline?.widgetOutline && typeof outline.widgetOutline === 'object') ? outline.widgetOutline : {}
+      // 用 sectionPlans 创建占位 sections（content 留空，section 阶段陆续填）
+      if (Array.isArray(outline?.sectionPlans)) {
+        doc.sections = outline.sectionPlans.map((plan: any) => ({
+          heading: String(plan?.heading || ''),
+          content: '',
+          keyPoints: []
+        }))
+      }
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applySection = (index: number, section: any) => {
+      doc = doc || createEmptyDoc()
+      const normalized: StudySection = {
+        heading: String(section?.heading || ''),
+        content: String(section?.content || ''),
+        keyPoints: Array.isArray(section?.keyPoints) ? section.keyPoints.map((p: any) => String(p)) : []
+      }
+      // sections 数组若没初始化或长度不够则补齐
+      while (doc.sections.length <= index) doc.sections.push({ heading: '', content: '', keyPoints: [] })
+      doc.sections[index] = normalized
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applyFinal = (final: any) => {
+      doc = doc || createEmptyDoc()
+      doc.summary = String(final?.summary || '')
+      doc.commonMistakes = Array.isArray(final?.commonMistakes) ? final.commonMistakes.map((s: any) => String(s)) : []
+      doc.nextSteps = Array.isArray(final?.nextSteps) ? final.nextSteps.map((s: any) => String(s)) : []
+      doc.note = doc.summary
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    const applyCached = (content: any) => {
+      doc = createEmptyDoc()
+      doc.subtitle = String(content?.subtitle || '')
+      doc.overview = String(content?.overview || '')
+      doc.summary = String(content?.summary || '')
+      doc.note = doc.summary
+      doc.sections = Array.isArray(content?.sections)
+        ? content.sections.map((s: any) => ({
+            heading: String(s?.heading || ''),
+            content: String(s?.content || ''),
+            keyPoints: Array.isArray(s?.keyPoints) ? s.keyPoints.map((p: any) => String(p)) : []
+          }))
+        : []
+      doc.commonMistakes = Array.isArray(content?.commonMistakes) ? content.commonMistakes.map((s: any) => String(s)) : []
+      doc.nextSteps = Array.isArray(content?.nextSteps) ? content.nextSteps.map((s: any) => String(s)) : []
+      doc.deepDiveQuestions = Array.isArray(content?.deepDiveQuestions) ? content.deepDiveQuestions.map((q: any) => String(q)) : []
+      doc.deepDiveAnswers = (content?.deepDiveAnswers && typeof content.deepDiveAnswers === 'object') ? content.deepDiveAnswers : {}
+      const wt = content?.widgetType
+      doc.widgetType = (typeof wt === 'string' && ['simulation', 'diagram', 'code', 'mindmap', 'none'].includes(wt)) ? wt : 'none'
+      doc.widgetOutline = (content?.widgetOutline && typeof content.widgetOutline === 'object') ? content.widgetOutline : {}
+      doc.bullets = doc.sections.flatMap((s) => s.keyPoints)
+      doc.paragraphs = doc.sections.map((s) => s.content)
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
+    let streamError = ''
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -1771,70 +2139,29 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
         if (!line.startsWith('data: ')) continue
         try {
           const event = JSON.parse(line.slice(6))
-          if (event.delta) rawText += event.delta
-          if (event.error) throw new Error(event.error)
-        } catch (e) { /* ignore */ }
+          if (event.error) { streamError = event.error; continue }
+          if (event.stage === 'cached' && event.content) {
+            applyCached(event.content)
+          } else if (event.stage === 'outline' && event.outline) {
+            applyOutline(event.outline)
+          } else if (event.stage === 'section' && typeof event.index === 'number' && event.section) {
+            applySection(event.index, event.section)
+          } else if (event.stage === 'final') {
+            applyFinal(event)
+          }
+        } catch (e) { /* ignore non-JSON keepalives */ }
       }
     }
-    // parse JSON block from rawText
-    let parsed: any = null
-    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) || rawText.match(/\{[\s\S]*\}/)
-    if (jsonMatch) {
-      try { parsed = JSON.parse(jsonMatch[1] || jsonMatch[0]) } catch { /* ignore */ }
-    }
-    if (!parsed) {
-      try { parsed = JSON.parse(rawText.trim()) } catch { /* ignore */ }
-    }
-    if (parsed && (parsed.subtitle || parsed.sections)) {
-      // 构建 sections
-      const sections: StudySection[] = Array.isArray(parsed.sections)
-        ? parsed.sections.map((s: any) => ({
-            heading: s.heading || '',
-            content: s.content || '',
-            keyPoints: Array.isArray(s.keyPoints) ? s.keyPoints : []
-          }))
-        : []
-      // 构建 exercises
-      const exercises: StudyExercise[] = Array.isArray(parsed.practiceExercises)
-        ? parsed.practiceExercises.map((e: any) => ({
-            type: e.type || 'thinking',
-            title: e.title || '',
-            description: e.description || '',
-            hints: Array.isArray(e.hints) ? e.hints : []
-          }))
-        : []
-      // 兼容旧格式：如果没有 sections 但有 paragraphs，转换为 sections
-      if (!sections.length && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length) {
-        parsed.paragraphs.forEach((p: string, i: number) => {
-          sections.push({ heading: `第 ${i + 1} 部分`, content: p, keyPoints: [] })
-        })
-      }
-      const doc: StudyDoc = {
-        subtitle: parsed.subtitle || '',
-        overview: parsed.overview || '',
-        sections,
-        practiceExercises: exercises,
-        summary: parsed.summary || parsed.note || '',
-        nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
-        commonMistakes: Array.isArray(parsed.commonMistakes) ? parsed.commonMistakes : [],
-        deepDiveQuestions: Array.isArray(parsed.deepDiveQuestions) ? parsed.deepDiveQuestions : [],
-        widgetType: typeof parsed.widgetType === 'string' ? parsed.widgetType : 'none',
-        widgetOutline: (parsed.widgetOutline && typeof parsed.widgetOutline === 'object') ? parsed.widgetOutline : {},
-        // legacy fields
-        paragraphs: Array.isArray(parsed.paragraphs) ? parsed.paragraphs : sections.map((s) => s.content),
-        bullets: Array.isArray(parsed.bullets) ? parsed.bullets : sections.flatMap((s) => s.keyPoints),
-        steps: Array.isArray(parsed.steps) ? parsed.steps : [],
-        note: parsed.note || parsed.summary || '',
-        videos: [],
-        posts: [],
-        assistantHints: [
-          `帮我总结${displayNodes.value.find((n) => n.id === nodeId)?.title || '本节点'}`,
-          `为本节点生成测验题`,
-          `扩展支线`
-        ]
-      }
-      nodeContentCache.value.set(nodeId, doc)
-      aiNodeDoc.value = doc
+
+    if (streamError) throw new Error(streamError)
+
+    // TS 在闭包里赋值给外层 let 时不会窄化类型，这里显式断言一次
+    const finalDoc = doc as StudyDoc | null
+    if (finalDoc) {
+      finalDoc.paragraphs = finalDoc.sections.map((s) => s.content)
+      finalDoc.bullets = finalDoc.sections.flatMap((s) => s.keyPoints)
+      nodeContentCache.value.set(nodeId, finalDoc)
+      aiNodeDoc.value = { ...finalDoc, sections: [...finalDoc.sections] }
     }
   } catch (error: any) {
     // fall back to generic doc
@@ -2923,14 +3250,18 @@ onUnmounted(() => {
             <div class="learn-study-richtext">
               <!-- 导读 -->
               <div v-if="studyDoc.overview" class="learn-study-overview-block">
-                <p>{{ studyDoc.overview }}</p>
+                <MarkdownText :markdown="studyDoc.overview" />
               </div>
 
               <!-- 分节内容 -->
               <div v-for="(section, sIdx) in studyDoc.sections" :key="`section-${sIdx}`" class="learn-study-section">
                 <h3>{{ section.heading }}</h3>
                 <template v-for="block in parseContentBlocks(section.content, `s${sIdx}`)" :key="block.id">
-                  <p v-if="block.type === 'text'" class="learn-study-section-content">{{ block.content }}</p>
+                  <!-- 文本块：渲染为 Markdown（含粗体/列表/表格/行内代码/数学公式） -->
+                  <MarkdownText v-if="block.type === 'text'" :markdown="block.content" />
+                  <!-- mermaid 代码块：交给 MermaidBlock 渲染为 SVG -->
+                  <MermaidBlock v-else-if="block.language === 'mermaid'" :code="block.content" />
+                  <!-- 其他语言代码块：保留 AI 解释按钮 -->
                   <div v-else class="learn-code-block">
                     <div class="learn-code-block-head">
                       <span class="learn-code-block-lang">{{ block.language || 'code' }}</span>
@@ -2959,44 +3290,64 @@ onUnmounted(() => {
                   </div>
                 </template>
                 <ul v-if="section.keyPoints.length" class="learn-study-keypoints">
-                  <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">{{ kp }}</li>
+                  <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">
+                    <MarkdownText :markdown="kp" />
+                  </li>
                 </ul>
-              </div>
-
-              <!-- 练习 -->
-              <div v-if="studyDoc.practiceExercises.length" class="learn-study-exercises">
-                <h3>📝 练习与实践</h3>
-                <div v-for="(ex, eIdx) in studyDoc.practiceExercises" :key="`ex-${eIdx}`" class="learn-study-exercise-card">
-                  <div class="learn-study-exercise-head">
-                    <span class="learn-study-exercise-type">{{ ex.type }}</span>
-                    <strong>{{ ex.title }}</strong>
-                  </div>
-                  <p>{{ ex.description }}</p>
-                  <ul v-if="ex.hints && ex.hints.length" class="learn-study-exercise-hints">
-                    <li v-for="(hint, hIdx) in ex.hints" :key="`hint-${eIdx}-${hIdx}`">💡 {{ hint }}</li>
-                  </ul>
-                </div>
               </div>
 
               <!-- 常见误区 -->
               <div v-if="studyDoc.commonMistakes.length" class="learn-study-mistakes">
                 <h3>⚠️ 常见误区</h3>
                 <ul>
-                  <li v-for="(m, mIdx) in studyDoc.commonMistakes" :key="`mistake-${mIdx}`">{{ m }}</li>
+                  <li v-for="(m, mIdx) in studyDoc.commonMistakes" :key="`mistake-${mIdx}`">
+                    <MarkdownText :markdown="m" />
+                  </li>
                 </ul>
               </div>
 
               <!-- 本节总结 -->
               <div v-if="studyDoc.summary" class="learn-study-summary-block">
                 <h3>📌 本节总结</h3>
-                <p>{{ studyDoc.summary }}</p>
+                <MarkdownText :markdown="studyDoc.summary" />
               </div>
 
-              <!-- 深入思考 -->
+              <!-- 深入思考：每题可点击展开 AI 答案，按需流式生成 + 缓存到后端 -->
               <div v-if="studyDoc.deepDiveQuestions.length" class="learn-study-deepdive">
                 <h3>🧠 深入思考</h3>
                 <ul>
-                  <li v-for="(q, qIdx) in studyDoc.deepDiveQuestions" :key="`dq-${qIdx}`">{{ q }}</li>
+                  <li
+                    v-for="(q, qIdx) in studyDoc.deepDiveQuestions"
+                    :key="`dq-${qIdx}`"
+                    class="learn-study-deepdive-item"
+                  >
+                    <div class="learn-study-deepdive-q">
+                      <MarkdownText :markdown="q" />
+                      <button
+                        class="learn-study-deepdive-btn"
+                        :disabled="(currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.loading) || false"
+                        @click="toggleDeepDiveAnswer(qIdx)"
+                      >
+                        <template v-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.loading">生成中…</template>
+                        <template v-else-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.expanded && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer">▾ 收起答案</template>
+                        <template v-else-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer">▸ 展开答案</template>
+                        <template v-else>✦ 查看 AI 答案</template>
+                      </button>
+                    </div>
+                    <div
+                      v-if="currentStudyNode && deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.expanded"
+                      class="learn-study-deepdive-answer"
+                    >
+                      <div
+                        v-if="deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.error"
+                        class="learn-study-deepdive-error"
+                      >{{ deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))!.error }}</div>
+                      <MarkdownText
+                        v-else
+                        :markdown="deepDiveAnswerState.get(deepDiveKey(currentStudyNode.id, qIdx))?.answer || ''"
+                      />
+                    </div>
+                  </li>
                 </ul>
               </div>
 
@@ -3004,7 +3355,9 @@ onUnmounted(() => {
               <div v-if="studyDoc.nextSteps.length" class="learn-study-nextsteps">
                 <h3>→ 下一步建议</h3>
                 <ol>
-                  <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">{{ ns }}</li>
+                  <li v-for="(ns, nsIdx) in studyDoc.nextSteps" :key="`ns-${nsIdx}`">
+                    <MarkdownText :markdown="ns" />
+                  </li>
                 </ol>
               </div>
 
@@ -3013,7 +3366,8 @@ onUnmounted(() => {
                 <div class="learn-study-widget-head">
                   <h3>
                     <span v-if="currentNodeWidgetType === 'simulation'">🧪 互动模拟</span>
-                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 思维导图</span>
+                    <span v-else-if="currentNodeWidgetType === 'diagram'">📊 流程图 / 架构图</span>
+                    <span v-else-if="currentNodeWidgetType === 'mindmap'">🧠 思维导图</span>
                     <span v-else-if="currentNodeWidgetType === 'code'">💻 代码窗口</span>
                   </h3>
                   <button
@@ -3059,7 +3413,7 @@ onUnmounted(() => {
                   </div>
                 </div>
                 <div v-if="!currentQuiz?.questions.length && !currentQuiz?.generating && !currentQuiz?.loading" class="learn-study-quiz-empty">
-                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（单选 / 多选 / 简答），帮你检验掌握情况。
+                  完成本节内容后，点"生成测验"按钮，AI 会针对本节核心概念出 5-7 道题（简答 / 可在浏览器里跑的 Python·JS 代码题），帮你检验掌握情况。
                 </div>
                 <div v-if="currentQuiz?.error" class="learn-study-quiz-error">{{ currentQuiz.error }}</div>
                 <div v-if="currentQuiz?.questions.length" class="learn-study-quiz-body">
@@ -3070,41 +3424,68 @@ onUnmounted(() => {
                   >
                     <div class="learn-quiz-stem">
                       <span class="learn-quiz-index">{{ qi + 1 }}.</span>
-                      <span class="learn-quiz-type">{{ q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答' }}</span>
-                      <span>{{ q.prompt }}</span>
+                      <span class="learn-quiz-type">{{ q.type === 'code' ? `代码 · ${q.language}` : '简答' }}</span>
+                      <MarkdownText :markdown="q.prompt" />
                     </div>
-                    <!-- 单选 / 多选 -->
-                    <div v-if="q.type !== 'short'" class="learn-quiz-choices">
-                      <label
-                        v-for="(opt, oi) in q.choices"
-                        :key="`${q.id}-c${oi}`"
-                        class="learn-quiz-choice"
-                        :class="{
-                          'is-selected': (currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi),
-                          'is-readonly': !!currentQuiz.result
-                        }"
-                      >
-                        <input
-                          :type="q.type === 'single' ? 'radio' : 'checkbox'"
-                          :name="`quiz-${q.id}`"
-                          :checked="(currentQuiz.answers[q.id]?.selectedIndexes || []).includes(oi)"
-                          :disabled="!!currentQuiz.result"
-                          @change="toggleQuizChoice(currentStudyNode!.id, q, oi)"
-                        />
-                        <span class="learn-quiz-choice-letter">{{ String.fromCharCode(65 + oi) }}</span>
-                        <span class="learn-quiz-choice-text">{{ opt }}</span>
-                      </label>
-                    </div>
-                    <!-- 简答 -->
+                    <!-- 简答题：textarea -->
                     <textarea
-                      v-else
+                      v-if="q.type === 'short'"
                       class="learn-quiz-short"
-                      rows="3"
-                      :placeholder="`请用 30-150 字作答…`"
+                      rows="4"
+                      placeholder="请用 30-200 字作答…"
                       :value="currentQuiz.answers[q.id]?.text || ''"
                       :disabled="!!currentQuiz.result"
                       @input="setQuizShortAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
                     ></textarea>
+                    <!-- 代码题：编辑器 + 运行按钮 + 测试用例可视化 -->
+                    <template v-else>
+                      <textarea
+                        class="learn-quiz-code"
+                        :rows="Math.min(Math.max((currentQuiz.answers[q.id]?.code || q.starterCode || '').split('\n').length + 1, 6), 20)"
+                        :placeholder="q.language === 'python' ? '在这里写 Python 代码…' : '在这里写 JavaScript 代码…'"
+                        :value="currentQuiz.answers[q.id]?.code ?? q.starterCode ?? ''"
+                        :disabled="!!currentQuiz.result"
+                        spellcheck="false"
+                        @input="setQuizCodeAnswer(currentStudyNode!.id, q.id, ($event.target as HTMLTextAreaElement).value)"
+                      ></textarea>
+                      <div class="learn-quiz-code-toolbar">
+                        <button
+                          class="btn btn-g btn-sm"
+                          :disabled="currentQuiz.answers[q.id]?.running || !!currentQuiz.result"
+                          @click="runQuizCodeQuestion(q.id)"
+                        >
+                          {{ currentQuiz.answers[q.id]?.running ? '运行中…' : '▶ 运行测试' }}
+                        </button>
+                        <span v-if="currentQuiz.answers[q.id]?.testResults?.length" class="learn-quiz-code-runsum">
+                          {{ currentQuiz.answers[q.id]!.testResults!.filter((r) => r.passed).length }} / {{ currentQuiz.answers[q.id]!.testResults!.length }} 通过
+                        </span>
+                      </div>
+                      <div v-if="currentQuiz.answers[q.id]?.runError" class="learn-quiz-code-runerror">
+                        运行失败：{{ currentQuiz.answers[q.id]!.runError }}
+                      </div>
+                      <ul v-if="currentQuiz.answers[q.id]?.testResults?.length" class="learn-quiz-tests">
+                        <li
+                          v-for="(r, ri) in currentQuiz.answers[q.id]!.testResults!"
+                          :key="`tr-${q.id}-${ri}`"
+                          class="learn-quiz-test"
+                          :class="{ 'is-passed': r.passed, 'is-failed': !r.passed }"
+                        >
+                          <div class="learn-quiz-test-head">
+                            <span class="learn-quiz-test-badge">{{ r.passed ? '✓ 通过' : '✗ 失败' }}</span>
+                            <span class="learn-quiz-test-label">
+                              测试 {{ ri + 1 }}<template v-if="r.hidden"> · 隐藏</template>
+                              <template v-if="r.description && !r.hidden"> · {{ r.description }}</template>
+                            </span>
+                          </div>
+                          <template v-if="!r.hidden">
+                            <div class="learn-quiz-test-row"><span>输入</span><code>{{ q.testCases?.[ri]?.input || '' }}</code></div>
+                            <div class="learn-quiz-test-row"><span>期望</span><code>{{ q.testCases?.[ri]?.expectedOutput || '' }}</code></div>
+                            <div class="learn-quiz-test-row"><span>实际</span><code>{{ r.actualOutput || '(无输出)' }}</code></div>
+                          </template>
+                          <div v-if="r.error" class="learn-quiz-test-error">错误：{{ r.error }}</div>
+                        </li>
+                      </ul>
+                    </template>
                     <!-- 提交后逐题反馈 -->
                     <template v-if="currentQuiz.result && findQuizBreakdown(q.id)">
                       <div
@@ -3117,12 +3498,20 @@ onUnmounted(() => {
                           <span v-if="typeof findQuizBreakdown(q.id)!.partial === 'number'">
                             （得分 {{ Math.round(findQuizBreakdown(q.id)!.partial! * 100) }}%）
                           </span>
+                          <span v-if="findQuizBreakdown(q.id)!.testReport">
+                            · 测试 {{ findQuizBreakdown(q.id)!.testReport!.passed }} / {{ findQuizBreakdown(q.id)!.testReport!.total }}
+                            （隐藏 {{ findQuizBreakdown(q.id)!.testReport!.hiddenPassed }} / {{ findQuizBreakdown(q.id)!.testReport!.hiddenTotal }}）
+                          </span>
                         </div>
-                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer" class="learn-quiz-feedback-ref">
-                          参考答案：{{ findQuizBreakdown(q.id)!.referenceAnswer }}
+                        <div v-if="findQuizBreakdown(q.id)!.referenceAnswer && q.type === 'short'" class="learn-quiz-feedback-ref">
+                          参考答案：<MarkdownText :markdown="findQuizBreakdown(q.id)!.referenceAnswer!" />
                         </div>
+                        <details v-else-if="findQuizBreakdown(q.id)!.referenceAnswer && q.type === 'code'" class="learn-quiz-feedback-ref-code">
+                          <summary>查看参考解答</summary>
+                          <pre><code>{{ findQuizBreakdown(q.id)!.referenceAnswer }}</code></pre>
+                        </details>
                         <div v-if="findQuizBreakdown(q.id)!.explanation" class="learn-quiz-feedback-explain">
-                          {{ findQuizBreakdown(q.id)!.explanation }}
+                          <MarkdownText :markdown="findQuizBreakdown(q.id)!.explanation!" />
                         </div>
                       </div>
                     </template>
@@ -3154,16 +3543,32 @@ onUnmounted(() => {
             <div class="learn-resource-group">
               <div class="learn-resource-group-head">
                 <div class="learn-side-label">视频推荐</div>
-                <div class="learn-resource-group-actions"><span>{{ studyDoc.videos.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+                <div class="learn-resource-group-actions">
+                  <span v-if="currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id)">推荐生成中…</span>
+                  <span v-else>{{ studyDoc.videos.length }} 个相关</span>
+                  <button class="learn-resource-refresh" :disabled="!!(currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id))" @click="refreshRecommendations()">换一批</button>
+                </div>
+              </div>
+              <div v-if="currentStudyNode && nodeRecommendError.get(currentStudyNode.id)" class="learn-resource-empty">
+                推荐获取失败：{{ nodeRecommendError.get(currentStudyNode.id) }}
+              </div>
+              <div v-else-if="!studyDoc.videos.length && currentStudyNode && !nodeRecommendLoading.has(currentStudyNode.id)" class="learn-resource-empty">
+                没有匹配的视频。可以发布相关视频后点「换一批」再试。
               </div>
               <div class="learn-resource-grid">
-                <div v-for="(item, index) in studyDoc.videos" :key="`video-${index}`" class="learn-resource-card">
+                <div
+                  v-for="(item, index) in studyDoc.videos"
+                  :key="`video-${item.id || index}`"
+                  class="learn-resource-card"
+                  :class="{ 'is-clickable': !!item.routeTo }"
+                  @click="openRecommendation(item)"
+                >
                   <div class="learn-resource-cover" :class="item.coverTone || 'video-alt-1'">{{ item.coverLabel || item.title }}</div>
                   <div class="learn-resource-body">
                     <div class="learn-resource-meta">
                       <span class="learn-resource-tag">{{ item.tag }}</span>
                       <span class="learn-resource-author">作者：{{ item.author }}</span>
-                      <span>{{ item.meta }}</span>
+                      <span v-if="item.meta">{{ item.meta }}</span>
                     </div>
                     <strong>{{ item.title }}</strong>
                     <p>{{ item.description }}</p>
@@ -3175,16 +3580,29 @@ onUnmounted(() => {
             <div class="learn-resource-group">
               <div class="learn-resource-group-head">
                 <div class="learn-side-label">帖子推荐</div>
-                <div class="learn-resource-group-actions"><span>{{ studyDoc.posts.length }} 组</span><button class="learn-resource-refresh" @click="ui.toast('已按当前节点刷新推荐')">换一批</button></div>
+                <div class="learn-resource-group-actions">
+                  <span v-if="currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id)">推荐生成中…</span>
+                  <span v-else>{{ studyDoc.posts.length }} 个相关</span>
+                  <button class="learn-resource-refresh" :disabled="!!(currentStudyNode && nodeRecommendLoading.has(currentStudyNode.id))" @click="refreshRecommendations()">换一批</button>
+                </div>
+              </div>
+              <div v-if="!studyDoc.posts.length && currentStudyNode && !nodeRecommendLoading.has(currentStudyNode.id) && !nodeRecommendError.get(currentStudyNode.id)" class="learn-resource-empty">
+                没有匹配的帖子。可以发布相关内容后点「换一批」再试。
               </div>
               <div class="learn-resource-grid">
-                <div v-for="(item, index) in studyDoc.posts" :key="`post-${index}`" class="learn-resource-card">
+                <div
+                  v-for="(item, index) in studyDoc.posts"
+                  :key="`post-${item.id || index}`"
+                  class="learn-resource-card"
+                  :class="{ 'is-clickable': !!item.routeTo }"
+                  @click="openRecommendation(item)"
+                >
                   <div class="learn-resource-post-badge">帖</div>
                   <div class="learn-resource-body">
                     <div class="learn-resource-meta">
                       <span class="learn-resource-tag">{{ item.tag }}</span>
                       <span class="learn-resource-author">作者：{{ item.author }}</span>
-                      <span>{{ item.meta }}</span>
+                      <span v-if="item.meta">{{ item.meta }}</span>
                     </div>
                     <strong>{{ item.title }}</strong>
                     <p>{{ item.description }}</p>
@@ -4551,21 +4969,45 @@ onUnmounted(() => {
 }
 .learn-study-keypoints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
 .learn-study-keypoints li { font-size: 13px; color: var(--tx2); line-height: 1.7; padding: 4px 0; border-bottom: 0.5px dashed rgba(255,255,255,.06); }
-.learn-study-exercises { margin-top: 28px; }
-.learn-study-exercise-card { margin: 12px 0; padding: 14px 16px; background: rgba(255,255,255,.025); border: 0.5px solid rgba(255,255,255,.08); border-radius: 12px; }
-.learn-study-exercise-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.learn-study-exercise-type { font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(212,132,74,.12); color: var(--al); font-weight: 600; text-transform: uppercase; }
-.learn-study-exercise-card p { margin: 0 0 8px; font-size: 13.5px; color: var(--tx2); line-height: 1.8; }
-.learn-study-exercise-hints { margin: 0; padding-left: 16px; list-style: none; }
-.learn-study-exercise-hints li { font-size: 12.5px; color: var(--tx3); line-height: 1.7; margin: 4px 0; }
 .learn-study-mistakes { margin-top: 24px; }
 .learn-study-mistakes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-mistakes li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
 .learn-study-summary-block { margin-top: 24px; padding: 16px 18px; background: rgba(212,132,74,.04); border-radius: 12px; border: 1px solid rgba(212,132,74,.10); }
 .learn-study-summary-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
 .learn-study-deepdive { margin-top: 24px; }
-.learn-study-deepdive ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
-.learn-study-deepdive li { font-size: 13px; color: var(--tx2); line-height: 1.8; font-style: italic; }
+.learn-study-deepdive ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 12px; }
+.learn-study-deepdive li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
+.learn-study-deepdive-item { list-style: disc; }
+.learn-study-deepdive-q { display: flex; align-items: flex-start; gap: 10px; }
+.learn-study-deepdive-q > :first-child { flex: 1; min-width: 0; font-style: italic; }
+.learn-study-deepdive-btn {
+  flex: none;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(212, 132, 74, 0.12);
+  border: 1px solid rgba(212, 132, 74, 0.28);
+  color: var(--al, #d4844a);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.learn-study-deepdive-btn:hover:not(:disabled) { background: rgba(212, 132, 74, 0.22); }
+.learn-study-deepdive-btn:disabled { opacity: 0.6; cursor: wait; }
+.learn-study-deepdive-answer {
+  margin-top: 8px;
+  margin-left: -18px;
+  padding: 12px 14px;
+  background: rgba(212, 132, 74, 0.04);
+  border-radius: 8px;
+  border-left: 3px solid rgba(212, 132, 74, 0.5);
+  font-style: normal;
+}
+.learn-study-deepdive-error {
+  font-size: 12px;
+  color: #b91c1c;
+  padding: 6px 0;
+}
 .learn-study-nextsteps { margin-top: 24px; }
 .learn-study-nextsteps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .learn-study-nextsteps li { font-size: 13px; color: var(--tx2); line-height: 1.8; }
@@ -4619,6 +5061,69 @@ onUnmounted(() => {
 }
 .learn-quiz-short:focus { outline: none; border-color: rgba(212,132,74,.55); }
 .learn-quiz-short:disabled { opacity: 0.85; }
+
+/* 代码题 */
+.learn-quiz-code {
+  width: 100%;
+  min-height: 140px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  color: var(--tx);
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  tab-size: 4;
+  resize: vertical;
+}
+.learn-quiz-code:focus { outline: none; border-color: rgba(212,132,74,.55); }
+.learn-quiz-code:disabled { opacity: 0.85; }
+.learn-quiz-code-toolbar { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.learn-quiz-code-runsum { font-size: 12px; color: var(--tx3, rgba(255,255,255,0.55)); }
+.learn-quiz-code-runerror {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 0.5px solid rgba(220, 38, 38, 0.25);
+  color: #fca5a5;
+  font-size: 12px;
+}
+.learn-quiz-tests { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.learn-quiz-test {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+.learn-quiz-test.is-passed { border-color: rgba(91, 171, 110, 0.35); background: rgba(91, 171, 110, 0.06); }
+.learn-quiz-test.is-failed { border-color: rgba(220, 38, 38, 0.30); background: rgba(220, 38, 38, 0.04); }
+.learn-quiz-test-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.learn-quiz-test-badge { font-weight: 600; }
+.learn-quiz-test.is-passed .learn-quiz-test-badge { color: #9ee6b0; }
+.learn-quiz-test.is-failed .learn-quiz-test-badge { color: #fca5a5; }
+.learn-quiz-test-label { color: var(--tx3, rgba(255, 255, 255, 0.6)); }
+.learn-quiz-test-row { display: flex; gap: 8px; margin-top: 3px; }
+.learn-quiz-test-row > span:first-child { flex: none; width: 44px; color: var(--tx3, rgba(255, 255, 255, 0.55)); }
+.learn-quiz-test-row code {
+  flex: 1; min-width: 0;
+  background: rgba(0, 0, 0, 0.25); padding: 2px 6px; border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+  overflow-x: auto; white-space: pre;
+}
+.learn-quiz-test-error {
+  margin-top: 6px;
+  padding: 4px 8px;
+  background: rgba(220, 38, 38, 0.10);
+  color: #fca5a5;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+}
+.learn-quiz-feedback-ref-code summary { cursor: pointer; user-select: none; font-size: 12px; color: var(--tx3, rgba(255, 255, 255, 0.55)); }
+.learn-quiz-feedback-ref-code pre { margin: 6px 0 0; padding: 8px 10px; background: rgba(0,0,0,0.30); border-radius: 6px; font-size: 11.5px; overflow-x: auto; }
+
 .learn-quiz-feedback {
   margin-top: 10px; padding: 9px 12px; border-radius: 9px;
   font-size: 12px; line-height: 1.7;
@@ -4669,7 +5174,19 @@ onUnmounted(() => {
 .learn-resource-group-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .learn-resource-group-actions { display: flex; align-items: center; gap: 8px; color: var(--tx3); font-size: 10.5px; }
 .learn-resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.learn-resource-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.028); border: 0.5px solid rgba(255,255,255,.05); }
+.learn-resource-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.028); border: 0.5px solid rgba(255,255,255,.05); transition: background 0.15s, transform 0.15s; }
+.learn-resource-card.is-clickable { cursor: pointer; }
+.learn-resource-card.is-clickable:hover { background: rgba(255,255,255,.05); transform: translateY(-1px); }
+.learn-resource-empty {
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.02);
+  border: 0.5px dashed rgba(255,255,255,.08);
+  font-size: 12.5px;
+  color: var(--tx3, rgba(255,255,255,0.55));
+  margin: 6px 0 0;
+}
+.learn-resource-refresh:disabled { opacity: 0.5; cursor: wait; }
 .learn-resource-cover { width: 96px; height: 62px; border-radius: 10px; flex-shrink: 0; display: flex; align-items: flex-end; justify-content: flex-start; padding: 10px; color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; white-space: pre-line; }
 .learn-resource-cover.video-alt-1 { background: linear-gradient(135deg, #273861, #192238); }
 .learn-resource-cover.video-alt-2 { background: linear-gradient(135deg, #553522, #2d1f18); }

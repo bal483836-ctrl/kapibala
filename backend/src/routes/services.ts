@@ -381,45 +381,56 @@ export function registerServiceRoutes(app: FastifyInstance) {
     if (!service) throw app.httpErrors.notFound()
     if (service.authorId === req.user!.sub) throw app.httpErrors.badRequest('不能购买自己的服务')
 
-    // 检查余额
-    const wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
-    const available = wallet ? Number(wallet.cashCny) - Number(wallet.frozenCny) : 0
-    if (available < Number(service.price)) throw app.httpErrors.badRequest('余额不足，请先充值')
-
-    // 创建订单并冻结金额
-    const order = await app.prisma.$transaction(async (prismaTx) => {
-      await prismaTx.wallet.update({
-        where: { userId: req.user!.sub },
-        data: { frozenCny: { increment: service.price } }
-      })
-      const newOrder = await prismaTx.serviceOrder.create({
-        data: {
-          serviceId: id,
+    // 创建订单并冻结金额（余额校验放进事务内，避免 TOCTOU 双花）
+    let order: { id: string } & Record<string, unknown>
+    try {
+      order = await app.prisma.$transaction(async (prismaTx) => {
+        // 事务内取最新钱包；若不存在则 upsert 一个 0 余额钱包再校验
+        const wallet = await prismaTx.wallet.upsert({
+          where: { userId: req.user!.sub },
+          create: { userId: req.user!.sub },
+          update: {},
+        })
+        const available = Number(wallet.cashCny) - Number(wallet.frozenCny)
+        if (available < Number(service.price)) {
+          throw Object.assign(new Error('余额不足，请先充值'), { code: 'INSUFFICIENT_BALANCE' })
+        }
+        await prismaTx.wallet.update({
+          where: { userId: req.user!.sub },
+          data: { frozenCny: { increment: service.price } }
+        })
+        const newOrder = await prismaTx.serviceOrder.create({
+          data: {
+            serviceId: id,
+            buyerId: req.user!.sub,
+            sellerId: service.authorId,
+            amount: service.price,
+            requirement: body.requirement,
+          }
+        })
+        await prismaTx.transaction.create({
+          data: {
+            userId: req.user!.sub,
+            kind: 'BUY',
+            amount: -Number(service.price),
+            status: 'PENDING',
+            description: `购买服务：${service.title}`,
+            reference: newOrder.id,
+          }
+        })
+        await createServiceOrderHoldLedger(prismaTx, {
+          orderId: newOrder.id,
+          serviceId: service.id,
           buyerId: req.user!.sub,
           sellerId: service.authorId,
           amount: service.price,
-          requirement: body.requirement,
-        }
+        })
+        return newOrder
       })
-      await prismaTx.transaction.create({
-        data: {
-          userId: req.user!.sub,
-          kind: 'BUY',
-          amount: -Number(service.price),
-          status: 'PENDING',
-          description: `购买服务：${service.title}`,
-          reference: newOrder.id,
-        }
-      })
-      await createServiceOrderHoldLedger(prismaTx, {
-        orderId: newOrder.id,
-        serviceId: service.id,
-        buyerId: req.user!.sub,
-        sellerId: service.authorId,
-        amount: service.price,
-      })
-      return newOrder
-    })
+    } catch (e: any) {
+      if (e?.code === 'INSUFFICIENT_BALANCE') throw app.httpErrors.badRequest(e.message)
+      throw e
+    }
 
     const [buyer, seller] = await Promise.all([
       app.prisma.user.findUnique({ where: { id: req.user!.sub }, select: { id: true, nickname: true, username: true, avatar: true } }),

@@ -2571,10 +2571,66 @@ export function registerAdminRoutes(app: FastifyInstance) {
     const allowedKeys = ['announcement', 'weekly_tool', 'video_banner']
     if (!allowedKeys.includes(key)) throw app.httpErrors.badRequest(`不支持的配置键：${key}`)
     const body = z.object({ value: z.any() }).parse(req.body || {})
+
+    // 写入时强校验：避免轮播图/周推工具指向已下架或不存在的资源
+    let validatedValue: any = body.value
+    if (key === 'weekly_tool' && body.value) {
+      const payload = body.value as { id?: string; slug?: string }
+      const toolId = payload?.id || payload?.slug
+      if (!toolId) throw app.httpErrors.badRequest('weekly_tool 必须提供有效的 id 或 slug')
+      const tool = await app.prisma.tool.findFirst({
+        where: { OR: [{ id: toolId }, { slug: toolId }] },
+        select: { id: true, status: true, name: true, tagline: true, description: true, icon: true, cover: true, slug: true },
+      })
+      if (!tool) throw app.httpErrors.badRequest(`weekly_tool 指向的工具不存在：${toolId}`)
+      if (tool.status !== 'published') throw app.httpErrors.badRequest(`weekly_tool 指向的工具未上架（status=${tool.status}）`)
+      // 标准化为最新工具元数据，避免前端缓存过期的描述/封面
+      validatedValue = { id: tool.id, slug: tool.slug, name: tool.name, tagline: tool.tagline, description: tool.description, icon: tool.icon, cover: tool.cover }
+    } else if (key === 'video_banner') {
+      if (!Array.isArray(body.value)) throw app.httpErrors.badRequest('video_banner 必须是数组')
+      const slideSchema = z.object({
+        id: z.string().optional(),
+        imageUrl: z.string().min(1, '轮播图必须有 imageUrl'),
+        serverUrl: z.string().optional(),
+        title: z.string().max(200).optional().default(''),
+        link: z.string().max(2000).optional().default(''),
+        order: z.number().int().optional(),
+        uploading: z.boolean().optional(),
+      })
+      const slides = z.array(slideSchema).max(20).parse(body.value)
+      // 拒绝仍在上传中的 slide；拒绝 dataURL（避免 JSON 膨胀）
+      for (const s of slides) {
+        if (s.uploading) throw app.httpErrors.badRequest('存在仍在上传中的轮播图，请等待全部完成后再保存')
+        const finalUrl = s.serverUrl || s.imageUrl
+        if (finalUrl.startsWith('data:')) throw app.httpErrors.badRequest('轮播图必须上传到服务器（不能直接保存 data URL）')
+      }
+      validatedValue = slides.map((s, i) => ({
+        id: s.id || `slide_${i}_${Date.now()}`,
+        imageUrl: s.serverUrl || s.imageUrl,
+        serverUrl: s.serverUrl || s.imageUrl,
+        title: s.title || '',
+        link: s.link || '',
+        order: typeof s.order === 'number' ? s.order : i,
+      }))
+    } else if (key === 'announcement') {
+      // 公告：限制长度，避免被滥用
+      if (body.value !== null && typeof body.value === 'object') {
+        const ann = z.object({
+          title: z.string().max(200).optional(),
+          content: z.string().max(5000).optional(),
+          link: z.string().max(2000).optional(),
+          active: z.boolean().optional(),
+        }).parse(body.value)
+        validatedValue = ann
+      } else if (typeof body.value === 'string') {
+        if (body.value.length > 5000) throw app.httpErrors.badRequest('公告内容过长（>5000 字）')
+      }
+    }
+
     const config = await app.prisma.siteConfig.upsert({
       where: { key },
-      update: { value: body.value, updatedBy: req.user!.sub },
-      create: { key, value: body.value, updatedBy: req.user!.sub },
+      update: { value: validatedValue, updatedBy: req.user!.sub },
+      create: { key, value: validatedValue, updatedBy: req.user!.sub },
     })
     await broadcastSiteConfigUpdate(key, config.value, config.updatedAt)
     return { key, value: config.value, updatedAt: config.updatedAt }
@@ -2844,7 +2900,19 @@ export function registerSiteConfigPublicRoutes(app: FastifyInstance) {
     if (!allowedKeys.includes(key)) return reply.badRequest(`不支持的配置键：${key}`)
     try {
       const config = await app.prisma.siteConfig.findUnique({ where: { key } })
-      return { key, value: config?.value ?? null, updatedAt: config?.updatedAt ?? null }
+      let value = config?.value ?? null
+      // 读取兜底：被引用的工具如果已下架/删除，自动从展示中剔除，避免脏数据
+      if (key === 'weekly_tool' && value && typeof value === 'object') {
+        const toolId = (value as any).id || (value as any).slug
+        if (toolId) {
+          const tool = await app.prisma.tool.findFirst({
+            where: { OR: [{ id: toolId }, { slug: toolId }], status: 'published' },
+            select: { id: true },
+          }).catch(() => null)
+          if (!tool) value = null
+        }
+      }
+      return { key, value, updatedAt: config?.updatedAt ?? null }
     } catch {
       return { key, value: null, updatedAt: null }
     }

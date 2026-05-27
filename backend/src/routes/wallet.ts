@@ -12,6 +12,36 @@ async function processPaymentNotification(app: FastifyInstance, notification: Pa
   const tx = await app.prisma.transaction.findUnique({ where: { id: notification.orderId } })
   if (!tx || tx.status !== 'PENDING') return
 
+  // 金额二次校验：回调金额必须与下单金额一致，防止低价支付高价订单
+  // 允许 ±0.01 浮点误差；不一致直接标记 FAILED 并记录审计
+  if (notification.status === 'success') {
+    const expected = Number(tx.amount)
+    const paid = Number(notification.amount)
+    if (!Number.isFinite(paid) || Math.abs(paid - expected) > 0.01) {
+      app.log.error({
+        orderId: notification.orderId,
+        tradeNo: notification.tradeNo,
+        channel: notification.channel,
+        expected, paid,
+      }, '[wallet.webhook] amount mismatch, marking transaction as FAILED')
+      await app.prisma.transaction.update({
+        where: { id: notification.orderId },
+        data: {
+          status: 'FAILED',
+          metadata: {
+            ...(tx.metadata as any || {}),
+            failReason: 'amount_mismatch',
+            expectedAmount: expected,
+            actualAmount: paid,
+            tradeNo: notification.tradeNo,
+            channel: notification.channel,
+          },
+        },
+      })
+      return
+    }
+  }
+
   if (notification.status === 'success') {
     await app.prisma.$transaction(async (prismaTx) => {
       await prismaTx.transaction.update({
@@ -229,6 +259,12 @@ export function registerWalletRoutes(app: FastifyInstance) {
 
   // ── 钱包余额 ──────────────────────────────────────────────────────────────
   app.get('/wallet/balance', { preHandler: app.authenticate }, async (req) => {
+    // 懒释放：本人名下任何已到期的付费专栏冻结收入，在查询余额时一并解锁
+    try {
+      const { releaseDueColumnPayouts } = await import('../services/column-subscription-settlement.js')
+      await releaseDueColumnPayouts(app.prisma, { sellerId: req.user!.sub, limit: 50 })
+    } catch { /* lazy release best-effort，失败不影响余额查询 */ }
+
     let wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
     if (!wallet) {
       wallet = await app.prisma.wallet.create({ data: { userId: req.user!.sub } })
@@ -1634,5 +1670,139 @@ export function registerWalletRoutes(app: FastifyInstance) {
         updatedAt: o.updatedAt,
       }))
     }
+  })
+
+  // ── 付费专栏：我的订阅 + 收入冻结列表 ───────────────────────────────────
+  app.get('/wallet/column-subscriptions', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const [subscriptions, payouts] = await Promise.all([
+      (app.prisma as any).columnSubscription.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { column: { select: { id: true, title: true, cover: true, pricing: true, price: true, authorId: true } } },
+      }),
+      (app.prisma as any).columnSubscriptionPayout.findMany({
+        where: { sellerId: userId },
+        orderBy: { freezeUntil: 'desc' },
+        take: 100,
+        include: { column: { select: { id: true, title: true } } },
+      }),
+    ])
+    return {
+      subscriptions: (subscriptions as any[]).map((s) => ({
+        id: s.id,
+        columnId: s.columnId,
+        columnTitle: s.column?.title,
+        columnCover: s.column?.cover,
+        pricing: s.column?.pricing,
+        price: s.column?.price ? Number(s.column.price) : 0,
+        expiresAt: s.expiresAt,
+        lastPaidAt: s.lastPaidAt,
+        isActive: !s.expiresAt || new Date(s.expiresAt) > new Date(),
+        createdAt: s.createdAt,
+      })),
+      payouts: (payouts as any[]).map((p) => ({
+        id: p.id,
+        columnId: p.columnId,
+        columnTitle: p.column?.title,
+        amount: Number(p.amount),
+        months: p.months,
+        status: p.status,
+        freezeUntil: p.freezeUntil,
+        releasedAt: p.releasedAt,
+        createdAt: p.createdAt,
+      })),
+    }
+  })
+
+  // ── 我购买的资源（个人中心：我的购买） ──────────────────────────────────
+  app.get('/wallet/resource-purchases', { preHandler: app.authenticate }, async (req) => {
+    const userId = req.user!.sub
+    const q = z.object({
+      page: z.coerce.number().min(1).default(1),
+      pageSize: z.coerce.number().min(1).max(100).default(20),
+      type: z.string().optional(),
+    }).parse(req.query)
+
+    const where: any = { userId }
+    if (q.type) where.resourceType = q.type
+
+    const [total, purchases] = await Promise.all([
+      app.prisma.resourcePurchase.count({ where }),
+      app.prisma.resourcePurchase.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+    ])
+
+    // 批量取标题/封面，避免 N+1
+    const byType: Record<string, string[]> = {}
+    purchases.forEach((p) => {
+      if (!byType[p.resourceType]) byType[p.resourceType] = []
+      byType[p.resourceType].push(p.resourceId)
+    })
+    const titleMap = new Map<string, { title: string; cover?: string | null }>()
+    for (const [type, ids] of Object.entries(byType)) {
+      try {
+        if (type === 'model') {
+          const rows = await app.prisma.model.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.displayName }))
+        } else if (type === 'dataset') {
+          const rows = await app.prisma.dataset.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.name }))
+        } else if (type === 'skill') {
+          const rows = await app.prisma.skill.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.name }))
+        } else if (type === 'mcp') {
+          const rows = await app.prisma.mcpServer.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.name }))
+        } else if (type === 'tool') {
+          const rows = await app.prisma.tool.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, icon: true, cover: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.name, cover: r.cover || r.icon }))
+        } else if (type === 'post') {
+          const rows = await app.prisma.post.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, cover: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.title, cover: r.cover }))
+        }
+      } catch { /* 表不存在则忽略 */ }
+    }
+
+    return {
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      hasMore: q.page * q.pageSize < total,
+      items: purchases.map((p) => {
+        const meta = titleMap.get(`${p.resourceType}:${p.resourceId}`)
+        return {
+          id: p.id,
+          resourceType: p.resourceType,
+          resourceId: p.resourceId,
+          title: meta?.title || '已删除资源',
+          cover: meta?.cover || null,
+          amount: Number(p.amount),
+          createdAt: p.createdAt,
+          // 与前端路由对齐：mcp 路径为 /plaza/mcp/:id；其余 /plaza/<type>s/:id
+          refUrl:
+            p.resourceType === 'mcp' ? `/plaza/mcp/${p.resourceId}`
+              : p.resourceType === 'post' ? `/feed/post/${p.resourceId}`
+              : `/plaza/${p.resourceType}s/${p.resourceId}`,
+        }
+      }),
+    }
+  })
+
+  // ── 管理员：手动触发到期专栏付款释放（兜底，正常由 /wallet/balance 懒触发） ─
+  app.post('/admin/column-payouts/release', { preHandler: app.authenticate }, async (req) => {
+    if (!ensureAdmin(req.user as any)) throw app.httpErrors.forbidden('需要管理员权限')
+    const body = z.object({
+      sellerId: z.string().optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    }).parse(req.body || {})
+    const { releaseDueColumnPayouts } = await import('../services/column-subscription-settlement.js')
+    const result = await releaseDueColumnPayouts(app.prisma, body)
+    return { ok: true, ...result }
   })
 }

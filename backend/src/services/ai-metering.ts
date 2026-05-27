@@ -170,17 +170,19 @@ async function chargeWallet(
   const totalCost = Number((baseCostCny * (1 + PLATFORM_SERVICE_FEE_RATE)).toFixed(4))
   if (totalCost <= 0) return 0
 
-  const wallet = await getOrCreateWallet(prisma, userId)
-  const available = Number(wallet.cashCny) - Number(wallet.frozenCny)
-
-  if (available < totalCost) {
-    throw new Error(
-      `AI 免费额度已用完，当前钱包余额不足（需 ¥${totalCost.toFixed(4)}，可用 ¥${available.toFixed(2)}）。请前往「钱包」充值后继续使用。`
-    )
-  }
-
-  // 扣减钱包余额并记录交易
+  // 余额校验放进事务内，避免并发调用 AI 时发生 TOCTOU 双扣
   await prisma.$transaction(async (tx) => {
+    const wallet = await tx.wallet.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+    })
+    const available = Number(wallet.cashCny) - Number(wallet.frozenCny)
+    if (available < totalCost) {
+      throw new Error(
+        `AI 免费额度已用完，当前钱包余额不足（需 ¥${totalCost.toFixed(4)}，可用 ¥${available.toFixed(2)}）。请前往「钱包」充值后继续使用。`
+      )
+    }
     await tx.wallet.update({
       where: { userId },
       data: { cashCny: { decrement: totalCost } }

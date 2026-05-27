@@ -1,4 +1,26 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
+
+// ── Quiz 客户端载荷类型（M4：仅 short / code 两种）──
+export type QuizCodeTestCase = {
+  input: string
+  expectedOutput: string
+  description?: string
+  hidden?: boolean
+}
+export type QuizClientQuestion =
+  | { id: string; type: 'short'; prompt: string }
+  | { id: string; type: 'code'; prompt: string; language: 'python' | 'javascript'; starterCode: string; testCases: QuizCodeTestCase[] }
+export type QuizBreakdownItem = {
+  questionId: string
+  type: string
+  correct: boolean
+  partial?: number
+  userAnswer: any
+  explanation?: string
+  referenceAnswer?: string
+  testReport?: { total: number; passed: number; failed: number; hiddenPassed: number; hiddenTotal: number }
+}
+
 import type {
   AiAvailableModel, AiChatResponse, AiMessage, AiRouteResolution, AiScene,
   AuthLoginPayload, AuthRegisterPayload, LoginResponse, UserProfile,
@@ -285,20 +307,45 @@ export const LearnApi = {
       `/learn/heatmap?${qs.join('&')}`
     )
   },
-  // ── Quiz ──
+  // ── Quiz ── (M4 起：仅 short 简答题 + code 代码题；选择题已废弃)
   getNodeQuiz: (nodeId: string) =>
-    apiGet<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz`),
+    apiGet<{ quizId: string; passScore: number; generatedAt: string; questions: Array<QuizClientQuestion> }>(`/learn/nodes/${nodeId}/quiz`),
   generateNodeQuiz: (nodeId: string) =>
-    apiPost<{ quizId: string; passScore: number; generatedAt: string; questions: Array<{ id: string; type: 'single'|'multi'|'short'; prompt: string; choices?: string[] }> }>(`/learn/nodes/${nodeId}/quiz/generate`, {}),
+    apiPost<{ quizId: string; passScore: number; generatedAt: string; questions: Array<QuizClientQuestion> }>(`/learn/nodes/${nodeId}/quiz/generate`, {}),
   submitQuizAttempt: (nodeId: string, body: {
-    answers: Array<{ questionId: string; selectedIndexes?: number[]; text?: string }>
+    answers: Array<{
+      questionId: string
+      text?: string
+      code?: string
+      testResults?: Array<{ index: number; passed: boolean; actualOutput?: string; error?: string; hidden?: boolean }>
+    }>
     durationMs?: number
   }) =>
-    apiPost<{ score: number; passed: boolean; passScore: number; breakdown: Array<{ questionId: string; type: string; correct: boolean; partial?: number; userAnswer: any; explanation?: string; referenceAnswer?: string }> }>(`/learn/nodes/${nodeId}/quiz/attempt`, body),
+    apiPost<{ score: number; passed: boolean; passScore: number; breakdown: Array<QuizBreakdownItem> }>(`/learn/nodes/${nodeId}/quiz/attempt`, body),
 
   // ── Widget（互动 HTML / 流程图 / 代码窗口） ──
-  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
+  generateNodeWidget: (nodeId: string, body: { widgetType: 'simulation' | 'diagram' | 'code' | 'mindmap'; widgetOutline: Record<string, unknown>; nodeContext?: string }) =>
     apiPost<{ widgetType: string; html: string; widgetConfig: any; teacherActions: any }>(`/learn/nodes/${nodeId}/widget`, body),
+
+  // ── 节点学习内容相关的推荐（社区帖子 + 视频，按关键词匹配 + 视频语义分） ──
+  getNodeRecommendations: (nodeId: string, body?: { force?: boolean }) =>
+    apiPost<{
+      cached: boolean
+      keywords: string[]
+      posts: Array<{
+        kind: 'post'; id: string; title: string; excerpt: string; cover?: string | null; category?: string | null
+        tags: string[]; likesCount: number; viewsCount: number; publishedAt?: string | null
+        author: { id: string; username: string; nickname: string; avatar?: string | null }
+        matchScore: number
+      }>
+      videos: Array<{
+        kind: 'video'; id: string; title: string; description?: string | null; cover: string
+        duration: number; tags: string[]; viewsCount: number; likesCount: number; publishedAt?: string | null
+        semanticSummary?: string | null; semanticTopics?: string[]
+        author: { id: string; username: string; nickname: string; avatar?: string | null }
+        matchScore: number
+      }>
+    }>(`/learn/nodes/${nodeId}/recommendations`, body || {}),
 
   extractAttachmentText: async (file: File): Promise<{ filename: string; mimeType: string; text: string; originalLength: number; truncated: boolean }> => {
     const form = new FormData()

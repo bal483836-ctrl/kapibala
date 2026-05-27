@@ -368,6 +368,10 @@ model Post {
   rewardsCount    Int       @default(0)
   rewardPoints    Int       @default(0)
   rewardAmount    Decimal   @default(0) @db.Decimal(14,2)
+  // 单帖付费（与专栏付费独立）：付费帖在未购买时正文锁住，预览只显示 previewLength 字符
+  pricing         String    @default("free")   // free | paid
+  price           Decimal   @default(0) @db.Decimal(10,2)
+  previewLength   Int       @default(300)      // 预览字符数（仅 paid 时生效）
   score           Float     @default(0)
   reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
   reviewNote      String?                           // 审核建议内容
@@ -602,6 +606,9 @@ model Model {
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
   files       Json?
   benchmarks  Json?
+  // 付费：free | paid（pricing 与 price 与 Column 字段语义保持一致）
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -625,6 +632,9 @@ model Dataset {
   rewardsCount Int @default(0)
   rewardPoints Int @default(0)
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -640,7 +650,8 @@ model Tool {
   tagline      String?
   description  String
   category     String
-  pricing      String   @default("free")
+  pricing      String   @default("free")  // free | freemium | paid
+  price        Decimal  @default(0) @db.Decimal(10,2)
   url          String
   stars        Int      @default(0)
   reviewsCount Int      @default(0)
@@ -728,11 +739,19 @@ model Video {
   reviewNote   String?                        // 审核建议/原因
   publishedWithSuggestion Boolean @default(false)
 
+  // ── 语义信息（用于学习节点的真实推荐 + 全站语义搜索）─────────────────
+  // 由 AI 基于 title + description + tags + chapters 生成；不依赖 ASR
+  semanticSummary       String?     // 视频内容的中文摘要（150-300 字）
+  semanticTopics        String[]    @default([])  // AI 提取的核心主题词 5-10 个
+  semanticGeneratedAt   DateTime?
+  semanticModel         String?     // 生成模型标识，便于后续重生
+
   author User @relation(fields: [authorId], references: [id])
   column Column? @relation("ColumnVideos", fields: [columnId], references: [id], onDelete: SetNull)
   comments VideoComment[]
   danmaku  Danmaku[]
   @@index([tags], type: Gin)
+  @@index([semanticTopics], type: Gin)
   @@index([reviewStatus])
   @@index([columnId])
 }
@@ -789,6 +808,9 @@ model Skill {
   rewardsCount Int     @default(0)
   rewardPoints Int     @default(0)
   rewardAmount Decimal @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing     String   @default("free")
+  price       Decimal  @default(0) @db.Decimal(10,2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -809,6 +831,9 @@ model McpServer {
   rewardsCount Int      @default(0)
   rewardPoints Int      @default(0)
   rewardAmount Decimal  @default(0) @db.Decimal(14,2)
+  // 付费：free | paid
+  pricing      String   @default("free")
+  price        Decimal  @default(0) @db.Decimal(10,2)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -1379,6 +1404,9 @@ model Column {
   cover            String?
   pricing          String   @default("free")
   price            Decimal  @default(0) @db.Decimal(10,2)
+  // 作者自定义的订阅方案：[{months:1, price:9.9, label:'月度'}, {months:12, price:99, label:'年度', discountTip:'立省 ¥20'}]
+  // 当 pricing != 'free' 而 subscriptionPlans 为空时，回退为「单一月度方案，价格 = column.price」
+  subscriptionPlans Json?
   frequency        String?
   subscribersCount Int      @default(0)
   postsCount       Int      @default(0)
@@ -1391,33 +1419,66 @@ model Column {
   author           User     @relation("ColumnAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   subscriptions    ColumnSubscription[]
   videos           Video[]  @relation("ColumnVideos")
+  payouts          ColumnSubscriptionPayout[]
   @@index([authorId])
   @@index([reviewStatus])
 }
 
 model ColumnSubscription {
-  id        String    @id @default(cuid())
-  columnId  String
-  userId    String
-  expiresAt DateTime?
-  createdAt DateTime  @default(now())
-  column    Column    @relation(fields: [columnId], references: [id])
-  user      User      @relation(fields: [userId], references: [id])
+  id          String    @id @default(cuid())
+  columnId    String
+  userId      String
+  expiresAt   DateTime?
+  // 最近一次付费续订时间（免费订阅为 null）
+  lastPaidAt  DateTime?
+  createdAt   DateTime  @default(now())
+  column      Column    @relation(fields: [columnId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+  payouts     ColumnSubscriptionPayout[]
   @@unique([columnId, userId])
   @@index([userId])
+  @@index([expiresAt])
+}
+
+// 付费订阅收入冻结：买家付款后金额计入作者钱包（cashCny + frozenCny）
+// freezeUntil 到期后由懒释放/admin 触发，frozenCny 减回，作者可提现
+model ColumnSubscriptionPayout {
+  id              String    @id @default(cuid())
+  subscriptionId  String
+  columnId        String
+  sellerId        String
+  buyerId         String
+  amount          Decimal   @db.Decimal(14,2)
+  months          Int       @default(1)
+  freezeUntil     DateTime
+  status          String    @default("frozen")  // frozen | released | reversed
+  createdAt       DateTime  @default(now())
+  releasedAt      DateTime?
+  transactionId   String?                       // 关联买家 BUY Transaction，便于审计
+  subscription    ColumnSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  column          Column             @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  @@index([sellerId, status, freezeUntil])
+  @@index([buyerId])
+  @@index([columnId])
 }
 
 // ===== Resource Purchase =====
+// 单次购买（model/dataset/skill/mcp/tool）：付款即时结算给作者（与 reward 投币一致）
+// 唯一约束保证幂等：同一用户对同一资源只会有 1 条记录，前端可拿来做 isPurchased 判断
 model ResourcePurchase {
-  id           String   @id @default(cuid())
-  userId       String
-  resourceId   String
-  resourceType String
-  amount       Decimal  @db.Decimal(10,2)
-  createdAt    DateTime @default(now())
-  user         User     @relation(fields: [userId], references: [id])
+  id            String   @id @default(cuid())
+  userId        String
+  resourceId    String
+  resourceType  String   // model | dataset | skill | mcp | tool
+  sellerId      String?  // 作者 ID（便于审计/反查）
+  amount        Decimal  @db.Decimal(10,2)
+  transactionId String?  // 买家 BUY Transaction
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id])
   @@unique([userId, resourceId, resourceType])
   @@index([userId])
+  @@index([resourceType, resourceId])
+  @@index([sellerId])
 }
 
 

@@ -1,0 +1,6 @@
+-- Post 单帖付费：pricing/price/previewLength（独立于专栏付费）
+
+ALTER TABLE "Post"
+  ADD COLUMN IF NOT EXISTS "pricing" TEXT NOT NULL DEFAULT 'free',
+  ADD COLUMN IF NOT EXISTS "price" DECIMAL(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "previewLength" INTEGER NOT NULL DEFAULT 300;

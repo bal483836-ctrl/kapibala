@@ -11,6 +11,8 @@ declare module 'vue' {
     CoinRewardModal: typeof import('./components/global/CoinRewardModal.vue')['default']
     DetailRouter: typeof import('./components/modals/DetailRouter.vue')['default']
     LoginModal: typeof import('./components/global/LoginModal.vue')['default']
+    MarkdownText: typeof import('./components/MarkdownText.vue')['default']
+    MermaidBlock: typeof import('./components/MermaidBlock.vue')['default']
     MessageDrawer: typeof import('./components/global/MessageDrawer.vue')['default']
     NavBar: typeof import('./components/global/NavBar.vue')['default']
     NotesFolderTreeNode: typeof import('./components/notes/NotesFolderTreeNode.vue')['default']
@@ -20,8 +22,10 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchOverlay: typeof import('./components/global/SearchOverlay.vue')['default']
+    TermsModal: typeof import('./components/global/TermsModal.vue')['default']
     ToastHost: typeof import('./components/global/ToastHost.vue')['default']
     UniversalPublishModal: typeof import('./components/modals/UniversalPublishModal.vue')['default']
     UploadIdeaModal: typeof import('./components/modals/UploadIdeaModal.vue')['default']
+    VideoPlayer: typeof import('./components/video/VideoPlayer.vue')['default']
   }
 }
