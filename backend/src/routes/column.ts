@@ -179,31 +179,63 @@ export function registerColumnRoutes(app: FastifyInstance) {
     const col = await app.prisma.column.findUnique({ where: { id } })
     if (!col) throw app.httpErrors.notFound()
 
+    const isOwner = req.user?.sub === col.authorId
+    const isPreview = (req.query as Record<string, string>).preview === '1'
+
+    // 非作者本人只能看到审核通过 + 公开 + 未删除的帖子；作者本人/预览可看全部
+    const postWhere: any = { category: `column:${id}`, deletedAt: null }
+    if (!isOwner && !isPreview) {
+      postWhere.visibility = 'PUBLIC'
+      postWhere.reviewStatus = 'approved'
+    }
+
+    // 视频：通过 Video.columnId 关联；同样按可见性过滤
+    const videoWhere: any = { columnId: id }
+    if (!isOwner && !isPreview) {
+      videoWhere.publishedAt = { not: null }
+    }
+
     const [posts, videos] = await Promise.all([
       app.prisma.post.findMany({
-        where: { category: `column:${id}`, deletedAt: null },
+        where: postWhere,
         orderBy: { createdAt: 'desc' },
         take: 100,
-        select: { id: true, title: true, cover: true, createdAt: true, type: true }
+        select: { id: true, title: true, cover: true, createdAt: true, type: true, reviewStatus: true, visibility: true }
       }).catch(() => [] as any[]),
-      Promise.resolve([] as any[])
+      app.prisma.video.findMany({
+        where: videoWhere,
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: { id: true, title: true, cover: true, createdAt: true, publishedAt: true }
+      }).catch(() => [] as any[])
     ])
+
+    // 非作者本人/非预览：视频还要通过 searchProjection PUBLIC 校验，与 /videos 列表保持一致
+    let visibleVideoIds = new Set<string>(videos.map((v: any) => v.id))
+    if (!isOwner && !isPreview && videos.length) {
+      const approved = await app.prisma.searchProjection.findMany({
+        where: { sourceType: 'video', sourceId: { in: videos.map((v: any) => v.id) }, visibility: 'PUBLIC' },
+        select: { sourceId: true }
+      }).catch(() => [] as Array<{ sourceId: string }>)
+      visibleVideoIds = new Set(approved.map((a) => a.sourceId))
+    }
 
     return {
       items: [
-        ...posts.map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt, kind: 'post' })),
-        ...videos.map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt, kind: 'video' }))
+        ...posts.map((p: any) => ({ id: p.id, title: p.title, cover: p.cover, createdAt: p.createdAt, kind: 'post', ...(isOwner ? { reviewStatus: p.reviewStatus, visibility: p.visibility } : {}) })),
+        ...videos.filter((v: any) => visibleVideoIds.has(v.id)).map((v: any) => ({ id: v.id, title: v.title, cover: v.cover, createdAt: v.createdAt, kind: 'video' }))
       ]
     }
   })
 
   // ── 我的专栏列表（用于选择器） ──────────────────────────────────────────────
+  // 仅展示作者自己「可投递内容」的专栏：已通过审核 + 状态 active
   app.get('/columns/mine', { preHandler: app.authenticate }, async (req) => {
     const items = await app.prisma.column.findMany({
-      where: { authorId: req.user!.sub, status: 'active' },
+      where: { authorId: req.user!.sub, status: 'active', reviewStatus: 'approved' },
       orderBy: { createdAt: 'desc' },
       take: 50,
-      select: { id: true, title: true, postsCount: true, subscribersCount: true },
+      select: { id: true, title: true, postsCount: true, subscribersCount: true, reviewStatus: true },
     })
     return { items }
   })

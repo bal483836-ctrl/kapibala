@@ -368,9 +368,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
 
   app.get('/tools', async (req) => {
     const q = paginated(req.query as Record<string, unknown>)
-    const where: any = {}
-    const approvedIds = await loadApprovedResourceIds(app, 'tool')
-    where.id = approvedIds.length ? { in: approvedIds } : { in: [] }
+    const where: any = { status: 'published' }
+    // 工具可见性以 Tool.status 为唯一真源：
+    //   - 用户提交：默认 pending，管理员 approve → status='published'（同时创建 PUBLIC projection）
+    //   - 管理员直接创建：默认 status='published'（不经过 projection）
+    //   - reject/paused → 不在此列表
+    // 这样既覆盖 admin 直接上架的工具，也避免 status 与 projection 不一致导致的漏出/泄露
     const params = req.query as Record<string, unknown>
     if (params.category && params.category !== 'all') where.category = params.category
     if (params.pricing && params.pricing !== 'all') where.pricing = params.pricing
@@ -430,9 +433,12 @@ export function registerResourceRoutes(app: FastifyInstance) {
     if (!tool) throw app.httpErrors.notFound()
     // 先审后发：作者本人可查看未审核资源，其他人必须审核通过
     // preview=1 参数允许管理后台预览未审核内容
+    // 工具以 Tool.status='published' 作为唯一可见性真源，覆盖用户提交（审核后）与管理员直接创建两条路径
     const isOwner = req.user?.sub === tool.authorId
     const isPreview = (req.query as Record<string, string>).preview === '1'
-    if (!isOwner && !isPreview) await ensureResourceVisible(app, 'tool', tool.id)
+    if (!isOwner && !isPreview && tool.status !== 'published') {
+      throw app.httpErrors.notFound()
+    }
     const reviewPayload = await buildToolReviewPayload(app, tool.id)
     return {
       id: tool.id,
@@ -1476,7 +1482,7 @@ export function registerResourceRoutes(app: FastifyInstance) {
       } catch { /* table may not exist yet */ }
     }
 
-    return {
+    const dto: any = {
       id: idea.id,
       name: idea.name,
       slug: idea.slug,
@@ -1510,6 +1516,13 @@ export function registerResourceRoutes(app: FastifyInstance) {
       updatedAt: idea.updatedAt,
       publishedAt: idea.publishedAt
     }
+    // 作者本人附加审核状态信息，便于个人中心展示「打回原因 / 建议修改」
+    if (isOwner) {
+      dto.reviewStatus = (idea as any).reviewStatus || 'pending'
+      dto.reviewNote = (idea as any).reviewNote || null
+      dto.publishedWithSuggestion = (idea as any).publishedWithSuggestion || false
+    }
+    return dto
   })
 
   app.post('/ideas', { preHandler: app.authenticate }, async (req) => {
