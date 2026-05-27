@@ -12,6 +12,36 @@ async function processPaymentNotification(app: FastifyInstance, notification: Pa
   const tx = await app.prisma.transaction.findUnique({ where: { id: notification.orderId } })
   if (!tx || tx.status !== 'PENDING') return
 
+  // 金额二次校验：回调金额必须与下单金额一致，防止低价支付高价订单
+  // 允许 ±0.01 浮点误差；不一致直接标记 FAILED 并记录审计
+  if (notification.status === 'success') {
+    const expected = Number(tx.amount)
+    const paid = Number(notification.amount)
+    if (!Number.isFinite(paid) || Math.abs(paid - expected) > 0.01) {
+      app.log.error({
+        orderId: notification.orderId,
+        tradeNo: notification.tradeNo,
+        channel: notification.channel,
+        expected, paid,
+      }, '[wallet.webhook] amount mismatch, marking transaction as FAILED')
+      await app.prisma.transaction.update({
+        where: { id: notification.orderId },
+        data: {
+          status: 'FAILED',
+          metadata: {
+            ...(tx.metadata as any || {}),
+            failReason: 'amount_mismatch',
+            expectedAmount: expected,
+            actualAmount: paid,
+            tradeNo: notification.tradeNo,
+            channel: notification.channel,
+          },
+        },
+      })
+      return
+    }
+  }
+
   if (notification.status === 'success') {
     await app.prisma.$transaction(async (prismaTx) => {
       await prismaTx.transaction.update({
@@ -1732,6 +1762,9 @@ export function registerWalletRoutes(app: FastifyInstance) {
         } else if (type === 'tool') {
           const rows = await app.prisma.tool.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, icon: true, cover: true } })
           rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.name, cover: r.cover || r.icon }))
+        } else if (type === 'post') {
+          const rows = await app.prisma.post.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, cover: true } })
+          rows.forEach((r) => titleMap.set(`${type}:${r.id}`, { title: r.title, cover: r.cover }))
         }
       } catch { /* 表不存在则忽略 */ }
     }
@@ -1752,7 +1785,10 @@ export function registerWalletRoutes(app: FastifyInstance) {
           amount: Number(p.amount),
           createdAt: p.createdAt,
           // 与前端路由对齐：mcp 路径为 /plaza/mcp/:id；其余 /plaza/<type>s/:id
-          refUrl: p.resourceType === 'mcp' ? `/plaza/mcp/${p.resourceId}` : `/plaza/${p.resourceType}s/${p.resourceId}`,
+          refUrl:
+            p.resourceType === 'mcp' ? `/plaza/mcp/${p.resourceId}`
+              : p.resourceType === 'post' ? `/feed/post/${p.resourceId}`
+              : `/plaza/${p.resourceType}s/${p.resourceId}`,
         }
       }),
     }

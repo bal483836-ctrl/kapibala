@@ -368,6 +368,10 @@ model Post {
   rewardsCount    Int       @default(0)
   rewardPoints    Int       @default(0)
   rewardAmount    Decimal   @default(0) @db.Decimal(14,2)
+  // 单帖付费（与专栏付费独立）：付费帖在未购买时正文锁住，预览只显示 previewLength 字符
+  pricing         String    @default("free")   // free | paid
+  price           Decimal   @default(0) @db.Decimal(10,2)
+  previewLength   Int       @default(300)      // 预览字符数（仅 paid 时生效）
   score           Float     @default(0)
   reviewStatus    String    @default("pending")   // pending | approved | rejected | suggested
   reviewNote      String?                           // 审核建议内容

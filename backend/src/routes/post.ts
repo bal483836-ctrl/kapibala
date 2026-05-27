@@ -13,7 +13,11 @@ const CreatePost = z.object({
   tags: z.array(z.string()).max(20).default([]),
   type: z.enum(['article', 'video', 'question', 'announcement']).default('article'),
   category: z.string().optional(),
-  visibility: z.enum(['public', 'unlisted', 'private']).default('public')
+  visibility: z.enum(['public', 'unlisted', 'private']).default('public'),
+  // 单帖付费（与专栏付费独立）
+  pricing: z.enum(['free', 'paid']).optional(),
+  price: z.number().min(0).max(99999).multipleOf(0.01).optional(),
+  previewLength: z.number().int().min(0).max(5000).optional(),
 })
 
 function postToDto(post: any) {
@@ -211,6 +215,28 @@ export function registerPostRoutes(app: FastifyInstance) {
     }
 
     const dto = postToDto(post) as any
+    // 单帖付费（独立于专栏，不在付费专栏下也可使用）：未购买时只显示 previewLength 字符
+    const postPricing = (post as any).pricing ?? 'free'
+    const postPrice = Number((post as any).price ?? 0)
+    const previewLength = Math.max(0, Number((post as any).previewLength ?? 300))
+    dto.pricing = postPricing
+    dto.price = postPrice
+    dto.previewLength = previewLength
+    let postPaid = false
+    let postPurchased = false
+    if (postPricing !== 'free' && postPrice > 0 && !isOwner && !isPreview) {
+      const viewerRole = String((req.user as any)?.role || '').toUpperCase()
+      const isAdmin = ['ADMIN', 'MODERATOR'].includes(viewerRole)
+      if (!isAdmin) {
+        postPaid = true
+        if (req.user?.sub) {
+          const { isResourcePurchased } = await import('../services/resource-purchase.js')
+          postPurchased = await isResourcePurchased(app.prisma, req.user.sub, 'post', post.id)
+        }
+      }
+    }
+    dto.isPaid = postPaid
+    dto.isPurchased = postPurchased
     if (columnAccess && !columnAccess.hasAccess) {
       // 撞 paywall：只保留摘要 + 封面 + 标题 + 作者，删除正文
       dto.contentMarkdown = ''
@@ -218,6 +244,15 @@ export function registerPostRoutes(app: FastifyInstance) {
       dto.locked = true
       dto.lockReason = 'paid_column'
       dto.column = columnAccess.column
+    } else if (postPaid && !postPurchased) {
+      // 单帖付费 paywall：只露 previewLength 字符的预览
+      const fullMd = String(post.contentMarkdown || '')
+      dto.contentMarkdown = previewLength > 0 ? fullMd.slice(0, previewLength) : ''
+      dto.contentHtml = ''  // HTML 难以安全截断，统一不返回
+      dto.previewEllipsis = fullMd.length > previewLength
+      dto.locked = true
+      dto.lockReason = 'paid_post'
+      if (columnAccess) dto.column = columnAccess.column
     } else if (columnAccess) {
       dto.locked = false
       dto.column = columnAccess.column
@@ -254,6 +289,11 @@ export function registerPostRoutes(app: FastifyInstance) {
   app.post('/posts', { preHandler: app.authenticate }, async (req) => {
     const body = CreatePost.parse(req.body)
     const excerpt = body.excerpt || body.contentMarkdown.replace(/[#*_`>]/g, '').slice(0, 180)
+    const pricing = body.pricing ?? 'free'
+    const price = body.price ?? 0
+    if (pricing !== 'free' && price <= 0) {
+      throw app.httpErrors.badRequest('付费帖子必须设置价格 > 0')
+    }
     const post = await app.prisma.post.create({
       data: {
         authorId: req.user!.sub,
@@ -266,8 +306,11 @@ export function registerPostRoutes(app: FastifyInstance) {
         category: body.category,
         visibility: body.visibility.toUpperCase() as any,
         reviewStatus: 'pending',  // 先审后发：新帖子默认待审核
-        publishedAt: new Date()
-      },
+        publishedAt: new Date(),
+        pricing,
+        price,
+        previewLength: body.previewLength ?? 300,
+      } as any,
       include: { author: true }
     })
     await cacheDel('posts:hot', 'tags:trending')
@@ -293,6 +336,9 @@ export function registerPostRoutes(app: FastifyInstance) {
     const body = CreatePost.partial().parse(req.body)
     const existing = await app.prisma.post.findUnique({ where: { id } })
     if (!existing || existing.authorId !== req.user!.sub) throw app.httpErrors.forbidden()
+    if (body.pricing && body.pricing !== 'free' && (body.price ?? Number((existing as any).price ?? 0)) <= 0) {
+      throw app.httpErrors.badRequest('付费帖子必须设置价格 > 0')
+    }
 
     const post = await app.prisma.post.update({
       where: { id },
@@ -302,7 +348,7 @@ export function registerPostRoutes(app: FastifyInstance) {
         visibility: body.visibility ? (body.visibility.toUpperCase() as any) : undefined,
         reviewStatus: 'pending',  // 修改后重新进入审核
         reviewNote: null,
-      },
+      } as any,
       include: { author: true }
     })
     await cacheDel('posts:hot')

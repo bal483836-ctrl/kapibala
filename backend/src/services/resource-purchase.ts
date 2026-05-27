@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 
 type DbClient = PrismaClient | Prisma.TransactionClient
 
-export const PURCHASABLE_RESOURCE_TYPES = ['model', 'dataset', 'skill', 'mcp', 'tool'] as const
+export const PURCHASABLE_RESOURCE_TYPES = ['model', 'dataset', 'skill', 'mcp', 'tool', 'post'] as const
 export type PurchasableResourceType = typeof PURCHASABLE_RESOURCE_TYPES[number]
 
 export function isPurchasableType(t: string): t is PurchasableResourceType {
@@ -44,6 +44,11 @@ export async function loadResourceForPurchase(
     case 'tool': {
       const r: any = await prisma.tool.findFirst({ where: { OR: [{ id }, { slug: id }] } })
       return r ? { id: r.id, type, title: r.name, authorId: r.authorId ?? '', pricing: r.pricing ?? 'free', price: Number(r.price ?? 0) } : null
+    }
+    case 'post': {
+      const r: any = await prisma.post.findUnique({ where: { id } })
+      if (!r || r.deletedAt) return null
+      return { id: r.id, type, title: r.title, authorId: r.authorId, pricing: r.pricing ?? 'free', price: Number(r.price ?? 0) }
     }
   }
 }
@@ -230,7 +235,7 @@ export async function purchaseResource(prisma: DbClient, input: {
 }
 
 function labelOfType(t: PurchasableResourceType): string {
-  return ({ model: '模型', dataset: '数据集', skill: 'Skill', mcp: 'MCP 服务', tool: 'AI 工具' } as const)[t]
+  return ({ model: '模型', dataset: '数据集', skill: 'Skill', mcp: 'MCP 服务', tool: 'AI 工具', post: '付费帖子' } as const)[t]
 }
 
 /**

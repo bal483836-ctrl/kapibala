@@ -2178,13 +2178,17 @@ export function registerResourceRoutes(app: FastifyInstance) {
         properties: { resourceType: resource.type, resourceId: resource.id, amount: result.amount, sellerId: resource.authorId },
       })
       // 通知作者
+      const refUrl =
+        resource.type === 'mcp' ? `/plaza/mcp/${resource.id}`
+          : resource.type === 'post' ? `/feed/post/${resource.id}`
+          : `/plaza/${resource.type}s/${resource.id}`
       await app.prisma.notification.create({
         data: {
           userId: resource.authorId,
           type: 'SYSTEM' as any,
           title: `新付费购买 💰`,
           body: `《${resource.title}》获得新的购买，收入 ¥${result.amount.toFixed(2)}（已入账可提现）`,
-          refUrl: `/${resource.type === 'mcp' ? 'mcp' : resource.type + 's'}/${resource.id}`,
+          refUrl,
           metadata: { resourceType: resource.type, resourceId: resource.id, amount: result.amount } as any,
         },
       }).catch(() => undefined)
