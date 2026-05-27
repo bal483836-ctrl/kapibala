@@ -229,6 +229,21 @@ const lockedNodesForApi = computed(() => {
   if (!planDraft.value) return []
   return planDraft.value.nodes.filter((node) => lockedNodeTitles.value.has(node.title))
 })
+const allDraftNodesLocked = computed(() => {
+  const draft = planDraft.value
+  if (!draft || !draft.nodes.length) return false
+  return draft.nodes.every((node) => lockedNodeTitles.value.has(node.title))
+})
+function toggleAllNodeLocks() {
+  const draft = planDraft.value
+  if (!draft) return
+  if (allDraftNodesLocked.value) {
+    // 已全选 → 全部取消
+    lockedNodeTitles.value = new Set()
+  } else {
+    lockedNodeTitles.value = new Set(draft.nodes.map((n) => n.title))
+  }
+}
 const chatMsgsRef = ref<HTMLElement | null>(null)
 const streamingReply = ref<string>('')
 const isStreaming = ref(false)
@@ -1201,6 +1216,110 @@ async function copyCode(content: string) {
     ui.toast('已复制', 'success')
   } catch { ui.toast('复制失败', 'error') }
 }
+
+// ──────── 嵌套"再解释"：用户在代码/正文中选中文本 → 浮按钮 → AI 在原位展开二级解释 ────────
+type NestedExplain = { id: string; selectedText: string; loading: boolean; content: string; error?: string; createdAt: number }
+const nestedExplanations = ref<Map<string, NestedExplain[]>>(new Map())
+const selectionTool = ref<{ x: number; y: number; text: string; parentKey: string; contextSnippet: string } | null>(null)
+
+function clearSelectionTool() { selectionTool.value = null }
+
+function onStudyMouseUp(ev: MouseEvent) {
+  // 短暂延迟让 selection 在 click-on-button 之后才被清掉
+  setTimeout(() => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) { clearSelectionTool(); return }
+    const text = sel.toString().trim()
+    if (text.length < 2 || text.length > 80) { clearSelectionTool(); return }
+    // 找最近的 data-explain-parent 祖先
+    const target = ev.target as HTMLElement | null
+    let cur: HTMLElement | null = target
+    let parentKey = ''
+    let parentEl: HTMLElement | null = null
+    while (cur) {
+      const k = cur.getAttribute && cur.getAttribute('data-explain-parent')
+      if (k) { parentKey = k; parentEl = cur; break }
+      cur = cur.parentElement
+    }
+    if (!parentKey || !parentEl) { clearSelectionTool(); return }
+    // 上下文片段：选中所在的祖先块的可见文本（截断到 1500 字内）
+    const ctxFull = (parentEl.innerText || '').replace(/\s+/g, ' ').trim()
+    const contextSnippet = ctxFull.slice(0, 1500)
+    // 浮按钮放在 selection rect 的右上角
+    const range = sel.getRangeAt(0)
+    const rect = range.getBoundingClientRect()
+    selectionTool.value = {
+      x: rect.right + 6,
+      y: Math.max(8, rect.top - 6),
+      text,
+      parentKey,
+      contextSnippet
+    }
+  }, 10)
+}
+
+async function triggerNestedExplain() {
+  const t = selectionTool.value
+  if (!t) return
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const entry: NestedExplain = { id, selectedText: t.text, loading: true, content: '', createdAt: Date.now() }
+  const list = nestedExplanations.value.get(t.parentKey) || []
+  const next = new Map(nestedExplanations.value)
+  next.set(t.parentKey, [...list, entry])
+  nestedExplanations.value = next
+  clearSelectionTool()
+  try {
+    const res = await AiApi.chat([
+      {
+        role: 'system',
+        content:
+          '你是 Kapibala 学习助手。用户在学习内容中选中了一小段文本（可能是一个术语、一段代码、一个公式片段），请用通俗、有结构的中文进一步讲解这段文本的含义、原理或用法。\n' +
+          '输出要求：\n' +
+          '- 直接给答案，不要寒暄、不要重复原文\n' +
+          '- 使用 GFM Markdown：粗体、列表、行内代码、$公式$、必要时三反引号代码块、必要时 ```mermaid\n' +
+          '- 字数 150-400 字\n' +
+          '- 结构建议：①一句话直答 ②原理/机制 ③具体例子或对比 ④进一步可追问的方向\n' +
+          '- 不要编造不确定的事实'
+      },
+      {
+        role: 'user',
+        content: [
+          '我在学习内容中选中了下面一段文本，请进一步解释。',
+          '',
+          '【选中文本】',
+          entry.selectedText,
+          '',
+          '【出现的上下文（用于消歧义）】',
+          t.contextSnippet
+        ].join('\n')
+      }
+    ], undefined, 'chat')
+    const replyText = res?.text || ''
+    const fence = replyText.match(/```(?:\w+)?\n([\s\S]*?)```/)
+    // 这里不去 strip 围栏 —— 整段 markdown 都保留，MarkdownText 会正常渲染代码块
+    const after = new Map(nestedExplanations.value)
+    const arr = (after.get(t.parentKey) || []).map((e) => e.id === id ? { ...e, loading: false, content: replyText || (fence?.[1] || '').trim() || '（AI 没有给出有效解释）' } : e)
+    after.set(t.parentKey, arr)
+    nestedExplanations.value = after
+  } catch (err: any) {
+    const after = new Map(nestedExplanations.value)
+    const arr = (after.get(t.parentKey) || []).map((e) => e.id === id ? { ...e, loading: false, error: err?.message || '解释失败' } : e)
+    after.set(t.parentKey, arr)
+    nestedExplanations.value = after
+  }
+}
+
+function dismissNestedExplain(parentKey: string, id: string) {
+  const after = new Map(nestedExplanations.value)
+  const arr = (after.get(parentKey) || []).filter((e) => e.id !== id)
+  if (arr.length) after.set(parentKey, arr)
+  else after.delete(parentKey)
+  nestedExplanations.value = after
+}
+
+function nestedExplainsFor(parentKey: string): NestedExplain[] {
+  return nestedExplanations.value.get(parentKey) || []
+}
 const studyNodePendingInfo = computed(() => {
   const id = currentStudyNode.value?.id
   if (!id) return null
@@ -2081,16 +2200,28 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
     }
 
+    // 字符级流式：section-delta 事件，把 delta 拼到对应 index 的 content
+    const applySectionDelta = (index: number, delta: string) => {
+      doc = doc || createEmptyDoc()
+      while (doc.sections.length <= index) doc.sections.push({ heading: '', content: '', keyPoints: [] })
+      const cur = doc.sections[index]
+      doc.sections[index] = { ...cur, content: (cur.content || '') + String(delta || '') }
+      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+    }
+
     const applySection = (index: number, section: any) => {
       doc = doc || createEmptyDoc()
       const normalized: StudySection = {
         heading: String(section?.heading || ''),
+        // 优先使用累计的 content（流式接收），仅在 server 给出更长的 content 时才覆盖
         content: String(section?.content || ''),
         keyPoints: Array.isArray(section?.keyPoints) ? section.keyPoints.map((p: any) => String(p)) : []
       }
-      // sections 数组若没初始化或长度不够则补齐
       while (doc.sections.length <= index) doc.sections.push({ heading: '', content: '', keyPoints: [] })
-      doc.sections[index] = normalized
+      const existing = doc.sections[index]
+      // 若累计的 content 比 server 最终长，保留累计版（处理 SSE delta 比 final 文本完整的边角场景）
+      const finalContent = normalized.content.length >= (existing.content?.length || 0) ? normalized.content : existing.content
+      doc.sections[index] = { ...normalized, content: finalContent }
       aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
     }
 
@@ -2144,6 +2275,10 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
             applyCached(event.content)
           } else if (event.stage === 'outline' && event.outline) {
             applyOutline(event.outline)
+          } else if (event.stage === 'section-delta' && typeof event.index === 'number' && typeof event.delta === 'string') {
+            applySectionDelta(event.index, event.delta)
+          } else if (event.stage === 'section-error' && typeof event.index === 'number') {
+            streamError = streamError || (typeof event.error === 'string' ? event.error : '小节生成失败')
           } else if (event.stage === 'section' && typeof event.index === 'number' && event.section) {
             applySection(event.index, event.section)
           } else if (event.stage === 'final') {
@@ -2961,11 +3096,12 @@ onUnmounted(() => {
               <div class="learn-chat-bot-avatar">✦</div>
               <div class="learn-chat-msg-content">{{ streamingReplyDisplay }}<span class="learn-chat-cursor"></span></div>
             </div>
-            <!-- 思考中动画 -->
+            <!-- 思考中动画：明确告知"目标生成中…"，含波浪点动画 -->
             <div v-else-if="generatingTrack && !streamingReplyDisplay" class="learn-chat-msg bot">
               <div class="learn-chat-bot-avatar">✦</div>
-              <div class="learn-chat-msg-content learn-chat-thinking">
-                <span></span><span></span><span></span>
+              <div class="learn-chat-msg-content learn-chat-thinking-wrap">
+                <span class="learn-chat-thinking-label">目标生成中</span>
+                <span class="learn-chat-thinking"><span></span><span></span><span></span></span>
               </div>
             </div>
           </template>
@@ -2979,7 +3115,12 @@ onUnmounted(() => {
               <div v-if="planOriginalPrompt" class="learn-plan-draft-origin">你的原始目标：{{ planOriginalPrompt }}</div>
             </div>
             <div class="learn-plan-draft-lock-hint">
-              勾选你想保留的节点（已勾选 <strong>{{ lockedNodesForApi.length }}</strong> / {{ planDraft.nodes.length }}）：勾选的节点在后续优化中会被锁定不动，确认生成时也只会保存这些勾选项。一个都不勾就按当前完整草案保存。
+              <div class="learn-plan-draft-lock-hint-text">
+                勾选你想保留的节点（已勾选 <strong>{{ lockedNodesForApi.length }}</strong> / {{ planDraft.nodes.length }}）：勾选的节点在后续优化中会被锁定不动，确认生成时也只会保存这些勾选项。一个都不勾就按当前完整草案保存。
+              </div>
+              <button class="learn-plan-draft-select-all" type="button" @click="toggleAllNodeLocks">
+                {{ allDraftNodesLocked ? '全部取消' : '全选' }}
+              </button>
             </div>
             <ol class="learn-plan-draft-nodes">
               <li
@@ -3228,7 +3369,7 @@ onUnmounted(() => {
           <p class="learn-study-empty-hint">生成需要约 30-90 秒，期间你可以先逛逛别的节点 ~</p>
         </div>
 
-        <div v-else-if="currentStudyNode && studyDoc" class="learn-study-shell">
+        <div v-else-if="currentStudyNode && studyDoc" class="learn-study-shell" @mouseup="onStudyMouseUp">
           <div class="learn-study-header">
             <div class="learn-study-topline">
               <div>
@@ -3254,9 +3395,20 @@ onUnmounted(() => {
               </div>
 
               <!-- 分节内容 -->
-              <div v-for="(section, sIdx) in studyDoc.sections" :key="`section-${sIdx}`" class="learn-study-section">
-                <h3>{{ section.heading }}</h3>
-                <template v-for="block in parseContentBlocks(section.content, `s${sIdx}`)" :key="block.id">
+              <div
+                v-for="(section, sIdx) in studyDoc.sections"
+                :key="`section-${sIdx}`"
+                class="learn-study-section"
+                :data-explain-parent="`section:${sIdx}`"
+              >
+                <h3>{{ section.heading || `小节 ${sIdx + 1}` }}<span v-if="!section.content && nodeContentLoading" class="learn-section-pending">生成中…</span></h3>
+                <!-- 流式生成中：尚无 content → 骨架；有 content → 显示 + 末尾光标 -->
+                <div v-if="!section.content" class="learn-section-skeleton">
+                  <span class="learn-section-skeleton-line learn-section-skeleton-line-1"></span>
+                  <span class="learn-section-skeleton-line learn-section-skeleton-line-2"></span>
+                  <span class="learn-section-skeleton-line learn-section-skeleton-line-3"></span>
+                </div>
+                <template v-else v-for="block in parseContentBlocks(section.content, `s${sIdx}`)" :key="block.id">
                   <!-- 文本块：渲染为 Markdown（含粗体/列表/表格/行内代码/数学公式） -->
                   <MarkdownText v-if="block.type === 'text'" :markdown="block.content" />
                   <!-- mermaid 代码块：交给 MermaidBlock 渲染为 SVG -->
@@ -3280,15 +3432,53 @@ onUnmounted(() => {
                       </div>
                     </div>
                     <pre class="learn-code-block-pre"><code>{{ block.content }}</code></pre>
-                    <div v-if="codeBlockAnnotations.get(block.id)?.annotated" class="learn-code-block-annotated">
-                      <div class="learn-code-block-annotated-label">AI 注释版本</div>
+                    <div
+                      v-if="codeBlockAnnotations.get(block.id)?.annotated"
+                      class="learn-code-block-annotated"
+                      :data-explain-parent="`code-block:${block.id}`"
+                    >
+                      <div class="learn-code-block-annotated-label">AI 注释版本 · 选中任意片段可「再解释」</div>
                       <pre class="learn-code-block-pre"><code>{{ codeBlockAnnotations.get(block.id)!.annotated }}</code></pre>
+                      <!-- 嵌套解释列表（用户在注释里选词再解释，原位展开） -->
+                      <div
+                        v-for="ne in nestedExplainsFor(`code-block:${block.id}`)"
+                        :key="ne.id"
+                        class="learn-nested-explain"
+                        :data-explain-parent="`nested:${ne.id}`"
+                      >
+                        <div class="learn-nested-explain-head">
+                          <span class="learn-nested-explain-quote">「{{ ne.selectedText }}」</span>
+                          <button class="learn-nested-explain-close" @click="dismissNestedExplain(`code-block:${block.id}`, ne.id)">×</button>
+                        </div>
+                        <div v-if="ne.loading" class="learn-nested-explain-loading">
+                          <span></span><span></span><span></span>
+                        </div>
+                        <div v-else-if="ne.error" class="learn-nested-explain-error">{{ ne.error }}</div>
+                        <MarkdownText v-else :markdown="ne.content" />
+                      </div>
                     </div>
                     <div v-if="codeBlockAnnotations.get(block.id)?.error" class="learn-code-block-error">
                       {{ codeBlockAnnotations.get(block.id)!.error }}
                     </div>
                   </div>
                 </template>
+                <!-- section 内的嵌套解释（用户在正文里选词再解释） -->
+                <div
+                  v-for="ne in nestedExplainsFor(`section:${sIdx}`)"
+                  :key="ne.id"
+                  class="learn-nested-explain"
+                  :data-explain-parent="`nested:${ne.id}`"
+                >
+                  <div class="learn-nested-explain-head">
+                    <span class="learn-nested-explain-quote">「{{ ne.selectedText }}」</span>
+                    <button class="learn-nested-explain-close" @click="dismissNestedExplain(`section:${sIdx}`, ne.id)">×</button>
+                  </div>
+                  <div v-if="ne.loading" class="learn-nested-explain-loading">
+                    <span></span><span></span><span></span>
+                  </div>
+                  <div v-else-if="ne.error" class="learn-nested-explain-error">{{ ne.error }}</div>
+                  <MarkdownText v-else :markdown="ne.content" />
+                </div>
                 <ul v-if="section.keyPoints.length" class="learn-study-keypoints">
                   <li v-for="(kp, kIdx) in section.keyPoints" :key="`kp-${sIdx}-${kIdx}`">
                     <MarkdownText :markdown="kp" />
@@ -3626,6 +3816,17 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
+
+          <!-- 浮动「再解释」按钮：选中文本后出现，点了之后调 AI 在原位展开二级解释 -->
+          <Teleport to="body">
+            <button
+              v-if="selectionTool"
+              class="learn-explain-floater"
+              :style="{ left: `${selectionTool.x}px`, top: `${selectionTool.y}px` }"
+              @mousedown.prevent
+              @click="triggerNestedExplain"
+            >✦ 再解释「{{ selectionTool.text.length > 8 ? selectionTool.text.slice(0, 8) + '…' : selectionTool.text }}」</button>
+          </Teleport>
         </div>
       </section>
 
@@ -4277,12 +4478,29 @@ onUnmounted(() => {
 }
 
 /* 思考中动画 */
+.learn-chat-thinking-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px !important;
+  background: rgba(212, 132, 74, 0.08);
+  border: 0.5px solid rgba(212, 132, 74, 0.18);
+}
+.learn-chat-thinking-label {
+  font-size: 13px;
+  color: var(--al);
+  letter-spacing: 0.3px;
+  animation: thinking-label-pulse 1.6s ease-in-out infinite;
+}
+@keyframes thinking-label-pulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
 .learn-chat-thinking {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 14px 16px !important;
-  min-width: 60px;
+  min-width: 36px;
 }
 .learn-chat-thinking span {
   display: inline-block;
@@ -4645,6 +4863,9 @@ onUnmounted(() => {
 .learn-plan-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .learn-plan-draft-hint { font-size: 11px; color: var(--tx3); line-height: 1.6; }
 .learn-plan-draft-lock-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   font-size: 11.5px;
   color: var(--tx2);
   line-height: 1.6;
@@ -4653,7 +4874,22 @@ onUnmounted(() => {
   background: rgba(212, 132, 74, 0.10);
   border: 0.5px dashed rgba(212, 132, 74, 0.32);
 }
+.learn-plan-draft-lock-hint-text { flex: 1; min-width: 0; }
 .learn-plan-draft-lock-hint strong { color: var(--al); }
+.learn-plan-draft-select-all {
+  flex: none;
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(212, 132, 74, 0.18);
+  border: 0.5px solid rgba(212, 132, 74, 0.42);
+  color: var(--al);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.learn-plan-draft-select-all:hover { background: rgba(212, 132, 74, 0.32); }
 .learn-plan-draft-node {
   position: relative;
   transition: background .15s, border-color .15s;
@@ -4870,6 +5106,116 @@ onUnmounted(() => {
 .learn-study-overview-block { margin-bottom: 20px; padding: 16px 18px; background: rgba(212,132,74,.04); border-radius: 12px; border: 1px solid rgba(212,132,74,.12); }
 .learn-study-overview-block p { margin: 0; font-size: 14px; color: var(--tx2); line-height: 1.9; }
 .learn-study-section { margin-bottom: 24px; }
+
+/* 嵌套「再解释」浮按钮 + 展开卡片 */
+.learn-explain-floater {
+  position: fixed;
+  z-index: 9999;
+  transform: translate(-50%, -100%);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  background: linear-gradient(135deg, #d4844a 0%, #e29469 100%);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  white-space: nowrap;
+  animation: explain-floater-in 0.18s ease-out;
+}
+.learn-explain-floater:hover { background: linear-gradient(135deg, #c9744a 0%, #d4844a 100%); }
+@keyframes explain-floater-in {
+  from { opacity: 0; transform: translate(-50%, -90%); }
+  to { opacity: 1; transform: translate(-50%, -100%); }
+}
+.learn-nested-explain {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(212, 132, 74, 0.08);
+  border-left: 3px solid var(--al, #d4844a);
+}
+.learn-nested-explain-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.learn-nested-explain-quote {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--al, #d4844a);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.learn-nested-explain-close {
+  flex: none;
+  background: none;
+  border: none;
+  font-size: 16px;
+  color: var(--tx3, rgba(255,255,255,0.5));
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+.learn-nested-explain-close:hover { color: var(--tx1); }
+.learn-nested-explain-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 0;
+}
+.learn-nested-explain-loading span {
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--al);
+  opacity: 0.5;
+  animation: thinking-bounce 1.2s ease-in-out infinite;
+}
+.learn-nested-explain-loading span:nth-child(2) { animation-delay: 0.2s; }
+.learn-nested-explain-loading span:nth-child(3) { animation-delay: 0.4s; }
+.learn-nested-explain-error {
+  font-size: 12px;
+  color: #fca5a5;
+  padding: 4px 0;
+}
+
+.learn-section-pending {
+  margin-left: 10px;
+  font-size: 11px;
+  font-weight: 400;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(212,132,74,0.12);
+  color: var(--al);
+  letter-spacing: 0.3px;
+  animation: thinking-label-pulse 1.6s ease-in-out infinite;
+}
+.learn-section-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.learn-section-skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(212,132,74,0.10) 50%, rgba(255,255,255,0.04) 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.8s ease-in-out infinite;
+}
+.learn-section-skeleton-line-1 { width: 90%; }
+.learn-section-skeleton-line-2 { width: 75%; animation-delay: 0.2s; }
+.learn-section-skeleton-line-3 { width: 60%; animation-delay: 0.4s; }
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
 .learn-study-section-content { white-space: pre-wrap; font-size: 14px; color: var(--tx2); line-height: 2; margin: 0 0 12px; }
 
 /* 代码块 */

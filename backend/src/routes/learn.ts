@@ -281,7 +281,10 @@ const PROPOSE_SYSTEM_PROMPT =
   '或者（信息充足时）：\n' +
   '{"ready":true,"reply":"告知用户方案已就绪，可以确认生成","title":"AI 总结后的主题标题(10-24字)","description":"路径一句话描述","summary":"对话上下文总结，包含用户基础、目标、偏好等关键信息(100-300字)","nodes":[{"title":"...","description":"...","kind":"concept|practice|assessment|advanced","level":1}]}\n' +
   '\n' +
-  '**options 字段（仅 ready=false 时可用）**：当你的反问适合让用户从一组候选答案里选时（如"你的基础是？" / "你想偏理论还是偏实战？"），输出 2-4 个简短选项（每个不超过 16 字）到 options，前端会把它们渲染为可点击的按钮；如果反问是开放问题（如"还有什么补充？"），就**不要**输出 options。\n' +
+  '**options 字段（任何轮次都可使用）**：当你的回复（无论是反问、确认、调整方案）适合让用户从一组候选答案/动作里选时，输出 2-4 个简短选项（每个不超过 16 字）到 options，前端会把它们渲染为可点击的按钮。常见使用场景：\n' +
+  '- ready=false 反问轮："你的基础是？" → ["完全零基础","写过 1-2 个项目","有一定经验"]\n' +
+  '- ready=true 方案确认/调整轮："方案给你了，可以这样继续优化" → ["加一节实战项目","换成偏理论","顺序调整一下","看起来不错"]\n' +
+  '- 由你自己判断本轮是否真的有"明显可挑选项"，**不强制每轮都给**。开放问题（如"还有什么补充？"）就不要给 options。\n' +
   '\n' +
   '## 规则\n' +
   '- 即使在多轮对话中、用户只是闲聊或追问，你的回答仍然必须是上述 JSON 结构（把回复内容放进 reply 字段）\n' +
@@ -503,7 +506,8 @@ async function buildProposedTrack(
       summary: summary || `用户希望学习「${title}」。`,
       title,
       description,
-      nodes: nodes.slice(0, 15)
+      nodes: nodes.slice(0, 15),
+      options: extractOptions(parsed)
     }
   } catch (error) {
     await recordAiUsageLog({
@@ -752,24 +756,20 @@ function buildOutlinePrompt(isMainNode: boolean): string {
 
 function buildSectionPrompt(isMainNode: boolean, outline: any): string {
   const contentLength = isMainNode
-    ? '小节正文 content 不少于 400 字，可达 600 字'
-    : '小节正文 content 不少于 200 字，可达 400 字'
+    ? '正文不少于 400 字，可达 600 字'
+    : '正文不少于 200 字，可达 400 字'
   const planList = Array.isArray(outline?.sectionPlans)
     ? outline.sectionPlans.map((p: any, idx: number) => `${idx + 1}. ${p?.heading || ''}（${p?.brief || ''}）`).join('；')
     : ''
   return [
-    '你是 Kapibala 高质量学习内容生成器。本轮生成单个学习小节的"详细正文"。',
+    '你是 Kapibala 高质量学习内容生成器。本轮为指定的一个学习小节生成"详细正文"。',
     '',
-    '输出 JSON 结构（只输出 JSON，不要任何额外说明文字）：',
-    '{',
-    '  "heading": "本小节最终标题（可与计划标题相同或微调）",',
-    '  "content": "本小节正文，必须使用 GFM Markdown 语法。",',
-    '  "keyPoints": ["本小节关键要点 3-5 条，每条 15-50 字"]',
-    '}',
+    '**直接输出该小节的 GFM Markdown 正文**，不要 JSON 包裹、不要 heading、不要 keyPoints 列表、不要任何元数据头。',
+    '不要在开头写 "## 标题" —— 前端会自动渲染标题。',
     '',
     `字数要求：${contentLength}。`,
     '',
-    'content 的 Markdown 语法约束（请严格遵守）：',
+    'Markdown 语法约束（请严格遵守）：',
     '- 段落用空行分隔；要点列表用 `- `；编号列表用 `1. `；引用用 `> `；强调用 `**粗体**` 或 `*斜体*`',
     '- 行内代码用反引号；代码块用三反引号 + 语言名，例如：',
     '  ```python',
@@ -780,12 +780,7 @@ function buildSectionPrompt(isMainNode: boolean, outline: any): string {
     '- 表格用 GFM 表格语法',
     '- **辅助理解图**（重要）：当本小节有"不出图就讲不清"的关键概念（流程、结构、关系、时序）时，',
     '  插入一段 ```mermaid 代码块，使用 flowchart / sequenceDiagram / classDiagram / mindmap 等语法。',
-    '  规则：',
-    '    a) 图必须"简单、准确"：节点数 ≤ 12，避免堆砌；',
-    '    b) 标签使用中文且简洁（≤ 8 字）；',
-    '    c) 本小节不需要图时不要硬塞，留空即可；',
-    '    d) 整篇正文最多包含 1 个 mermaid 图。',
-    '- JSON 字符串内的换行用 \\n 转义，双引号用 \\" 转义',
+    '  规则：节点数 ≤ 12；中文标签且 ≤ 8 字；不需要图时不要硬塞；整篇正文最多 1 个 mermaid 图。',
     '',
     '教学规则：',
     '- 内容要有实质性教学价值：具体例子、原理解释、关键术语定义、与已学内容衔接',
@@ -795,7 +790,7 @@ function buildSectionPrompt(isMainNode: boolean, outline: any): string {
     '- 禁止空洞套话，禁止"本节将介绍……"、"通过本节你将学到……"这类导读重复',
     '- **不要**输出"练习"、"练一练"、"动手实践"等条目（练习已从本系统移除）',
     '',
-    '上下文（避免与其他小节重复）：',
+    '上下文（仅用于本小节定位，无需与其他小节衔接，并行生成中）：',
     `节点子标题：${outline?.subtitle || ''}`,
     `所有小节计划：${planList}`
   ].join('\n')
@@ -1699,11 +1694,15 @@ export function registerLearnRoutes(app: FastifyInstance) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no'
     })
+    // SSE 写互斥：并发 section 流式 delta 时，保证 frame 不会被截断交错
+    let sendChain: Promise<void> = Promise.resolve()
     const send = (event: Record<string, unknown>) => {
-      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`)
+      sendChain = sendChain.then(() => {
+        try { reply.raw.write(`data: ${JSON.stringify(event)}\n\n`) } catch { /* ignore */ }
+      })
     }
 
-    // 单次 AI 调用：包含 quota 检查 + 计费 + 日志记录；失败时抛出供上层捕获
+    // 非流式 AI 调用（用于 outline / final，需要解析 JSON）
     const callAi = async (sys: string, user: string, source: string) => {
       const messages = [
         { role: 'system' as const, content: sys },
@@ -1718,30 +1717,60 @@ export function registerLearnRoutes(app: FastifyInstance) {
         const totalTokens = estIn + Math.max(0, Math.ceil(result.text.length / 4))
         await commitUserAiQuotaUsage(app.prisma, userId, result.route.providerId, totalTokens)
         await recordAiUsageLog({
-          prisma: app.prisma,
-          userId,
-          provider: result.route.providerId,
-          model: result.route.model,
-          messages,
-          responseText: result.text,
-          scene: 'chat',
-          source,
-          latencyMs: Date.now() - startedAt,
-          status: 'success',
+          prisma: app.prisma, userId,
+          provider: result.route.providerId, model: result.route.model,
+          messages, responseText: result.text, scene: 'chat', source,
+          latencyMs: Date.now() - startedAt, status: 'success',
           metadata: { routeSource: result.route.source, routeReason: result.route.reason, complexity: result.route.complexity }
         }).catch(() => undefined)
         return result
       } catch (err) {
         await recordAiUsageLog({
-          prisma: app.prisma,
-          userId,
-          provider: expectedRoute.providerId,
-          model: expectedRoute.model,
-          messages,
-          scene: 'chat',
-          source,
-          latencyMs: Date.now() - startedAt,
-          status: 'error',
+          prisma: app.prisma, userId,
+          provider: expectedRoute.providerId, model: expectedRoute.model,
+          messages, scene: 'chat', source,
+          latencyMs: Date.now() - startedAt, status: 'error',
+          errorMessage: (err as Error).message,
+          metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
+        }).catch(() => undefined)
+        throw err
+      }
+    }
+
+    // 字符级流式 AI 调用（用于 section：每个 chunk 推送给前端打字机渲染）
+    const callAiStreaming = async (sys: string, user: string, source: string, onDelta: (delta: string) => void) => {
+      const messages = [
+        { role: 'system' as const, content: sys },
+        { role: 'user' as const, content: user }
+      ]
+      const expectedRoute = resolveModelRoute({ scene: 'chat', taskInput: user })
+      const estIn = estimateMessagesTokens(messages)
+      await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estIn)
+      const startedAt = Date.now()
+      try {
+        const { route, iterator, getText } = routeChatStream(messages, undefined, 'chat', abortController.signal)
+        for await (const chunk of iterator) {
+          if (abortController.signal.aborted) break
+          if (chunk.delta) onDelta(chunk.delta)
+          if (chunk.done) break
+        }
+        const text = getText()
+        const totalTokens = estIn + Math.max(0, Math.ceil(text.length / 4))
+        await commitUserAiQuotaUsage(app.prisma, userId, route.providerId, totalTokens)
+        await recordAiUsageLog({
+          prisma: app.prisma, userId,
+          provider: route.providerId, model: route.model,
+          messages, responseText: text, scene: 'chat', source,
+          latencyMs: Date.now() - startedAt, status: 'success',
+          metadata: { routeSource: route.source, routeReason: route.reason, complexity: route.complexity }
+        }).catch(() => undefined)
+        return { text, route }
+      } catch (err) {
+        await recordAiUsageLog({
+          prisma: app.prisma, userId,
+          provider: expectedRoute.providerId, model: expectedRoute.model,
+          messages, scene: 'chat', source,
+          latencyMs: Date.now() - startedAt, status: 'error',
           errorMessage: (err as Error).message,
           metadata: { routeSource: expectedRoute.source, routeReason: expectedRoute.reason, complexity: expectedRoute.complexity }
         }).catch(() => undefined)
@@ -1750,49 +1779,65 @@ export function registerLearnRoutes(app: FastifyInstance) {
     }
 
     try {
-      // ── Stage 1：节点大纲 ──
+      // ── Stage 1：节点大纲（同步等待，下游 section 需要拿到 plans） ──
       const outlineRes = await callAi(buildOutlinePrompt(isMainNode), baseContext, 'learn.node.content.outline')
       if (abortController.signal.aborted) return
       const outline = parseJsonBlock<any>(outlineRes.text)
       if (!outline || !Array.isArray(outline.sectionPlans) || outline.sectionPlans.length === 0) {
         throw new Error('节点大纲生成失败：未返回合法的 sectionPlans')
       }
-      // 限制最大小节数（防御 AI 失控）
       outline.sectionPlans = outline.sectionPlans.slice(0, isMainNode ? 6 : 3)
       send({ stage: 'outline', outline, route: outlineRes.route })
 
-      // ── Stage 2：逐个小节生成 ──
-      const sections: Array<{ heading: string; content: string; keyPoints: string[] }> = []
-      for (let i = 0; i < outline.sectionPlans.length; i++) {
-        if (abortController.signal.aborted) break
-        const plan = outline.sectionPlans[i] || {}
+      // ── Stage 2：所有小节并发生成，字符级流式推送 ──
+      // 每个 section 是纯 Markdown（不再 JSON 包裹），前端按 index 拼装即可
+      const sectionPlans: any[] = outline.sectionPlans
+      const sections: Array<{ heading: string; content: string; keyPoints: string[] }> = new Array(sectionPlans.length)
+        .fill(null)
+        .map(() => ({ heading: '', content: '', keyPoints: [] }))
+
+      await Promise.all(sectionPlans.map(async (plan: any, i: number) => {
         const userPayload = [
           baseContext,
           '',
-          `节点大纲：${outline.subtitle || ''}`,
-          `已生成小节：${sections.map((s, idx) => `${idx + 1}. ${s.heading}`).join('；') || '（首小节）'}`,
+          `节点子标题：${outline.subtitle || ''}`,
           '',
-          `请生成第 ${i + 1} 个小节：`,
-          `  标题：${plan.heading || ''}`,
-          plan.brief ? `  本节聚焦：${plan.brief}` : '',
-          plan.keyPointsHint ? `  关键要点提示：${plan.keyPointsHint}` : ''
+          `请生成第 ${i + 1} 个小节（与其它小节并行生成中，无需考虑彼此衔接）：`,
+          `  标题：${plan?.heading || ''}`,
+          plan?.brief ? `  本节聚焦：${plan.brief}` : '',
+          plan?.keyPointsHint ? `  关键要点提示：${plan.keyPointsHint}` : ''
         ].filter(Boolean).join('\n')
-        const sectionRes = await callAi(buildSectionPrompt(isMainNode, outline), userPayload, 'learn.node.content.section')
-        if (abortController.signal.aborted) break
-        const parsed = parseJsonBlock<any>(sectionRes.text)
-        if (!parsed || typeof parsed.content !== 'string') {
-          throw new Error(`第 ${i + 1} 个小节生成失败：未返回合法的 content`)
+
+        let accumulated = ''
+        try {
+          const { text } = await callAiStreaming(
+            buildSectionPrompt(isMainNode, outline),
+            userPayload,
+            'learn.node.content.section',
+            (delta) => {
+              accumulated += delta
+              if (abortController.signal.aborted) return
+              send({ stage: 'section-delta', index: i, delta })
+            }
+          )
+          if (abortController.signal.aborted) return
+          // 兜底：万一上面 onDelta 收到的字符串和 getText 累计的不一致，以 getText 为准
+          const finalText = (text && text.length >= accumulated.length) ? text : accumulated
+          sections[i] = {
+            heading: String(plan?.heading || `小节 ${i + 1}`).slice(0, 80),
+            content: finalText,
+            // 现版 keyPoints 由 outline 的 keyPointsHint 切分而来（前端不强依赖）
+            keyPoints: typeof plan?.keyPointsHint === 'string'
+              ? plan.keyPointsHint.split(/[，,；;、]/).map((s: string) => s.trim()).filter((s: string) => s && s.length <= 60).slice(0, 5)
+              : []
+          }
+          send({ stage: 'section', index: i, section: sections[i] })
+        } catch (err) {
+          send({ stage: 'section-error', index: i, error: String((err as Error)?.message || '小节生成失败') })
+          throw err
         }
-        const normalized = {
-          heading: String(parsed.heading || plan.heading || `小节 ${i + 1}`).slice(0, 80),
-          content: String(parsed.content),
-          keyPoints: Array.isArray(parsed.keyPoints)
-            ? parsed.keyPoints.map((p: any) => String(p).slice(0, 120)).slice(0, 6)
-            : []
-        }
-        sections.push(normalized)
-        send({ stage: 'section', index: i, section: normalized })
-      }
+      }))
+
       if (abortController.signal.aborted) return
 
       // ── Stage 3：收尾内容（summary / commonMistakes / nextSteps） ──
@@ -1801,7 +1846,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
         '',
         `节点子标题：${outline.subtitle || ''}`,
         '已生成小节摘要：',
-        ...sections.map((s, idx) => `  ${idx + 1}. ${s.heading} — ${(s.keyPoints || []).join('；').slice(0, 160)}`)
+        ...sections.map((s, idx) => `  ${idx + 1}. ${s.heading}`)
       ].join('\n')
       const finalRes = await callAi(buildFinalPrompt(isMainNode), finalUser, 'learn.node.content.final')
       const finalParsed = parseJsonBlock<any>(finalRes.text) || {}
@@ -2332,6 +2377,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
           ready: true,
           reply: replyText || `我按你的想法整理了一版「${title}」的学习路径草稿，你可以直接确认生成，也可以告诉我想调整哪里。`,
           summary: summaryText || `用户希望学习「${title}」。`,
+          options: extractOptions(parsed),
           plan: nodes.length ? { title, description, nodes: nodes.slice(0, 15) } : null
         })
       }
