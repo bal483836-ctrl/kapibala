@@ -38,6 +38,24 @@ const currentNodeContextSummary = computed(() => {
   return parts.filter(Boolean).join('\n\n')
 })
 
+function openQuizCodeInIde(qid: string) {
+  const quiz = currentQuiz.value
+  const q = quiz?.questions.find((x) => x.id === qid)
+  if (!q || q.type !== 'code') return
+  const code = quiz!.answers[qid]?.code ?? q.starterCode ?? ''
+  const ext = q.language === 'python' ? 'py' : 'js'
+  const files = [{ filename: `quiz.${ext}`, content: code }]
+  codeIdeInitialFiles.value = files
+  codeIdeInitialLanguage.value = q.language
+  codeIdeOpen.value = true
+  nextTick(() => {
+    if (codeIdeRef.value && (codeIdeRef.value as any).loadFiles) {
+      (codeIdeRef.value as any).loadFiles(files, q.language)
+    }
+  })
+  ui.toast('已把测验代码放入右侧编辑器', 'success')
+}
+
 function onCapybaraGenerateCode(payload: { language: string; files: Array<{ filename: string; content: string }> }) {
   codeIdeInitialFiles.value = payload.files
   codeIdeInitialLanguage.value = payload.language
@@ -3687,6 +3705,14 @@ onUnmounted(() => {
                         <span v-if="currentQuiz.answers[q.id]?.testResults?.length" class="learn-quiz-code-runsum">
                           {{ currentQuiz.answers[q.id]!.testResults!.filter((r) => r.passed).length }} / {{ currentQuiz.answers[q.id]!.testResults!.length }} 通过
                         </span>
+                        <button
+                          class="btn btn-t btn-sm"
+                          type="button"
+                          title="把这道题的代码放进右侧编辑器，可以自由实验"
+                          @click="openQuizCodeInIde(q.id)"
+                        >
+                          ⤢ 在编辑器中打开
+                        </button>
                       </div>
                       <div v-if="currentQuiz.answers[q.id]?.runError" class="learn-quiz-code-runerror">
                         运行失败：{{ currentQuiz.answers[q.id]!.runError }}

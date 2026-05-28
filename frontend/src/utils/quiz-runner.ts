@@ -26,6 +26,38 @@ const PYODIDE_BASE = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`
 
 let pyodidePromise: Promise<any> | null = null
 let jsSandboxPromise: Promise<HTMLIFrameElement> | null = null
+let sqlJsPromise: Promise<any> | null = null
+
+const SQLJS_CDN = 'https://cdn.jsdelivr.net/npm/sql.js@1.13.0/dist/'
+
+// sql.js（SQLite 编译进 WASM）懒加载，wasm 从 CDN 取
+async function getSqlJs(): Promise<any> {
+  if (!sqlJsPromise) {
+    sqlJsPromise = (async () => {
+      const initSqlJs = (await import('sql.js')).default
+      return await initSqlJs({ locateFile: (f: string) => `${SQLJS_CDN}${f}` })
+    })().catch((err) => {
+      sqlJsPromise = null
+      throw err
+    })
+  }
+  return sqlJsPromise
+}
+
+// 把一次 SQL 脚本执行结果格式化为对齐文本表格
+function formatSqlResults(results: Array<{ columns: string[]; values: any[][] }>): string {
+  if (!results.length) return '（执行成功，无结果集返回）'
+  const blocks: string[] = []
+  for (const res of results) {
+    const cols = res.columns
+    const rows = res.values.map((r) => r.map((c) => (c === null ? 'NULL' : String(c))))
+    const widths = cols.map((c, i) => Math.max(c.length, ...rows.map((r) => r[i]?.length || 0)))
+    const sep = '+' + widths.map((w) => '-'.repeat(w + 2)).join('+') + '+'
+    const fmtRow = (cells: string[]) => '| ' + cells.map((c, i) => c.padEnd(widths[i])).join(' | ') + ' |'
+    blocks.push([sep, fmtRow(cols), sep, ...rows.map(fmtRow), sep, `(${rows.length} 行)`].join('\n'))
+  }
+  return blocks.join('\n\n')
+}
 
 function loadScriptOnce(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -276,11 +308,25 @@ export async function warmupRuntime(language: 'python' | 'javascript'): Promise<
 export type ExecResult = { stdout: string; stderr: string; timedOut: boolean }
 
 export async function executeRawCode(opts: {
-  language: 'python' | 'javascript'
+  language: 'python' | 'javascript' | 'sql'
   code: string
   timeoutMs?: number
 }): Promise<ExecResult> {
   const { language, code, timeoutMs = 10000 } = opts
+  if (language === 'sql') {
+    try {
+      const SQL = await getSqlJs()
+      const db = new SQL.Database()
+      try {
+        const results = db.exec(code)
+        return { stdout: formatSqlResults(results), stderr: '', timedOut: false }
+      } finally {
+        db.close()
+      }
+    } catch (err: any) {
+      return { stdout: '', stderr: String(err?.message || err || 'SQL 执行失败').slice(0, 4000), timedOut: false }
+    }
+  }
   if (language === 'python') {
     const py = await getPyodide()
     const exec = (async () => {

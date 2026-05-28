@@ -49,7 +49,8 @@ const EXPLAIN_ERROR_BODY = z.object({
 })
 
 // 浏览器能直接跑的语言（前端 quiz-runner 已覆盖）
-const BROWSER_RUNNABLE_LANGS = new Set(['python', 'javascript'])
+// python → Pyodide / javascript → iframe / sql → sql.js / html → iframe 预览
+const BROWSER_RUNNABLE_LANGS = new Set(['python', 'javascript', 'sql', 'html'])
 
 export function registerCodeEnvRoutes(app: FastifyInstance) {
   // ── 列出全部启用的环境模板 ──
@@ -118,11 +119,16 @@ export function registerCodeEnvRoutes(app: FastifyInstance) {
     const lang = body.language.toLowerCase()
 
     if (BROWSER_RUNNABLE_LANGS.has(lang)) {
-      // python / javascript：让前端用 Pyodide / iframe 自己跑
+      const runnerMap: Record<string, string> = {
+        python: 'browser-pyodide',
+        javascript: 'browser-iframe-js',
+        sql: 'browser-sqljs',
+        html: 'browser-iframe-html'
+      }
       return {
         forwardToClient: true,
-        runner: lang === 'python' ? 'browser-pyodide' : 'browser-iframe-js',
-        message: '该语言在浏览器内执行，前端 quiz-runner 会代为运行并展示输出'
+        runner: runnerMap[lang] || 'browser',
+        message: '该语言在浏览器内执行，前端会代为运行并展示输出'
       }
     }
 

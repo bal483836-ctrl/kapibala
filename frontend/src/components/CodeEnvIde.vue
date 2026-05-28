@@ -14,6 +14,7 @@
           <span v-if="running">运行中…</span>
           <span v-else>▶ 运行</span>
         </button>
+        <button class="code-ide-btn ghost" :disabled="commenting || !activeFile" @click="addAiComments">{{ commenting ? '注释中…' : '✦ AI 注释' }}</button>
         <button class="code-ide-btn ghost" :disabled="!latestStderr && !latestStdout" @click="askAiAboutOutput">✦ AI 诊断</button>
         <button class="code-ide-btn close" @click="$emit('close')" title="收起编辑器">✕</button>
       </div>
@@ -119,6 +120,33 @@ const outputView = ref<'console' | 'preview' | 'ai'>('console')
 
 const aiExplanation = ref('')
 const aiLoading = ref(false)
+const commenting = ref(false)
+
+// ── 多文件持久化（按 节点 + preset 维度存 localStorage） ──
+function storageKey(): string | null {
+  if (!activePreset.value) return null
+  return `kpbl-ide:${props.nodeId || 'global'}:${activePreset.value.slug}`
+}
+function persistFiles() {
+  const key = storageKey()
+  if (!key) return
+  try {
+    localStorage.setItem(key, JSON.stringify({ files: files.value, savedAt: Date.now() }))
+  } catch { /* 配额满等忽略 */ }
+}
+function loadPersistedFiles(): Array<{ filename: string; content: string }> | null {
+  const key = storageKey()
+  if (!key) return null
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.files) && parsed.files.length) {
+      return parsed.files.filter((f: any) => typeof f?.filename === 'string' && typeof f?.content === 'string')
+    }
+  } catch { /* ignore */ }
+  return null
+}
 
 const isPreviewable = computed(() => {
   const lang = activePreset.value?.language
@@ -234,6 +262,13 @@ watch(activeFileIndex, () => {
   if (editorInstance) syncEditorModelForActiveFile()
 })
 
+// 文件内容变更 → 防抖持久化
+let persistTimer: ReturnType<typeof setTimeout> | null = null
+watch(files, () => {
+  if (persistTimer) clearTimeout(persistTimer)
+  persistTimer = setTimeout(persistFiles, 600)
+}, { deep: true })
+
 watch(() => activePreset.value?.id, () => {
   // 切 preset 时清理旧 model
   for (const m of modelByFile.values()) m.dispose?.()
@@ -263,11 +298,17 @@ async function loadPresetsAndPickDefault() {
 function applyPreset(p: CodeEnvPreset, reason: string) {
   activePreset.value = p
   presetReason.value = reason || ''
-  // 外部如果传 initialFiles 则优先使用
+  // 优先级：外部 initialFiles（测验/生成跳转） > 本地持久化草稿 > preset starter
   if (props.initialFiles && props.initialFiles.length) {
     files.value = props.initialFiles.map((f) => ({ ...f }))
   } else {
-    files.value = (p.starterFiles || []).map((f: any) => ({ filename: String(f.filename), content: String(f.content || '') }))
+    const persisted = loadPersistedFiles()
+    if (persisted && persisted.length) {
+      files.value = persisted.map((f) => ({ ...f }))
+      presetReason.value = (reason ? reason + ' · ' : '') + '已恢复你上次的草稿'
+    } else {
+      files.value = (p.starterFiles || []).map((f: any) => ({ filename: String(f.filename), content: String(f.content || '') }))
+    }
   }
   activeFileIndex.value = 0
   latestStdout.value = ''
@@ -312,11 +353,12 @@ async function runActiveCode() {
     })
     if (decision.forwardToClient) {
       // 浏览器内执行
-      if (preset.language === 'python' || preset.language === 'javascript') {
+      if (preset.language === 'python' || preset.language === 'javascript' || preset.language === 'sql') {
         const { executeRawCode } = await import('@/utils/quiz-runner')
         const r = await executeRawCode({ language: preset.language as any, code: f.content })
         latestStdout.value = r.stdout
         latestStderr.value = r.stderr
+        outputView.value = 'console'
       } else if (preset.language === 'html') {
         // HTML 走预览，不需要 console 执行
         outputView.value = 'preview'
@@ -359,6 +401,49 @@ async function askAiAboutOutput() {
     aiExplanation.value = `**AI 诊断失败**：${e?.message || '未知错误'}`
   } finally {
     aiLoading.value = false
+  }
+}
+
+// ── AI 行内注释：给当前文件代码加中文注释后替换 ──
+async function addAiComments() {
+  const f = activeFile.value
+  const preset = activePreset.value
+  if (!f || !preset || commenting.value) return
+  if (!f.content.trim()) { ui.toast('当前文件是空的', 'info'); return }
+  commenting.value = true
+  try {
+    const { AiApi } = await import('@/api/endpoints')
+    const messages = [
+      {
+        role: 'system' as const,
+        content: [
+          '你是代码注释助手。给用户的代码补充清晰、简洁的中文行内注释，帮助学习者理解。',
+          '严格要求：',
+          '- 只输出加了注释后的完整代码，放在一个 ```' + preset.language + ' 代码块里',
+          '- 不要改变任何代码逻辑、不要重命名变量、不要增删功能代码',
+          '- 注释要解释「为什么 / 这步在做什么」，不要逐字翻译语法',
+          '- 关键行上方或行尾加注释即可，不要每行都加'
+        ].join('\n')
+      },
+      {
+        role: 'user' as const,
+        content: '```' + preset.language + '\n' + f.content.slice(0, 8000) + '\n```'
+      }
+    ]
+    const res = await AiApi.chat(messages, undefined, 'chat')
+    const text = res?.text || ''
+    const fence = text.match(/```[a-zA-Z+]*\s*([\s\S]*?)```/)
+    const commented = (fence ? fence[1] : text).trim()
+    if (!commented) { ui.toast('AI 没有返回有效代码', 'error'); return }
+    f.content = commented
+    // 同步到 Monaco model
+    const model = modelByFile.get(f.filename)
+    if (model && model.getValue() !== commented) model.setValue(commented)
+    ui.toast('已为当前文件加上 AI 注释', 'success')
+  } catch (err: any) {
+    ui.toast(err?.message || 'AI 注释失败', 'error')
+  } finally {
+    commenting.value = false
   }
 }
 
