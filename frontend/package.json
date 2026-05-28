@@ -13,6 +13,7 @@
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@monaco-editor/loader": "^1.7.0",
     "@vueuse/core": "^10.9.0",
     "axios": "^1.7.2",
     "dayjs": "^1.11.11",

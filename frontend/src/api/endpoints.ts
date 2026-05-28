@@ -279,6 +279,48 @@ export const IdeaApi = {
 }
 
 // -------- Learning / Knowledge Tree --------
+// ── CodeEnv（右侧 IDE 编程环境） ──
+export type CodeEnvPreset = {
+  id: string
+  slug: string
+  name: string
+  language: string
+  description: string
+  runtimeMode: string
+  starterFiles: Array<{ filename: string; content: string }>
+  dependencies: Array<{ name: string; version?: string }>
+  tags: string[]
+  topicHints: string[]
+  iconEmoji?: string | null
+  enabled: boolean
+  builtin: boolean
+  orderIndex: number
+}
+export const CodeEnvApi = {
+  listPresets: (language?: string) =>
+    apiGet<{ items: CodeEnvPreset[] }>(`/code-env/presets${language ? `?language=${encodeURIComponent(language)}` : ''}`),
+  selectPreset: (body: { nodeId?: string; hint?: string }) =>
+    apiPost<{ preset: CodeEnvPreset; reason: string }>('/code-env/select', body),
+  run: (body: {
+    language: string
+    code: string
+    files?: Array<{ filename: string; content: string }>
+    stdin?: string
+    nodeId?: string
+  }) => apiPost<{
+    forwardToClient: boolean
+    runner: string
+    executed?: boolean
+    stdout?: string
+    stderr?: string
+    exitCode?: number | null
+    message?: string
+    hint?: string
+  }>('/code-env/run', body),
+  explainError: (body: { language: string; code: string; errorOutput: string; nodeContext?: string }) =>
+    apiPost<{ explanation: string }>('/code-env/explain-error', body)
+}
+
 export const LearnApi = {
   tracks: () => apiGet<LearnTrack[]>('/learn/tracks'),
   track: (id: string) => apiGet<LearnTrack>(`/learn/tracks/${id}`),

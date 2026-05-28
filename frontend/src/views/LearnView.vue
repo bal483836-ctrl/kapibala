@@ -7,10 +7,48 @@ import { useAuthStore } from '@/stores/auth'
 import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
 import MarkdownText from '@/components/MarkdownText.vue'
 import MermaidBlock from '@/components/MermaidBlock.vue'
+import CodeEnvIde from '@/components/CodeEnvIde.vue'
+import CapybaraAssistant from '@/components/CapybaraAssistant.vue'
 
 const ui = useUiStore()
 const auth = useAuthStore()
 const router = useRouter()
+
+// ── 右侧 IDE 编程环境（按需打开 + 按需加载 Monaco） ──
+const codeIdeOpen = ref(false)
+const codeIdeInitialFiles = ref<Array<{ filename: string; content: string }> | undefined>(undefined)
+const codeIdeInitialLanguage = ref<string | undefined>(undefined)
+const codeIdeRef = ref<InstanceType<typeof CodeEnvIde> | null>(null)
+const capybaraRef = ref<InstanceType<typeof CapybaraAssistant> | null>(null)
+
+function openCodeIde() { codeIdeOpen.value = true }
+function closeCodeIde() { codeIdeOpen.value = false }
+
+// 节点上下文摘要：交给水豚 + IDE 当输入
+const currentNodeContextSummary = computed(() => {
+  const node = currentStudyNode.value
+  if (!node) return ''
+  const doc = aiNodeDoc.value
+  const parts: string[] = [node.title]
+  if (doc?.subtitle) parts.push(doc.subtitle)
+  if (doc?.overview) parts.push(doc.overview.slice(0, 600))
+  if (doc?.sections?.length) {
+    parts.push(doc.sections.slice(0, 3).map((s) => `${s.heading}：${(s.content || '').slice(0, 200)}`).join('\n'))
+  }
+  return parts.filter(Boolean).join('\n\n')
+})
+
+function onCapybaraGenerateCode(payload: { language: string; files: Array<{ filename: string; content: string }> }) {
+  codeIdeInitialFiles.value = payload.files
+  codeIdeInitialLanguage.value = payload.language
+  codeIdeOpen.value = true
+  nextTick(() => {
+    if (codeIdeRef.value && (codeIdeRef.value as any).loadFiles) {
+      (codeIdeRef.value as any).loadFiles(payload.files, payload.language)
+    }
+  })
+  ui.toast('已为本节生成代码并装入编辑器', 'success')
+}
 
 type ViewMode = 'chat' | 'tree' | 'study'
 type DisplayNodeType = 'main' | 'branch'
@@ -3888,6 +3926,29 @@ onUnmounted(() => {
     <button class="learn-ai-expand-strip" @click.stop="aiCollapsed = false">
       <svg viewBox="0 0 24 24" fill="none"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
+
+    <!-- 右侧编程环境 IDE 抽屉（按需打开 + Monaco 按需加载） -->
+    <CodeEnvIde
+      v-if="viewMode === 'study' && currentStudyNode"
+      ref="codeIdeRef"
+      :open="codeIdeOpen"
+      :node-id="currentStudyNode?.id"
+      :node-context="currentNodeContextSummary"
+      :initial-files="codeIdeInitialFiles"
+      :initial-language="codeIdeInitialLanguage"
+      @close="closeCodeIde"
+    />
+
+    <!-- 右下角水豚学习助手 -->
+    <CapybaraAssistant
+      v-if="viewMode === 'study' && currentStudyNode"
+      ref="capybaraRef"
+      :editor-open="codeIdeOpen"
+      :node-title="currentStudyNode?.title"
+      :node-context="currentNodeContextSummary"
+      @open-editor="openCodeIde"
+      @generate-code-to-editor="onCapybaraGenerateCode"
+    />
   </div>
 </template>
 

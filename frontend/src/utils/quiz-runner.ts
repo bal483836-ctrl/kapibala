@@ -270,3 +270,62 @@ export async function warmupRuntime(language: 'python' | 'javascript'): Promise<
     else if (language === 'javascript') { await getJsSandbox() }
   } catch { /* swallow — 失败也不阻塞用户 */ }
 }
+
+// ── 纯执行（无 test case 比较），供右侧 IDE 编程环境使用 ──
+// 返回 stdout（包括用户 print/console.log）、stderr（错误信息）、超时标记
+export type ExecResult = { stdout: string; stderr: string; timedOut: boolean }
+
+export async function executeRawCode(opts: {
+  language: 'python' | 'javascript'
+  code: string
+  timeoutMs?: number
+}): Promise<ExecResult> {
+  const { language, code, timeoutMs = 10000 } = opts
+  if (language === 'python') {
+    const py = await getPyodide()
+    const exec = (async () => {
+      py.runPython('_kpbl_reset_stdout()')
+      try {
+        py.runPython(code)
+        const out = py.runPython('_kpbl_pop_stdout()') as unknown as string
+        return { stdout: String(out || ''), stderr: '', timedOut: false } as ExecResult
+      } catch (err: any) {
+        try { py.runPython('_kpbl_pop_stdout()') } catch { /* ignore */ }
+        return { stdout: '', stderr: String(err?.message || err || '执行失败').slice(0, 4000), timedOut: false } as ExecResult
+      }
+    })()
+    return Promise.race([
+      exec,
+      new Promise<ExecResult>((resolve) => setTimeout(() => resolve({ stdout: '', stderr: '执行超时（10s）', timedOut: true }), timeoutMs))
+    ])
+  }
+  if (language === 'javascript') {
+    const iframe = await getJsSandbox()
+    const reqId = Math.random().toString(36).slice(2)
+    return new Promise<ExecResult>((resolve) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        window.removeEventListener('message', handler)
+        resolve({ stdout: '', stderr: '执行超时（10s）', timedOut: true })
+      }, timeoutMs)
+      const handler = (ev: MessageEvent) => {
+        if (ev.source !== iframe.contentWindow) return
+        if (!ev.data || ev.data.type !== 'KPBL_RUN_JS_RESULT' || ev.data.reqId !== reqId) return
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        window.removeEventListener('message', handler)
+        resolve({
+          stdout: String(ev.data.actualOutput || ''),
+          stderr: ev.data.error ? String(ev.data.error) : '',
+          timedOut: false
+        })
+      }
+      window.addEventListener('message', handler)
+      iframe.contentWindow?.postMessage({ type: 'KPBL_RUN_JS', reqId, userCode: code, input: '' }, '*')
+    })
+  }
+  return { stdout: '', stderr: `不支持的浏览器内执行语言：${language}`, timedOut: false }
+}

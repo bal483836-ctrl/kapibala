@@ -711,6 +711,37 @@ model ToolReview {
   @@unique([toolId, userId])
 }
 
+// ===== Code Environment Preset (右侧 IDE 默认环境模板) =====
+// 几套预设开发环境，按学习节点主题选默认；用户也可以自行切换。
+// 后续可由 AI 根据节点内容动态填充/扩展。
+model CodeEnvPreset {
+  id           String   @id @default(cuid())
+  slug         String   @unique             // 唯一标识，如 python-basic / js-browser
+  name         String                        // 中文显示名
+  language     String                        // python / javascript / sql / rust / cpp / java / ...
+  description  String                        // 适用场景描述
+  // 环境运行方式：browser-pyodide / browser-iframe-js / browser-wasm-sqlite / server-sandbox
+  // server-sandbox 需要后端沙箱基础设施才能真实执行
+  runtimeMode  String   @default("server-sandbox")
+  // 初始文件：[{ filename: 'main.py', content: '...' }]，多文件项目支持
+  starterFiles Json     @default("[]")
+  // 依赖列表：[{ name: 'requests', version: '*' }]，仅用于展示与未来真实安装
+  dependencies Json     @default("[]")
+  // 环境标签，便于 AI 在节点选择 preset 时匹配（["data-science","ml","web"]）
+  tags         String[] @default([])
+  // 节点主题关键词权重提示（AI 选默认时参考；可以为空）
+  topicHints   String[] @default([])
+  iconEmoji    String?
+  enabled      Boolean  @default(true)
+  builtin      Boolean  @default(false)      // 系统内置（不可删）
+  orderIndex   Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([language])
+  @@index([enabled, orderIndex])
+}
+
 model Video {
   id         String   @id @default(cuid())
   authorId   String
