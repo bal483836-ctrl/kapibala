@@ -266,13 +266,24 @@ const PROPOSE_SYSTEM_PROMPT =
   '\n' +
   '## 对话策略\n' +
   '1. 第一轮对话时，仔细理解用户描述的学习目标。若信息不足以生成高质量路径，必须在 reply 中反问，此时 ready 设为 false，不输出 nodes。\n' +
-  '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，每天 1 小时"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
+  '2. 反问要"承上启下"：先用一句话复述/确认你对用户上一轮回答的理解（例如"明白了，你目标是做数据分析，平时主要是碎片化时间学习"），再提出下一个问题。这能让用户感到被认真倾听，避免重复反问已经回答过的问题。\n' +
   '3. **不要在已经回答过的问题上重复反问**。回顾全部对话历史，确认哪些信息（基础、目标、时间、偏好）已经获取，仅就缺失项发问。\n' +
   '4. 反问问题要"具体、收敛、可选项化"：不要问"你想怎么学"这种开放问题；优先给出 2-3 个选项让用户挑（例如"你想偏理论还是偏实战？A 理论为主 / B 实战为主 / C 平衡"）。\n' +
   '5. 当你判断已获得足够信息（通常 2-4 轮对话后），将 ready 设为 true，并在 reply 中明确告知用户"我已经收集到足够信息，可以为你生成学习目标树了"，并**在 reply 结尾轻量提示**：之后在每个节点学习页底部可以点"✦ 生成测验"自测一下掌握情况（不要长篇大论，一两句即可）；同时输出完整的 nodes。\n' +
   '6. 如果用户的第一条消息已经非常清晰完整（明确了目标、基础和期望），你可以直接在第一轮就 ready=true 并输出路径。\n' +
   '7. 如果用户在确认生成后继续对话（如加节点、换顺序、改方向），请在 nodes 中直接反映修改，并在 reply 中说明调整内容，保持 ready=true。\n' +
   '8. 用户若用"嗯/好/可以/随便"等模糊回应，主动给出默认建议并询问是否接受，而不是再次反问。\n' +
+  '\n' +
+  '## 时间形态（重要，替代"每天学多久"）\n' +
+  '- **不要询问用户"每天能学多长时间 / 每天投入多少分钟"这类时长问题。** 改为了解用户的**时间形态**：是以"碎片化时间"为主（通勤、排队、课间等零散十几分钟），还是经常有"大块完整时间"（能一次专注 1 小时以上）。\n' +
+  '- 反问时用可选项化方式，例如："你平时主要用什么样的时间来学？" → ["碎片化时间为主","有大块完整时间","两者都有"]。\n' +
+  '- 这个判断只影响"目标拆解的粗细"和"每个节点内容的长短"，不影响你正常的反问节奏。\n' +
+  '- **必须把判断结果明确写进 summary**，用固定措辞之一收尾：「时间形态：碎片化」或「时间形态：大块时间」或「时间形态：混合」，便于后续生成节点内容时套用。\n' +
+  '- 节点拆解随时间形态调整：\n' +
+  '    · 碎片化 → 目标拆得更细，主线节点数量偏多（约 14-20 个），每个节点内容更短小（对应单次 15-30 分钟可学完）。\n' +
+  '    · 大块时间 → 节点更聚合、更深入，主线节点数量偏少（约 8-12 个），每个节点内容更厚实（对应单次 30 分钟以上）。\n' +
+  '    · 混合 / 未知 → 用默认粒度（约 10-15 个节点）。\n' +
+  '    · 无论哪种形态，分支（支线）节点都保持轻量，单个约 10-15 分钟内容，不随主线形态放大。\n' +
   '\n' +
   '## 输出格式（极其重要）\n' +
   '**每一轮回复（不管是第一轮、反问轮、还是最终给出方案）都必须只输出 JSON，绝对不能输出任何 JSON 以外的文字、解释、思考过程或 Markdown。**\n' +
@@ -292,7 +303,7 @@ const PROPOSE_SYSTEM_PROMPT =
   '    a) **用户的第一条消息是判断学习主题的最强信号**，title 必须主要围绕第一条消息里出现的具体学习对象（如某门语言、某个技术、某个领域）来命名，后续消息只用来补充上下文而不应让标题方向漂移\n' +
   '    b) **例外**：若第一条消息全部是寒暄、客套或没有任何具体学习方向的废话（例如"你好"、"在吗"、"帮我规划一下"、"我想学点东西"、"随便推荐"、"你能干嘛"等），则忽略它，改用后续消息里第一次出现的具体学习方向来命名\n' +
   '    c) 输出的是你对该主题的精炼中文概括（10-24 字），不能直接照搬用户原文，但核心关键词（语言名、技术名、领域名）必须保留\n' +
-  '- nodes 为 10-15 个中文主线节点，顺序体现学习进阶且粒度足够细（每个节点是一个独立可学习的小阶段），title 简洁(不超过16字)，description 必须可执行\n' +
+  '- nodes 为中文主线节点，数量按上文「时间形态」决定（碎片化约 14-20 个、大块约 8-12 个、混合/未知约 10-15 个），顺序体现学习进阶且粒度足够细（每个节点是一个独立可学习的小阶段），title 简洁(不超过16字)，description 必须可执行\n' +
   '- summary 是对整个对话的总结，包含用户的基础、目标、偏好、约束等关键信息，将用于后续生成每个节点的详细学习内容\n' +
   '- 反问时不要一次问太多问题，每次最多问 1-2 个核心问题\n' +
   '- reply 字段语气自然、友好、鼓励式，像一个耐心的学习教练\n' +
@@ -478,7 +489,7 @@ async function buildProposedTrack(
     if (!isReady) {
       return {
         ready: false,
-        reply: reply || '我还需要再多了解一下你的情况，能告诉我你目前的基础和每天可投入的时间吗？',
+        reply: reply || '我还需要再多了解一下你的情况，能告诉我你目前的基础，以及平时主要用碎片化时间还是大块完整时间来学习吗？',
         summary: '',
         title: '',
         description: '',
@@ -711,10 +722,31 @@ async function loadOwnedNode(app: FastifyInstance, nodeId: string, userId: strin
 // Stage 3: 收尾（summary / commonMistakes / nextSteps）
 // 取消了原来的 practiceExercises 字段；content 中按需嵌入 ```mermaid``` 代码块作为辅助理解图。
 
-function buildOutlinePrompt(isMainNode: boolean): string {
-  const lengthHint = isMainNode
-    ? '主线节点：sectionPlans 需要 4-6 项，整篇阅读时长 10-30 分钟'
-    : '支线节点：sectionPlans 需要 2-3 项，整篇阅读时长约 10 分钟'
+// 从对话总结里推断用户的时间形态，用来调节单个节点内容的长短。
+// propose 阶段会把结论以「时间形态：碎片化/大块时间/混合」写进 summary。
+type LearningPace = 'fragmented' | 'block' | 'default'
+function inferLearningPace(conversationSummary: string): LearningPace {
+  const s = conversationSummary || ''
+  if (/时间形态：?\s*碎片/.test(s)) return 'fragmented'
+  if (/时间形态：?\s*大块/.test(s)) return 'block'
+  // 兜底：没有固定措辞时按关键词猜
+  if (/碎片化|零散|通勤|课间|挤时间/.test(s)) return 'fragmented'
+  if (/大块|整块|集中|一次.{0,4}(小时|h)|专注.{0,4}小时/.test(s)) return 'block'
+  return 'default'
+}
+
+function buildOutlinePrompt(isMainNode: boolean, pace: LearningPace = 'default'): string {
+  let lengthHint: string
+  if (!isMainNode) {
+    // 支线节点固定轻量，不随主线时间形态变化
+    lengthHint = '支线节点：sectionPlans 需要 2-3 项，整篇阅读时长约 10-15 分钟'
+  } else if (pace === 'fragmented') {
+    lengthHint = '主线节点（用户时间碎片化，单次要能学完，篇幅克制）：sectionPlans 需要 3-4 项，整篇阅读时长 15-30 分钟'
+  } else if (pace === 'block') {
+    lengthHint = '主线节点（用户有大块时间，可充分展开深入）：sectionPlans 需要 5-7 项，整篇阅读时长 30 分钟以上'
+  } else {
+    lengthHint = '主线节点：sectionPlans 需要 4-6 项，整篇阅读时长 10-30 分钟'
+  }
   return [
     '你是 Kapibala 高质量学习内容生成器。本轮只生成"节点大纲"，不要生成正文。',
     '',
@@ -1676,10 +1708,16 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
     const conversationSummary = body.conversationSummary || (node as any).track?.conversationSummary || ''
     const isMainNode = !node.parentId
+    const pace = inferLearningPace(conversationSummary)
+    const mainPaceDesc = pace === 'fragmented'
+      ? '主线节点（时间碎片化，单次 15-30 分钟可学完，篇幅克制）'
+      : pace === 'block'
+        ? '主线节点（用户有大块时间，深度内容，30 分钟以上阅读量）'
+        : '主线节点（深度内容，10-30分钟阅读量）'
     const baseContext = [
       `学习路线：${node.track.title}`,
       `当前节点：${node.title}`,
-      `节点类型：${isMainNode ? '主线节点（深度内容，10-30分钟阅读量）' : '支线节点（约10分钟阅读量）'}`,
+      `节点类型：${isMainNode ? mainPaceDesc : '支线节点（约10-15分钟阅读量）'}`,
       node.description ? `节点说明：${node.description}` : '',
       node.kind ? `节点风格：${node.kind}` : '',
       conversationSummary ? `用户学习背景（来自对话）：${conversationSummary}` : ''
@@ -1780,13 +1818,14 @@ export function registerLearnRoutes(app: FastifyInstance) {
 
     try {
       // ── Stage 1：节点大纲（同步等待，下游 section 需要拿到 plans） ──
-      const outlineRes = await callAi(buildOutlinePrompt(isMainNode), baseContext, 'learn.node.content.outline')
+      const outlineRes = await callAi(buildOutlinePrompt(isMainNode, pace), baseContext, 'learn.node.content.outline')
       if (abortController.signal.aborted) return
       const outline = parseJsonBlock<any>(outlineRes.text)
       if (!outline || !Array.isArray(outline.sectionPlans) || outline.sectionPlans.length === 0) {
         throw new Error('节点大纲生成失败：未返回合法的 sectionPlans')
       }
-      outline.sectionPlans = outline.sectionPlans.slice(0, isMainNode ? 6 : 3)
+      const maxSections = !isMainNode ? 3 : pace === 'block' ? 7 : pace === 'fragmented' ? 4 : 6
+      outline.sectionPlans = outline.sectionPlans.slice(0, maxSections)
       send({ stage: 'outline', outline, route: outlineRes.route })
 
       // ── Stage 2：所有小节并发生成，字符级流式推送 ──
@@ -2359,7 +2398,7 @@ export function registerLearnRoutes(app: FastifyInstance) {
           done: true,
           originalPrompt,
           ready: false,
-          reply: replyText || '我还需要再多了解一下你的情况，能告诉我你目前的基础和每天可投入的时间吗？',
+          reply: replyText || '我还需要再多了解一下你的情况，能告诉我你目前的基础，以及平时主要用碎片化时间还是大块完整时间来学习吗？',
           summary: '',
           options: extractOptions(parsed),
           plan: null
