@@ -80,6 +80,13 @@ const EnvSchema = z.object({
   S3_PUBLIC_BASE: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: Boolish.default(false),
 
+  // 代码执行沙箱（右侧 IDE 的编译/服务端语言执行）
+  // none   = 不接入，编译语言返回 unsupported（仅 AI 静态分析）
+  // piston = 使用 Piston 执行引擎（默认公共实例 emkc.org，免费无需密钥；可自建后填 CODE_SANDBOX_URL）
+  CODE_SANDBOX_PROVIDER: z.enum(['none', 'piston']).default('piston'),
+  CODE_SANDBOX_URL: z.string().url().default('https://emkc.org/api/v2/piston'),
+  CODE_SANDBOX_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+
   SMS_PROVIDER: z.enum(['mock', 'aliyun', 'tencent']).default('mock'),
   SMS_ACCESS_KEY: z.string().optional(),
   SMS_SECRET_KEY: z.string().optional(),

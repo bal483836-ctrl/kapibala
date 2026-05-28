@@ -314,6 +314,8 @@ export const CodeEnvApi = {
     stdout?: string
     stderr?: string
     exitCode?: number | null
+    compileOutput?: string
+    timedOut?: boolean
     message?: string
     hint?: string
   }>('/code-env/run', body),

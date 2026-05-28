@@ -16,6 +16,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { routeChatResult } from '../services/ai.js'
 import { parseJsonBlock } from './learn.js'
+import { getCodeExecutor } from '../services/code-executor.js'
 
 const PRESET_LIST_QUERY = z.object({
   language: z.string().trim().max(40).optional()
@@ -132,16 +133,24 @@ export function registerCodeEnvRoutes(app: FastifyInstance) {
       }
     }
 
-    // 其它语言：暂未接入服务端沙箱
+    // 其它语言：交给可插拔的服务端执行器（默认 Piston）
+    const executor = getCodeExecutor()
+    const entryFile = { filename: 'main', content: body.code }
+    const files = body.files && body.files.length ? body.files : [entryFile]
+    const result = await executor.run({ language: lang, files, stdin: body.stdin })
     return {
       forwardToClient: false,
-      runner: 'server-sandbox',
-      executed: false,
-      stdout: '',
-      stderr: '',
-      exitCode: null,
-      message: `语言「${body.language}」需要服务端沙箱才能执行。本部署尚未接入沙箱供应商（E2B/Riza/自建 nsjail/Firecracker），暂时仅做 AI 静态分析。`,
-      hint: '点击「让 AI 帮我看看」可由 AI 模拟分析这段代码的预期输出与潜在问题。'
+      runner: `server-sandbox:${result.provider}`,
+      executed: result.executed,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      exitCode: result.exitCode,
+      compileOutput: result.compileOutput,
+      timedOut: result.timedOut,
+      message: result.message,
+      hint: result.executed
+        ? undefined
+        : '若沙箱不可用，点「✦ AI 诊断」可让 AI 静态分析这段代码的预期输出与潜在问题。'
     }
   })
 

@@ -367,8 +367,14 @@ async function runActiveCode() {
       }
     } else {
       latestStdout.value = decision.stdout || ''
-      latestStderr.value = decision.stderr || ''
-      runMessage.value = [decision.message, decision.hint].filter(Boolean).join('\n\n')
+      // 编译错误优先拼进 stderr 展示
+      const errParts = [decision.compileOutput, decision.stderr].filter((x) => x && x.trim())
+      latestStderr.value = errParts.join('\n')
+      const meta: string[] = []
+      if (decision.executed && typeof decision.exitCode === 'number') meta.push(`退出码：${decision.exitCode}`)
+      if (decision.timedOut) meta.push('执行超时')
+      runMessage.value = [decision.message, meta.join(' · '), decision.hint].filter(Boolean).join('\n\n')
+      outputView.value = 'console'
     }
   } catch (err: any) {
     latestStderr.value = String(err?.message || err || '运行失败')
