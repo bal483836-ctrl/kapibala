@@ -1,3 +1,4 @@
+<!-- 中文：全局 Toast 提示宿主。负责渲染 ui store 中的 toast 状态。 -->
 <script setup lang="ts">
 import { useUiStore } from '@/stores/ui'
 const ui = useUiStore()

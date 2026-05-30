@@ -1,3 +1,4 @@
+<!-- 中文：全局收藏弹窗。选择/管理收藏夹并将当前内容加入收藏。 -->
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { BookmarkApi } from '@/api/endpoints'

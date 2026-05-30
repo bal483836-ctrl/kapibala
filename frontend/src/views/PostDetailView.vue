@@ -1,3 +1,4 @@
+<!-- 中文：帖子详情视图。展示帖子正文、作者信息、评论、点赞收藏与打赏等功能。 -->
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

@@ -1,3 +1,4 @@
+<!-- 中文：Idea 上传弹窗。引导填写 Idea 元信息、上传代码、配置容器运行参数。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { IdeaApi, NoteApi } from '@/api/endpoints'

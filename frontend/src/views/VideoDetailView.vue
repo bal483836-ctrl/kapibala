@@ -1,3 +1,4 @@
+<!-- 中文：视频详情视图。集成播放器、弹幕、章节、评论、相关推荐等。 -->
 <script setup lang="ts">
 import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

@@ -1,3 +1,4 @@
+<!-- 中文：404 页面。 -->
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 const router = useRouter()

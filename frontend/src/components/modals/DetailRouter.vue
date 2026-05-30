@@ -1,3 +1,4 @@
+<!-- 中文：详情面板路由器。根据 ui.detailKind 动态加载对应的内容详情组件，实现内嵌详情展示。 -->
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useUiStore } from '@/stores/ui'

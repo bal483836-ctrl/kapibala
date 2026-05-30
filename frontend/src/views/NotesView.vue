@@ -1,3 +1,4 @@
+<!-- 中文：笔记视图。提供笔记与文件夹的树形管理、Markdown 编辑、AI 内联辅助、发布为帖子等。 -->
 <script setup lang="ts">
 import {
   computed,

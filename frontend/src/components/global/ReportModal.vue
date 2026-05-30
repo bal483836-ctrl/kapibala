@@ -1,3 +1,4 @@
+<!-- 中文：全局举报弹窗。选择举报原因并提交至后端审核。 -->
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { ReportApi } from '@/api/endpoints'

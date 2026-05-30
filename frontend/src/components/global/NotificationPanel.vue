@@ -1,3 +1,4 @@
+<!-- 中文：通知下拉面板。展示最新若干条通知摘要。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useUiStore } from '@/stores/ui'

@@ -1,3 +1,4 @@
+<!-- 中文：全局消息抽屉。整合通知/公告/回复/订单/私信多个 Tab 的消息列表与详情。 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'

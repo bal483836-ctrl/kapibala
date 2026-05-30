@@ -1,3 +1,4 @@
+<!-- 中文：学习路径视图。提供学习树/节点/AI 生成路线/测验/Widget/代码环境等沉浸式学习体验。 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'

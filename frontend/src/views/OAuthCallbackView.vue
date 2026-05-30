@@ -1,3 +1,4 @@
+<!-- 中文：OAuth 第三方登录回调中转页。解析 token 并完成会话建立后跳回上一页。 -->
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -12,6 +13,7 @@ const ui = useUiStore()
 const status = ref<'loading' | 'success' | 'error'>('loading')
 const errorMsg = ref('')
 
+// 中文摘要：挂载时解析回调参数，写入 token、拉取用户资料，根据结果切换状态并自动跳转
 onMounted(async () => {
   const token = route.query.token as string
   const provider = route.query.provider as string

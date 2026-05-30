@@ -1,3 +1,4 @@
+<!-- 中文：学习页右侧代码 IDE 环境。支持多语言预设、运行、输出与 AI 错误解析。 -->
 <template>
   <div v-if="open" class="code-ide-shell">
     <!-- 顶部条 -->

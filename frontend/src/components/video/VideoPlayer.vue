@@ -1,3 +1,4 @@
+<!-- 中文：视频播放器组件。封装播放控制、章节跳转、弹幕渲染等。 -->
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import Hls from 'hls.js'

@@ -1,3 +1,4 @@
+<!-- 中文：搜索视图。支持社区与 Web 搜索、聚合多种内容类型并提供 AI 搜索体验。 -->
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

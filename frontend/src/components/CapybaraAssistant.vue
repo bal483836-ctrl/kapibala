@@ -1,3 +1,4 @@
+<!-- 中文：卡皮巴拉吉祥物 AI 助手浮窗。提供全站可用的 AI 对话入口。 -->
 <template>
   <!-- 右下角水豚图标（始终可见） -->
   <div class="capy-shell" :class="{ 'menu-open': menuOpen }">

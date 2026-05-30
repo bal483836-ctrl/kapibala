@@ -1,3 +1,4 @@
+<!-- 中文：设置视图。包含账号安全、绑定、个人资料、隐私、主题、消息提醒等设置项。 -->
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'

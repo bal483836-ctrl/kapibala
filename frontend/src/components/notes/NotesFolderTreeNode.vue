@@ -1,3 +1,4 @@
+<!-- 中文：笔记文件夹树节点。递归渲染文件夹与笔记，支持拖拽、重命名等操作。 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Note, NoteFolder } from '@/types'

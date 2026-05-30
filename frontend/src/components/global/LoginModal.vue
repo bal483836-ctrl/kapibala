@@ -1,3 +1,4 @@
+<!-- 中文：全局登录弹窗。支持账号密码、短信、OAuth 等多种登录方式。 -->
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { useUiStore } from '@/stores/ui'

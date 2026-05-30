@@ -1,3 +1,4 @@
+<!-- 中文：Mermaid 图表渲染块。将 Markdown 中的代码片段渲染为流程图/时序图等。 -->
 <template>
   <div class="mermaid-block">
     <div v-if="error" class="mermaid-block-error">

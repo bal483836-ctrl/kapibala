@@ -1,3 +1,4 @@
+<!-- 中文：我的订单列表视图。区分买家/卖家 Tab，展示订单状态。 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'

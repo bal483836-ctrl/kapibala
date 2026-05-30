@@ -1,3 +1,4 @@
+<!-- 中文：广场详情视图。承载帖子/模型/数据集/工具/技能/MCP/视频等多种内容的详情展示。 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

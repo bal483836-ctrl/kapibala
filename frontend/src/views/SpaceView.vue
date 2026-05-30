@@ -1,3 +1,4 @@
+<!-- 中文：我的空间视图。整合笔记、Idea、内容草稿、AI 助手等个人创作工作台入口。 -->
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'

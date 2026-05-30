@@ -1,3 +1,4 @@
+<!-- 中文：全局打赏/投币弹窗。选择金额并向作者发起打赏。 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'

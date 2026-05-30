@@ -1,3 +1,4 @@
+<!-- 中文：首页视图。展示站点公告、热门内容、推荐入口、统计数据等综合信息流。 -->
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'

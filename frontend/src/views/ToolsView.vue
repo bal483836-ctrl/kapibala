@@ -1,3 +1,4 @@
+<!-- 中文：AI 工具市场视图。展示工具分类、详情、评论、收藏等。 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

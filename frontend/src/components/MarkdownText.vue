@@ -1,3 +1,4 @@
+<!-- 中文：通用 Markdown 渲染组件。封装懒加载与代码高亮等渲染细节。 -->
 <template>
   <div class="md-text" v-html="rendered"></div>
 </template>

@@ -1,3 +1,4 @@
+<!-- 中文：发布弹窗。提供文章/视频等内容的发布表单。 -->
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'

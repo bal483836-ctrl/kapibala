@@ -1,3 +1,4 @@
+<!-- 中文：作者公开主页视图。展示某位用户的资料、作品聚合（帖子/笔记/视频/Idea）与关注按钮。 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

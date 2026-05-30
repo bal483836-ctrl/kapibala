@@ -1,3 +1,4 @@
+<!-- 中文：个人中心视图。整合主页、内容、关注、收藏、订阅、历史、订单、钱包、API Key 等多 Tab。 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

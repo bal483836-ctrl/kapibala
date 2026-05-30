@@ -1,3 +1,4 @@
+<!-- 中文：订单详情视图。买卖双方查看订单进度、需求/交付物、操作交付与确认。 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

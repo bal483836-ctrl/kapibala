@@ -1,3 +1,4 @@
+<!-- 中文：广场视图。聚合社区帖子、模型、数据集等内容的列表与分类筛选。 -->
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

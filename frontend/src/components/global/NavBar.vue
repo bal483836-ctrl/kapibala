@@ -1,3 +1,4 @@
+<!-- 中文：全局顶部导航栏。包含 Logo、菜单、搜索、消息、用户头像等。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,6 +12,7 @@ const ui = useUiStore()
 const auth = useAuthStore()
 const inbox = useInboxStore()
 
+// 中文摘要：判断顶栏菜单项是否处于激活态
 function navIs(name: string): boolean {
   if (name === 'home') return route.name === 'home'
   if (name === 'space') return route.name === 'space'
@@ -38,6 +40,7 @@ function goProfile() {
   router.push({ name: 'profile', params: { tab: 'info' } })
 }
 
+// 中文摘要：打开消息抽屉，未登录则先弹登录，并按 tab 拉取消息中心数据
 async function openInbox(tab: 'notification' | 'dm' | 'order' | 'reply' = 'notification') {
   if (!auth.isLoggedIn) { ui.openLogin(); return }
   await inbox.hydrate()
@@ -45,6 +48,7 @@ async function openInbox(tab: 'notification' | 'dm' | 'order' | 'reply' = 'notif
   ui.openMsgDrawer(tab)
 }
 
+// 中文摘要：切换日/夜主题并 Toast 提示当前模式
 function toggleTheme() {
   const next = ui.toggleTheme()
   ui.toast(next === 'dark' ? '已切换到夜间模式' : '已切换到日间模式', 'success')

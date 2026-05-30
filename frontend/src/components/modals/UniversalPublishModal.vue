@@ -1,3 +1,4 @@
+<!-- 中文：通用发布弹窗。一站式支持模型/数据集/工具/技能/MCP/服务等多种内容类型发布。 -->
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'

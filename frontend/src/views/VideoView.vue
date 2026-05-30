@@ -1,3 +1,4 @@
+<!-- 中文：视频专区视图。展示视频列表、分类、Banner 推荐等。 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

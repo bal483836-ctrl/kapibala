@@ -1,3 +1,4 @@
+<!-- 中文：Idea / AI App 视图。包含 Idea 列表与详情，支持运行预览、Fork、评论、容器管理等。 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

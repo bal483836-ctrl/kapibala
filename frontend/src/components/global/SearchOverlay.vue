@@ -1,3 +1,4 @@
+<!-- 中文：全局搜索浮层。Ctrl/Cmd+K 触发，支持社区与 Web 搜索建议与跳转。 -->
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
 import { useUiStore } from '@/stores/ui'

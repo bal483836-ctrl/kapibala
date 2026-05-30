@@ -1,3 +1,4 @@
+<!-- 中文：用户协议/隐私条款弹窗。 -->
 <script setup lang="ts">
 defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()

@@ -1,3 +1,4 @@
+<!-- 中文：管理后台总入口。聚合举报审核 / 服务审核 / 订单等管理 Tab，仅管理员或审核员可见。 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
