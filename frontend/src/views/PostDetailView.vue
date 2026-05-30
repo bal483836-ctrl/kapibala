@@ -204,7 +204,10 @@ async function load() {
       PostApi.comments(route.params.id as string),
     ])
     post.value = postData
-    comments.value = commentsData
+    // 兼容后端返回 { total, items } 或直接返回数组两种形态
+    comments.value = Array.isArray(commentsData)
+      ? commentsData
+      : ((commentsData as unknown as { items?: Comment[] })?.items ?? [])
     // 浏览埋点 → 个人中心历史记录
     if (postData?.id && postData.id !== 'demo') {
       trackEvent('community.post.viewed', {
