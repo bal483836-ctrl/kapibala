@@ -884,9 +884,11 @@ async function main() {
       }
     })
     if (existing) {
-      await prisma.serviceOrder.update({ where: { id: existing.id }, data: { ...order, serviceId: service.id } })
+      const { serviceTitle: _t, ...rest } = order
+      await prisma.serviceOrder.update({ where: { id: existing.id }, data: { ...rest, serviceId: service.id } })
     } else {
-      await prisma.serviceOrder.create({ data: { ...order, serviceId: service.id } })
+      const { serviceTitle: _t, ...rest } = order
+      await prisma.serviceOrder.create({ data: { ...rest, serviceId: service.id } })
     }
   }
 
