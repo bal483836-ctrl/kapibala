@@ -6,8 +6,9 @@
   "type": "module",
   "scripts": {
     "db:sync": "prisma migrate deploy && prisma generate",
-    "dev": "pnpm db:sync && tsx watch src/dev.ts",
-    "dev:worker": "pnpm db:sync && tsx watch src/worker.ts",
+    "db:push": "prisma db push && prisma generate",
+    "dev": "tsx watch src/dev.ts",
+    "dev:worker": "tsx watch src/worker.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node --enable-source-maps dist/index.js",
     "start:worker": "node --enable-source-maps dist/worker.js",
