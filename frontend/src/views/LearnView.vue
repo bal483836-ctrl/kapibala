@@ -2648,7 +2648,7 @@ async function generateBranch(prompt?: string) {
   const studyNodeId = currentStudyNode.value?.id
   try {
     const beforeBranchIds = new Set(
-      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+      (activeTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
     )
     await LearnApi.generateBranches(nodeId, prompt || inlineAiInput.value.trim() || undefined)
     inlineAiInput.value = ''
@@ -2656,7 +2656,7 @@ async function generateBranch(prompt?: string) {
     ui.toast('已为当前节点生成支线，正在静默生成支线内容…', 'success')
     await loadTracks(currentTrackId.value)
     // 找出本轮新增的支线节点，后台静默生成它们的学习内容
-    const newBranchNodes = (currentTrack.value?.nodes || [])
+    const newBranchNodes = (activeTrack.value?.nodes || [])
       .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
     for (const branch of newBranchNodes) {
       if (!nodeContentCache.value.has(branch.id)) {
@@ -2685,7 +2685,7 @@ async function generateStudyBranch() {
   const prompt = studyBranchInput.value.trim() || undefined
   try {
     const beforeBranchIds = new Set(
-      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+      (activeTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
     )
     await LearnApi.generateBranches(nodeId, prompt)
     studyBranchInput.value = ''
@@ -2694,7 +2694,7 @@ async function generateStudyBranch() {
     // 后台刷新数据，不跳转视图，保持当前学习状态
     const studyNodeId = currentStudyNode.value?.id
     await loadTracks(currentTrackId.value)
-    const newBranchNodes = (currentTrack.value?.nodes || [])
+    const newBranchNodes = (activeTrack.value?.nodes || [])
       .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
     for (const branch of newBranchNodes) {
       if (!nodeContentCache.value.has(branch.id)) {
