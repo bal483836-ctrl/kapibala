@@ -1288,7 +1288,21 @@ export function registerAdminRoutes(app: FastifyInstance) {
         : body.action === 'pause' ? 'PAUSED'
         : body.action === 'suggest' ? 'DRAFT'
         : 'REJECTED'
-      const updated = await app.prisma.service.update({ where: { id }, data: { status: nextStatus as any }, include: { author: true } })
+      // GET /services 同时按 status='ACTIVE' AND reviewStatus='approved' 过滤；
+      // 必须同步更新 reviewStatus，否则审核通过的服务不会出现在公开列表。
+      const nextReviewStatus = body.action === 'approve' || body.action === 'publish' ? 'approved'
+        : body.action === 'suggest' ? 'suggested'
+        : body.action === 'reject' ? 'rejected'
+        : record.reviewStatus
+      const updated = await app.prisma.service.update({
+        where: { id },
+        data: {
+          status: nextStatus as any,
+          reviewStatus: nextReviewStatus,
+          reviewNote: body.reason ?? (body.action === 'approve' || body.action === 'publish' ? null : record.reviewNote),
+        },
+        include: { author: true },
+      })
       await Promise.all([
         createAuditLog(app, { actorId, entityType: 'service', entityId: id, action: `admin.content.resource.${body.action}`, payload: { reason: body.reason, type } }),
         (() => {

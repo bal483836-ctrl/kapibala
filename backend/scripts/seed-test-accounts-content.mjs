@@ -581,6 +581,77 @@ const IDEAS_BY_ACCOUNT = {
   ],
 }
 
+// ───────── 商单服务（Service）：每账号 ≥ 1 条真实条目 ─────────
+const SERVICES_BY_ACCOUNT = {
+  tester_beta: [
+    {
+      title: 'RAG 检索质量诊断与重排序方案落地',
+      description:
+`> 适合：已经上线 RAG 应用、但用户反馈「答非所问 / 漏掉关键信息」的团队。
+
+## 我会做什么
+
+1. **诊断阶段（3 个工作日）**
+   - 走查你当前的 chunk 策略 / Embedding 模型 / 检索 topK 设置
+   - 用你提供的 50 条真实问题跑 RAGAS：Faithfulness / Context Recall / Answer Relevancy
+   - 输出量化诊断报告，定位主要漏斗
+
+2. **方案阶段（2 个工作日）**
+   - 给出针对性的优化方案：换 Embedding、加重排序 (bge-reranker / Cohere Rerank)、混合检索 (BM25 + 向量) 等
+   - 把方案做成可直接合并的 PR 草稿（LangChain / LlamaIndex / 自研框架均可）
+
+3. **验收阶段**
+   - 重跑 RAGAS，承诺三项指标至少各提升 8 个百分点
+   - 提交一份 GoldenSet (200 题) 用于后续回归
+
+## 不做什么
+
+- 不做 GPU 推理优化（请看广场里 Alpha 同学的 Tools）
+- 不做前端 UI 改造
+- 不接对接外部数据爬取`,
+      category: 'consulting',
+      price: 4800,
+      tags: ['RAG', '咨询', '评测', '检索'],
+      responseTime: '4 小时内',
+    },
+  ],
+  tester_gamma: [
+    {
+      title: 'MCP Server 定制开发（含部署文档）',
+      description:
+`把你现有的内部接口 / 数据库 / SaaS 工具封装成符合 MCP 协议的服务，让 Claude / Cursor / GPT-4 直接调用。
+
+## 交付物
+
+- 一个开源协议 (MIT) 的 TypeScript / Python MCP Server 仓库
+- 完整工具 / 资源 / Prompt 三类能力（按你的需求最多 8 个 tools）
+- 单元测试覆盖率 ≥ 80%
+- Dockerfile + docker-compose
+- README + 接入 Claude Desktop / Cursor 的图文教程
+- 一次半小时的视频走读
+
+## 适用场景示例
+
+- 把内部 GitLab / Jira 暴露给团队的 Cursor
+- 把生产数据库（只读副本）暴露给客服 AI
+- 把企业知识库 (Confluence / Notion) 接到 Claude
+
+## 流程
+
+1. 30 分钟需求沟通（免费）
+2. 出具技术方案 + 报价（不超过 1 工作日）
+3. 开发 + 联调（7~10 工作日，看复杂度）
+4. 验收 + 一周质保
+
+> 价格为起步价，复杂场景按工时另议。`,
+      category: 'development',
+      price: 6800,
+      tags: ['MCP', '开发', 'Agent', 'TypeScript'],
+      responseTime: '2 小时内',
+    },
+  ],
+}
+
 // ───────── HTTP 辅助 ─────────
 async function api(path, { method = 'GET', token, body, headers = {} } = {}) {
   const url = `${API}${path}`
@@ -717,7 +788,7 @@ async function main() {
   console.log('   admin OK')
 
   // 用于汇总并审核
-  const pending = { post: [], model: [], dataset: [], tool: [], skill: [], mcp: [], idea: [] }
+  const pending = { post: [], model: [], dataset: [], tool: [], skill: [], mcp: [], idea: [], service: [] }
 
   let coverIdx = 0
   const nextCover = () => {
@@ -822,6 +893,18 @@ async function main() {
     }
   }
 
+  // ── 提交 Services（商单服务）──
+  console.log('==> 提交 Services ...')
+  for (const [username, items] of Object.entries(SERVICES_BY_ACCOUNT)) {
+    const token = sessions[username]
+    for (const svc of items) {
+      const body = { ...svc, cover: absCover() }
+      const r = await api('/services', { method: 'POST', token, body })
+      pending.service.push({ id: r.id, title: svc.title, author: username })
+      console.log(`   [service] ${username}: ${svc.title}`)
+    }
+  }
+
   // ── 后台 admin 审核：全部 approve ──
   console.log('==> Admin 后台审核 ...')
   const adminToken = adminSession.token
@@ -848,6 +931,7 @@ async function main() {
     ['/skills?pageSize=50', 'skills'],
     ['/mcp?pageSize=50', 'mcp'],
     ['/ideas?pageSize=50', 'ideas'],
+    ['/services?pageSize=50', 'services'],
   ]
   const testNicknames = TEST_ACCOUNTS.map(t => t.nickname)
   for (const [path, label] of checks) {

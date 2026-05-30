@@ -17,7 +17,7 @@
 | `tester_beta`  | Beta · 数据科学家 | RAG / 数据集 / 评测 |
 | `tester_gamma` | Gamma · 全栈工程师 | Agent / MCP / 工具 |
 
-每个账号都生成了真实主题的：Post × 2、Model、Dataset、Tool、Skill、MCP、Idea（数量按账号略不同，总计 6 + 4 + 4 + 3 + 3 + 3 + 3 = 26 条内容）。
+每个账号都生成了真实主题的：Post × 2、Model、Dataset、Tool、Skill、MCP、Idea，以及 2 条 Service 商单（tester_beta 一条 RAG 诊断咨询、tester_gamma 一条 MCP 定制开发）。总计 6 + 4 + 4 + 3 + 3 + 3 + 3 + 2 = 28 条内容。
 
 ## 使用前提
 
@@ -47,6 +47,7 @@ DELETE FROM "Tool"             WHERE "authorId" IN (SELECT id FROM "User" WHERE 
 DELETE FROM "Skill"            WHERE "authorId" IN (SELECT id FROM "User" WHERE username LIKE 'tester_%');
 DELETE FROM "McpServer"        WHERE "authorId" IN (SELECT id FROM "User" WHERE username LIKE 'tester_%');
 DELETE FROM "Idea"             WHERE "authorId" IN (SELECT id FROM "User" WHERE username LIKE 'tester_%');
+DELETE FROM "Service"          WHERE "authorId" IN (SELECT id FROM "User" WHERE username LIKE 'tester_%');
 DELETE FROM "SearchProjection" WHERE "ownerId"  IN (SELECT id FROM "User" WHERE username LIKE 'tester_%');
 ```
 
@@ -57,7 +58,7 @@ node scripts/test-test-accounts-flow.mjs
 # DEBUG_API=1 node ... 可打印每个 HTTP 调用的状态码 / 响应
 ```
 
-期望：「通过: 39，失败: 0」。
+期望：「通过: 44，失败: 0」。
 
 ## 真实素材
 
@@ -66,6 +67,10 @@ node scripts/test-test-accounts-flow.mjs
 
 ## 顺带修复
 
-`backend/src/routes/admin.ts` 的资源审核路由原本只更新 `SearchProjection`，
-但 `GET /tools` 是以 `Tool.status='published'` 为真源 → 工具审核通过后不出现在广场。
-本次修复让 tool 审核同步把 `Tool.status` 更新为 `published / paused / rejected / suggested`。
+`backend/src/routes/admin.ts` 的资源审核路由有两处口径与公开列表不一致：
+
+1. **Tool**：`GET /tools` 以 `Tool.status='published'` 为真源 → 工具审核通过后不出现在广场。
+   修复：tool 审核同步把 `Tool.status` 更新为 `published / paused / rejected / suggested`。
+2. **Service**：`GET /services` 同时按 `status='ACTIVE' AND reviewStatus='approved'` 过滤；
+   原 admin 路由只更新了 `status`，没动 `reviewStatus`，导致审核通过的服务仍然不可见。
+   修复：service 审核同步更新 `reviewStatus`（approved / rejected / suggested）。

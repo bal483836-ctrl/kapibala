@@ -57,6 +57,7 @@ async function main() {
     { path: '/skills?pageSize=50', label: 'skills', expectAtLeast: 3 },
     { path: '/mcp?pageSize=50', label: 'mcp', expectAtLeast: 3 },
     { path: '/ideas?pageSize=50', label: 'ideas', expectAtLeast: 3 },
+    { path: '/services?pageSize=50', label: 'services', expectAtLeast: 2 },
   ]
   for (const { path, label, expectAtLeast } of lists) {
     const r = await api(path)
@@ -142,6 +143,14 @@ async function main() {
   const skillsR = await api('/skills?pageSize=10')
   const skill = skillsR.data.items[0]
   assert(!!skill, '找到测试 Skill')
+
+  // 服务详情：作为买家查看可见的服务详情
+  const servicesR = await api('/services?pageSize=10')
+  const service = servicesR.data.items[0]
+  assert(!!service, '找到测试服务')
+  const serviceDetail = await api(`/services/${service.id}`, { token: tokens.tester_alpha })
+  assert(serviceDetail.ok && serviceDetail.data.description?.length > 50, '服务详情可读', `len=${serviceDetail.data?.description?.length}`)
+  assert(serviceDetail.data.author?.nickname, '服务详情含作者')
 
   // ──────── 5. 审核行为：suggest + 用户忽略发布 ────────
   console.log('\n==> 审核 suggest 流程')
