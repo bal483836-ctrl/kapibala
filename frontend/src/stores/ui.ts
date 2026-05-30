@@ -54,6 +54,7 @@ interface UiState {
   reportTarget: ReportTarget | null
 }
 
+// 中文：UI 全局状态 Store。集中管理登录/发布/搜索/消息抽屉/详情面板/Toast/主题/侧边栏/举报弹窗的开关与上下文。
 export const useUiStore = defineStore('ui', {
   state: (): UiState => ({
     loginOpen: false,
@@ -105,12 +106,14 @@ export const useUiStore = defineStore('ui', {
       this.detailOpen = true
     },
     closeDetail() { this.detailOpen = false; this.detailKind = null; this.detailId = null },
+    // 中文摘要：弹出全局 Toast 提示，到时自动消失
     toast(message: string, type: UiState['toastType'] = 'info', duration = 1800) {
       this.toastMessage = message
       this.toastType = type
       this.toastVisible = true
       setTimeout(() => { this.toastVisible = false }, duration)
     },
+    // 中文摘要：绑定全局快捷键（Cmd/Ctrl+K 打开搜索、Esc 关闭弹层）
     bindGlobalHotkeys() {
       window.addEventListener('keydown', (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -126,6 +129,7 @@ export const useUiStore = defineStore('ui', {
         }
       })
     },
+    // 中文摘要：应用主题到 documentElement 并持久化到本地存储
     applyTheme(mode?: ThemeMode) {
       const next = mode || this.themeMode || resolveSystemTheme()
       this.themeMode = next

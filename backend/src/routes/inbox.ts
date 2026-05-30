@@ -1,3 +1,12 @@
+/**
+ * 收件箱路由模块
+ * 模块职责：聚合通知与私信的未读概要、会话列表与消息收发
+ * 主要端点分类：
+ *   - 概要：/inbox/bootstrap、/inbox/summary
+ *   - 通知：/inbox/notifications
+ *   - 私信：/inbox/dm/threads*、/inbox/dm/threads/:peerId/messages、/read
+ * 涉及表/服务：Notification、DirectMessage、User；ws 实时事件
+ */
 import type { FastifyInstance } from 'fastify'
 import { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -35,6 +44,7 @@ type DmThreadRow = {
   peerAvatar: string | null
 }
 
+// 中文摘要：将通知行映射为前端 DTO
 function mapNotification(notification: NotificationRow) {
   return {
     id: notification.id,
@@ -48,6 +58,7 @@ function mapNotification(notification: NotificationRow) {
   }
 }
 
+// 中文摘要：将私信记录转换为带方向标记的 DTO
 function mapDmMessage(
   message: { id: string; authorId: string; recipientId: string; content: string; read: boolean; createdAt: Date },
   viewerId: string
@@ -64,6 +75,7 @@ function mapDmMessage(
   }
 }
 
+// 中文摘要：将私信会话原始行转换为前端展示用的会话对象
 function mapDmThread(row: DmThreadRow, viewerId: string) {
   return {
     id: row.peerId,
@@ -80,6 +92,7 @@ function mapDmThread(row: DmThreadRow, viewerId: string) {
   }
 }
 
+// 中文摘要：统计用户未读通知与未读私信数量
 async function getInboxSummary(app: FastifyInstance, userId: string) {
   const [notificationsUnread, dmUnread] = await Promise.all([
     app.prisma.notification.count({ where: { userId, read: false } }),
@@ -93,6 +106,7 @@ async function getInboxSummary(app: FastifyInstance, userId: string) {
   }
 }
 
+// 中文摘要：按时间倒序读取用户的最近通知
 async function listNotifications(app: FastifyInstance, userId: string, take = 60) {
   const list = await app.prisma.notification.findMany({
     where: { userId },
@@ -103,6 +117,7 @@ async function listNotifications(app: FastifyInstance, userId: string, take = 60
   return list.map((notification) => mapNotification(notification))
 }
 
+// 中文摘要：用 SQL 聚合得到用户私信会话列表与未读计数
 async function listDmThreads(app: FastifyInstance, userId: string, take = 40) {
   const rows = await app.prisma.$queryRaw<DmThreadRow[]>(Prisma.sql`
     WITH dm_base AS (
@@ -161,6 +176,7 @@ async function listDmThreads(app: FastifyInstance, userId: string, take = 40) {
 }
 
 export function registerInboxRoutes(app: FastifyInstance) {
+  // 中文摘要：一次性返回未读概要、通知与私信会话用于初始化
   app.get('/inbox/bootstrap', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { take } = inboxQuerySchema.parse(req.query ?? {})
@@ -174,20 +190,24 @@ export function registerInboxRoutes(app: FastifyInstance) {
     return { summary, notifications, dmThreads }
   })
 
+  // 中文摘要：仅返回未读消息数概要
   app.get('/inbox/summary', { preHandler: app.authenticate }, async (req) => {
     return getInboxSummary(app, req.user!.sub)
   })
 
+  // 中文摘要：列出当前用户的最近通知
   app.get('/inbox/notifications', { preHandler: app.authenticate }, async (req) => {
     const { take } = inboxQuerySchema.parse(req.query ?? {})
     return listNotifications(app, req.user!.sub, Math.min(take ?? 60, 100))
   })
 
+  // 中文摘要：列出当前用户的私信会话概览
   app.get('/inbox/dm/threads', { preHandler: app.authenticate }, async (req) => {
     const { take } = inboxQuerySchema.parse(req.query ?? {})
     return listDmThreads(app, req.user!.sub, take ?? 40)
   })
 
+  // 中文摘要：获取与某用户的私信历史消息
   app.get('/inbox/dm/threads/:peerId/messages', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { peerId } = req.params as { peerId: string }
@@ -207,6 +227,7 @@ export function registerInboxRoutes(app: FastifyInstance) {
     return messages.reverse().map((message) => mapDmMessage(message, userId))
   })
 
+  // 中文摘要：向指定用户发送一条私信并推送实时事件
   app.post('/inbox/dm/threads/:peerId/messages', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { peerId } = req.params as { peerId: string }
@@ -287,6 +308,7 @@ export function registerInboxRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：将与指定用户的所有未读私信标记为已读
   app.post('/inbox/dm/threads/:peerId/read', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { peerId } = req.params as { peerId: string }

@@ -1,3 +1,11 @@
+/**
+ * 反馈路由模块
+ * 模块职责：用户提交意见反馈与管理员回复处理
+ * 主要端点分类：
+ *   - 用户端：/feedback（提交）、/feedback/mine（查看）
+ *   - 管理端：/admin/feedback、/admin/feedback/:id、/admin/feedback/:id/reply、/admin/feedback/:id/status
+ * 涉及表/服务：UserFeedback、Notification、DirectMessage
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 
@@ -20,6 +28,7 @@ const AdminReplyBody = z.object({
   adminNote: z.string().max(500).optional(),
 })
 
+// 中文摘要：把反馈实体转换成对外 DTO 结构
 function feedbackToDto(fb: any) {
   return {
     id:        fb.id,

@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import NProgress from 'nprogress'
 
+// 中文：路由表。按业务模块组织 - 首页/搜索/空间/笔记/广场/工具/视频/学习/Idea/帖子/订单/作者/个人中心/设置/OAuth/管理后台/404。
+// meta.requireAuth 标记需要登录，meta.requireAdmin 标记需要管理员/审核员角色，meta.title 用于动态文档标题。
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { title: '首页' } },
   { path: '/search', name: 'search', component: () => import('@/views/SearchView.vue'), meta: { title: '搜索' } },
@@ -34,6 +36,7 @@ const router = createRouter({
   }
 })
 
+// 中文摘要：全局前置守卫 - 设置文档标题、登录态校验、管理员权限校验，并启动顶部进度条
 router.beforeEach(async (to, _from, next) => {
   NProgress.start()
   document.title = `${(to.meta.title as string) || ''} · kapibala 社区`
@@ -57,6 +60,7 @@ router.beforeEach(async (to, _from, next) => {
   next()
 })
 
+// 中文摘要：全局后置钩子 - 结束进度条并异步上报页面浏览埋点
 router.afterEach((to) => {
   NProgress.done()
   // 页面浏览埋点（延迟一帧确保 DOM 已渲染）

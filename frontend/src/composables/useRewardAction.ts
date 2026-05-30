@@ -21,6 +21,7 @@ interface UseRewardActionOptions {
   onApplied?: (result: { wallet: RewardWalletSnapshot; refUrl?: string }) => void
 }
 
+// 中文摘要：投币/打赏组合函数。封装登录校验、防重复、调用钱包接口与 Toast 反馈。
 export function useRewardAction() {
   const ui = useUiStore()
   const auth = useAuthStore()

@@ -1458,6 +1458,7 @@ model Service {
   @@index([reviewStatus])
 }
 
+/// 服务市场订单与交付状态（服务市场模块）
 model ServiceOrder {
   id          String      @id @default(cuid())
   serviceId   String
@@ -1480,6 +1481,7 @@ model ServiceOrder {
 }
 
 // ===== Column Subscription =====
+/// 付费专栏主表，含订阅方案与审核状态（专栏模块）
 model Column {
   id               String   @id @default(cuid())
   authorId         String
@@ -1508,6 +1510,7 @@ model Column {
   @@index([reviewStatus])
 }
 
+/// 用户对专栏的订阅关系与到期信息（专栏模块）
 model ColumnSubscription {
   id          String    @id @default(cuid())
   columnId    String
@@ -1526,6 +1529,7 @@ model ColumnSubscription {
 
 // 付费订阅收入冻结：买家付款后金额计入作者钱包（cashCny + frozenCny）
 // freezeUntil 到期后由懒释放/admin 触发，frozenCny 减回，作者可提现
+/// 专栏订阅收入冻结与释放记录（专栏/钱包模块）
 model ColumnSubscriptionPayout {
   id              String    @id @default(cuid())
   subscriptionId  String
@@ -1549,6 +1553,7 @@ model ColumnSubscriptionPayout {
 // ===== Resource Purchase =====
 // 单次购买（model/dataset/skill/mcp/tool）：付款即时结算给作者（与 reward 投币一致）
 // 唯一约束保证幂等：同一用户对同一资源只会有 1 条记录，前端可拿来做 isPurchased 判断
+/// 单次资源购买记录（模型/数据集/技能等，资源/钱包模块）
 model ResourcePurchase {
   id            String   @id @default(cuid())
   userId        String
@@ -1597,6 +1602,7 @@ enum IdeaSdk {
   CUSTOM
 }
 
+/// 创意/Spaces 应用：外部链接或平台容器化部署（Idea 模块）
 model Idea {
   id            String     @id @default(cuid())
   authorId      String
@@ -1678,6 +1684,7 @@ model Idea {
   @@index([score])
 }
 
+/// Idea 应用的评论与回复（Idea 模块）
 model IdeaComment {
   id         String    @id @default(cuid())
   ideaId     String
@@ -1699,6 +1706,7 @@ model IdeaComment {
   @@index([authorId])
 }
 
+/// Idea 评论的点赞记录（Idea 模块）
 model IdeaCommentLike {
   id        String   @id @default(cuid())
   commentId String
@@ -1710,6 +1718,7 @@ model IdeaCommentLike {
   @@index([userId])
 }
 
+/// Idea 应用的点赞记录（Idea 模块）
 model IdeaLike {
   id        String   @id @default(cuid())
   ideaId    String
@@ -1721,6 +1730,7 @@ model IdeaLike {
   @@index([userId])
 }
 
+/// Idea 应用的收藏记录（Idea 模块）
 model IdeaBookmark {
   id        String   @id @default(cuid())
   ideaId    String
@@ -1733,6 +1743,7 @@ model IdeaBookmark {
 }
 
 // ===== 社区埋点 v2.0 =====
+/// 前端埋点事件原始记录（埋点/数据分析模块）
 model TrackEvent {
   id         String   @id @default(cuid())
   eventName  String
@@ -1755,6 +1766,7 @@ model TrackEvent {
   @@index([occurredAt])
 }
 
+/// 埋点事件采集规则（采样率、保留期等，埋点模块）
 model TrackRule {
   id            String   @id @default(cuid())
   eventName     String   @unique
@@ -1771,6 +1783,7 @@ model TrackRule {
 }
 
 // ===== Admin Profile (独立于社区账号) =====
+/// 管理员独立资料（独立于社区账号，管理后台模块）
 model AdminProfile {
   id          String   @id @default(cuid())
   adminId     String   @unique
@@ -1782,6 +1795,7 @@ model AdminProfile {
 }
 
 // 按日预聚合指标表，加速多时间维度折线图查询
+/// 埋点事件按日预聚合指标表（埋点/数据分析模块）
 model TrackDailyMetric {
   id             String   @id @default(cuid())
   date           DateTime @db.Date
@@ -1800,6 +1814,7 @@ model TrackDailyMetric {
 }
 
 // 告警规则表
+/// 埋点指标的告警规则配置（埋点/告警模块）
 model TrackAlertRule {
   id           String   @id @default(cuid())
   name         String
@@ -1818,6 +1833,7 @@ model TrackAlertRule {
 }
 
 // 站点配置表（key-value，用于公告/本周推荐工具/视频Banner等动态配置）
+/// 站点 KV 配置表（公告/推荐位等，管理后台模块）
 model SiteConfig {
   id        String   @id @default(cuid())
   key       String   @unique
@@ -1830,6 +1846,7 @@ model SiteConfig {
 }
 
 // API 模型市场表（由管理员维护，供前台 API 配置中心展示）
+/// API 模型市场展示项（管理员维护，API 配置中心模块）
 model AiMarketModel {
   id                 String   @id @default(cuid())
   // 基础信息

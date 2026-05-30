@@ -1,6 +1,15 @@
+/**
+ * 通知路由模块
+ * 模块职责：站内通知列表、单条/全部标记已读
+ * 主要端点分类：
+ *   - 查询：/notifications
+ *   - 标记已读：/notifications/:id/read、/notifications/read-all
+ * 涉及表/服务：Notification、DirectMessage；ws 实时事件
+ */
 import type { FastifyInstance } from 'fastify'
 import { publishRealtimeEvent } from './ws.js'
 
+// 中文摘要：将通知行映射为前端 DTO
 function mapNotification(notification: {
   id: string
   type: string
@@ -23,6 +32,7 @@ function mapNotification(notification: {
   }
 }
 
+// 中文摘要：聚合通知与私信的未读计数
 async function getNotificationSummary(app: FastifyInstance, userId: string) {
   const [notificationsUnread, dmUnread] = await Promise.all([
     app.prisma.notification.count({ where: { userId, read: false } }),
@@ -37,6 +47,7 @@ async function getNotificationSummary(app: FastifyInstance, userId: string) {
 }
 
 export function registerNotificationRoutes(app: FastifyInstance) {
+  // 中文摘要：分页查询当前用户的通知列表
   app.get('/notifications', { preHandler: app.authenticate }, async (req) => {
     const q = req.query as { page?: string; limit?: string; unreadOnly?: string }
     const page = Math.max(1, parseInt(q.page || '1'))
@@ -53,6 +64,7 @@ export function registerNotificationRoutes(app: FastifyInstance) {
     return { total, unreadCount, page, pageSize: limit, hasMore: page * limit < total, items }
   })
 
+  // 中文摘要：将指定通知标记为已读
   app.post('/notifications/:id/read', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const id = (req.params as { id: string }).id
@@ -72,6 +84,7 @@ export function registerNotificationRoutes(app: FastifyInstance) {
     return { ok: true, summary }
   })
 
+  // 中文摘要：将当前用户的全部未读通知标记为已读
   app.post('/notifications/read-all', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
 

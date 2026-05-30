@@ -118,44 +118,73 @@ export const UserApi = {
 }
 
 // -------- Posts (plaza / home / author) --------
+/** 中文：社区帖子接口（广场/首页/作者页），含 CRUD、点赞收藏、评论、热门趋势等。 */
 export const PostApi = {
+  // 中文：分页拉取帖子列表
   list: (q: PostListQuery) => apiGet<PaginatedResult<Post>>('/posts', q as Record<string, unknown>),
+  // 中文：获取帖子详情
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Post>(`/posts/${id}`, params),
+  // 中文：创建新帖子
   create: (body: PublishPayload) => apiPost<Post>('/posts', body),
+  // 中文：更新已有帖子
   update: (id: string, body: Partial<PublishPayload>) => apiPut<Post>(`/posts/${id}`, body),
+  // 中文：删除帖子
   remove: (id: string) => apiDelete<void>(`/posts/${id}`),
+  // 中文：点赞/取消点赞
   like: (id: string) => apiPost<{ liked: boolean; likes: number }>(`/posts/${id}/like`),
+  // 中文：收藏/取消收藏
   bookmark: (id: string) => apiPost<{ bookmarked: boolean }>(`/posts/${id}/bookmark`),
+  // 中文：获取评论列表
   comments: (id: string) => apiGet<Comment[]>(`/posts/${id}/comments`),
+  // 中文：发表评论或回复
   addComment: (id: string, content: string, parentId?: string) => apiPost<Comment>(`/posts/${id}/comments`, { content, parentId }),
+  // 中文：热门帖子
   hot: () => apiGet<Post[]>('/posts/hot'),
+  // 中文：热门标签趋势
   trending: () => apiGet<Array<{ tag: string; count: number }>>('/posts/trending-tags'),
+  // 中文：发布并附带 AI 建议
   publishWithSuggestion: (id: string) => apiPost<{ ok: boolean }>(`/posts/${id}/publish-with-suggestion`)
 }
 
 // -------- Notes --------
+/** 中文：私人笔记与文件夹接口。支持笔记和文件夹的 CRUD、拖动排序、附件上传、发布为帖子等。 */
 export const NoteApi = {
+  // 中文：上传笔记附件文件，返回上传记录
   uploadAttachmentFile: (file: File) => {
     const fd = new FormData()
     fd.append('file', file)
     return apiPost<{ id: string; url: string; size: number }>('/uploads', fd)
   },
+  // 中文：我的笔记列表
   list: () => apiGet<Note[]>('/notes'),
+  // 中文：笔记详情
   detail: (id: string) => apiGet<Note>(`/notes/${id}`),
+  // 中文：新建笔记
   create: (body: Partial<Note>) => apiPost<Note>('/notes', body),
+  // 中文：更新笔记内容
   update: (id: string, body: Partial<Note>) => apiPut<Note>(`/notes/${id}`, body),
+  // 中文：删除笔记
   remove: (id: string) => apiDelete<void>(`/notes/${id}`),
+  // 中文：拖动笔记到指定文件夹与位置
   reorder: (body: { noteId: string; targetFolderId: string | null; targetIndex: number }) =>
     apiPost<{ ok: boolean }>('/notes/reorder', body),
+  // 中文：笔记文件夹列表（树形）
   listFolders: () => apiGet<NoteFolder[]>('/note-folders'),
+  // 中文：新建文件夹
   createFolder: (body: Partial<NoteFolder>) => apiPost<NoteFolder>('/note-folders', body),
+  // 中文：更新文件夹信息
   updateFolder: (id: string, body: Partial<NoteFolder>) => apiPut<NoteFolder>(`/note-folders/${id}`, body),
+  // 中文：删除文件夹
   removeFolder: (id: string) => apiDelete<void>(`/note-folders/${id}`),
+  // 中文：拖动文件夹到指定父级与位置
   reorderFolder: (body: { folderId: string; targetParentId: string | null; targetIndex: number }) =>
     apiPost<{ ok: boolean }>('/note-folders/reorder', body),
+  // 中文：将上传记录挂载为笔记附件
   addAttachment: (id: string, body: { uploadId: string; kind?: NoteAttachment['kind']; orderIndex?: number }) =>
     apiPost<NoteAttachment>(`/notes/${id}/attachments`, body),
+  // 中文：移除笔记的某个附件
   removeAttachment: (id: string, attachmentId: string) => apiDelete<void>(`/notes/${id}/attachments/${attachmentId}`),
+  // 中文：将笔记发布为社区帖子
   publish: (id: string, body: {
     title?: string
     excerpt?: string
@@ -173,6 +202,7 @@ export const NoteApi = {
 }
 
 // -------- Models / Datasets / Tools / Skills / MCP / Video --------
+/** 中文：AI 模型仓库接口（列表/详情/下载/点赞）。 */
 export const ModelApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Model>>('/models', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Model>(`/models/${id}`, params),
@@ -180,12 +210,14 @@ export const ModelApi = {
   download: (id: string) => apiPost<{ url: string }>(`/models/${id}/download`),
   like: (id: string) => apiPost<{ liked: boolean }>(`/models/${id}/like`)
 }
+/** 中文：数据集仓库接口（列表/详情/创建/点赞）。 */
 export const DatasetApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Dataset>>('/datasets', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Dataset>(`/datasets/${id}`, params),
   create: (body: { name: string; description: string; size?: string; format?: string; license?: string; tags?: string[] }) => apiPost<{ id: string }>('/datasets', body),
   like: (id: string) => apiPost<{ liked: boolean }>(`/datasets/${id}/like`)
 }
+/** 中文：工具市场接口（列表/详情/分类/评价/收藏）。 */
 export const ToolApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Tool>>('/tools', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Tool>(`/tools/${id}`, params),
@@ -195,6 +227,7 @@ export const ToolApi = {
   star: (id: string) => apiPost<{ starred: boolean }>(`/tools/${id}/star`),
   submitReview: (id: string, body: { rating: number; content: string }) => apiPost<{ summary: Tool['reviewSummary']; items: Tool['reviewsList'] }>(`/tools/${id}/reviews`, body)
 }
+/** 中文：技能（Prompt 模板）接口。 */
 export const SkillApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<SkillCard>>('/skills', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<SkillCard>(`/skills/${id}`, params),
@@ -202,6 +235,7 @@ export const SkillApi = {
   like: (id: string) => apiPost<{ liked: boolean }>(`/skills/${id}/like`),
   use: (id: string) => apiPost<{ prompt?: string; examples?: string[] }>(`/skills/${id}/use`)
 }
+/** 中文：MCP（Model Context Protocol）服务器接口。 */
 export const McpApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<McpServer>>('/mcp', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<McpServer>(`/mcp/${id}`, params),
@@ -227,25 +261,40 @@ export interface VideoCommentItem {
   author: { id: string; nickname: string; avatar?: string | null; avatarColor?: string | null }
   replies?: VideoCommentItem[]
 }
+/** 中文：视频接口，包含列表/详情/点赞/弹幕/评论/AI 章节等。 */
 export const VideoApi = {
+  // 中文：分页视频列表
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Video>>('/videos', q),
+  // 中文：视频详情
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Video>(`/videos/${id}`, params),
+  // 中文：发布新视频
   create: (body: { title: string; description?: string; cover?: string; playUrl?: string; duration?: number; tags?: string[]; columnId?: string }) => apiPost<{ id: string }>('/videos', body),
+  // 中文：点赞/取消点赞
   like: (id: string) => apiPost<{ liked: boolean }>(`/videos/${id}/like`),
+  // 中文：上报观看次数
   view: (id: string) => apiPost<{ counted: boolean }>(`/videos/${id}/view`),
+  // 中文：更新视频章节/描述/标签
   update: (id: string, body: { chapters?: { time: number; title: string }[]; description?: string; tags?: string[] }) =>
     apiPatch<{ id: string; chapters: any; description: string | null; tags: string[] }>(`/videos/${id}`, body),
+  // 中文：AI 自动生成视频章节
   aiChapters: (id: string) =>
     apiPost<{ chapters: { time: number; title: string }[]; suggested: boolean }>(`/videos/${id}/ai-chapters`),
+  // 中文：拉取弹幕列表
   danmaku: (id: string) =>
     apiGet<{ items: DanmakuItem[] }>(`/videos/${id}/danmaku`),
+  // 中文：发送弹幕
   sendDanmaku: (id: string, body: { content: string; time: number; color?: string; type?: 'scroll' | 'top' | 'bottom' }) =>
     apiPost<DanmakuItem>(`/videos/${id}/danmaku`, body),
+  // 中文：删除自己的弹幕
   deleteDanmaku: (id: string, dmId: string) =>
     apiDelete<{ deleted: boolean }>(`/videos/${id}/danmaku/${dmId}`),
+  // 中文：获取相关视频推荐
   related: (id: string, limit = 8) => apiGet<{ items: any[] }>(`/videos/${id}/related`, { limit }),
+  // 中文：分页评论列表
   comments: (id: string, q: Record<string, unknown> = {}) => apiGet<PaginatedResult<VideoCommentItem>>(`/videos/${id}/comments`, q),
+  // 中文：发表视频评论或回复
   postComment: (id: string, body: { content: string; parentId?: string }) => apiPost<VideoCommentItem>(`/videos/${id}/comments`, body),
+  // 中文：删除评论
   deleteComment: (id: string, commentId: string) => apiDelete<{ deleted: boolean }>(`/videos/${id}/comments/${commentId}`)
 }
 export interface IdeaCommentAuthor {
@@ -267,6 +316,7 @@ export interface IdeaCommentItem {
   replies?: IdeaCommentItem[]
 }
 
+/** 中文：Idea / AI App 接口。包含 CRUD、点赞收藏、Fork、评论、运行时容器控制等。 */
 export const IdeaApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/ideas', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<any>(`/ideas/${id}`, params),
@@ -331,6 +381,7 @@ export type CodeEnvPreset = {
   builtin: boolean
   orderIndex: number
 }
+/** 中文：代码学习环境接口。提供预设语言模板、运行代码、AI 错误解析等。 */
 export const CodeEnvApi = {
   listPresets: (language?: string) =>
     apiGet<{ items: CodeEnvPreset[] }>(`/code-env/presets${language ? `?language=${encodeURIComponent(language)}` : ''}`),
@@ -358,6 +409,7 @@ export const CodeEnvApi = {
     apiPost<{ explanation: string }>('/code-env/explain-error', body)
 }
 
+/** 中文：学习路径接口。涵盖学习树/节点/AI 生成路线/测验/互动 Widget/推荐等。 */
 export const LearnApi = {
   tracks: () => apiGet<LearnTrack[]>('/learn/tracks'),
   track: (id: string) => apiGet<LearnTrack>(`/learn/tracks/${id}`),
@@ -447,6 +499,7 @@ export const LearnApi = {
 }
 
 // -------- Wallet / Payment / Subscriptions --------
+/** 中文：钱包/支付/订阅接口。包括余额、流水、打赏、实名、银行卡、充提、API Key、用量统计等。 */
 export const WalletApi = {
   balance: () => apiGet<WalletBalance>('/wallet/balance'),
   history: (q: { page?: number; pageSize?: number; kind?: string } = {}) => apiGet<{ total: number; page: number; pageSize: number; items: Transaction[] }>('/wallet/transactions', q),
@@ -479,12 +532,14 @@ export const WalletApi = {
 }
 
 // -------- Search --------
+/** 中文：全站搜索接口与搜索建议。 */
 export const SearchApi = {
   global: (q: string, scope?: string) => apiGet<SearchResponse>('/search', { q, scope }),
   suggestions: (q: string) => apiGet<{ suggestions: string[] }>('/search/suggestions', { q })
 }
 
 // -------- Services --------
+/** 中文：付费服务接口。包含服务列表/详情/下单/订单列表与详情。 */
 export const ServiceApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<Service>>('/services', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<Service>(`/services/${id}`, params),
@@ -495,6 +550,7 @@ export const ServiceApi = {
 }
 
 // -------- Columns --------
+/** 中文：专栏接口。包含专栏 CRUD、订阅、我的专栏、内容列表。 */
 export const ColumnApi = {
   list: (q: Record<string, unknown> = {}) => apiGet<PaginatedResult<any>>('/columns', q),
   detail: (id: string, params?: Record<string, unknown>) => apiGet<any>(`/columns/${id}`, params),
@@ -507,12 +563,14 @@ export const ColumnApi = {
 }
 
 // -------- Notifications / Inbox --------
+/** 中文：通知接口（列表/标记单条已读/全部已读）。 */
 export const NotificationApi = {
   list: () => apiGet<NotificationItem[]>('/notifications'),
   markRead: (id: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/notifications/${id}/read`),
   markAllRead: () => apiPost<{ ok: boolean; summary: InboxSummary }>('/notifications/read-all')
 }
 
+/** 中文：收件箱接口。整合通知与私信会话、消息收发与已读标记。 */
 export const InboxApi = {
   bootstrap: (take = 40) => apiGet<InboxBootstrap>('/inbox/bootstrap', { take }),
   summary: () => apiGet<InboxSummary>('/inbox/summary'),
@@ -523,6 +581,7 @@ export const InboxApi = {
   markDmThreadRead: (peerId: string) => apiPost<{ ok: boolean; summary: InboxSummary }>(`/inbox/dm/threads/${peerId}/read`)
 }
 
+/** 中文：消息中心接口。聚合通知/公告/回复/订单/私信多个 Tab 的拉取与已读、订单交付确认。 */
 export const MessageCenterApi = {
   bootstrap: (take = 20) => apiGet<MessageCenterBootstrap>('/message-center/bootstrap', { take }),
   markAllRead: (tab: 'notification' | 'announcement' | 'reply' | 'order' | 'dm') => apiPost<{ ok: boolean; summary: MessageCenterSummary }>('/message-center/read-all', { tab: tab === 'announcement' ? 'notification' : tab }),
@@ -531,6 +590,7 @@ export const MessageCenterApi = {
   confirmOrder: (orderId: string, body: { rating?: number; review?: string } = {}) => apiPost<{ ok: boolean; summary: MessageCenterSummary }>(`/message-center/orders/${orderId}/confirm`, body)
 }
 
+/** 中文：内容举报接口（提交举报、我的举报记录）。 */
 export const ReportApi = {
   submit: (body: { targetType: 'post' | 'model' | 'dataset' | 'tool' | 'skill' | 'mcp' | 'video' | 'service' | 'idea'; targetId: string; reason: string; detail?: string }) =>
     apiPost<{ ok: boolean; id: string; status: string; duplicated?: boolean }>('/reports', body),
@@ -544,16 +604,22 @@ const getApiBase = () => {
   return base.endsWith('/api') ? base : `${base}/api`
 }
 
+/** 中文：AI 代理接口。封装聊天、模型列表、路由推荐、流式 URL 拼接。 */
 export const AiApi = {
+  // 中文：同步聊天补全
   chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
     apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),
+  // 中文：可用模型列表
   models: () => apiGet<{ items: AiAvailableModel[] }>('/ai/models'),
+  // 中文：根据 Prompt 推荐模型路由
   recommendRoute: (prompt: string, scene: AiScene = 'chat') =>
     apiGet<{ route: AiRouteResolution }>('/ai/route/recommend', { prompt, scene }),
+  // 中文：流式聊天 SSE 接口 URL
   streamUrl: () => `${getApiBase()}/ai/chat/stream`
 }
 
 // -------- User Feedback（社区共建） --------
+/** 中文：用户反馈接口（提交反馈、查看自己提过的反馈）。 */
 export const FeedbackApi = {
   submit: (body: { category: 'feature' | 'bug' | 'ux' | 'other'; content: string }) =>
     apiPost<{ ok: boolean; id: string }>('/feedback', body),
@@ -583,6 +649,7 @@ export interface BookmarkItem {
   folderIcon: string | null
   createdAt: string
 }
+/** 中文：统一收藏接口。包含收藏夹的 CRUD 与跨内容类型的收藏增删改查。 */
 export const BookmarkApi = {
   // 收藏夹 CRUD
   folders: () => apiGet<BookmarkFolderItem[]>('/bookmark-folders'),
@@ -606,7 +673,9 @@ export const BookmarkApi = {
 }
 
 // -------- 站点配置（公告/本周推荐工具/视频Banner） --------
+/** 中文：站点配置接口（公告、本周推荐工具、视频 Banner 等键值对）。 */
 export const SiteConfigApi = {
+  // 中文：按 key 读取一项站点配置
   get: (key: string) => apiGet<{ key: string; value: any; updatedAt: string | null }>(`/site-config/${key}`),
 }
 
@@ -655,6 +724,7 @@ export interface AdminOrderItem {
   seller: { id: string; name: string }
 }
 
+/** 中文：管理后台接口。包含举报审核、服务上架审核、订单管理等。 */
 export const AdminApi = {
   // Reports
   reports: (q: { page?: number; pageSize?: number; status?: string; targetType?: string } = {}) =>

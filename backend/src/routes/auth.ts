@@ -1,3 +1,13 @@
+/**
+ * 认证路由模块
+ * 模块职责：处理注册、登录、刷新、找回密码、OAuth 与手机/邮箱绑定等鉴权流程
+ * 主要端点分类：
+ *   - 短信/验证码：/auth/sms、/auth/forgot-password/*
+ *   - 注册登录：/auth/register、/auth/login、/auth/refresh、/auth/logout
+ *   - 当前用户与绑定：/auth/me、/auth/bind-phone/*、/auth/identity-verify/*、/auth/change-password
+ *   - OAuth：/auth/oauth/:provider/url、Google/GitHub 回调
+ * 涉及表/服务：User、Identity、Session；services/auth、sms、community-events
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { nanoid } from 'nanoid'
@@ -50,6 +60,7 @@ const ForgotResetSchema = z.object({
 })
 
 export function registerAuthRoutes(app: FastifyInstance) {
+  // 中文摘要：向手机号或邮箱下发登录/注册验证码
   app.post('/auth/sms', async (req, reply) => {
     const body = z.object({ phone: z.string() }).safeParse(req.body)
     if (!body.success) return reply.code(400).send({ message: body.error.issues[0].message })
@@ -72,6 +83,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { available: !existed, message: existed ? '该用户名已被使用' : 'OK' }
   })
 
+  // 中文摘要：手机/邮箱验证码 + 密码注册新账号并签发会话
   app.post('/auth/register', async (req, reply) => {
     const parsed = RegisterSchema.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
@@ -120,6 +132,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { accessToken, user: publicUser(user) }
   })
 
+  // 中文摘要：手机验证码/邮箱验证码/账号密码三种方式登录
   app.post('/auth/login', async (req, reply) => {
     const parsed = LoginSchema.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ message: parsed.error.issues[0].message })
@@ -191,6 +204,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { accessToken, user: publicUser(user) }
   })
 
+  // 中文摘要：使用 refresh token 轮换签发新的 access token
   app.post('/auth/refresh', async (req, reply) => {
     const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (!refresh) return reply.code(401).send({ message: 'No refresh token' })
@@ -201,6 +215,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { accessToken }
   })
 
+  // 中文摘要：吊销当前 refresh token 并清理登录 Cookie
   app.post('/auth/logout', async (req, reply) => {
     const refresh = req.cookies[env.REFRESH_COOKIE_NAME]
     if (refresh) await app.prisma.session.updateMany({ where: { refreshToken: refresh }, data: { revokedAt: new Date() } })
@@ -238,6 +253,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 中文摘要：返回当前登录用户的公开信息
   app.get('/auth/me', { preHandler: app.authenticate }, async (req) => {
     const user = await app.prisma.user.findUnique({ where: { id: req.user!.sub } })
     if (!user || user.deletedAt) throw app.httpErrors.unauthorized()
@@ -245,6 +261,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
   })
 
   // OAuth: returns the authorize URL for the given provider.
+  // 中文摘要：根据 provider 返回第三方 OAuth 授权页跳转地址
   app.get('/auth/oauth/:provider/url', async (req, reply) => {
     const p = (req.params as any).provider as string
     const base = env.OAUTH_CALLBACK_BASE
@@ -261,6 +278,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
   })
 
   // ── Google OAuth callback ─────────────────────────────────
+  // 中文摘要：Google OAuth 回调，完成账号绑定与登录跳转
   app.get('/auth/oauth/google/callback', async (req, reply) => {
     const { code, error } = req.query as Record<string, string>
     if (error || !code) {
@@ -341,6 +359,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
   })
 
   // ── GitHub OAuth callback ─────────────────────────────────
+  // 中文摘要：GitHub OAuth 回调，完成账号绑定与登录跳转
   app.get('/auth/oauth/github/callback', async (req, reply) => {
     const { code, error } = req.query as Record<string, string>
     if (error || !code) {
@@ -474,6 +493,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
   })
 
   // ── 身份验证（向已绑定手机号发送验证码） ───────────────
+  // 中文摘要：向已绑定手机号发送身份核验验证码
   app.post('/auth/identity-verify/send-code', { preHandler: app.authenticate }, async (req, reply) => {
     const userId = req.user!.sub
     const user = await app.prisma.user.findUnique({ where: { id: userId } })
@@ -482,6 +502,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     return { ok: true, phoneMasked: user.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2') }
   })
 
+  // 中文摘要：校验身份核验验证码是否通过
   app.post('/auth/identity-verify/confirm', { preHandler: app.authenticate }, async (req, reply) => {
     const body = z.object({ code: z.string().length(6) }).safeParse(req.body)
     if (!body.success) return reply.code(400).send({ message: '请输入 6 位验证码' })

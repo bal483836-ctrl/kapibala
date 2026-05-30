@@ -33,6 +33,7 @@ function emptySummary(): MessageCenterSummary {
   }
 }
 
+// 中文：消息中心 Store。统一管理通知/公告/回复/订单/私信五个 Tab 的列表、未读汇总与活跃项。
 export const useInboxStore = defineStore('inbox', {
   state: (): InboxState => ({
     notifications: [],
@@ -143,6 +144,7 @@ export const useInboxStore = defineStore('inbox', {
         )
       }
     },
+    // 中文摘要：拉取消息中心数据，按 official 分流通知与公告
     async hydrate(force = false) {
       const auth = useAuthStore()
       if (!auth.isLoggedIn) {
@@ -173,6 +175,7 @@ export const useInboxStore = defineStore('inbox', {
         this.loading = false
       }
     },
+    // 中文摘要：选中某条消息，并根据 tab 触发相应的已读 / 拉取动作
     async select(id: string, tab: MessageCenterTab) {
       this.setActive(tab, id)
       this.ensureActive(tab)
@@ -189,6 +192,7 @@ export const useInboxStore = defineStore('inbox', {
       await this.hydrateThread(thread.peerId)
       await this.markDmThreadRead(thread.peerId)
     },
+    // 中文摘要：按 peerId 拉取单个私信会话的全部消息并缓存
     async hydrateThread(peerId: string, force = false) {
       if (this.dmMessages[peerId] && !force) return
       const messages = await InboxApi.dmMessages(peerId)
@@ -197,6 +201,7 @@ export const useInboxStore = defineStore('inbox', {
         [peerId]: sortMessages(messages)
       }
     },
+    // 中文摘要：标记单条通知/公告/回复为已读，并同步刷新各 Tab 与未读汇总
     async markNotificationRead(id: string, tab: 'notification' | 'announcement' | 'reply' = 'notification') {
       const found = this.currentItems(tab).find((item) => item.id === id)
       if (!found || !found.unread) return
@@ -216,6 +221,7 @@ export const useInboxStore = defineStore('inbox', {
         found.unread = true
       }
     },
+    // 中文摘要：标记订单消息为已读
     async markOrderRead(id: string) {
       const found = this.orders.find((item) => item.id === id || item.orderId === id)
       if (!found || !found.unread) return
@@ -227,6 +233,7 @@ export const useInboxStore = defineStore('inbox', {
         found.unread = true
       }
     },
+    // 中文摘要：标记某个私信会话为已读
     async markDmThreadRead(peerId: string) {
       const thread = this.dmThreads.find((item) => item.peerId === peerId)
       if (!thread || !thread.unread) return
@@ -244,6 +251,7 @@ export const useInboxStore = defineStore('inbox', {
         thread.unread = true
       }
     },
+    // 中文摘要：将某个 Tab 下全部消息标为已读
     async markAll(tab: MessageCenterTab) {
       this.markAllLocal(tab)
       try {
@@ -253,6 +261,7 @@ export const useInboxStore = defineStore('inbox', {
         await this.hydrate(true)
       }
     },
+    // 中文摘要：打开私信会话，若不存在则本地新建一个占位会话
     async openDmThread(options: {
       peerId: string
       actorName: string
@@ -298,6 +307,7 @@ export const useInboxStore = defineStore('inbox', {
       await this.select(targetThread.peerId || targetThread.id, 'dm')
       return targetThread
     },
+    // 中文摘要：发送私信并刷新会话数据
     async sendDm(peerId: string, content: string) {
       const result = await InboxApi.sendDm(peerId, content)
       await this.hydrate(true)
@@ -305,18 +315,21 @@ export const useInboxStore = defineStore('inbox', {
       this.setActive('dm', result.thread.id)
       return result.message
     },
+    // 中文摘要：卖家交付订单成果物
     async deliverOrder(orderId: string, deliverable: string) {
       const result = await MessageCenterApi.deliverOrder(orderId, deliverable)
       this.setSummary(result.summary)
       await this.hydrate(true)
       return result.order
     },
+    // 中文摘要：买家确认订单完成并可附评分评论
     async confirmOrder(orderId: string, body: { rating?: number; review?: string } = {}) {
       const result = await MessageCenterApi.confirmOrder(orderId, body)
       this.setSummary(result.summary)
       await this.hydrate(true)
       return result
     },
+    // 中文摘要：处理实时推送（WebSocket）事件，触发重新拉取
     applyRealtime(payload: Record<string, any>) {
       if (payload.type === 'inbox.dm.message' && payload.thread && payload.message) {
         this.hydrate(true).catch(() => undefined)

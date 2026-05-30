@@ -1,3 +1,12 @@
+/**
+ * AI 路由模块
+ * 模块职责：暴露 AI 对话相关接口，整合模型路由、限流、并发与计费埋点
+ * 主要端点分类：
+ *   - 模型与路由查询：/ai/models、/ai/route/recommend、/ai/rate-limit
+ *   - 对话接口：/ai/chat、/ai/chat/stream（SSE）
+ *   - 模型市场：/ai/market/models
+ * 涉及表/服务：AiUsage、ApiConfig、Model、SearchProjection；services/ai、ai-metering、ai-concurrency、ai-rate-limit
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import {
@@ -44,12 +53,14 @@ const RecommendQuery = z.object({
   scene: z.enum(['chat', 'inline', 'router']).default('chat')
 })
 
+// 中文摘要：判断请求来源是否在 CORS 白名单内
 function isCorsOriginAllowed(origin: string): boolean {
   const allowedOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
   const manusPreviewOrigin = /^https:\/\/(\d+)-[a-z0-9-]+\.us1\.manus\.computer$/i
   return allowedOrigins.includes(origin) || manusPreviewOrigin.test(origin)
 }
 
+// 中文摘要：构造 SSE 流式响应所需的响应头
 function buildSseHeaders(origin?: string) {
   const headers: Record<string, string> = {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -67,6 +78,7 @@ function buildSseHeaders(origin?: string) {
   return headers
 }
 
+// 中文摘要：从任意异常对象中安全提取错误消息字符串
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   if (typeof error === 'string') return error
@@ -92,11 +104,13 @@ const internalAiErrorPatterns = [
   /connection.*(refused|reset|closed)/i
 ]
 
+// 中文摘要：判断错误是否属于内部基础设施异常（数据库/Prisma 等）
 function isInternalAiInfrastructureError(error: unknown): boolean {
   const message = getErrorMessage(error).trim()
   return Boolean(message) && internalAiErrorPatterns.some((pattern) => pattern.test(message))
 }
 
+// 中文摘要：将各类异常归一化为面向用户的友好错误文案
 function normalizeAiStreamError(error: unknown): string {
   const message = getErrorMessage(error).trim()
   if (!message) return 'AI 服务暂时不可用，请稍后重试。'
@@ -125,12 +139,14 @@ function normalizeAiStreamError(error: unknown): string {
 }
 
 export function registerAiRoutes(app: FastifyInstance) {
+  // 中文摘要：列出当前可用的 AI 模型清单
   app.get('/ai/models', { preHandler: app.optionalAuth }, async () => {
     return {
       items: listAvailableModels()
     }
   })
 
+  // 中文摘要：根据 prompt 与场景推荐最合适的模型路由
   app.get('/ai/route/recommend', { preHandler: app.optionalAuth }, async (req) => {
     const query = RecommendQuery.parse(req.query)
     return {
@@ -138,6 +154,7 @@ export function registerAiRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：查询当前用户/IP 的 AI 限流使用情况
   app.get('/ai/rate-limit', { preHandler: app.optionalAuth }, async (req) => {
     const [chat, inline] = await Promise.all([
       getAiRateLimitUsage('chat',   req.user?.sub, req.ip),
@@ -149,6 +166,7 @@ export function registerAiRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：一次性 AI 对话接口，返回完整回复文本
   app.post('/ai/chat', { preHandler: app.optionalAuth }, async (req, reply) => {
     const body = ChatBody.parse(req.body)
     const scene = body.scene || 'chat'
@@ -236,6 +254,7 @@ export function registerAiRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：SSE 流式 AI 对话接口，逐段推送增量内容
   app.post('/ai/chat/stream', { preHandler: app.optionalAuth }, async (req, reply) => {
     const body = ChatBody.parse(req.body)
     const scene = body.scene || 'chat'

@@ -1,3 +1,11 @@
+/**
+ * 收藏夹路由模块
+ * 模块职责：管理用户收藏夹与跨类型收藏（帖子/视频/想法/工具/资源）
+ * 主要端点分类：
+ *   - 收藏夹 CRUD：/bookmark-folders
+ *   - 收藏操作：/bookmarks、/bookmarks/check、/bookmarks/:id/move
+ * 涉及表/服务：BookmarkFolder、Bookmark、Post、Tool 等内容主表
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 
@@ -28,6 +36,7 @@ const MoveBookmarkBody = z.object({
 
 const VALID_TARGET_TYPES = ['post', 'video', 'idea', 'tool', 'resource'] as const
 
+// 中文摘要：确保 Prisma 已生成收藏相关模型，否则返回 503
 function assertBookmarkModelsAvailable(app: FastifyInstance) {
   const prisma = app.prisma as any
   if (!prisma.bookmarkFolder || !prisma.bookmark) {
@@ -37,6 +46,7 @@ function assertBookmarkModelsAvailable(app: FastifyInstance) {
   }
 }
 
+// 中文摘要：将 Prisma 表缺失错误转换为更友好的 503 异常
 function rethrowBookmarkStorageError(app: FastifyInstance, err: any): never {
   if (err?.code === 'P2021' || err?.code === 'P2022') {
     throw app.httpErrors.serviceUnavailable(
@@ -332,6 +342,7 @@ export function registerBookmarkRoutes(app: FastifyInstance) {
 }
 
 // ── 辅助：更新内容收藏计数 ──
+// 中文摘要：根据收藏/取消收藏增减对应内容的计数字段
 async function updateCollectsCount(app: FastifyInstance, targetType: string, targetId: string, delta: number) {
   try {
     const op = delta > 0 ? { increment: 1 } : { decrement: 1 }

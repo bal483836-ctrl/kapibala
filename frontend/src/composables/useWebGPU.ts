@@ -17,6 +17,7 @@ export type WebGPUSupport = {
 
 let cache: WebGPUSupport | null = null
 
+// 中文摘要：探测浏览器 WebGPU 支持情况，缓存适配器与设备
 export async function detectWebGPU(): Promise<WebGPUSupport> {
   if (cache) return cache
   if (!('gpu' in navigator)) {
@@ -74,6 +75,7 @@ export interface GhostRequest {
   maxTokens?: number
 }
 
+// 中文摘要：基于词频与 n-gram 表生成 Ghost Text 续写，离线运行作为 AI 补全占位
 export async function generateGhost({ prefix, maxTokens = 12 }: GhostRequest): Promise<string> {
   // Derive the trailing unit (last word or last CJK token run)
   const trimmed = prefix.replace(/\s+$/, '')
@@ -118,6 +120,7 @@ export async function generateGhost({ prefix, maxTokens = 12 }: GhostRequest): P
  * For now the ghost text logic is CPU-bound but WebGPU initialisation ensures
  * the capability is available when the real inference engine is wired up.
  */
+// 中文摘要：执行一段简单 WGSL 计算着色器以验证 GPU 是否可正常调度
 export async function gpuSanityCheck(): Promise<string> {
   const s = await detectWebGPU()
   if (!s.supported || !s.device) return 'WebGPU 不可用，已使用 CPU 备选'

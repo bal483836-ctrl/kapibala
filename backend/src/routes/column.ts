@@ -1,3 +1,12 @@
+/**
+ * 专栏路由模块
+ * 模块职责：付费专栏的浏览、增删改、订阅与内容聚合
+ * 主要端点分类：
+ *   - 专栏 CRUD：/columns、/columns/:id
+ *   - 订阅与权限：/columns/:id/subscribe
+ *   - 内容聚合：/columns/:id/contents、/columns/mine
+ * 涉及表/服务：Column、ColumnSubscription、ColumnSubscriptionPayout；services/column-subscription-settlement
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publishGlobalRealtimeEvent } from './ws.js'

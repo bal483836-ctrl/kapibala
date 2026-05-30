@@ -194,6 +194,7 @@ async function backendChat(messages: ChatMessage[], model?: string, scene: AiSce
 /* ── 公开 API ── */
 
 /** AI 助手对话（默认仅走后端） */
+// 中文摘要：AI 单轮对话。优先走后端 /ai/chat，失败可回退浏览器直连
 export async function aiChat(messages: ChatMessage[], modelId?: string): Promise<ChatResult> {
   try {
     return await backendChat(messages, modelId, 'chat')
@@ -237,6 +238,7 @@ export interface AiStreamOptions {
   onAuthRequired?: (message: string) => void
 }
 
+// 中文摘要：AI 流式对话。基于 SSE 接收 delta，分发给 onDelta/onDone/onError 回调
 export function aiChatStream(
   messages: ChatMessage[],
   onDelta: (text: string) => void,
@@ -328,15 +330,19 @@ export function aiChatStream(
 }
 
 /** 上传文件到后端 */
+// 中文摘要：上传文件（封装笔记附件上传接口）
 export async function uploadFile(file: File): Promise<{ id: string; url: string; size: number }> {
   return await NoteApi.uploadAttachmentFile(file)
 }
 
 /** 获取模型列表 */
+// 中文摘要：返回全部模型预设
 export function getAllModels(): ModelConfig[] { return MODEL_PRESETS }
+// 中文摘要：返回当前启用的模型预设
 export function getAvailableModels(): ModelConfig[] { return MODEL_PRESETS.filter((m) => m.enabled) }
 
 /** 内联 AI 流式处理 — 商业级体验 */
+// 中文摘要：富文本编辑器内联 AI 流式生成。根据是否选中拼装高质量 system / user prompt
 export function aiInlineStream(
   instruction: string,
   context: InlineContext,
