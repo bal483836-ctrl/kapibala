@@ -34,51 +34,86 @@ import type {
 } from '@/types'
 
 // -------- Auth --------
+/**
+ * 中文：认证相关接口。涵盖登录/注册/短信/会话刷新/OAuth/绑定手机/身份核验/找回密码等。
+ */
 export const AuthApi = {
+  // 中文：账号密码或手机号登录
   login: (body: AuthLoginPayload) => apiPost<LoginResponse>('/auth/login', body),
+  // 中文：注册新账号
   register: (body: AuthRegisterPayload) => apiPost<LoginResponse>('/auth/register', body),
+  // 中文：发送短信验证码
   sendSms: (phone: string) => apiPost<{ ok: boolean }>('/auth/sms', { phone }),
+  // 中文：获取当前登录用户资料
   me: () => apiGet<UserProfile>('/auth/me'),
+  // 中文：退出登录
   logout: () => apiPost<void>('/auth/logout'),
+  // 中文：刷新访问令牌
   refresh: () => apiPost<{ accessToken: string }>('/auth/refresh'),
+  // 中文：获取第三方 OAuth 跳转 URL
   oauthUrl: (provider: 'wechat' | 'qq' | 'google' | 'github') => apiGet<{ url: string }>(`/auth/oauth/${provider}/url`),
+  // 中文：绑定第三方登录方式
   bindMethod: (method: string, token: string) => apiPost('/auth/bind', { method, token }),
+  // 中文：绑定手机号 - 发送验证码
   bindPhoneSendCode: (phone: string) => apiPost<{ ok: boolean }>('/auth/bind-phone/send-code', { phone }),
+  // 中文：绑定手机号 - 验证并绑定
   bindPhoneVerify: (phone: string, code: string) => apiPost<{ ok: boolean; user: UserProfile }>('/auth/bind-phone/verify', { phone, code }),
+  // 中文：实名核验 - 发送短信
   identityVerifySendCode: () => apiPost<{ ok: boolean; phoneMasked: string }>('/auth/identity-verify/send-code'),
+  // 中文：实名核验 - 提交验证码
   identityVerifyConfirm: (code: string) => apiPost<{ ok: boolean; verified: boolean }>('/auth/identity-verify/confirm', { code }),
+  // 中文：修改密码
   changePassword: (body: { oldPassword?: string; newPassword: string; verifyCode: string }) => apiPost<{ ok: boolean }>('/auth/change-password', body),
+  // 中文：用户名可用性校验
   checkUsername: (username: string) => apiPost<{ available: boolean; message: string }>('/auth/check-username', { username }),
+  // 中文：忘记密码 - 发送验证码
   forgotSendCode: (phone: string) => apiPost<{ ok: boolean }>('/auth/forgot-password/send-code', { phone }),
+  // 中文：忘记密码 - 重置密码
   forgotReset: (body: { phone: string; code: string; newPassword: string; confirmPassword: string }) =>
     apiPost<{ ok: boolean }>('/auth/forgot-password/reset', body)
 }
 
 // -------- Public site stats --------
+/** 中文：站点公共统计数据接口 */
 export const SiteApi = {
+  // 中文：获取首页统计概览
   stats: () => apiGet<SiteStats>('/site/stats')
 }
 
 // -------- Users --------
+/** 中文：用户中心相关接口。包含个人主页、关注、收藏、历史、概览统计、头像上传等。 */
 export const UserApi = {
+  // 中文：他人公开主页
   profile: (id: string) => apiGet<UserProfile>(`/users/${id}`),
+  // 中文：当前用户中心概览
   overview: () => apiGet<ProfileCenterOverview>('/users/me/overview'),
+  // 中文：关注/取消关注
   follow: (id: string) => apiPost<{ following: boolean }>(`/users/${id}/follow`),
+  // 中文：我的关注/粉丝列表
   follows: (tab: 'following' | 'followers' = 'following', take = 50) =>
     apiGet<Array<UserProfile & { followedAt?: string }>>('/users/me/follows', { tab, take }),
+  // 中文：我的订阅列表
   subscriptions: (take = 50) => apiGet<ProfileSubscriptionItem[]>('/users/me/subscriptions', { take }),
+  // 中文：我的收藏列表
   bookmarks: (take = 20) => apiGet<ProfileBookmarkItem[]>('/users/me/bookmarks', { take }),
+  // 中文：浏览/学习/下载历史
   history: (take = 20, tab?: string) => apiGet<ProfileHistoryItem[]>('/users/me/history', { take, tab }),
+  // 中文：清空指定 tab 的历史
   clearHistory: (tab: 'all' | 'browse' | 'learn' | 'download' = 'all') =>
     apiDelete<{ ok: boolean; cleared: boolean }>(`/users/me/history?tab=${encodeURIComponent(tab)}`),
+  // 中文：我的统计数据
   stats: () => apiGet<ProfileCenterStats>('/users/me/stats'),
+  // 中文：更新当前用户资料
   update: (body: Partial<UserProfile>) => apiPut<UserProfile>('/users/me', body),
+  // 中文：上传头像
   uploadAvatar: (file: File) => {
     const fd = new FormData()
     fd.append('file', file)
     return apiPost<{ url: string }>('/users/me/avatar', fd)
   },
+  // 中文：我发布的内容聚合（帖子/笔记/视频/Idea 等）
   myContents: (take = 100) => apiGet<{ items: any[]; total: number }>('/users/me/contents', { take }),
+  // 中文：他人公开内容聚合
   publicContents: (id: string) => apiGet<{ posts: any[]; ideas: any[]; videos: any[] }>(`/users/${id}/public-contents`)
 }
 

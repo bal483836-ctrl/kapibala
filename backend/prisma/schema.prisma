@@ -105,6 +105,7 @@ enum ReportStatus {
   REJECTED
 }
 
+/// 用户主表：存放账号、资料、角色、风控状态等核心信息（用户与认证模块）
 model User {
   id           String   @id @default(cuid())
   username     String   @unique
@@ -197,6 +198,7 @@ model User {
   @@index([role])
 }
 
+/// 第三方/手机/邮箱登录身份绑定表（认证模块）
 model Identity {
   id        String       @id @default(cuid())
   userId    String
@@ -211,6 +213,7 @@ model Identity {
   @@index([userId])
 }
 
+/// 用户会话与 refresh token（认证模块）
 model Session {
   id           String   @id @default(cuid())
   userId       String
@@ -227,6 +230,7 @@ model Session {
   @@index([expiresAt])
 }
 
+/// 用户关注关系（社交模块）
 model Follow {
   id         String   @id @default(cuid())
   fromUserId String
@@ -240,6 +244,7 @@ model Follow {
   @@index([toUserId])
 }
 
+/// 实名认证记录与审核状态（合规/风控模块）
 model UserVerification {
   id               String                   @id @default(cuid())
   userId           String                   @unique
@@ -265,6 +270,7 @@ model UserVerification {
   @@index([riskDecision, updatedAt])
 }
 
+/// 实名认证状态变更审计日志（合规/风控模块）
 model VerificationAuditLog {
   id              String   @id @default(cuid())
   userId          String
@@ -283,6 +289,7 @@ model VerificationAuditLog {
   @@index([verificationId, createdAt])
 }
 
+/// 用户绑定的提现银行卡（钱包/合规模块）
 model BankAccount {
   id               String            @id @default(cuid())
   userId           String
@@ -314,6 +321,7 @@ model BankAccount {
   @@index([riskDecision, updatedAt])
 }
 
+/// 银行卡状态变更审计日志（钱包/合规模块）
 model BankAccountAuditLog {
   id            String   @id @default(cuid())
   userId        String
@@ -347,6 +355,7 @@ enum Visibility {
   PRIVATE
 }
 
+/// 社区帖子/文章/问答主表，支持付费阅读与审核（内容模块）
 model Post {
   id              String    @id @default(cuid())
   authorId        String
@@ -398,6 +407,7 @@ model Post {
   @@index([tags], type: Gin)
 }
 
+/// 帖子评论与回复（内容模块）
 model Comment {
   id        String   @id @default(cuid())
   postId    String
@@ -418,6 +428,7 @@ model Comment {
   @@index([authorId])
 }
 
+/// 帖子/评论点赞记录（互动模块）
 model Like {
   id       String  @id @default(cuid())
   userId   String
@@ -433,6 +444,7 @@ model Like {
   @@index([postId])
 }
 
+/// 用户收藏夹分组（收藏模块）
 model BookmarkFolder {
   id          String   @id @default(cuid())
   userId      String
@@ -449,6 +461,7 @@ model BookmarkFolder {
   @@index([userId])
 }
 
+/// 跨资源类型的收藏记录（帖子/视频/想法/工具/资源等，收藏模块）
 model Bookmark {
   id         String   @id @default(cuid())
   userId     String
@@ -471,6 +484,7 @@ model Bookmark {
 
 // ===== Notes =====
 
+/// 个人笔记文件夹，支持多级嵌套（笔记模块）
 model NoteFolder {
   id         String      @id @default(cuid())
   ownerId    String
@@ -490,6 +504,7 @@ model NoteFolder {
   @@unique([ownerId, parentId, name])
 }
 
+/// 用户个人笔记主表（笔记模块）
 model Note {
   id              String   @id @default(cuid())
   ownerId         String
@@ -516,6 +531,7 @@ model Note {
   @@index([ownerId, folderId, orderIndex])
 }
 
+/// 笔记历史版本，支持手动/自动/AI 触发的快照（笔记模块）
 model NoteRevision {
   id              String   @id @default(cuid())
   noteId          String
@@ -535,6 +551,7 @@ model NoteRevision {
   @@index([ownerId, createdAt(sort: Desc)])
 }
 
+/// 笔记附件（图片/文件等，关联 Upload，笔记模块）
 model NoteAttachment {
   id         String   @id @default(cuid())
   ownerId    String
@@ -553,6 +570,7 @@ model NoteAttachment {
   @@unique([noteId, uploadId])
 }
 
+/// 笔记发布到帖子的关联记录（笔记模块）
 model NotePublishLink {
   id         String   @id @default(cuid())
   ownerId    String
@@ -572,6 +590,7 @@ model NotePublishLink {
   @@index([noteId, createdAt])
 }
 
+/// 用户个人待办事项（个人工作台模块）
 model Todo {
   id        String   @id @default(cuid())
   userId    String
@@ -587,6 +606,7 @@ model Todo {
 
 // ===== Resources =====
 
+/// AI 模型资源条目（模型市场/资源模块）
 model Model {
   id          String   @id @default(cuid())
   authorId    String
@@ -617,6 +637,7 @@ model Model {
   @@index([tags], type: Gin)
 }
 
+/// 数据集资源条目（资源/数据集模块）
 model Dataset {
   id          String   @id @default(cuid())
   authorId    String
@@ -642,6 +663,7 @@ model Dataset {
   @@index([tags], type: Gin)
 }
 
+/// AI 工具收录条目，含详情页内容与商业化信息（工具市场模块）
 model Tool {
   id           String   @id @default(cuid())
   authorId     String?
@@ -685,6 +707,7 @@ model Tool {
   @@index([status])
 }
 
+/// 工具关联的教程内容（帖子/视频/专栏，工具市场模块）
 model ToolTutorial {
   id         String   @id @default(cuid())
   toolId     String
@@ -698,6 +721,7 @@ model ToolTutorial {
   @@index([toolId])
 }
 
+/// 用户对工具的评分与评价（工具市场模块）
 model ToolReview {
   id       String @id @default(cuid())
   toolId   String
@@ -714,6 +738,7 @@ model ToolReview {
 // ===== Code Environment Preset (右侧 IDE 默认环境模板) =====
 // 几套预设开发环境，按学习节点主题选默认；用户也可以自行切换。
 // 后续可由 AI 根据节点内容动态填充/扩展。
+/// 学习节点 IDE 默认运行环境的预设模板（学习/代码环境模块）
 model CodeEnvPreset {
   id           String   @id @default(cuid())
   slug         String   @unique             // 唯一标识，如 python-basic / js-browser
@@ -742,6 +767,7 @@ model CodeEnvPreset {
   @@index([enabled, orderIndex])
 }
 
+/// 视频资源主表，含转码、章节与语义信息（视频模块）
 model Video {
   id         String   @id @default(cuid())
   authorId   String
@@ -787,6 +813,7 @@ model Video {
   @@index([columnId])
 }
 
+/// 视频弹幕记录（视频模块）
 model Danmaku {
   id        String   @id @default(cuid())
   videoId   String
@@ -805,6 +832,7 @@ model Danmaku {
   @@index([userId])
 }
 
+/// 视频评论与回复（视频模块）
 model VideoComment {
   id         String    @id @default(cuid())
   videoId    String
@@ -825,6 +853,7 @@ model VideoComment {
   @@index([authorId])
 }
 
+/// 提示词技能/Prompt 模板资源（资源模块）
 model Skill {
   id          String   @id @default(cuid())
   authorId    String
@@ -849,6 +878,7 @@ model Skill {
   @@index([category])
 }
 
+/// MCP 服务器条目（资源/MCP 模块）
 model McpServer {
   id           String   @id @default(cuid())
   authorId     String
@@ -873,6 +903,7 @@ model McpServer {
 
 // ===== Learning =====
 
+/// 用户学习赛道（学习模块）
 model LearnTrack {
   id                    String   @id @default(cuid())
   userId                String?  // 拥有者（用户独立）；为 NULL 时视为旧数据/系统种子，对所有用户都不可见，但保留行
@@ -891,6 +922,7 @@ model LearnTrack {
   @@index([userId, orderIndex])
 }
 
+/// 学习赛道下的节点（知识点/任务），可缓存 AI 生成内容（学习模块）
 model LearnNode {
   id          String    @id @default(cuid())
   trackId     String
@@ -915,6 +947,7 @@ model LearnNode {
   @@index([trackId, orderIndex])
 }
 
+/// 学习节点对应的随堂测验题库（学习模块）
 model LearnNodeQuiz {
   id          String   @id @default(cuid())
   nodeId      String   @unique
@@ -929,6 +962,7 @@ model LearnNodeQuiz {
   attempts LearnQuizAttempt[]
 }
 
+/// 用户的测验答题记录与得分（学习模块）
 model LearnQuizAttempt {
   id         String   @id @default(cuid())
   userId     String
@@ -948,6 +982,7 @@ model LearnQuizAttempt {
   @@index([userId, createdAt(sort: Desc)])
 }
 
+/// 用户学习进度与 SM-2 间隔复习状态（学习模块）
 model LearnProgress {
   id            String   @id @default(cuid())
   userId        String
@@ -1001,6 +1036,7 @@ enum RewardTargetType {
   SERVICE
 }
 
+/// 用户钱包余额（积分 + 现金 + 冻结金额，钱包模块）
 model Wallet {
   id       String   @id @default(cuid())
   userId   String   @unique
@@ -1013,6 +1049,7 @@ model Wallet {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+/// 钱包流水/交易记录（充值、提现、购买、打赏等，钱包模块）
 model Transaction {
   id          String   @id @default(cuid())
   userId      String
@@ -1035,6 +1072,7 @@ model Transaction {
   @@index([status])
 }
 
+/// 用户提现申请与审核状态（钱包/合规模块）
 model WithdrawalRequest {
   id              String           @id @default(cuid())
   userId          String
@@ -1065,6 +1103,7 @@ model WithdrawalRequest {
   @@index([riskDecision, updatedAt])
 }
 
+/// 提现申请的审核操作日志（钱包/合规模块）
 model WithdrawalReviewAction {
   id                 String   @id @default(cuid())
   withdrawalRequestId String
@@ -1081,6 +1120,7 @@ model WithdrawalReviewAction {
   @@index([withdrawalRequestId, createdAt])
 }
 
+/// 资金结算分录账本（钱包/财务模块）
 model SettlementLedger {
   id              String         @id @default(cuid())
   userId          String
@@ -1104,6 +1144,7 @@ model SettlementLedger {
   @@index([kind, createdAt])
 }
 
+/// 用户对内容的打赏/投币记录（互动/钱包模块）
 model RewardRecord {
   id            String           @id @default(cuid())
   transactionId String?
@@ -1125,6 +1166,7 @@ model RewardRecord {
   @@index([targetType, targetId, createdAt])
 }
 
+/// 用户配置的第三方 AI API Key 与配额信息（API 网关模块）
 model ApiKey {
   id               String   @id @default(cuid())
   userId           String
@@ -1151,6 +1193,7 @@ model ApiKey {
   @@index([userId, provider, enabled])
 }
 
+/// 用户级 API 配额与告警配置（API 网关模块）
 model ApiConfig {
   id                 String   @id @default(cuid())
   userId             String   @unique
@@ -1171,6 +1214,7 @@ model ApiConfig {
 
 // ===== Uploads / Files =====
 
+/// 用户上传文件的元数据记录（S3 对象，上传模块）
 model Upload {
   id         String   @id @default(cuid())
   ownerId    String
@@ -1202,6 +1246,7 @@ enum NotificationType {
   SALE
 }
 
+/// 站内通知消息（通知/消息中心模块）
 model Notification {
   id         String           @id @default(cuid())
   userId     String
@@ -1219,6 +1264,7 @@ model Notification {
   @@index([userId, type, read, createdAt])
 }
 
+/// 用户之间的私信（消息中心模块）
 model DirectMessage {
   id          String   @id @default(cuid())
   authorId    String
@@ -1236,6 +1282,7 @@ model DirectMessage {
   @@index([recipientId, authorId, createdAt])
 }
 
+/// 通用操作审计日志（管理/安全模块）
 model AuditLog {
   id         String   @id @default(cuid())
   actorId    String?
@@ -1253,6 +1300,7 @@ model AuditLog {
   @@index([action, createdAt])
 }
 
+/// 用户意见反馈与处理状态（反馈模块）
 model UserFeedback {
   id          String   @id @default(cuid())
   authorId    String?
@@ -1268,6 +1316,7 @@ model UserFeedback {
   @@index([status, createdAt])
 }
 
+/// 用户举报与审核记录（举报/合规模块）
 model AbuseReport {
   id             String           @id @default(cuid())
   reporterId     String
@@ -1290,6 +1339,7 @@ model AbuseReport {
   @@index([status, createdAt])
 }
 
+/// 全站统一搜索投影表（含 tsvector，搜索模块）
 model SearchProjection {
   id           String                  @id @default(cuid())
   sourceType   String
@@ -1314,6 +1364,7 @@ model SearchProjection {
 
 // ===== Search click-through tracking =====
 
+/// 搜索点击日志，用于排序与召回调优（搜索模块）
 model SearchClick {
   id         String   @id @default(cuid())
   query      String
@@ -1332,6 +1383,7 @@ model SearchClick {
 
 // ===== AI usage tracking =====
 
+/// AI 调用计量与成本明细（API 网关/计费模块）
 model AiUsage {
   id           String   @id @default(cuid())
   userId       String
@@ -1375,6 +1427,7 @@ enum OrderStatus {
   REFUNDED
 }
 
+/// 服务市场商品（接单服务，服务市场模块）
 model Service {
   id           String        @id @default(cuid())
   authorId     String
