@@ -976,6 +976,30 @@ function augmentMdHtmlForRichFocus(raw: string): string {
 /** Walk a contenteditable DOM (or document fragment) and emit equivalent
  *  markdown source. Inline format markers come from the inner element tag,
  *  not from `.md-marker` text nodes (those are decoration only). */
+/**
+ * 判断一个 <br> 是否是「contenteditable 自动塞进来的挂载位」：
+ * 它后面再没有真正的可见内容（只有空白文本 / 仅含 <br> 的兄弟 / 注释等），
+ * 这种 <br> 不应该被当成换行序列化，否则按 ↑/↓ 时浏览器塞的 <br> 会变成
+ * \n 进入 block.raw，重新解析后产生空段落。
+ */
+function isTrailingPlaceholderBr(br: Element): boolean {
+  let node: Node | null = br.nextSibling;
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if ((node.textContent || "").trim().length > 0) return false;
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      if (el.tagName.toLowerCase() === "br") {
+        // 连续的 <br> 也认为是占位
+      } else if ((el.textContent || "").trim().length > 0) {
+        return false;
+      }
+    }
+    node = node.nextSibling;
+  }
+  return true;
+}
+
 function serializeRichDom(root: Element | DocumentFragment): string {
   let out = "";
   const visit = (node: Node) => {
@@ -1031,6 +1055,9 @@ function serializeRichDom(root: Element | DocumentFragment): string {
         return;
       }
       case "br":
+        // 占位 <br>（contenteditable 自动在块尾塞的挂载位）忽略，
+        // 真正的硬换行才序列化。
+        if (isTrailingPlaceholderBr(el)) return;
         out += "\n";
         return;
       default:
@@ -1656,32 +1683,41 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     return;
   }
   // ArrowUp: navigate to previous block when cursor is on the first line
-  if (event.key === "ArrowUp" && !event.shiftKey && index > 0) {
+  if (event.key === "ArrowUp" && !event.shiftKey) {
     const el = event.target as HTMLElement;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnFirstLine(el, sel)) {
+        // 即使是第一块，也要 preventDefault：在 rich-focus 模式下 contenteditable
+        // 内部宿主的是 <p>/<h1> 块级元素，浏览器默认行为可能在末尾追加 <br>，
+        // 进而被 serializeRichDom 序列化成 \n，导致 block.raw 末尾意外增长。
         event.preventDefault();
-        // 先把当前块的 rendered 重算一遍，避免它切回展示态时高度变化
-        refreshBlockRenderedInPlace(index);
-        const target = index - 1;
-        focusBlockKeepingPosition(target, false);
-        scrollBlockIntoView(target);
+        if (index > 0) {
+          // 先把当前块的 rendered 重算一遍，避免它切回展示态时高度变化
+          refreshBlockRenderedInPlace(index);
+          const target = index - 1;
+          focusBlockKeepingPosition(target, false);
+          scrollBlockIntoView(target);
+        }
         return;
       }
     }
   }
   // ArrowDown: navigate to next block when cursor is on the last line
-  if (event.key === "ArrowDown" && !event.shiftKey && index < editorBlocks.value.length - 1) {
+  if (event.key === "ArrowDown" && !event.shiftKey) {
     const el = event.target as HTMLElement;
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnLastLine(el, sel)) {
+        // 同样：即使最后一块，也要 preventDefault，避免浏览器在 contenteditable
+        // 末尾插入 <br>/<div><br></div>，从而被序列化成空段落。
         event.preventDefault();
-        refreshBlockRenderedInPlace(index);
-        const target = index + 1;
-        focusBlockKeepingPosition(target, true);
-        scrollBlockIntoView(target);
+        if (index < editorBlocks.value.length - 1) {
+          refreshBlockRenderedInPlace(index);
+          const target = index + 1;
+          focusBlockKeepingPosition(target, true);
+          scrollBlockIntoView(target);
+        }
         return;
       }
     }
