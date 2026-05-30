@@ -1,3 +1,11 @@
+/**
+ * 上传路由模块
+ * 模块职责：通用文件上传与用户头像上传
+ * 主要端点分类：
+ *   - 通用上传：/uploads
+ *   - 头像上传：/users/me/avatar
+ * 涉及表/服务：Upload、User；本地文件系统（env.UPLOAD_DIR）
+ */
 import type { FastifyInstance } from 'fastify'
 import { nanoid } from 'nanoid'
 import { createWriteStream, promises as fsp } from 'node:fs'
@@ -10,6 +18,7 @@ export function registerUploadRoutes(app: FastifyInstance) {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const uploadsRoot = path.resolve(here, '../../', env.UPLOAD_DIR)
 
+  // 中文摘要：接收 multipart 文件并落盘，返回访问 URL
   app.post('/uploads', { preHandler: app.authenticate }, async (req, reply) => {
     const data = await req.file()
     if (!data) return reply.badRequest('缺少文件')
@@ -34,6 +43,7 @@ export function registerUploadRoutes(app: FastifyInstance) {
     return { url: record.url, id: record.id, size: record.size }
   })
 
+  // 中文摘要：上传并替换当前用户的头像图片
   app.post('/users/me/avatar', { preHandler: app.authenticate }, async (req, reply) => {
     const data = await req.file()
     if (!data) return reply.badRequest('缺少文件')

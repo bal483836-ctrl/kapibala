@@ -1,3 +1,12 @@
+/**
+ * 消息中心路由模块
+ * 模块职责：聚合通知、回复、订单与私信四类消息的概要与卡片
+ * 主要端点分类：
+ *   - 总览：/message-center/bootstrap
+ *   - 已读：/message-center/read-all、/message-center/orders/:orderId/read
+ *   - 订单交付：/message-center/orders/:orderId/deliver、/confirm
+ * 涉及表/服务：Notification、DirectMessage、ServiceOrder；services/service-settlement
+ */
 import type { FastifyInstance } from 'fastify'
 import { Prisma, type NotificationType, type OrderStatus } from '@prisma/client'
 import { z } from 'zod'
@@ -49,11 +58,13 @@ type DmThreadRow = {
   peerAvatar: string | null
 }
 
+// 中文摘要：将 Prisma JSON 字段安全转换为普通对象
 function toMeta(value: Prisma.JsonValue | null | undefined): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   return value as Record<string, any>
 }
 
+// 中文摘要：从任意值中取出非空字符串，否则回退默认值
 function pickText(value: unknown, fallback = '') {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback
 }

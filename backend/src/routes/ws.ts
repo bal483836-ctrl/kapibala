@@ -1,3 +1,11 @@
+/**
+ * WebSocket 路由模块
+ * 模块职责：维护用户实时连接，借助 Redis Pub/Sub 在多实例间转发消息
+ * 主要端点分类：
+ *   - 连接：/ws（认证后建立长连接）
+ *   - 统计：/ws/stats
+ * 涉及表/服务：DirectMessage；Redis Pub/Sub channel kpbl:push
+ */
 import type { FastifyInstance } from 'fastify'
 import { redis } from '../db/redis.js'
 
@@ -9,17 +17,20 @@ interface LiveClient {
 
 const clients = new Map<string, Set<LiveClient>>()
 
+// 中文摘要：将一个 WebSocket 客户端登记到用户连接表
 function addClient(userId: string, client: LiveClient) {
   if (!clients.has(userId)) clients.set(userId, new Set())
   clients.get(userId)!.add(client)
 }
 
+// 中文摘要：从用户连接表移除断开的客户端
 function removeClient(userId: string, client: LiveClient) {
   clients.get(userId)?.delete(client)
   if (clients.get(userId)?.size === 0) clients.delete(userId)
 }
 
 /** Push a JSON payload to every live socket of a user (if any). */
+// 中文摘要：向某用户的所有本地 WebSocket 推送一条消息
 export function pushToUser(userId: string, payload: Record<string, unknown>) {
   const set = clients.get(userId)
   if (!set) return 0
@@ -37,6 +48,7 @@ export function pushToUser(userId: string, payload: Record<string, unknown>) {
 }
 
 /** Push a JSON payload to every live authenticated socket. */
+// 中文摘要：向所有本地已认证 WebSocket 广播消息
 export function pushToAll(payload: Record<string, unknown>) {
   const line = JSON.stringify(payload)
   let sent = 0
@@ -58,6 +70,7 @@ export function pushToAll(payload: Record<string, unknown>) {
  * one, relay it through the same path. This avoids duplicate delivery when the
  * sender and recipient are connected to the same node.
  */
+// 中文摘要：通过 Redis 发布单用户实时事件，统一由订阅端转发
 export async function publishRealtimeEvent(userId: string, payload: Record<string, unknown>) {
   try {
     await redis.publish('kpbl:push', JSON.stringify({ userId, payload }))
@@ -66,6 +79,7 @@ export async function publishRealtimeEvent(userId: string, payload: Record<strin
   }
 }
 
+// 中文摘要：通过 Redis 发布全站广播实时事件
 export async function publishGlobalRealtimeEvent(payload: Record<string, unknown>) {
   try {
     await redis.publish('kpbl:push', JSON.stringify({ broadcast: true, payload }))
@@ -90,6 +104,7 @@ export function registerWsRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：建立 WebSocket 长连接，处理鉴权与 dm/ping 消息
   app.get('/ws', { websocket: true }, (connection, req) => {
     const url = new URL(req.url || '/ws', 'http://localhost')
     const token = (req.headers.authorization?.split(' ')[1]) || url.searchParams.get('token') || ''
@@ -163,6 +178,7 @@ export function registerWsRoutes(app: FastifyInstance) {
     })
   })
 
+  // 中文摘要：返回当前节点的在线用户与连接数统计
   app.get('/ws/stats', { preHandler: app.authenticate }, async () => {
     let sockets = 0
     for (const set of clients.values()) sockets += set.size

@@ -1,3 +1,11 @@
+/**
+ * 举报路由模块
+ * 模块职责：用户对违规内容的举报提交、查询与管理员处置
+ * 主要端点分类：
+ *   - 用户端：/reports（提交）、/reports/mine（查询）
+ *   - 管理端：/admin/reports/:id、/admin/reports/:id/action
+ * 涉及表/服务：AbuseReport、AuditLog、Notification 及各类内容主表
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publishTrackEvent } from '../services/community-events.js'
@@ -22,6 +30,7 @@ const AdminActionBody = z.object({
   action: z.enum(['none', 'unpublish', 'soft_delete', 'warn_author']).default('none')
 })
 
+// 中文摘要：按目标类型校验被举报对象是否仍然存在
 async function ensureTargetExists(app: FastifyInstance, targetType: string, targetId: string) {
   switch (targetType) {
     case 'POST': {
@@ -65,6 +74,7 @@ async function ensureTargetExists(app: FastifyInstance, targetType: string, targ
   }
 }
 
+// 中文摘要：将举报记录转换为对外 DTO（含小写类型）
 function reportToDto(item: any) {
   return {
     id: item.id,
@@ -80,6 +90,7 @@ function reportToDto(item: any) {
 }
 
 export function registerReportRoutes(app: FastifyInstance) {
+  // 中文摘要：用户提交针对内容的举报，避免重复
   app.post('/reports', { preHandler: app.authenticate }, async (req) => {
     const body = CreateReportBody.parse(req.body)
     const targetType = body.targetType.toUpperCase()
@@ -135,6 +146,7 @@ export function registerReportRoutes(app: FastifyInstance) {
     return { ok: true, id: created.id, status: String(created.status).toLowerCase(), duplicated: false }
   })
 
+  // 中文摘要：分页查询当前用户提交过的举报
   app.get('/reports/mine', { preHandler: app.authenticate }, async (req) => {
     const q = ReportQuery.parse(req.query)
     const where = { reporterId: req.user!.sub }
@@ -159,6 +171,7 @@ export function registerReportRoutes(app: FastifyInstance) {
 
   // ===== Admin / Moderator endpoints =====
 
+  // 中文摘要：管理员查看举报详情与被举报对象预览
   app.get('/admin/reports/:id', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
     const { id } = req.params as { id: string }
@@ -195,6 +208,7 @@ export function registerReportRoutes(app: FastifyInstance) {
     return { ...reportToDto(report), reporter: report.reporter, reviewer: report.reviewer, targetPreview }
   })
 
+  // 中文摘要：管理员对举报结案，并对目标执行下架或软删
   app.post('/admin/reports/:id/action', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
     const { id } = req.params as { id: string }
