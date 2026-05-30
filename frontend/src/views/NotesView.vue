@@ -923,12 +923,19 @@ function isRichFocusBlock(block: EditorBlock | undefined | null): boolean {
  *  + a `.md-group` wrapper around every inline-formatted element holding the
  *  paired markdown markers. Wrappers are display-collapsed unless the group
  *  has `data-near-caret="true"`. */
-function augmentMdHtmlForRichFocus(raw: string): string {
+function augmentMdHtmlForRichFocus(raw: string, blockType?: EditorBlock["type"]): string {
   const html = cachedRenderMarkdown(raw);
   if (!html) return "";
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const root = tpl.content;
+
+  // Keep markdown-it's outer wrappers (`<p>` for paragraph, `<h1>…<h6>` for
+  // heading). Backspace-at-start and Enter are pre-empted by our keydown
+  // handler so the browser never gets a chance to do block-level surgery on
+  // them. Matching the rendered DOM shape also keeps focused / blurred block
+  // heights identical, which avoids arrow-key navigation jumps.
+  void blockType;
 
   const wrap = (el: Element, openText: string, closeText: string, kind: string) => {
     if (!el.parentNode) return;
@@ -1378,7 +1385,7 @@ function scrollBlockIntoView(index: number) {
  *  markdown text (code/math/etc.). Returns true if rich mode was used. */
 function populateFocusedBlockEl(el: HTMLElement, block: EditorBlock): boolean {
   if (isRichFocusBlock(block)) {
-    const augmented = augmentMdHtmlForRichFocus(block.raw);
+    const augmented = augmentMdHtmlForRichFocus(block.raw, block.type);
     if (augmented) {
       el.innerHTML = augmented;
       return true;
@@ -1386,6 +1393,46 @@ function populateFocusedBlockEl(el: HTMLElement, block: EditorBlock): boolean {
   }
   el.innerText = block.raw || "";
   return false;
+}
+
+/** True iff the collapsed caret has no visible text before it within the
+ *  block element — meaning Backspace should merge with the previous block
+ *  instead of deleting an inner character. Replaces the naive
+ *  `range.startOffset === 0` check that misfires whenever the caret lands
+ *  at offset 0 of any inner text node (e.g. inside `<strong>`). */
+function isCaretAtBlockStart(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  const r = sel.getRangeAt(0);
+  if (!r.collapsed) return false;
+  if (!el.contains(r.startContainer)) return false;
+  const probe = document.createRange();
+  probe.setStart(el, 0);
+  try {
+    probe.setEnd(r.startContainer, r.startOffset);
+  } catch {
+    return false;
+  }
+  // Cheap: rendered text before caret. Empty means we're at visible block start.
+  return probe.toString() === "";
+}
+
+/** Mirror of isCaretAtBlockStart for Delete — true when nothing comes after
+ *  the caret in the current block. */
+function isCaretAtBlockEnd(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  const r = sel.getRangeAt(0);
+  if (!r.collapsed) return false;
+  if (!el.contains(r.endContainer)) return false;
+  const probe = document.createRange();
+  try {
+    probe.setStart(r.endContainer, r.endOffset);
+  } catch {
+    return false;
+  }
+  probe.setEnd(el, el.childNodes.length);
+  return probe.toString() === "";
 }
 
 /* Focus a block → show source (or rich-augmented HTML); blur → re-render */
@@ -1775,32 +1822,56 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
       nextTick(() => focusBlock(index + 1));
     }
   }
-  // Backspace at start: merge with previous block
+  // Backspace at block start: merge with previous block. We use
+  // isCaretAtBlockStart instead of `range.startOffset === 0` because in rich
+  // mode the DOM has multiple inline text nodes (e.g. inside <strong>), and
+  // a literal offset === 0 fires whenever the caret enters any inner text
+  // node — which was eating ordinary character deletes.
   if (event.key === "Backspace") {
     const el = event.target as HTMLElement;
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      if (range.startOffset === 0 && range.collapsed && index > 0) {
-        event.preventDefault();
-        // Snapshot before structural change so Ctrl+Z can restore
-        syncBlockContent(index);
-        flushBlocksToContent();
-        pushUndoSnapshot(true);
-        focusedBlockIndex.value = null;
-        const prevRaw = editorBlocks.value[index - 1].raw;
-        const block = editorBlocks.value[index];
-        const currentRaw = block && isRichFocusBlock(block)
-          ? serializeRichBlock(el, block)
-          : (el.innerText || editorBlocks.value[index].raw);
-        editorBlocks.value[index - 1] = {
-          ...editorBlocks.value[index - 1],
-          raw: prevRaw + currentRaw,
-        };
-        editorBlocks.value.splice(index, 1);
-        content.value = blocksToMarkdown(editorBlocks.value);
-        nextTick(() => focusBlock(index - 1));
-      }
+    if (index > 0 && isCaretAtBlockStart(el)) {
+      event.preventDefault();
+      syncBlockContent(index);
+      flushBlocksToContent();
+      pushUndoSnapshot(true);
+      focusedBlockIndex.value = null;
+      const prevRaw = editorBlocks.value[index - 1].raw;
+      const block = editorBlocks.value[index];
+      const currentRaw = block && isRichFocusBlock(block)
+        ? serializeRichBlock(el, block)
+        : (el.innerText || editorBlocks.value[index].raw);
+      editorBlocks.value[index - 1] = {
+        ...editorBlocks.value[index - 1],
+        raw: prevRaw + currentRaw,
+      };
+      editorBlocks.value.splice(index, 1);
+      content.value = blocksToMarkdown(editorBlocks.value);
+      nextTick(() => focusBlock(index - 1));
+    }
+  }
+  // Delete at block end: merge the next block into this one. Symmetric to
+  // the Backspace-at-start path so empty lines can be removed from either
+  // direction.
+  if (event.key === "Delete" && !event.shiftKey) {
+    const el = event.target as HTMLElement;
+    if (index < editorBlocks.value.length - 1 && isCaretAtBlockEnd(el)) {
+      event.preventDefault();
+      syncBlockContent(index);
+      flushBlocksToContent();
+      pushUndoSnapshot(true);
+      focusedBlockIndex.value = null;
+      const block = editorBlocks.value[index];
+      const currentRaw = block && isRichFocusBlock(block)
+        ? serializeRichBlock(el, block)
+        : (el.innerText || editorBlocks.value[index].raw);
+      const nextRaw = editorBlocks.value[index + 1].raw;
+      editorBlocks.value[index] = {
+        ...editorBlocks.value[index],
+        raw: currentRaw + nextRaw,
+      };
+      editorBlocks.value.splice(index + 1, 1);
+      content.value = blocksToMarkdown(editorBlocks.value);
+      nextTick(() => focusBlock(index));
     }
   }
 }
@@ -4765,17 +4836,45 @@ onBeforeUnmount(() => {
 /* Rich-focus mode: rendered HTML kept while editing; markdown markers are
    hidden until the caret approaches the formatted span. Targets injected
    elements via :deep() since they live outside the scoped data-v attr. */
-.block-source :deep(p) {
-  margin: 0;
+/* IMPORTANT: do NOT zero out inner <p> / heading margins here — the rendered
+   (.block-rendered / .block-heading) sibling relies on the same browser
+   defaults / wrapper margins for its layout. Any divergence causes a height
+   jump when focus toggles between rich-focus and blurred state (e.g. arrow
+   keys, click). The rules below only enforce shape parity, not reset. */
+.block-source :deep(.md-group) {
+  display: inline;
 }
-.block-source :deep(h1),
-.block-source :deep(h2),
-.block-source :deep(h3),
-.block-source :deep(h4),
-.block-source :deep(h5),
-.block-source :deep(h6) {
+.block-source :deep(.md-marker) {
+  display: none;
+  color: var(--tx3, #8895a8);
+  font-weight: normal;
+  font-style: normal;
+  text-decoration: none;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.block-source :deep(.md-group[data-near-caret="true"] .md-marker) {
+  display: inline;
+}
+.block-source :deep(.md-group--code .md-marker),
+.block-source :deep(.md-group--link .md-marker),
+.block-source :deep(.md-group--image .md-marker) {
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 0.92em;
+}
+/* Heading block focused state shares the wrapper margin with .block-heading
+   so toggling focus on/off does not shift surrounding blocks vertically. */
+.block-source--heading {
+  margin: 20px 0 8px;
+}
+.block-source--heading :deep(h1),
+.block-source--heading :deep(h2),
+.block-source--heading :deep(h3),
+.block-source--heading :deep(h4),
+.block-source--heading :deep(h5),
+.block-source--heading :deep(h6) {
   margin: 0;
-  font-weight: inherit;
 }
 /* Mirror the per-level sizing used by the rendered .block-h{1,2,3} so the
    visual transition between focused (rich) and blurred state is seamless. */
