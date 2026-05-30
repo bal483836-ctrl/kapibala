@@ -1457,6 +1457,41 @@ function commitBlockToRendered(index: number) {
   rebuildBlocks();
 }
 
+/**
+ * 在切换聚焦块前，把当前块的 raw 同步并把 rendered 重算一遍，
+ * 避免「焦点切走后旧 block 仍展示陈旧的 rendered HTML」导致高度计算不准。
+ */
+function refreshBlockRenderedInPlace(index: number) {
+  const block = editorBlocks.value[index];
+  if (!block) return;
+  syncBlockContent(index, true);
+}
+
+/**
+ * ↑↓ 跨块跳转时，contenteditable ↔ 渲染态切换会让块高度变化，
+ * 视觉上「光标行」会被往上/下推。该助手在 swap 前后测量目标块的屏幕
+ * Y 位置，并按 delta 调整滚动容器，保证光标落点的视觉位置保持不变。
+ */
+function focusBlockKeepingPosition(targetIndex: number, atStart: boolean) {
+  const scrollContainer = editorRef.value?.closest(".escr") as HTMLElement | null;
+  const beforeEl = editorRef.value?.querySelector(
+    `[data-block-index="${targetIndex}"]`,
+  ) as HTMLElement | null;
+  const beforeTop = beforeEl ? beforeEl.getBoundingClientRect().top : null;
+  if (atStart) focusBlockAtStart(targetIndex);
+  else focusBlock(targetIndex);
+  nextTick(() => {
+    if (beforeTop == null || !scrollContainer) return;
+    const afterEl = editorRef.value?.querySelector(
+      `[data-block-index="${targetIndex}"]`,
+    ) as HTMLElement | null;
+    if (!afterEl) return;
+    const afterTop = afterEl.getBoundingClientRect().top;
+    const delta = afterTop - beforeTop;
+    if (Math.abs(delta) > 0.5) scrollContainer.scrollTop += delta;
+  });
+}
+
 /* Click on empty editor surface area → focus the last block only if click is below all blocks */
 function onEditorSurfaceClick(e: MouseEvent) {
   if (inlinePopupVisible.value) return;
@@ -1627,9 +1662,10 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnFirstLine(el, sel)) {
         event.preventDefault();
-        syncBlockContent(index);
+        // 先把当前块的 rendered 重算一遍，避免它切回展示态时高度变化
+        refreshBlockRenderedInPlace(index);
         const target = index - 1;
-        focusBlock(target);
+        focusBlockKeepingPosition(target, false);
         scrollBlockIntoView(target);
         return;
       }
@@ -1642,9 +1678,9 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
       if (isCaretOnLastLine(el, sel)) {
         event.preventDefault();
-        syncBlockContent(index);
+        refreshBlockRenderedInPlace(index);
         const target = index + 1;
-        focusBlockAtStart(target);
+        focusBlockKeepingPosition(target, true);
         scrollBlockIntoView(target);
         return;
       }
