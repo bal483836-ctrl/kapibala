@@ -57,6 +57,12 @@ http.interceptors.response.use(
         })
       })
     }
+    // 提取后端真实错误信息，覆盖 axios 默认 "Request failed with status code XXX"
+    const data: any = response.data
+    const backendMessage =
+      (data && typeof data === 'object' && (data.message || data.error || data.detail)) ||
+      (typeof data === 'string' ? data : '')
+    if (backendMessage) error.message = String(backendMessage).slice(0, 240)
     return Promise.reject(error)
   }
 )
