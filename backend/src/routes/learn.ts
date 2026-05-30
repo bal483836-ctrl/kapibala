@@ -554,16 +554,18 @@ async function buildBranchPlan(app: FastifyInstance, userId: string, trackTitle:
       content: `当前学习路线：${trackTitle}\n当前主线节点：${nodeTitle}\n额外需求：${prompt || '无'}\n请生成适合插入当前节点下的学习支线。`
     }
   ]
-  const expectedRoute = resolveModelRoute({
-    scene: 'chat',
-    taskInput: messages.map((message) => message.content).join('\n')
-  })
-  const estimatedInputTokens = estimateMessagesTokens(messages)
   const startedAt = Date.now()
 
-  await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
-
+  // 整段 AI 流程都用 try/catch 兜住，任何失败（路由解析 / 配额 / 网络 / 解析）都回退到本地 fallback，
+  // 保证「生成支线」这一用户动作不会因为 AI 不可用而整体失败。
   try {
+    const expectedRoute = resolveModelRoute({
+      scene: 'chat',
+      taskInput: messages.map((message) => message.content).join('\n')
+    })
+    const estimatedInputTokens = estimateMessagesTokens(messages)
+    await assertUserAiQuotaAvailable(app.prisma, userId, expectedRoute.providerId, estimatedInputTokens)
+
     const result = await routeChatResult(messages, undefined, 'chat')
     const totalTokens = estimatedInputTokens + Math.max(0, Math.ceil(result.text.length / 4))
 
@@ -597,20 +599,15 @@ async function buildBranchPlan(app: FastifyInstance, userId: string, trackTitle:
     await recordAiUsageLog({
       prisma: app.prisma,
       userId,
-      provider: expectedRoute.providerId,
-      model: expectedRoute.model,
+      provider: 'unknown',
+      model: 'unknown',
       messages,
       scene: 'chat',
       source: 'learn.branch.generate',
       latencyMs: Date.now() - startedAt,
       status: 'error',
       errorMessage: (error as Error).message,
-      metadata: {
-        routeSource: expectedRoute.source,
-        routeReason: expectedRoute.reason,
-        complexity: expectedRoute.complexity,
-        nodeTitle
-      }
+      metadata: { nodeTitle }
     }).catch(() => undefined)
     return fallback
   }

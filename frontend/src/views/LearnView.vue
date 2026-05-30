@@ -220,7 +220,8 @@ function toggleTrackPicked(id: string) {
 // 拖拽重排
 const dragTrackId = ref<string | null>(null)
 const dragOverTrackId = ref<string | null>(null)
-const aiCollapsed = ref(false)
+// 学习助手栏默认收起，由右下角水豚的「问问题」按钮唤出
+const aiCollapsed = ref(true)
 const loading = ref(false)
 const generatingTrack = ref(false)
 const confirmingTrack = ref(false)
@@ -3949,10 +3950,6 @@ onUnmounted(() => {
       </div>
     </aside>
 
-    <button class="learn-ai-expand-strip" @click.stop="aiCollapsed = false">
-      <svg viewBox="0 0 24 24" fill="none"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
-
     <!-- 右侧编程环境 IDE 抽屉（按需打开 + Monaco 按需加载） -->
     <CodeEnvIde
       v-if="viewMode === 'study' && currentStudyNode"
@@ -3972,7 +3969,9 @@ onUnmounted(() => {
       :editor-open="codeIdeOpen"
       :node-title="currentStudyNode?.title"
       :node-context="currentNodeContextSummary"
+      :assistant-open="!aiCollapsed"
       @open-editor="openCodeIde"
+      @open-ask="aiCollapsed = false"
       @generate-code-to-editor="onCapybaraGenerateCode"
     />
   </div>
