@@ -732,10 +732,10 @@ function authorColor(name: string): string {
             <div v-for="comment in comments" :key="comment.id" class="cmtitem">
               <!-- 评论主体 -->
               <div class="cmtmeta">
-                <div class="ava a22" :style="{ background: authorColor(comment.author.nickname) }">
-                  {{ comment.author.nickname[0].toUpperCase() }}
+                <div class="ava a22" :style="{ background: authorColor(comment.author?.nickname || '匿') }">
+                  {{ (comment.author?.nickname || '匿')[0].toUpperCase() }}
                 </div>
-                <span style="font-size:12px;color:var(--tx);margin-left:5px;font-weight:500">{{ comment.author.nickname }}</span>
+                <span style="font-size:12px;color:var(--tx);margin-left:5px;font-weight:500">{{ comment.author?.nickname || '匿名用户' }}</span>
                 <span style="font-size:10.5px;color:var(--tx3);margin-left:4px">{{ formatTime(comment.createdAt) }}</span>
               </div>
               <div class="cmttxt">{{ comment.content }}</div>
@@ -753,7 +753,7 @@ function authorColor(name: string): string {
                 <textarea
                   class="cmti"
                   v-model="replyDraft"
-                  :placeholder="`回复 @${comment.author.nickname}...`"
+                  :placeholder="`回复 @${comment.author?.nickname || '匿名用户'}...`"
                   rows="2"
                   @keydown.ctrl.enter="submitReply(comment)"
                 ></textarea>
@@ -767,10 +767,10 @@ function authorColor(name: string): string {
               <div v-if="comment.replies?.length" class="cmt-replies">
                 <div v-for="reply in comment.replies" :key="reply.id" class="cmtitem cmtitem-reply">
                   <div class="cmtmeta">
-                    <div class="ava a20" :style="{ background: authorColor(reply.author.nickname) }">
-                      {{ reply.author.nickname[0].toUpperCase() }}
+                    <div class="ava a20" :style="{ background: authorColor(reply.author?.nickname || '匿') }">
+                      {{ (reply.author?.nickname || '匿')[0].toUpperCase() }}
                     </div>
-                    <span style="font-size:11.5px;color:var(--tx);margin-left:5px;font-weight:500">{{ reply.author.nickname }}</span>
+                    <span style="font-size:11.5px;color:var(--tx);margin-left:5px;font-weight:500">{{ reply.author?.nickname || '匿名用户' }}</span>
                     <span style="font-size:10px;color:var(--tx3);margin-left:4px">{{ formatTime(reply.createdAt) }}</span>
                   </div>
                   <div class="cmttxt" style="font-size:12px">{{ reply.content }}</div>
