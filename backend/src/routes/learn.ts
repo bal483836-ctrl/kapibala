@@ -1569,39 +1569,40 @@ export function registerLearnRoutes(app: FastifyInstance) {
   app.post('/learn/nodes/:id/complete', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const userId = req.user!.sub
-    await loadOwnedNode(app, id, userId)
+    try {
+      const node = await loadOwnedNode(app, id, userId)
 
-    const existing = await app.prisma.learnProgress.findUnique({
-      where: { userId_nodeId: { userId, nodeId: id } }
-    })
+      // 进度 upsert（原子，避免「先查再写」的竞态导致 P2002 唯一冲突）
+      await app.prisma.learnProgress.upsert({
+        where: { userId_nodeId: { userId, nodeId: id } },
+        update: { done: true, doneAt: new Date() },
+        create: { userId, nodeId: id, done: true, doneAt: new Date() }
+      })
 
-    if (existing) {
-      await app.prisma.learnProgress.update({
-        where: { id: existing.id },
-        data: { done: true, doneAt: new Date() }
-      })
-    } else {
-      await app.prisma.learnProgress.create({
-        data: { userId, nodeId: id, done: true, doneAt: new Date() }
-      })
+      // 积分累加：单独 try，失败不影响主流程（钱包/审计逻辑万一异常也不阻塞完成）
+      try {
+        await app.prisma.user.update({
+          where: { id: userId },
+          data: { points: { increment: 10 } }
+        })
+      } catch (pointsErr) {
+        req.log.warn({ err: pointsErr, userId }, 'complete node: points increment failed (continue)')
+      }
+
+      const [total, done] = await Promise.all([
+        app.prisma.learnNode.count({ where: { trackId: node.trackId } }),
+        app.prisma.learnProgress.count({
+          where: { userId, done: true, node: { trackId: node.trackId } }
+        })
+      ])
+
+      return { progress: total ? done / total : 0 }
+    } catch (err: any) {
+      // 关键：把错误吞掉变成 5xx JSON，绝不让进程崩溃（502 通常意味着上游 TCP 断了）
+      req.log.error({ err, userId, nodeId: id }, 'complete node failed')
+      if (err?.statusCode) throw err // fastify httpErrors（如 404）按原状态码返回
+      return reply.status(500).send({ message: `节点完成失败：${err?.message || '未知错误'}` })
     }
-
-    await app.prisma.user.update({
-      where: { id: userId },
-      data: { points: { increment: 10 } }
-    })
-
-    const node = await app.prisma.learnNode.findUnique({ where: { id } })
-    if (!node) return { progress: 0 }
-
-    const [total, done] = await Promise.all([
-      app.prisma.learnNode.count({ where: { trackId: node.trackId } }),
-      app.prisma.learnProgress.count({
-        where: { userId, done: true, node: { trackId: node.trackId } }
-      })
-    ])
-
-    return { progress: total ? done / total : 0 }
   })
 
 
