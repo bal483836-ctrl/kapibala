@@ -220,7 +220,8 @@ function toggleTrackPicked(id: string) {
 // 拖拽重排
 const dragTrackId = ref<string | null>(null)
 const dragOverTrackId = ref<string | null>(null)
-const aiCollapsed = ref(false)
+// 学习助手栏默认收起，由右下角水豚的「问问题」按钮唤出
+const aiCollapsed = ref(true)
 const loading = ref(false)
 const generatingTrack = ref(false)
 const confirmingTrack = ref(false)
@@ -2158,10 +2159,13 @@ async function switchTrack(card: PathCard) {
   centerTree()
 }
 
-async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {}) {
+async function fetchNodeContent(nodeId: string, options: { force?: boolean; silent?: boolean } = {}) {
+  // silent=true：静默后台预生成，只写缓存，不动当前显示的 aiNodeDoc / loading 状态
+  const silent = options.silent === true
+  const setDoc = (next: StudyDoc | null) => { if (!silent) aiNodeDoc.value = next }
   // 命中内存缓存（同次会话），且不是强制重生成 —— 直接返回
   if (!options.force && nodeContentCache.value.has(nodeId)) {
-    aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
+    setDoc(nodeContentCache.value.get(nodeId)!)
     return
   }
   // 已经在后台生成中：复用同一次请求的等待（避免重复打 API）
@@ -2175,7 +2179,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       check()
     })
     if (nodeContentCache.value.has(nodeId)) {
-      aiNodeDoc.value = nodeContentCache.value.get(nodeId)!
+      setDoc(nodeContentCache.value.get(nodeId)!)
     }
     return
   }
@@ -2185,8 +2189,8 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
   const startMap = new Map(nodeContentStartedAt.value)
   startMap.set(nodeId, Date.now())
   nodeContentStartedAt.value = startMap
-  nodeContentLoading.value = true
-  aiNodeDoc.value = null
+  if (!silent) nodeContentLoading.value = true
+  setDoc(null)
   const token = localStorage.getItem('kapibala.accessToken') || ''
   const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/content`
   // 优先使用 AI 总结的结构化摘要，其次用对话原文
@@ -2253,7 +2257,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
           keyPoints: []
         }))
       }
-      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+      setDoc({ ...doc, sections: [...doc.sections] })
     }
 
     // 字符级流式：section-delta 事件，把 delta 拼到对应 index 的 content
@@ -2262,7 +2266,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       while (doc.sections.length <= index) doc.sections.push({ heading: '', content: '', keyPoints: [] })
       const cur = doc.sections[index]
       doc.sections[index] = { ...cur, content: (cur.content || '') + String(delta || '') }
-      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+      setDoc({ ...doc, sections: [...doc.sections] })
     }
 
     const applySection = (index: number, section: any) => {
@@ -2278,7 +2282,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       // 若累计的 content 比 server 最终长，保留累计版（处理 SSE delta 比 final 文本完整的边角场景）
       const finalContent = normalized.content.length >= (existing.content?.length || 0) ? normalized.content : existing.content
       doc.sections[index] = { ...normalized, content: finalContent }
-      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+      setDoc({ ...doc, sections: [...doc.sections] })
     }
 
     const applyFinal = (final: any) => {
@@ -2287,7 +2291,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       doc.commonMistakes = Array.isArray(final?.commonMistakes) ? final.commonMistakes.map((s: any) => String(s)) : []
       doc.nextSteps = Array.isArray(final?.nextSteps) ? final.nextSteps.map((s: any) => String(s)) : []
       doc.note = doc.summary
-      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+      setDoc({ ...doc, sections: [...doc.sections] })
     }
 
     const applyCached = (content: any) => {
@@ -2312,7 +2316,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       doc.widgetOutline = (content?.widgetOutline && typeof content.widgetOutline === 'object') ? content.widgetOutline : {}
       doc.bullets = doc.sections.flatMap((s) => s.keyPoints)
       doc.paragraphs = doc.sections.map((s) => s.content)
-      aiNodeDoc.value = { ...doc, sections: [...doc.sections] }
+      setDoc({ ...doc, sections: [...doc.sections] })
     }
 
     let streamError = ''
@@ -2352,13 +2356,13 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean } = {
       finalDoc.paragraphs = finalDoc.sections.map((s) => s.content)
       finalDoc.bullets = finalDoc.sections.flatMap((s) => s.keyPoints)
       nodeContentCache.value.set(nodeId, finalDoc)
-      aiNodeDoc.value = { ...finalDoc, sections: [...finalDoc.sections] }
+      setDoc({ ...finalDoc, sections: [...finalDoc.sections] })
     }
   } catch (error: any) {
     // fall back to generic doc
-    aiNodeDoc.value = null
+    setDoc(null)
   } finally {
-    nodeContentLoading.value = false
+    if (!silent) nodeContentLoading.value = false
     const started = nodeContentStartedAt.value.get(nodeId)
     if (started) {
       const duration = Date.now() - started
@@ -2414,7 +2418,7 @@ async function completeNode(nodeId?: string) {
     const nextNode = mains[currentIdx + 1]
     if (nextNode && !nodeContentCache.value.has(nextNode.id)) {
       // 后台预生成，不阻塞当前流程
-      fetchNodeContent(nextNode.id).catch(() => {})
+      fetchNodeContent(nextNode.id, { silent: true }).catch(() => {})
     }
   } catch (error: any) {
     ui.toast(error?.message || '节点完成失败', 'error')
@@ -2630,7 +2634,7 @@ async function confirmPlan() {
     // 自动预生成第一个节点的内容（后台不阻塞）
     const firstNode = mainNodes.value[0]
     if (firstNode && !nodeContentCache.value.has(firstNode.id)) {
-      fetchNodeContent(firstNode.id).catch(() => {})
+      fetchNodeContent(firstNode.id, { silent: true }).catch(() => {})
     }
   } catch (error: any) {
     ui.toast(error?.message || '学习路径保存失败', 'error')
@@ -2647,7 +2651,7 @@ async function generateBranch(prompt?: string) {
   const studyNodeId = currentStudyNode.value?.id
   try {
     const beforeBranchIds = new Set(
-      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+      (activeTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
     )
     await LearnApi.generateBranches(nodeId, prompt || inlineAiInput.value.trim() || undefined)
     inlineAiInput.value = ''
@@ -2655,11 +2659,11 @@ async function generateBranch(prompt?: string) {
     ui.toast('已为当前节点生成支线，正在静默生成支线内容…', 'success')
     await loadTracks(currentTrackId.value)
     // 找出本轮新增的支线节点，后台静默生成它们的学习内容
-    const newBranchNodes = (currentTrack.value?.nodes || [])
+    const newBranchNodes = (activeTrack.value?.nodes || [])
       .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
     for (const branch of newBranchNodes) {
       if (!nodeContentCache.value.has(branch.id)) {
-        fetchNodeContent(branch.id).catch(() => {})
+        fetchNodeContent(branch.id, { silent: true }).catch(() => {})
       }
     }
     previewNodeId.value = nodeId
@@ -2684,7 +2688,7 @@ async function generateStudyBranch() {
   const prompt = studyBranchInput.value.trim() || undefined
   try {
     const beforeBranchIds = new Set(
-      (currentTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
+      (activeTrack.value?.nodes || []).filter((n) => n.parentId).map((n) => n.id)
     )
     await LearnApi.generateBranches(nodeId, prompt)
     studyBranchInput.value = ''
@@ -2693,11 +2697,11 @@ async function generateStudyBranch() {
     // 后台刷新数据，不跳转视图，保持当前学习状态
     const studyNodeId = currentStudyNode.value?.id
     await loadTracks(currentTrackId.value)
-    const newBranchNodes = (currentTrack.value?.nodes || [])
+    const newBranchNodes = (activeTrack.value?.nodes || [])
       .filter((n) => n.parentId === nodeId && !beforeBranchIds.has(n.id))
     for (const branch of newBranchNodes) {
       if (!nodeContentCache.value.has(branch.id)) {
-        fetchNodeContent(branch.id).catch(() => {})
+        fetchNodeContent(branch.id, { silent: true }).catch(() => {})
       }
     }
     if (studyNodeId) {
@@ -3949,10 +3953,6 @@ onUnmounted(() => {
       </div>
     </aside>
 
-    <button class="learn-ai-expand-strip" @click.stop="aiCollapsed = false">
-      <svg viewBox="0 0 24 24" fill="none"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
-
     <!-- 右侧编程环境 IDE 抽屉（按需打开 + Monaco 按需加载） -->
     <CodeEnvIde
       v-if="viewMode === 'study' && currentStudyNode"
@@ -3972,7 +3972,9 @@ onUnmounted(() => {
       :editor-open="codeIdeOpen"
       :node-title="currentStudyNode?.title"
       :node-context="currentNodeContextSummary"
+      :assistant-open="!aiCollapsed"
       @open-editor="openCodeIde"
+      @open-ask="aiCollapsed = false"
       @generate-code-to-editor="onCapybaraGenerateCode"
     />
   </div>

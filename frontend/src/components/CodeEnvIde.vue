@@ -95,6 +95,7 @@ const emit = defineEmits<{
 }>()
 
 const ui = useUiStore()
+const monacoTheme = computed(() => (ui.themeMode === 'light' ? 'vs' : 'vs-dark'))
 const editorRoot = ref<HTMLElement | null>(null)
 const previewIframe = ref<HTMLIFrameElement | null>(null)
 
@@ -222,7 +223,7 @@ function mountEditor() {
   editorInstance = monacoInstance.editor.create(editorRoot.value, {
     value: activeFile.value?.content || '',
     language: activeFile.value ? monacoLangFor(activePreset.value?.language || 'plaintext', activeFile.value.filename) : 'plaintext',
-    theme: 'vs-dark',
+    theme: monacoTheme.value,
     fontSize: 13,
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
@@ -260,6 +261,11 @@ function syncEditorModelForActiveFile() {
 
 watch(activeFileIndex, () => {
   if (editorInstance) syncEditorModelForActiveFile()
+})
+
+// 用户切换日夜主题 → Monaco 同步切换主题
+watch(monacoTheme, (theme) => {
+  if (monacoInstance) monacoInstance.editor.setTheme(theme)
 })
 
 // 文件内容变更 → 防抖持久化
@@ -500,18 +506,19 @@ defineExpose({
 </script>
 
 <style scoped>
+/* 主题感知：所有面板色用 CSS 变量，Monaco 编辑器主题由 JS 切换 vs / vs-dark */
 .code-ide-shell {
   position: fixed;
   right: 0;
   top: 0;
   bottom: 0;
   width: min(720px, 55vw);
-  background: #0b0f1a;
-  border-left: 1px solid rgba(255,255,255,0.08);
+  background: var(--bg);
+  border-left: 0.5px solid var(--bd);
   display: flex;
   flex-direction: column;
   z-index: 1000;
-  box-shadow: -8px 0 24px rgba(0,0,0,0.35);
+  box-shadow: var(--overlay-shadow, -8px 0 24px rgba(0,0,0,0.35));
   animation: code-ide-slide-in 0.22s ease-out;
 }
 @keyframes code-ide-slide-in {
@@ -524,15 +531,16 @@ defineExpose({
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+  border-bottom: 0.5px solid var(--bd);
+  background: var(--s1);
   flex: none;
 }
 .code-ide-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .code-ide-title-icon { font-size: 20px; }
 .code-ide-preset-select {
-  background: rgba(255,255,255,0.06);
-  color: #fff;
-  border: 0.5px solid rgba(255,255,255,0.12);
+  background: var(--s2);
+  color: var(--tx);
+  border: 0.5px solid var(--bd2);
   border-radius: 6px;
   padding: 4px 8px;
   font-size: 12.5px;
@@ -540,7 +548,7 @@ defineExpose({
 }
 .code-ide-preset-reason {
   font-size: 11px;
-  color: rgba(255,255,255,0.5);
+  color: var(--tx3);
   margin-left: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -554,47 +562,48 @@ defineExpose({
   padding: 5px 11px;
   border-radius: 6px;
   cursor: pointer;
-  border: 0.5px solid rgba(255,255,255,0.12);
-  background: rgba(255,255,255,0.04);
-  color: #fff;
-  transition: background 0.15s;
+  border: 0.5px solid var(--bd2);
+  background: var(--s2);
+  color: var(--tx);
+  transition: background 0.15s, border-color 0.15s;
 }
-.code-ide-btn:hover:not(:disabled) { background: rgba(255,255,255,0.10); }
-.code-ide-btn.primary { background: var(--al, #d4844a); border-color: var(--al, #d4844a); }
-.code-ide-btn.primary:hover:not(:disabled) { background: #c9744a; }
+.code-ide-btn:hover:not(:disabled) { background: var(--s3); border-color: var(--bd3); }
+.code-ide-btn.primary { background: var(--amber); border-color: var(--amber); color: var(--primary-contrast, #fff); }
+.code-ide-btn.primary:hover:not(:disabled) { background: var(--al); border-color: var(--al); }
 .code-ide-btn.ghost { background: transparent; }
-.code-ide-btn.close { background: transparent; border-color: transparent; font-size: 14px; padding: 4px 9px; }
+.code-ide-btn.close { background: transparent; border-color: transparent; font-size: 14px; padding: 4px 9px; color: var(--tx2); }
+.code-ide-btn.close:hover:not(:disabled) { color: var(--tx); background: var(--s2); }
 .code-ide-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .code-ide-tabs {
   display: flex;
   gap: 0;
   padding: 0 10px;
-  border-bottom: 1px solid rgba(255,255,255,0.06);
-  background: rgba(0,0,0,0.18);
+  border-bottom: 0.5px solid var(--bd);
+  background: var(--s2);
   flex: none;
   overflow-x: auto;
 }
 .code-ide-tab {
   padding: 6px 12px;
   font-size: 12px;
-  color: rgba(255,255,255,0.55);
+  color: var(--tx3);
   cursor: pointer;
   border-bottom: 2px solid transparent;
   white-space: nowrap;
   font-family: 'JetBrains Mono', monospace;
 }
-.code-ide-tab.is-active { color: #fff; border-bottom-color: var(--al, #d4844a); background: rgba(255,255,255,0.04); }
-.code-ide-tab:hover { color: rgba(255,255,255,0.8); }
+.code-ide-tab.is-active { color: var(--tx); border-bottom-color: var(--amber); background: var(--s1); }
+.code-ide-tab:hover { color: var(--tx2); }
 .code-ide-tab-add {
   background: none;
   border: none;
-  color: rgba(255,255,255,0.5);
+  color: var(--tx3);
   cursor: pointer;
   padding: 6px 10px;
   font-size: 14px;
 }
-.code-ide-tab-add:hover { color: var(--al); }
+.code-ide-tab-add:hover { color: var(--amber); }
 
 .code-ide-body {
   flex: 1;
@@ -606,8 +615,8 @@ defineExpose({
   flex: 1 1 60%;
   position: relative;
   min-height: 200px;
-  background: #1e1e1e;
 }
+/* Monaco 自带 vs/vs-dark 主题决定背景，这里不强制覆盖 */
 .code-ide-monaco { width: 100%; height: 100%; }
 .code-ide-monaco-loading, .code-ide-monaco-error {
   display: flex;
@@ -615,15 +624,16 @@ defineExpose({
   justify-content: center;
   gap: 10px;
   height: 100%;
-  color: rgba(255,255,255,0.55);
+  color: var(--tx2);
   font-size: 12.5px;
   padding: 24px;
   text-align: center;
+  background: var(--s1);
 }
 .code-ide-monaco-loading-spinner {
   width: 14px; height: 14px;
-  border: 2px solid rgba(212,132,74,0.25);
-  border-top-color: var(--al);
+  border: 2px solid var(--ad);
+  border-top-color: var(--amber);
   border-radius: 50%;
   animation: code-ide-spin 0.9s linear infinite;
 }
@@ -634,47 +644,48 @@ defineExpose({
   min-height: 140px;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid rgba(255,255,255,0.08);
+  border-top: 0.5px solid var(--bd);
+  background: var(--s1);
 }
 .code-ide-output-tabs {
   display: flex;
   gap: 0;
-  border-bottom: 1px solid rgba(255,255,255,0.06);
-  background: rgba(0,0,0,0.18);
+  border-bottom: 0.5px solid var(--bd);
+  background: var(--s2);
   padding: 0 10px;
   flex: none;
 }
 .code-ide-output-tab {
   background: none;
   border: none;
-  color: rgba(255,255,255,0.5);
+  color: var(--tx3);
   padding: 6px 12px;
   font-size: 12px;
   cursor: pointer;
   border-bottom: 2px solid transparent;
 }
-.code-ide-output-tab.is-active { color: #fff; border-bottom-color: var(--al); background: rgba(255,255,255,0.04); }
+.code-ide-output-tab.is-active { color: var(--tx); border-bottom-color: var(--amber); background: var(--s1); }
 .code-ide-output-pane {
   flex: 1;
   overflow: auto;
   padding: 10px 14px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
-  color: rgba(255,255,255,0.85);
+  color: var(--tx);
 }
-.code-ide-output-empty { color: rgba(255,255,255,0.4); font-style: italic; }
-.code-ide-output-stdout { white-space: pre-wrap; margin: 0 0 6px; color: #b6e3c2; }
-.code-ide-output-stderr { white-space: pre-wrap; margin: 0 0 6px; color: #fca5a5; }
+.code-ide-output-empty { color: var(--tx3); font-style: italic; }
+.code-ide-output-stdout { white-space: pre-wrap; margin: 0 0 6px; color: var(--green, #5bab6e); }
+.code-ide-output-stderr { white-space: pre-wrap; margin: 0 0 6px; color: var(--red, #e05555); }
 .code-ide-output-message {
   margin-top: 8px;
   padding: 8px 10px;
   font-family: inherit;
   font-size: 11.5px;
-  background: rgba(212,132,74,0.10);
-  color: var(--al);
+  background: var(--ad);
+  color: var(--amber);
   border-radius: 6px;
   white-space: pre-wrap;
 }
 .code-ide-preview-iframe { width: 100%; height: 100%; border: 0; background: #fff; }
-.code-ide-ai-pane :deep(.md-text) { color: rgba(255,255,255,0.9); }
+.code-ide-ai-pane :deep(.md-text) { color: var(--tx); }
 </style>

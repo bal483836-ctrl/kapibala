@@ -27,3 +27,6 @@ kapibala-control-center/package-lock.json
 pgdata/
 redisdata/
 backend/.env
+
+# Redis 本地快照（dev 时 redis-server 写出，不应入库）
+dump.rdb
