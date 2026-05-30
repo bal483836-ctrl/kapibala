@@ -895,6 +895,233 @@ function cachedRenderMarkdown(raw: string): string {
   return html;
 }
 
+/* ═══════════════════════════════════════════════════════════
+   Rich-focus mode (Typora-style inline marker reveal)
+   ───────────────────────────────────────────────────────────
+   When a paragraph / heading block is focused, instead of
+   replacing the visible content with raw markdown, we keep
+   the rendered HTML and inject zero-display marker spans
+   around each inline-formatted element. Only the marker
+   group containing (or immediately adjacent to) the caret
+   reveals its `**`/`*`/`` ` `` markers; all other formatted
+   spans stay clean. On input we serialise the contenteditable
+   DOM back to markdown so block.raw stays authoritative.
+   ═══════════════════════════════════════════════════════════ */
+
+const RICH_FOCUS_BLOCK_TYPES = new Set<EditorBlock["type"]>([
+  "paragraph",
+  "heading",
+]);
+
+function isRichFocusBlock(block: EditorBlock | undefined | null): boolean {
+  if (!block) return false;
+  if (!RICH_FOCUS_BLOCK_TYPES.has(block.type)) return false;
+  return true;
+}
+
+/** Build the augmented HTML that goes into the contenteditable: rendered HTML
+ *  + a `.md-group` wrapper around every inline-formatted element holding the
+ *  paired markdown markers. Wrappers are display-collapsed unless the group
+ *  has `data-near-caret="true"`. */
+function augmentMdHtmlForRichFocus(raw: string): string {
+  const html = cachedRenderMarkdown(raw);
+  if (!html) return "";
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const root = tpl.content;
+
+  const wrap = (el: Element, openText: string, closeText: string, kind: string) => {
+    if (!el.parentNode) return;
+    const group = document.createElement("span");
+    group.className = `md-group md-group--${kind}`;
+    group.setAttribute("data-near-caret", "false");
+    const open = document.createElement("span");
+    open.className = "md-marker md-marker--open";
+    open.setAttribute("contenteditable", "false");
+    open.textContent = openText;
+    const close = document.createElement("span");
+    close.className = "md-marker md-marker--close";
+    close.setAttribute("contenteditable", "false");
+    close.textContent = closeText;
+    el.parentNode.insertBefore(group, el);
+    group.appendChild(open);
+    group.appendChild(el);
+    group.appendChild(close);
+  };
+
+  // Order matters: process leaf-like elements (code/img) first so they aren't
+  // re-wrapped when their parents are handled.
+  Array.from(root.querySelectorAll("code")).forEach((el) => {
+    if (el.closest("pre")) return; // skip fenced code
+    wrap(el, "`", "`", "code");
+  });
+  Array.from(root.querySelectorAll("img")).forEach((el) => {
+    const alt = el.getAttribute("alt") || "";
+    const src = el.getAttribute("src") || "";
+    // Open marker stays empty so the rendered image sits first; the full
+    // `![alt](src)` is revealed after it when the caret approaches.
+    wrap(el, "", ` ![${alt}](${src})`, "image");
+  });
+  Array.from(root.querySelectorAll("a")).forEach((el) => {
+    const href = el.getAttribute("href") || "";
+    wrap(el, "[", `](${href})`, "link");
+  });
+  Array.from(root.querySelectorAll("strong, b")).forEach((el) => wrap(el, "**", "**", "bold"));
+  Array.from(root.querySelectorAll("em, i")).forEach((el) => wrap(el, "*", "*", "em"));
+  Array.from(root.querySelectorAll("del, s")).forEach((el) => wrap(el, "~~", "~~", "del"));
+
+  return tpl.innerHTML;
+}
+
+/** Walk a contenteditable DOM (or document fragment) and emit equivalent
+ *  markdown source. Inline format markers come from the inner element tag,
+ *  not from `.md-marker` text nodes (those are decoration only). */
+function serializeRichDom(root: Element | DocumentFragment): string {
+  let out = "";
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += node.textContent || "";
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    if (el.classList.contains("md-marker")) return; // decoration only
+    if (el.classList.contains("md-group")) {
+      el.childNodes.forEach(visit);
+      return;
+    }
+    const tag = el.tagName.toLowerCase();
+    switch (tag) {
+      case "strong":
+      case "b":
+        out += "**";
+        el.childNodes.forEach(visit);
+        out += "**";
+        return;
+      case "em":
+      case "i":
+        out += "*";
+        el.childNodes.forEach(visit);
+        out += "*";
+        return;
+      case "code":
+        if (el.closest("pre")) {
+          out += el.textContent || "";
+          return;
+        }
+        out += "`" + (el.textContent || "") + "`";
+        return;
+      case "del":
+      case "s":
+        out += "~~";
+        el.childNodes.forEach(visit);
+        out += "~~";
+        return;
+      case "a": {
+        const href = (el as HTMLAnchorElement).getAttribute("href") || "";
+        out += "[";
+        el.childNodes.forEach(visit);
+        out += `](${href})`;
+        return;
+      }
+      case "img": {
+        const alt = (el as HTMLImageElement).getAttribute("alt") || "";
+        const src = (el as HTMLImageElement).getAttribute("src") || "";
+        out += `![${alt}](${src})`;
+        return;
+      }
+      case "br":
+        out += "\n";
+        return;
+      default:
+        el.childNodes.forEach(visit);
+        return;
+    }
+  };
+  Array.from(root.childNodes).forEach(visit);
+  return out;
+}
+
+/** Serialise a focused rich block back to markdown, preserving the source
+ *  prefix for headings (`# `, `## ` …). */
+function serializeRichBlock(el: Element, block: EditorBlock): string {
+  let inner = serializeRichDom(el);
+  // If markdown-it wrapped the content in <p>, strip leading/trailing newlines.
+  inner = inner.replace(/^\n+|\n+$/g, "");
+  if (block.type === "heading" && block.level) {
+    return "#".repeat(Math.max(1, Math.min(6, block.level))) + " " + inner;
+  }
+  return inner;
+}
+
+/** Mark exactly one `.md-group` as `data-near-caret="true"` if the collapsed
+ *  caret falls inside it or immediately at its open/close boundary. */
+function updateMdMarkerProximity(root: Element): void {
+  const groups = root.querySelectorAll(".md-group");
+  groups.forEach((g) => g.setAttribute("data-near-caret", "false"));
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer)) return;
+
+  // 1. Caret inside a group → mark that group.
+  let node: Node | null = range.startContainer;
+  while (node && node !== root) {
+    if (
+      node.nodeType === Node.ELEMENT_NODE &&
+      (node as Element).classList.contains("md-group")
+    ) {
+      (node as Element).setAttribute("data-near-caret", "true");
+      return;
+    }
+    node = node.parentNode;
+  }
+
+  // 2. Caret in a text node — check sibling groups within 1 char.
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    const tn = range.startContainer as Text;
+    const off = range.startOffset;
+    const len = tn.textContent?.length ?? 0;
+    if (off <= 1) {
+      const prev = tn.previousSibling;
+      if (
+        prev?.nodeType === Node.ELEMENT_NODE &&
+        (prev as Element).classList.contains("md-group")
+      ) {
+        (prev as Element).setAttribute("data-near-caret", "true");
+        return;
+      }
+    }
+    if (off >= len - 1) {
+      const next = tn.nextSibling;
+      if (
+        next?.nodeType === Node.ELEMENT_NODE &&
+        (next as Element).classList.contains("md-group")
+      ) {
+        (next as Element).setAttribute("data-near-caret", "true");
+        return;
+      }
+    }
+    return;
+  }
+
+  // 3. Caret between element children — check child at offset and offset-1.
+  if (range.startContainer.nodeType === Node.ELEMENT_NODE) {
+    const parent = range.startContainer as Element;
+    const children = parent.childNodes;
+    for (const candidateIdx of [range.startOffset - 1, range.startOffset]) {
+      const child = children[candidateIdx];
+      if (
+        child?.nodeType === Node.ELEMENT_NODE &&
+        (child as Element).classList.contains("md-group")
+      ) {
+        (child as Element).setAttribute("data-near-caret", "true");
+        return;
+      }
+    }
+  }
+}
+
 const editorBlocks = ref<EditorBlock[]>([]);
 const richBlockLineNumbers = computed(() => {
   let currentLine = 1;
@@ -1118,7 +1345,23 @@ function scrollBlockIntoView(index: number) {
   });
 }
 
-/* Focus a block → show source; blur → re-render */
+/** Populate a focused block's source element. For rich-focus eligible
+ *  blocks (paragraph/heading) we inject augmented rendered HTML so inline
+ *  formatting stays visually rendered; otherwise we fall back to the raw
+ *  markdown text (code/math/etc.). Returns true if rich mode was used. */
+function populateFocusedBlockEl(el: HTMLElement, block: EditorBlock): boolean {
+  if (isRichFocusBlock(block)) {
+    const augmented = augmentMdHtmlForRichFocus(block.raw);
+    if (augmented) {
+      el.innerHTML = augmented;
+      return true;
+    }
+  }
+  el.innerText = block.raw || "";
+  return false;
+}
+
+/* Focus a block → show source (or rich-augmented HTML); blur → re-render */
 function focusBlock(index: number) {
   // When inline AI popup is open, prevent switching blocks to preserve selection highlight
   if (inlinePopupVisible.value) return;
@@ -1127,8 +1370,9 @@ function focusBlock(index: number) {
     const el = editorRef.value?.querySelector(
       `[data-block-index="${index}"] .block-source`,
     ) as HTMLElement | null;
-    if (el) {
-      el.innerText = editorBlocks.value[index]?.raw || "";
+    const block = editorBlocks.value[index];
+    if (el && block) {
+      const isRich = populateFocusedBlockEl(el, block);
       el.focus({ preventScroll: true });
       // Place cursor at end
       const range = document.createRange();
@@ -1137,6 +1381,7 @@ function focusBlock(index: number) {
       range.collapse(false);
       sel?.removeAllRanges();
       sel?.addRange(range);
+      if (isRich) updateMdMarkerProximity(el);
     }
   });
 }
@@ -1150,8 +1395,9 @@ function focusBlockAtStart(index: number) {
     const el = editorRef.value?.querySelector(
       `[data-block-index="${index}"] .block-source`,
     ) as HTMLElement | null;
-    if (el) {
-      el.innerText = editorBlocks.value[index]?.raw || "";
+    const block = editorBlocks.value[index];
+    if (el && block) {
+      const isRich = populateFocusedBlockEl(el, block);
       el.focus({ preventScroll: true });
       const range = document.createRange();
       const sel = window.getSelection();
@@ -1159,6 +1405,7 @@ function focusBlockAtStart(index: number) {
       range.collapse(true); // collapse to start
       sel?.removeAllRanges();
       sel?.addRange(range);
+      if (isRich) updateMdMarkerProximity(el);
     }
   });
 }
@@ -1259,12 +1506,18 @@ function syncBlockContent(
     `[data-block-index="${index}"] .block-source`,
   ) as HTMLElement | null;
   if (el) {
-    newRaw = el.innerText || "";
+    const block = editorBlocks.value[index];
+    if (block && isRichFocusBlock(block) && el.querySelector(".md-group, strong, em, code, a, img, del, s, b, i")) {
+      // Rich-focus mode: serialise DOM (with formatting) back to markdown.
+      newRaw = serializeRichBlock(el, block);
+    } else {
+      newRaw = el.innerText || "";
+    }
     // Update block in-place without creating new array
-    if (editorBlocks.value[index]) {
-      editorBlocks.value[index].raw = newRaw;
+    if (block) {
+      block.raw = newRaw;
       if (commitToBlocks) {
-        editorBlocks.value[index].rendered = cachedRenderMarkdown(newRaw);
+        block.rendered = cachedRenderMarkdown(newRaw);
       }
     }
     // Debounce content.value sync to reduce watch triggers during fast typing
@@ -1327,6 +1580,16 @@ function scheduleBlockAutoRender(index: number, raw: string, triggerKey = "") {
 function onBlockInput(index: number) {
   if (isEditorComposing.value) return;
   const raw = syncBlockContent(index);
+  const block = editorBlocks.value[index];
+  if (block && isRichFocusBlock(block)) {
+    // Rich-focus mode: don't trigger auto-rerender (that would yank the user
+    // out of the rendered view). Instead just refresh marker proximity.
+    const el = editorRef.value?.querySelector(
+      `[data-block-index="${index}"] .block-source`,
+    ) as HTMLElement | null;
+    if (el) updateMdMarkerProximity(el);
+    return;
+  }
   scheduleBlockAutoRender(index, raw);
 }
 
@@ -1402,11 +1665,31 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
       const range = sel.getRangeAt(0);
-      const preRange = document.createRange();
-      preRange.setStart(el, 0);
-      preRange.setEnd(range.startContainer, range.startOffset);
-      const before = preRange.toString();
-      const after = (el.innerText || "").slice(before.length);
+      const isRich = block ? isRichFocusBlock(block) : false;
+      let before = "";
+      let after = "";
+      if (isRich && block) {
+        // Clone the DOM on each side of the caret and serialise — innerText
+        // would drop `**`/`*` and we'd lose inline formatting on split.
+        const beforeRange = document.createRange();
+        beforeRange.setStart(el, 0);
+        beforeRange.setEnd(range.startContainer, range.startOffset);
+        const afterRange = document.createRange();
+        afterRange.setStart(range.startContainer, range.startOffset);
+        afterRange.setEnd(el, el.childNodes.length);
+        before = serializeRichDom(beforeRange.cloneContents()).replace(/^\n+|\n+$/g, "");
+        after = serializeRichDom(afterRange.cloneContents()).replace(/^\n+|\n+$/g, "");
+        // Preserve heading prefix on the first half (the second half becomes a paragraph)
+        if (block.type === "heading" && block.level) {
+          before = "#".repeat(Math.max(1, Math.min(6, block.level))) + " " + before;
+        }
+      } else {
+        const preRange = document.createRange();
+        preRange.setStart(el, 0);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        before = preRange.toString();
+        after = (el.innerText || "").slice(before.length);
+      }
       // Temporarily clear focus to allow rebuild
       focusedBlockIndex.value = null;
       editorBlocks.value[index] = { ...editorBlocks.value[index], raw: before };
@@ -1434,7 +1717,10 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
         pushUndoSnapshot(true);
         focusedBlockIndex.value = null;
         const prevRaw = editorBlocks.value[index - 1].raw;
-        const currentRaw = el.innerText || editorBlocks.value[index].raw;
+        const block = editorBlocks.value[index];
+        const currentRaw = block && isRichFocusBlock(block)
+          ? serializeRichBlock(el, block)
+          : (el.innerText || editorBlocks.value[index].raw);
         editorBlocks.value[index - 1] = {
           ...editorBlocks.value[index - 1],
           raw: prevRaw + currentRaw,
@@ -1452,14 +1738,25 @@ function onBlockKeydown(event: KeyboardEvent, index: number) {
    ═══════════════════════════════════════════════════════════ */
 function onBlockKeyup(event: KeyboardEvent, index: number) {
   if (isEditorComposing.value) return;
+  const block = editorBlocks.value[index];
+  const isRich = block ? isRichFocusBlock(block) : false;
+  // In rich mode, refresh marker proximity on every navigation/edit key —
+  // selectionchange isn't always reliable for collapsed-caret moves in some
+  // engines, so we drive proximity off keyup as well.
+  if (isRich) {
+    const el = editorRef.value?.querySelector(
+      `[data-block-index="${index}"] .block-source`,
+    ) as HTMLElement | null;
+    if (el) updateMdMarkerProximity(el);
+  }
   if (event.key === "Backspace" || event.key === "Delete") {
     const raw = syncBlockContent(index);
-    scheduleBlockAutoRender(index, raw, event.key);
+    if (!isRich) scheduleBlockAutoRender(index, raw, event.key);
     return;
   }
   if (["*", "_", "`", ")", "]", "$", "~", " ", "|", "-"].includes(event.key)) {
     const raw = syncBlockContent(index);
-    scheduleBlockAutoRender(index, raw, event.key);
+    if (!isRich) scheduleBlockAutoRender(index, raw, event.key);
   }
 }
 
@@ -2254,9 +2551,18 @@ function restoreInlineSourceDom() {
   }
   const blockIdx = inlinePreviewAnchor.blockIndex;
   const el = getFocusedBlockSourceEl(blockIdx);
-  if (!el) return;
-  const raw = inlinePreviewAnchor.originalBlockRaw ?? editorBlocks.value[blockIdx ?? -1]?.raw ?? "";
-  el.innerText = raw;
+  if (el === null || typeof blockIdx !== "number") return;
+  const block = editorBlocks.value[blockIdx];
+  const raw = inlinePreviewAnchor.originalBlockRaw ?? block?.raw ?? "";
+  // Re-augment for rich-focus blocks so markers / formatting come back; for
+  // source-only blocks just dump raw text as before.
+  if (block && isRichFocusBlock(block)) {
+    const tmp: EditorBlock = { ...block, raw };
+    populateFocusedBlockEl(el, tmp);
+    updateMdMarkerProximity(el);
+  } else {
+    el.innerText = raw;
+  }
   placeCaretInSourceEl(el, inlinePreviewAnchor.start);
 }
 
@@ -2794,6 +3100,87 @@ function positionInlinePopup(anchorRect?: DOMRect | null) {
   inlineStyle.value = { top: `${top}px`, left: `${left}px`, width: `${POPUP_WIDTH}px` };
 }
 
+/** Inline AI assumes the focused block's element contains raw markdown so that
+ *  Range.toString() offsets line up with block.raw. When the block is in
+ *  rich-focus mode we must transiently swap it to raw-source mode (keeping
+ *  caret / selection endpoints in equivalent raw-offset positions). The block
+ *  re-enters rich-focus on the next focusBlock cycle after the popup closes. */
+function ensureFocusedBlockInSourceMode() {
+  const idx = focusedBlockIndex.value;
+  if (idx === null) return;
+  const block = editorBlocks.value[idx];
+  if (!block || !isRichFocusBlock(block)) return;
+  const el = editorRef.value?.querySelector(
+    `[data-block-index="${idx}"] .block-source`,
+  ) as HTMLElement | null;
+  if (!el) return;
+  if (!el.querySelector(".md-group, strong, b, em, i, code, a, img, del, s")) return;
+
+  const prefix = block.type === "heading" && block.level
+    ? "#".repeat(Math.max(1, Math.min(6, block.level))) + " "
+    : "";
+  const sel = window.getSelection();
+  let rawStart = block.raw.length;
+  let rawEnd = rawStart;
+  if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+    const range = sel.getRangeAt(0);
+    const r1 = document.createRange();
+    r1.setStart(el, 0);
+    r1.setEnd(range.startContainer, range.startOffset);
+    const r2 = document.createRange();
+    r2.setStart(el, 0);
+    r2.setEnd(range.endContainer, range.endOffset);
+    rawStart = prefix.length + serializeRichDom(r1.cloneContents()).replace(/^\n+|\n+$/g, "").length;
+    rawEnd = prefix.length + serializeRichDom(r2.cloneContents()).replace(/^\n+|\n+$/g, "").length;
+  }
+
+  el.innerText = block.raw;
+
+  // Walk text nodes of the fresh source DOM to place the equivalent range.
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let startNode: Text | null = null;
+  let startOff = 0;
+  let endNode: Text | null = null;
+  let endOff = 0;
+  let remStart = Math.max(0, rawStart);
+  let remEnd = Math.max(0, rawEnd);
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    const len = node.data.length;
+    if (!startNode && remStart <= len) {
+      startNode = node;
+      startOff = remStart;
+    }
+    if (remEnd <= len) {
+      endNode = node;
+      endOff = remEnd;
+      break;
+    }
+    remStart -= len;
+    remEnd -= len;
+    node = walker.nextNode() as Text | null;
+  }
+  const lastText = (el.lastChild?.nodeType === Node.TEXT_NODE ? el.lastChild : null) as Text | null;
+  if (!startNode && lastText) { startNode = lastText; startOff = lastText.data.length; }
+  if (!endNode && lastText) { endNode = lastText; endOff = lastText.data.length; }
+  const newSel = window.getSelection();
+  if (startNode && endNode && newSel) {
+    try {
+      const r = document.createRange();
+      r.setStart(startNode, Math.min(startOff, startNode.data.length));
+      r.setEnd(endNode, Math.min(endOff, endNode.data.length));
+      newSel.removeAllRanges();
+      newSel.addRange(r);
+    } catch {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      r.collapse(false);
+      newSel.removeAllRanges();
+      newSel.addRange(r);
+    }
+  }
+}
+
 function openInlinePopup() {
   if (inlinePopupVisible.value) return;
   // Immediately cancel any pending auto-render timer to prevent the block from
@@ -2802,6 +3189,9 @@ function openInlinePopup() {
     clearTimeout(blockRenderTimer);
     blockRenderTimer = null;
   }
+  // Inline AI works against block.raw offsets — make sure the focused block
+  // is in raw-source mode before capturing the selection / caret anchor.
+  ensureFocusedBlockInSourceMode();
   clearInlineAcceptedHighlight();
   savedSelectionRange = null;
   inlineIsSelectionMode.value = false;
@@ -3442,10 +3832,24 @@ function autoResizeAiInput(event: Event) {
   el.style.height = Math.min(el.scrollHeight, 120) + "px";
 }
 
+/** Refresh marker proximity on any selection change while a rich block is focused.
+ *  Covers mouse clicks and arrow-key caret moves that don't fire `input`. */
+function handleRichSelectionChange() {
+  const idx = focusedBlockIndex.value;
+  if (idx === null) return;
+  const block = editorBlocks.value[idx];
+  if (!block || !isRichFocusBlock(block)) return;
+  const el = editorRef.value?.querySelector(
+    `[data-block-index="${idx}"] .block-source`,
+  ) as HTMLElement | null;
+  if (el) updateMdMarkerProximity(el);
+}
+
 onMounted(async () => {
   await Promise.all([loadNotes(), loadFolders()]);
   bindOutsideClick();
   unbindGlobalHotkeys = bindGlobalHotkeys();
+  document.addEventListener("selectionchange", handleRichSelectionChange);
 });
 
 onBeforeUnmount(() => {
@@ -3468,6 +3872,7 @@ onBeforeUnmount(() => {
     document.removeEventListener("click", outsideClickHandler);
   if (cleanupResize) cleanupResize();
   if (unbindGlobalHotkeys) unbindGlobalHotkeys();
+  document.removeEventListener("selectionchange", handleRichSelectionChange);
 });
 </script>
 
@@ -4283,6 +4688,62 @@ onBeforeUnmount(() => {
 .block-source--math {
   color: var(--amber);
   font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+}
+
+/* Rich-focus mode: rendered HTML kept while editing; markdown markers are
+   hidden until the caret approaches the formatted span. Targets injected
+   elements via :deep() since they live outside the scoped data-v attr. */
+.block-source :deep(p) {
+  margin: 0;
+}
+.block-source :deep(h1),
+.block-source :deep(h2),
+.block-source :deep(h3),
+.block-source :deep(h4),
+.block-source :deep(h5),
+.block-source :deep(h6) {
+  margin: 0;
+  font-weight: inherit;
+}
+/* Mirror the per-level sizing used by the rendered .block-h{1,2,3} so the
+   visual transition between focused (rich) and blurred state is seamless. */
+.block-source--heading :deep(h1) {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--tx);
+}
+.block-source--heading :deep(h2) {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--tx);
+}
+.block-source--heading :deep(h3) {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tx2);
+}
+.block-source :deep(.md-group) {
+  display: inline;
+}
+.block-source :deep(.md-marker) {
+  display: none;
+  color: var(--tx3, #8895a8);
+  font-weight: normal;
+  font-style: normal;
+  text-decoration: none;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.block-source :deep(.md-group[data-near-caret="true"] .md-marker) {
+  display: inline;
+}
+.block-source :deep(.md-group--code .md-marker),
+.block-source :deep(.md-group--link .md-marker),
+.block-source :deep(.md-group--image .md-marker) {
+  font-family: "Fira Code", "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 0.92em;
 }
 
 /* Rendered blocks */
