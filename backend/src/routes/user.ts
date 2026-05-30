@@ -1,3 +1,12 @@
+/**
+ * 用户路由模块
+ * 模块职责：用户资料、关注关系、订阅/收藏/浏览历史、统计与概览
+ * 主要端点分类：
+ *   - 资料：/users/me、/users/:id、/users/:id/public-contents、/users/:id/follow
+ *   - 关注：/users/me/following、/followers、/follows
+ *   - 个人空间：/users/me/subscriptions、/bookmarks、/history、/stats、/overview、/contents
+ * 涉及表/服务：User、Follow、Bookmark、ColumnSubscription、TrackEvent
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publicUser } from '../services/auth.js'
@@ -18,6 +27,7 @@ const historyListQuerySchema = z.object({
   tab: z.enum(['all', 'browse', 'learn', 'download']).default('browse')
 })
 
+// 中文摘要：把收藏行映射为前端 DTO，兼容旧字段
 function mapBookmarkItem(item: any) {
   // 兼容新旧 schema：优先使用 targetType/targetId，降级到 postId
   const targetType = item.targetType || 'post'
@@ -47,6 +57,7 @@ function mapBookmarkItem(item: any) {
   }
 }
 
+// 中文摘要：把专栏订阅记录映射为列表用 DTO
 function mapSubscriptionItem(item: any) {
   return {
     id: item.id,
@@ -59,6 +70,7 @@ function mapSubscriptionItem(item: any) {
   }
 }
 
+// 中文摘要：根据收藏数据组装按文件夹分组的视图
 async function buildBookmarkFolders(app: FastifyInstance, userId: string, bookmarkItems: ReturnType<typeof mapBookmarkItem>[]) {
   try {
     // 从数据库获取真实的收藏夹列表
@@ -99,6 +111,7 @@ async function buildBookmarkFolders(app: FastifyInstance, userId: string, bookma
   }
 }
 
+// 中文摘要：拉取用户最近收藏并整理为分组结构
 async function getBookmarks(app: FastifyInstance, userId: string, take: number) {
   try {
     const items = await app.prisma.bookmark.findMany({
@@ -117,6 +130,7 @@ async function getBookmarks(app: FastifyInstance, userId: string, take: number) 
   }
 }
 
+// 中文摘要：拉取用户的专栏订阅列表
 async function getSubscriptions(app: FastifyInstance, userId: string, take: number) {
   const items = await app.prisma.columnSubscription.findMany({
     where: { userId },
@@ -133,6 +147,7 @@ async function getSubscriptions(app: FastifyInstance, userId: string, take: numb
   return items.map(mapSubscriptionItem)
 }
 
+// 中文摘要：聚合个人主页所需的内容/互动统计指标
 async function getProfileStats(app: FastifyInstance, userId: string) {
   const key = `stats:${userId}`
   const cached = await cacheGet<Record<string, number>>(key)
@@ -180,15 +195,18 @@ type ContentEnrichment = {
   resolvedTitle?: string
 }
 
+// 中文摘要：把任意值安全转换为对象记录
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
+// 中文摘要：从对象中安全读取字符串字段
 function stringProp(source: Record<string, unknown>, key: string): string | undefined {
   const value = source[key]
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
+// 中文摘要：根据路径和路由名推断浏览历史的中文标题
 function historyPageTitle(path?: string, routeName?: string, fallback?: string) {
   const routeLabelMap: Record<string, string> = {
     home: '首页',
@@ -220,6 +238,7 @@ function historyPageTitle(path?: string, routeName?: string, fallback?: string) 
   return path
 }
 
+// 中文摘要：把资源类型字符串翻译为展示标签
 function resourceLabel(resourceType?: string) {
   const val = String(resourceType || '').toLowerCase()
   const map: Record<string, string> = {
@@ -234,6 +253,7 @@ function resourceLabel(resourceType?: string) {
   return map[val] || '资源'
 }
 
+// 中文摘要：根据资源类型与 ID 拼出可跳转的引用 URL
 function resourceRef(resourceType?: string, resourceId?: string) {
   if (!resourceId) return '/profile?tab=wallet'
   const val = String(resourceType || '').toLowerCase()
@@ -247,6 +267,7 @@ function resourceRef(resourceType?: string, resourceId?: string) {
   return '/profile?tab=wallet'
 }
 
+// 中文摘要：把埋点事件转换为用户浏览/学习历史条目
 function mapTrackEventToHistory(item: { id: string; eventName: string; properties: unknown; context: unknown; occurredAt: Date }) {
   const props = asRecord(item.properties)
   const context = asRecord(item.context)
@@ -306,6 +327,7 @@ function mapTrackEventToHistory(item: { id: string; eventName: string; propertie
   }
 }
 
+// 中文摘要：按埋点事件汇总用户的浏览/学习历史
 async function getHistory(app: FastifyInstance, userId: string, take: number, _tab: HistoryTab) {
   const trackEvents = await app.prisma.trackEvent.findMany({
     where: {
@@ -553,6 +575,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：获取指定用户的公开资料
   app.get('/users/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const [user, postsCount, likesAggregate] = await Promise.all([
@@ -582,6 +605,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：返回某用户公开发布的内容聚合
   app.get('/users/:id/public-contents', { preHandler: app.optionalAuth }, async (req) => {
     const { id } = req.params as { id: string }
     const user = await app.prisma.user.findUnique({ where: { id }, select: { id: true } })
@@ -620,6 +644,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：使用 PUT 全量更新当前用户资料
   app.put('/users/me', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       nickname: z.string().min(1).max(30).optional(),
@@ -645,6 +670,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     return publicUser(u)
   })
 
+  // 中文摘要：切换关注/取消关注某个用户
   app.post('/users/:id/follow', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     if (id === req.user!.sub) throw app.httpErrors.badRequest('不能关注自己')
@@ -687,6 +713,7 @@ export function registerUserRoutes(app: FastifyInstance) {
     return { following: true }
   })
 
+  // 中文摘要：按 tab 返回当前用户的关注或粉丝列表
   app.get('/users/me/follows', { preHandler: app.authenticate }, async (req) => {
     const { tab, take } = followListQuerySchema.parse(req.query || {})
     const userId = req.user!.sub
@@ -745,21 +772,25 @@ export function registerUserRoutes(app: FastifyInstance) {
     }))
   })
 
+  // 中文摘要：返回当前用户已订阅的专栏列表
   app.get('/users/me/subscriptions', { preHandler: app.authenticate }, async (req) => {
     const { take } = recentListQuerySchema.parse(req.query || {})
     return getSubscriptions(app, req.user!.sub, take)
   })
 
+  // 中文摘要：返回当前用户收藏列表及文件夹分组
   app.get('/users/me/bookmarks', { preHandler: app.authenticate }, async (req) => {
     const { take } = recentListQuerySchema.parse(req.query || {})
     return getBookmarks(app, req.user!.sub, take)
   })
 
+  // 中文摘要：返回当前用户的浏览/学习历史
   app.get('/users/me/history', { preHandler: app.authenticate }, async (req) => {
     const { take, tab } = historyListQuerySchema.parse(req.query || {})
     return getHistory(app, req.user!.sub, take, tab)
   })
 
+  // 中文摘要：清空当前用户的浏览历史埋点
   app.delete('/users/me/history', { preHandler: app.authenticate }, async (req) => {
     const browseEventNames = ['community.post.viewed', 'resource.viewed', 'social.profile.viewed']
     await app.prisma.trackEvent.deleteMany({
@@ -772,10 +803,12 @@ export function registerUserRoutes(app: FastifyInstance) {
     return { ok: true, cleared: browseEventNames.length > 0 }
   })
 
+  // 中文摘要：返回个人主页所需的统计数据
   app.get('/users/me/stats', { preHandler: app.authenticate }, async (req) => {
     return getProfileStats(app, req.user!.sub)
   })
 
+  // 中文摘要：一次性返回个人空间的综合概览
   app.get('/users/me/overview', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const [profile, stats, bookmarks, history, subscriptions] = await Promise.all([

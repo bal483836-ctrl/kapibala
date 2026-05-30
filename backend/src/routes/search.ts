@@ -1,8 +1,19 @@
+/**
+ * 搜索路由模块
+ * 模块职责：全站搜索、搜索建议、点击回流与热门搜索词
+ * 主要端点分类：
+ *   - 搜索：/search
+ *   - 建议：/search/suggestions
+ *   - 点击埋点：/search/click
+ *   - 热门：/search/trending
+ * 涉及表/服务：SearchProjection、SearchClick；缓存与埋点服务
+ */
 import type { FastifyInstance } from 'fastify'
 import { cacheGet, cacheSet } from '../db/redis.js'
 import { getSearchCacheKey, normalizeSearchQuery } from '../lib/hot-path.js'
 import { publishTrackEvent } from '../services/community-events.js'
 
+// 中文摘要：基于关键词出现位置给候选结果打分用于排序
 function keywordScore(query: string, title?: string | null, excerpt?: string | null, tags?: string[] | null) {
   const q = query.trim().toLowerCase()
   if (!q) return 0
@@ -23,6 +34,7 @@ function keywordScore(query: string, title?: string | null, excerpt?: string | n
 
 export function registerSearchRoutes(app: FastifyInstance) {
   // -------- Main search --------
+  // 中文摘要：执行全站搜索并返回分组结果
   app.get('/search', async (req) => {
     const rawQuery = (((req.query as { q?: string }).q as string | undefined) || '').trim()
     const scope = ((req.query as { scope?: string }).scope as string | undefined) || ''
@@ -393,6 +405,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
   })
 
   // -------- Search suggestions (search-as-you-type) --------
+  // 中文摘要：根据输入前缀返回搜索建议词
   app.get('/search/suggestions', async (req) => {
     const rawQuery = (((req.query as { q?: string }).q as string | undefined) || '').trim()
     if (rawQuery.length < 2) return { suggestions: [] }
@@ -482,6 +495,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
   })
 
   // -------- Click tracking --------
+  // 中文摘要：记录搜索结果点击事件用于召回优化
   app.post('/search/click', async (req) => {
     const body = req.body as {
       query?: string
@@ -527,6 +541,7 @@ export function registerSearchRoutes(app: FastifyInstance) {
   })
 
   // -------- Popular searches (trending queries) --------
+  // 中文摘要：返回近期热门搜索词
   app.get('/search/trending', async () => {
     const cacheKey = 'search:trending:v1'
     const cached = await cacheGet<{ queries: string[] }>(cacheKey)

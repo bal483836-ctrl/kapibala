@@ -1,3 +1,15 @@
+/**
+ * 钱包路由模块
+ * 模块职责：钱包余额、流水、充值、提现、打赏、银行卡与 API Key/配额管理
+ * 主要端点分类：
+ *   - 余额与流水：/wallet/balance、/wallet/transactions
+ *   - 实名/银行卡：/wallet/verification、/wallet/bank-accounts*
+ *   - 充值/提现：/wallet/topup*、/wallet/withdrawals、/wallet/withdraw
+ *   - 打赏：/wallet/reward、/wallet/rewards
+ *   - API 配置：/wallet/apikeys、/wallet/api-config/*、/wallet/api-center
+ *   - 管理与结算：/wallet/review/*、/admin/column-payouts/release
+ * 涉及表/服务：Wallet、Transaction、WithdrawalRequest、BankAccount、ApiKey、ApiConfig、ColumnSubscriptionPayout
+ */
 import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -82,31 +94,37 @@ async function processPaymentNotification(app: FastifyInstance, notification: Pa
   }
 }
 
+// 中文摘要：对 API Key 原文做 SHA-256 哈希用于入库
 function hashKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex')
 }
 
+// 中文摘要：生成新的 kpbl_ 前缀 API Key 与展示前缀
 function generateApiKey(): { raw: string; prefix: string } {
   const raw = 'kpbl_' + crypto.randomBytes(24).toString('base64url')
   return { raw, prefix: raw.slice(0, 10) + '...' }
 }
 
+// 中文摘要：对身份证号做脱敏展示
 function maskIdNumber(raw: string): string {
   const normalized = String(raw || '').trim()
   if (normalized.length <= 8) return normalized.slice(0, 2) + '****'
   return `${normalized.slice(0, 2)}********${normalized.slice(-4)}`
 }
 
+// 中文摘要：对银行卡号做脱敏展示
 function maskCardNumber(raw: string): string {
   const digits = String(raw || '').replace(/\s+/g, '')
   if (digits.length <= 4) return digits
   return `**** **** **** ${digits.slice(-4)}`
 }
 
+// 中文摘要：判断当前用户是否具备管理员/审核员角色
 function ensureAdmin(user: { role?: string } | null | undefined) {
   return ['ADMIN', 'MODERATOR'].includes(String(user?.role || '').toUpperCase())
 }
 
+// 中文摘要：把实名认证记录转换为对外 DTO
 function serializeVerification(record: any) {
   if (!record) return null
   return {
@@ -126,6 +144,7 @@ function serializeVerification(record: any) {
   }
 }
 
+// 中文摘要：把银行卡记录转换为对外 DTO（脱敏卡号）
 function serializeBankAccount(record: any) {
   return {
     id: record.id,
@@ -148,6 +167,7 @@ function serializeBankAccount(record: any) {
   }
 }
 
+// 中文摘要：把提现申请记录转换为对外 DTO
 function serializeWithdrawal(record: any) {
   return {
     id: record.id,
@@ -177,6 +197,7 @@ export const RewardBodySchema = z.object({
   message: '至少需要选择一种投币数值'
 })
 
+// 中文摘要：根据打赏目标类型拼出跳转链接
 function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string) {
   switch (targetType) {
     case 'post':
@@ -192,6 +213,7 @@ function rewardRefUrl(targetType: 'post' | 'video' | 'model' | 'dataset' | 'skil
   }
 }
 
+// 中文摘要：根据打赏目标查找接收者与基础信息
 async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string) {
   switch (targetType) {
     case 'post': {
@@ -229,6 +251,7 @@ async function resolveRewardTarget(prisma: any, targetType: 'post' | 'video' | '
   }
 }
 
+// 中文摘要：累加目标内容的打赏次数/积分/金额统计
 async function incrementRewardStats(prisma: any, targetType: 'post' | 'video' | 'model' | 'dataset' | 'skill' | 'mcp' | 'service' | 'idea', targetId: string, points: number, amount: number) {
   const data = {
     rewardsCount: { increment: 1 },
@@ -320,11 +343,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：查询当前用户的实名认证状态
   app.get('/wallet/verification', { preHandler: app.authenticate }, async (req) => {
     const verification = await app.prisma.userVerification.findUnique({ where: { userId: req.user!.sub } })
     return { item: serializeVerification(verification) }
   })
 
+  // 中文摘要：提交或更新实名认证信息
   app.post('/wallet/verification', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       realName: z.string().min(2).max(60),
@@ -375,6 +400,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeVerification(verification) }
   })
 
+  // 中文摘要：列出当前用户绑定的银行卡
   app.get('/wallet/bank-accounts', { preHandler: app.authenticate }, async (req) => {
     const items = await app.prisma.bankAccount.findMany({
       where: { userId: req.user!.sub },
@@ -383,6 +409,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { items: items.map(serializeBankAccount) }
   })
 
+  // 中文摘要：添加新的提现银行卡并触发风控
   app.post('/wallet/bank-accounts', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       bankName: z.string().min(2).max(80),
@@ -449,6 +476,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeBankAccount(bankAccount) }
   })
 
+  // 中文摘要：把指定银行卡设为默认提现卡
   app.post('/wallet/bank-accounts/:id/default', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const account = await app.prisma.bankAccount.findFirst({ where: { id, userId: req.user!.sub, status: 'ACTIVE' } })
@@ -472,6 +500,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeBankAccount(updated) }
   })
 
+  // 中文摘要：停用一张已绑定的银行卡
   app.post('/wallet/bank-accounts/:id/disable', { preHandler: app.authenticate }, async (req) => {
     const { id } = req.params as { id: string }
     const account = await app.prisma.bankAccount.findFirst({ where: { id, userId: req.user!.sub } })
@@ -502,6 +531,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeBankAccount(updated) }
   })
 
+  // 中文摘要：分页查询当前用户的提现申请记录
   app.get('/wallet/withdrawals', { preHandler: app.authenticate }, async (req) => {
     const q = z.object({
       page: z.coerce.number().default(1),
@@ -719,6 +749,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：分页查询打赏（投币）流水
   app.get('/wallet/rewards', { preHandler: app.authenticate }, async (req) => {
     const q = z.object({
       role: z.enum(['sent', 'received']).default('sent'),
@@ -854,6 +885,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：管理员审核某用户的实名认证
   app.post('/wallet/review/verification/:userId', { preHandler: app.authenticate }, async (req) => {
     if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核实名信息')
     const { userId } = req.params as { userId: string }
@@ -892,6 +924,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeVerification(updated) }
   })
 
+  // 中文摘要：管理员审核银行卡绑定申请
   app.post('/wallet/review/bank-accounts/:id', { preHandler: app.authenticate }, async (req) => {
     if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核银行卡')
     const { id } = req.params as { id: string }
@@ -929,6 +962,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     return { item: serializeBankAccount(updated) }
   })
 
+  // 中文摘要：管理员审核提现申请并写入状态流转
   app.post('/wallet/review/withdrawals/:id', { preHandler: app.authenticate }, async (req) => {
     if (!ensureAdmin(req.user)) throw app.httpErrors.forbidden('仅管理员可审核提现申请')
     const { id } = req.params as { id: string }
@@ -1410,11 +1444,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
   }
 
   // ── API Key 管理 ──────────────────────────────────────────────────────────
+  // 中文摘要：列出当前用户的 API Key（脱敏前缀）
   app.get('/wallet/apikeys', { preHandler: app.authenticate }, async (req) => {
     const keys = await app.prisma.apiKey.findMany({ where: { userId: req.user!.sub }, orderBy: { createdAt: 'desc' } })
     return keys.map(serializeApiKey)
   })
 
+  // 中文摘要：读取用户级 API 配额与告警阈值
   app.get('/wallet/api-config/quota', { preHandler: app.authenticate }, async (req) => {
     const [config, usage] = await Promise.all([getOrCreateApiConfig(req.user!.sub), getQuotaUsage(req.user!.sub)])
     return {
@@ -1432,6 +1468,7 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：更新用户级 API 配额与通知开关
   app.put('/wallet/api-config/quota', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({
       enabled: z.boolean().optional(),
@@ -1484,11 +1521,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：读取用户自定义的模型路由配置
   app.get('/wallet/api-config/routes', { preHandler: app.authenticate }, async (req) => {
     const config = await getOrCreateApiConfig(req.user!.sub)
     return Array.isArray(config.routeConfigs) && config.routeConfigs.length ? config.routeConfigs : defaultRouteConfigs()
   })
 
+  // 中文摘要：更新用户自定义模型路由配置
   app.put('/wallet/api-config/routes', { preHandler: app.authenticate }, async (req) => {
     const body = z.object({ items: z.array(RouteConfigItemSchema).min(1).max(20) }).parse(req.body)
     const updated = await app.prisma.apiConfig.upsert({

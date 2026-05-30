@@ -1,3 +1,13 @@
+/**
+ * 帖子路由模块
+ * 模块职责：社区帖子（含付费帖）、评论、点赞、收藏与热门标签
+ * 主要端点分类：
+ *   - 浏览：/posts、/posts/hot、/posts/trending-tags、/posts/:id
+ *   - 写作：/posts、/posts/:id（更新/删除）
+ *   - 互动：/posts/:id/like、/posts/:id/bookmark、/posts/:id/comments
+ *   - 审核：/posts/:id/publish-with-suggestion、/services/:id/publish-with-suggestion
+ * 涉及表/服务：Post、Comment、Like、Bookmark、SearchProjection
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { cacheDel, cacheGet, cacheSet } from '../db/redis.js'
@@ -20,6 +30,7 @@ const CreatePost = z.object({
   previewLength: z.number().int().min(0).max(5000).optional(),
 })
 
+// 中文摘要：把帖子实体规整为前端使用的 DTO 结构
 function postToDto(post: any) {
   return {
     id: post.id,
@@ -55,6 +66,7 @@ function postToDto(post: any) {
 }
 
 export function registerPostRoutes(app: FastifyInstance) {
+  // 中文摘要：分页查询帖子列表，支持标签、分类、排序与缓存
   app.get('/posts', { preHandler: app.optionalAuth }, async (req) => {
     const q = z
       .object({
@@ -128,6 +140,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return response
   })
 
+  // 中文摘要：返回热门帖子简要列表
   app.get('/posts/hot', async () => {
     const cached = await cacheGet<any[]>('posts:hot')
     if (cached) return cached
@@ -143,6 +156,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return dto
   })
 
+  // 中文摘要：统计并返回最近热门的帖子标签
   app.get('/posts/trending-tags', async () => {
     const cached = await cacheGet<any[]>('tags:trending')
     if (cached) return cached
@@ -159,6 +173,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return dto
   })
 
+  // 中文摘要：获取帖子详情，包含付费可见性处理
   app.get('/posts/:id', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const post = await app.prisma.post.findUnique({
@@ -286,6 +301,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return dto
   })
 
+  // 中文摘要：创建新帖子并入库，触发审核与缓存失效
   app.post('/posts', { preHandler: app.authenticate }, async (req) => {
     const body = CreatePost.parse(req.body)
     const excerpt = body.excerpt || body.contentMarkdown.replace(/[#*_`>]/g, '').slice(0, 180)
@@ -331,6 +347,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return dto
   })
 
+  // 中文摘要：编辑帖子内容/封面/可见性等字段
   app.put('/posts/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = CreatePost.partial().parse(req.body)
@@ -358,6 +375,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return dto
   })
 
+  // 中文摘要：作者软删除自己的帖子
   app.delete('/posts/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await app.prisma.post.findUnique({ where: { id } })
@@ -368,6 +386,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 中文摘要：切换帖子点赞状态并更新计数
   app.post('/posts/:id/like', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await app.prisma.like.findFirst({ where: { userId: req.user!.sub, postId: id } })
@@ -426,6 +445,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return { liked: true, likes: updated.likesCount }
   })
 
+  // 中文摘要：将帖子加入默认收藏夹（兼容旧接口）
   app.post('/posts/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await app.prisma.bookmark.findUnique({
@@ -450,6 +470,7 @@ export function registerPostRoutes(app: FastifyInstance) {
     return { bookmarked: true }
   })
 
+  // 中文摘要：分页读取帖子的评论与回复
   app.get('/posts/:id/comments', { preHandler: app.optionalAuth }, async (req) => {
     const id = (req.params as { id: string }).id
     const userId = req.user?.sub
@@ -493,6 +514,7 @@ export function registerPostRoutes(app: FastifyInstance) {
   })
 
 
+  // 中文摘要：发布帖子评论或对评论的回复
   app.post('/posts/:id/comments', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = z.object({ content: z.string().min(1).max(2000), parentId: z.string().optional() }).parse(req.body)

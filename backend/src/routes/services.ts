@@ -1,3 +1,13 @@
+/**
+ * 服务市场路由模块
+ * 模块职责：服务发布、下单、状态流转与管理员审核
+ * 主要端点分类：
+ *   - 服务 CRUD：/services、/services/:id
+ *   - 订单流程：/services/:id/order、/services/orders/*（accept/start/deliver/complete/cancel）
+ *   - 管理端：/admin/services、/admin/services/:id/approve|reject
+ *   - 元数据：/services/categories
+ * 涉及表/服务：Service、ServiceOrder、Notification、AuditLog；service-settlement
+ */
 import type { FastifyInstance } from 'fastify'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -10,6 +20,7 @@ import { publishGlobalRealtimeEvent } from './ws.js'
 import { requireAdmin } from '../lib/admin-guard.js'
 
 /** Audit + notify helper for order state transitions. */
+// 中文摘要：写入订单状态流转的审计日志并通知相关方
 async function logOrderTransition(
   app: FastifyInstance,
   args: {
@@ -37,6 +48,7 @@ async function logOrderTransition(
   }).catch(() => undefined)
 }
 
+// 中文摘要：向订单当事人写入站内通知
 function notifyOrderParty(
   app: FastifyInstance,
   args: {
@@ -69,6 +81,7 @@ const ServiceBody = z.object({
   responseTime: z.string().optional(),
 })
 
+// 中文摘要：解析查询字符串中的分页参数
 function paginated(raw: Record<string, unknown>) {
   return z.object({
     page: z.coerce.number().default(1),
@@ -152,6 +165,7 @@ const categoryDetailFallback: Record<string, Omit<(typeof serviceDetailPresets)[
   },
 }
 
+// 中文摘要：根据服务类型挑选展示预设（默认套餐/响应时长等）
 function getServicePreset(service: { title: string, category: string, author?: { level?: number | null } | null }) {
   const preset = serviceDetailPresets[service.title] || categoryDetailFallback[service.category] || categoryDetailFallback.other
   return {
@@ -160,6 +174,7 @@ function getServicePreset(service: { title: string, category: string, author?: {
   }
 }
 
+// 中文摘要：把订单状态枚举翻译为中文标签
 function getServiceOrderStatusLabel(status: string) {
   switch (status) {
     case 'PENDING':
@@ -179,6 +194,7 @@ function getServiceOrderStatusLabel(status: string) {
   }
 }
 
+// 中文摘要：把订单实体序列化为前端 DTO（含买/卖家视角）
 function serializeServiceOrder(
   order: {
     id: string
@@ -785,6 +801,7 @@ export function registerServiceRoutes(app: FastifyInstance) {
 
   // ===== Admin: service review =====
 
+  // 中文摘要：管理员审核服务列表，可按状态过滤
   app.get('/admin/services', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
     const q = z.object({
@@ -812,6 +829,7 @@ export function registerServiceRoutes(app: FastifyInstance) {
     return { total, page: q.page, pageSize: q.pageSize, items }
   })
 
+  // 中文摘要：管理员审核通过某个服务
   app.post('/admin/services/:id/approve', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
     const { id } = req.params as { id: string }
@@ -850,6 +868,7 @@ export function registerServiceRoutes(app: FastifyInstance) {
     return { ok: true, status: updated.status, reviewStatus: updated.reviewStatus }
   })
 
+  // 中文摘要：管理员驳回某个服务并填写原因
   app.post('/admin/services/:id/reject', { preHandler: app.authenticate }, async (req) => {
     requireAdmin(app, req.user as any)
     const { id } = req.params as { id: string }

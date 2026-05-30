@@ -69,15 +69,18 @@ function pickText(value: unknown, fallback = '') {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback
 }
 
+// 中文摘要：从任意值中取出有效数字，否则回退默认值
 function pickNumber(value: unknown, fallback = 0) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
+// 中文摘要：生成消息卡片头像的兜底文字（取首字符）
 function getAvatarLabel(actorName: string, fallback: string) {
   const source = actorName || fallback || 'K'
   return source.trim().charAt(0).toUpperCase() || 'K'
 }
 
+// 中文摘要：返回不同消息分类对应的中文标签
 function getBadgeLabel(tab: 'notification' | 'reply' | 'order' | 'dm') {
   if (tab === 'notification') return '通知'
   if (tab === 'reply') return '回复'
@@ -137,15 +140,18 @@ const avatarGradientPalette = [
   'linear-gradient(135deg,#56c3ff 0%,#19a07d 100%)'
 ] as const
 
+// 中文摘要：对字符串做简易哈希，用作头像配色种子
 function hashSeed(seed: string) {
   return Array.from(seed).reduce((total, char, index) => total + char.charCodeAt(0) * (index + 1), 0)
 }
 
+// 中文摘要：根据种子从预设色板挑选头像背景色
 function getFallbackAvatarColor(seed: string) {
   const normalized = seed.trim() || 'kapibala'
   return avatarGradientPalette[hashSeed(normalized) % avatarGradientPalette.length]
 }
 
+// 中文摘要：组合私信对端的展示昵称与头像样式
 function getDmPresentation(username: string, nickname: string) {
   const profile = demoDmCandidates.find((item) => item.username === username)
   if (profile) {
@@ -164,6 +170,7 @@ function getDmPresentation(username: string, nickname: string) {
   }
 }
 
+// 中文摘要：首次进入消息中心时为用户写入演示私信数据
 async function ensureDemoDmSeed(app: FastifyInstance, userId: string) {
   const viewer = await app.prisma.user.findUnique({
     where: { id: userId },
@@ -215,6 +222,7 @@ async function ensureDemoDmSeed(app: FastifyInstance, userId: string) {
   }
 }
 
+// 中文摘要：统计四类消息（通知/回复/订单/私信）的未读数量
 async function getMessageCenterSummary(app: FastifyInstance, userId: string) {
   const [notificationUnread, replyUnread, dmUnread, unreadOrderNotifications] = await Promise.all([
     app.prisma.notification.count({ where: { userId, read: false, type: { in: notificationTypes } } }),
@@ -241,6 +249,7 @@ async function getMessageCenterSummary(app: FastifyInstance, userId: string) {
   }
 }
 
+// 中文摘要：把通知记录转换为消息中心卡片视图
 function mapNotificationCard(notification: NotificationRecord, tab: 'notification' | 'reply') {
   const meta = toMeta(notification.metadata)
   const actorName = pickText(meta.actorName, notification.title)
@@ -281,6 +290,7 @@ function mapNotificationCard(notification: NotificationRecord, tab: 'notificatio
   }
 }
 
+// 中文摘要：返回订单状态枚举对应的中文文案
 function getOrderStatusLabel(status: OrderStatus) {
   switch (status) {
     case 'PENDING':
@@ -300,6 +310,7 @@ function getOrderStatusLabel(status: OrderStatus) {
   }
 }
 
+// 中文摘要：拉取「通知」分类的最新卡片列表
 async function listNotificationCards(app: FastifyInstance, userId: string, take: number) {
   const rows = await app.prisma.notification.findMany({
     where: { userId, type: { in: notificationTypes } },
@@ -309,6 +320,7 @@ async function listNotificationCards(app: FastifyInstance, userId: string, take:
   return rows.map((item) => mapNotificationCard(item as NotificationRecord, 'notification'))
 }
 
+// 中文摘要：拉取「回复」分类的最新卡片列表
 async function listReplyCards(app: FastifyInstance, userId: string, take: number) {
   const rows = await app.prisma.notification.findMany({
     where: { userId, type: { in: replyTypes } },
@@ -318,6 +330,7 @@ async function listReplyCards(app: FastifyInstance, userId: string, take: number
   return rows.map((item) => mapNotificationCard(item as NotificationRecord, 'reply'))
 }
 
+// 中文摘要：拉取私信会话列表，附带未读数与对端信息
 async function listDmThreads(app: FastifyInstance, userId: string, take: number) {
   const rows = await app.prisma.$queryRaw<DmThreadRow[]>(Prisma.sql`
     WITH dm_base AS (
@@ -405,6 +418,7 @@ async function listDmThreads(app: FastifyInstance, userId: string, take: number)
   })
 }
 
+// 中文摘要：拉取「订单」分类卡片，区分买家/卖家视角
 async function listOrderCards(app: FastifyInstance, userId: string, take: number) {
   const orders = await app.prisma.serviceOrder.findMany({
     where: {
@@ -489,6 +503,7 @@ async function listOrderCards(app: FastifyInstance, userId: string, take: number
   })
 }
 
+// 中文摘要：为订单事件向相关用户写入站内通知
 async function createOrderNotification(app: FastifyInstance, input: {
   userId: string
   type?: NotificationType
@@ -529,6 +544,7 @@ async function createOrderNotification(app: FastifyInstance, input: {
 }
 
 export function registerMessageCenterRoutes(app: FastifyInstance) {
+  // 中文摘要：一次性返回消息中心所需的概要与各类卡片
   app.get('/message-center/bootstrap', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { take } = bootstrapQuerySchema.parse(req.query ?? {})
@@ -546,6 +562,7 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
     return { summary, notifications, replies, orders, dmThreads }
   })
 
+  // 中文摘要：将指定 tab 的全部未读消息标记为已读
   app.post('/message-center/read-all', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { tab } = markAllSchema.parse(req.body)
@@ -578,6 +595,7 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：将与某订单相关的所有通知标记为已读
   app.post('/message-center/orders/:orderId/read', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { orderId } = req.params as { orderId: string }
@@ -593,6 +611,7 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：卖家上传交付物，将订单切换为已交付状态
   app.post('/message-center/orders/:orderId/deliver', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { orderId } = req.params as { orderId: string }
@@ -649,6 +668,7 @@ export function registerMessageCenterRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：买家确认收货，触发订单结算与可选评价
   app.post('/message-center/orders/:orderId/confirm', { preHandler: app.authenticate }, async (req) => {
     const userId = req.user!.sub
     const { orderId } = req.params as { orderId: string }

@@ -1,3 +1,13 @@
+/**
+ * 笔记路由模块
+ * 模块职责：个人笔记/目录/附件/历史版本的全套 CRUD 与发布为帖子
+ * 主要端点分类：
+ *   - 目录：/note-folders 及 /reorder
+ *   - 笔记：/notes、/notes/:id、/notes/reorder、/notes/:id/publish
+ *   - 附件：/notes/:id/attachments
+ *   - 版本：/notes/:id/revisions
+ * 涉及表/服务：Note、NoteFolder、NoteRevision、NoteAttachment、NotePublishLink、Upload
+ */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { publishNoteEvent } from '../services/note-events.js'
@@ -57,10 +67,12 @@ const FolderReorderBody = z.object({
   targetIndex: z.number().int().min(0).max(100000)
 })
 
+// 中文摘要：粗略统计中英文字数，用于笔记 metadata
 function getWordCount(contentMarkdown?: string) {
   return (contentMarkdown?.match(/[\u4e00-\u9fa5]|[A-Za-z0-9]+/g) || []).length
 }
 
+// 中文摘要：校验目录归属，避免跨账号操作
 async function assertFolderOwnership(app: FastifyInstance, userId: string, folderId?: string | null) {
   if (!folderId) return null
   const folder = await app.prisma.noteFolder.findUnique({ where: { id: folderId } })
@@ -68,12 +80,14 @@ async function assertFolderOwnership(app: FastifyInstance, userId: string, folde
   return folder
 }
 
+// 中文摘要：校验笔记归属，否则抛出 403
 async function assertNoteOwnership(app: FastifyInstance, userId: string, noteId: string) {
   const note = await app.prisma.note.findUnique({ where: { id: noteId } })
   if (!note || note.ownerId !== userId) throw app.httpErrors.forbidden('笔记不存在或无权访问')
   return note
 }
 
+// 中文摘要：移动目录前校验目标合法，禁止形成环
 async function assertFolderMoveTarget(app: FastifyInstance, userId: string, folderId: string, targetParentId?: string | null) {
   if (!targetParentId) return null
   if (targetParentId === folderId) throw app.httpErrors.badRequest('目录不能移动到自身下方')
@@ -90,6 +104,7 @@ async function assertFolderMoveTarget(app: FastifyInstance, userId: string, fold
 }
 
 export function registerNoteRoutes(app: FastifyInstance) {
+  // 中文摘要：返回当前用户的全部笔记目录
   app.get('/note-folders', { preHandler: app.authenticate }, async (req) => {
     return app.prisma.noteFolder.findMany({
       where: { ownerId: req.user!.sub },
@@ -97,6 +112,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
   })
 
+  // 中文摘要：创建一个新的笔记目录
   app.post('/note-folders', { preHandler: app.authenticate }, async (req) => {
     const body = FolderBody.parse(req.body)
     if (body.parentId) {
@@ -114,6 +130,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
   })
 
+  // 中文摘要：更新笔记目录的名称或层级
   app.put('/note-folders/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = FolderBody.partial().parse(req.body)
@@ -134,6 +151,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
   })
 
+  // 中文摘要：拖拽重排笔记目录的父级与顺序
   app.post('/note-folders/reorder', { preHandler: app.authenticate }, async (req) => {
     const body = FolderReorderBody.parse(req.body)
     const userId = req.user!.sub
@@ -185,6 +203,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 中文摘要：删除空笔记目录
   app.delete('/note-folders/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await app.prisma.noteFolder.findUnique({ where: { id } })
@@ -199,6 +218,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 中文摘要：返回当前用户的全部笔记列表（按目录与排序）
   app.get('/notes', { preHandler: app.authenticate }, async (req) => {
     return app.prisma.note.findMany({
       where: { ownerId: req.user!.sub },
@@ -214,6 +234,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     })
   })
 
+  // 中文摘要：获取单条笔记详情（含附件）
   app.get('/notes/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const note = await app.prisma.note.findUnique({
@@ -235,6 +256,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return note
   })
 
+  // 中文摘要：新建笔记并写入初始版本
   app.post('/notes', { preHandler: app.authenticate }, async (req) => {
     const body = NoteBody.parse(req.body)
     await assertFolderOwnership(app, req.user!.sub, body.folderId)
@@ -290,6 +312,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return created
   })
 
+  // 中文摘要：更新笔记内容，支持乐观锁与版本快照
   app.put('/notes/:id', { preHandler: app.authenticate }, async (req, reply) => {
     const id = (req.params as { id: string }).id
     const body = NoteBody.partial().parse(req.body)
@@ -407,6 +430,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return updated
   })
 
+  // 中文摘要：拖拽调整笔记所属目录与顺序
   app.post('/notes/reorder', { preHandler: app.authenticate }, async (req) => {
     const body = NoteReorderBody.parse(req.body)
     const userId = req.user!.sub
@@ -457,6 +481,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // 中文摘要：把笔记发布为社区帖子，建立关联
   app.post('/notes/:id/publish', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = PublishBody.parse(req.body)
@@ -569,6 +594,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     }
   })
 
+  // 中文摘要：把已上传文件挂载为笔记附件
   app.post('/notes/:id/attachments', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const body = AttachmentBody.parse(req.body)
@@ -614,6 +640,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return attachment
   })
 
+  // 中文摘要：删除笔记附件并解除文件关联
   app.delete('/notes/:id/attachments/:attachmentId', { preHandler: app.authenticate }, async (req) => {
     const { id, attachmentId } = req.params as { id: string; attachmentId: string }
     const note = await assertNoteOwnership(app, req.user!.sub, id)
@@ -644,6 +671,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
   })
 
   // -------- Note revisions (version history) --------
+  // 中文摘要：列出笔记的历史版本快照
   app.get('/notes/:id/revisions', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     await assertNoteOwnership(app, req.user!.sub, id)
@@ -663,6 +691,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return { items }
   })
 
+  // 中文摘要：读取指定历史版本的笔记内容
   app.get('/notes/:id/revisions/:revId', { preHandler: app.authenticate }, async (req) => {
     const { id, revId } = req.params as { id: string; revId: string }
     await assertNoteOwnership(app, req.user!.sub, id)
@@ -671,6 +700,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return revision
   })
 
+  // 中文摘要：把笔记恢复到指定的历史版本
   app.post('/notes/:id/revisions/:revId/restore', { preHandler: app.authenticate }, async (req) => {
     const { id, revId } = req.params as { id: string; revId: string }
     const existing = await assertNoteOwnership(app, req.user!.sub, id)
@@ -724,6 +754,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
     return restored
   })
 
+  // 中文摘要：删除一条笔记及其关联数据
   app.delete('/notes/:id', { preHandler: app.authenticate }, async (req) => {
     const id = (req.params as { id: string }).id
     const existing = await assertNoteOwnership(app, req.user!.sub, id)
