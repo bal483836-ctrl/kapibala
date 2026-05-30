@@ -1320,9 +1320,13 @@ export function registerAdminRoutes(app: FastifyInstance) {
     const resourceRecord = record as Record<string, any>
     const title = resourceRecord.displayName || resourceRecord.title || resourceRecord.name || '未命名资源'
     const subtitle = resourceRecord.description || resourceRecord.tagline || ''
+    // Tool 的公开列表以 Tool.status 为真源（参见 GET /tools），必须在审核时同步状态；
+    // 否则审核通过的工具不会出现在资源广场。
     const updated = type === 'video'
       ? await updateModeratableVideo(app, id, visibility === 'PUBLIC')
-      : record
+      : type === 'tool'
+        ? await app.prisma.tool.update({ where: { id }, data: { status }, include: { author: true } })
+        : record
 
     await Promise.all([
       upsertResourceProjection(app, {
