@@ -2,21 +2,25 @@ import { Redis } from 'ioredis'
 import { env } from '../config/index.js'
 
 /**
- * Redis 连接配置 — 加强容错
- * - maxRetriesPerRequest: 单次命令最大重试次数
+ * Redis 连接配置 — 长期运行加固
+ * - maxRetriesPerRequest: 提到 20（默认值），避免短暂抖动直接失败命中熔断
  * - retryStrategy: 断连后自动重连策略（指数退避，最大 5s）
- * - reconnectOnError: 特定错误时自动重连
+ * - reconnectOnError: 特定错误时主动重连
+ * - keepAlive: 30s TCP keepalive，防止云上中间设备砍掉空闲连接（idle timeout）
+ * - connectTimeout: 10s 内必须握手成功，避免 DNS / 网络异常导致永久挂起
  */
 export const redis = new Redis(env.REDIS_URL, {
-  maxRetriesPerRequest: 3,
+  maxRetriesPerRequest: 20,
   enableReadyCheck: true,
   lazyConnect: false,
+  keepAlive: 30000,
+  connectTimeout: 10000,
   retryStrategy(times) {
     const delay = Math.min(times * 200, 5000)
     return delay
   },
   reconnectOnError(err) {
-    const targetErrors = ['READONLY', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT']
+    const targetErrors = ['READONLY', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE']
     return targetErrors.some(e => err.message.includes(e))
   }
 })

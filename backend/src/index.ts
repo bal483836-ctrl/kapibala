@@ -300,9 +300,51 @@ export async function buildApp() {
   return app
 }
 
+/**
+ * 注册进程级错误兜底与优雅退出
+ *
+ * 为何必要：Node.js 15+ 默认会因 unhandledRejection 终止进程；只要后台任务里
+ * 有一个 Promise 没 catch（AI 流、WebSocket、推荐重算 …），整个后端就会无声
+ * 崩溃 — 表现为"长时间运行后突然挂掉，DB/Redis 连接全部断开"。这里集中拦截、
+ * 仅记日志而不退出；同时确保 SIGTERM/SIGINT 触发 app.close() 释放数据库与
+ * Redis 连接，避免反复重启后 PgBouncer 端积压半开连接耗尽连接池。
+ */
+export function installProcessSafetyNets(app: Awaited<ReturnType<typeof buildApp>>) {
+  let shuttingDown = false
+
+  process.on('unhandledRejection', (reason) => {
+    app.log.error({ err: reason }, 'unhandledRejection (kept alive)')
+  })
+  process.on('uncaughtException', (err) => {
+    app.log.error({ err }, 'uncaughtException (kept alive)')
+  })
+
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    app.log.info({ signal }, 'graceful shutdown started')
+    try {
+      // app.close() 会触发我们注册的 onClose hook：清理 interval、关闭 worker、
+      // 断开 Prisma 与 Redis。设置 10s 上限避免卡死。
+      await Promise.race([
+        app.close(),
+        new Promise((resolve) => setTimeout(resolve, 10_000).unref())
+      ])
+    } catch (err) {
+      app.log.error({ err }, 'graceful shutdown error')
+    } finally {
+      process.exit(0)
+    }
+  }
+
+  process.once('SIGTERM', (s) => { void shutdown(s) })
+  process.once('SIGINT', (s) => { void shutdown(s) })
+}
+
 // Boot
 if (process.argv[1] && (process.argv[1].endsWith('index.js') || process.argv[1].endsWith('index.ts'))) {
   const app = await buildApp()
+  installProcessSafetyNets(app)
   try {
     await app.listen({ port: env.PORT, host: env.HOST })
     app.log.info({ port: env.PORT }, '🦫 kapibala API online')

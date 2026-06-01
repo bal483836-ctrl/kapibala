@@ -204,10 +204,11 @@ export function getConcurrencyStatus() {
 }
 
 // 定期清理超时的排队请求
-setInterval(() => {
+const queueCleanupTimer = setInterval(() => {
   const now = Date.now()
   while (requestQueue.length > 0 && now - requestQueue[0].enqueuedAt > QUEUE_TIMEOUT_MS) {
     const expired = requestQueue.shift()!
     expired.reject(new Error('请求排队超时，请稍后重试。'))
   }
 }, 5000)
+queueCleanupTimer.unref()
