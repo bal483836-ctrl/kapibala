@@ -42,9 +42,11 @@ describe('estimateAiCostCny', () => {
     expect(estimateAiCostCny('anthropic', 'claude-sonnet-4-6', 1000, 1000)).toBe(0)
   })
 
-  it('returns 0 when pricing env is unset', () => {
-    // default price env is 0 unless user configures pricing
-    expect(estimateAiCostCny('deepseek', 'deepseek-chat', 1000, 1000)).toBe(0)
-    expect(estimateAiCostCny('deepseek', 'deepseek-reasoner', 1000, 1000)).toBe(0)
+  it('uses the realistic default deepseek pricing when env is unset', () => {
+    // 默认价目（见 config：chat 输入 ¥1 / 输出 ¥2，reasoner 输入 ¥3 / 输出 ¥6，单位 CNY/MTok）
+    // chat:     (1*1000 + 2*1000) / 1e6 = 0.003
+    // reasoner: (3*1000 + 6*1000) / 1e6 = 0.009
+    expect(estimateAiCostCny('deepseek', 'deepseek-chat', 1000, 1000)).toBeCloseTo(0.003, 6)
+    expect(estimateAiCostCny('deepseek', 'deepseek-reasoner', 1000, 1000)).toBeCloseTo(0.009, 6)
   })
 })
