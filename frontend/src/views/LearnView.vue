@@ -324,25 +324,60 @@ function extractStreamingReplyText(raw: string): string {
   return raw
 }
 
-// 兜底：当 AI 把选项写进了正文（如 "A. xxx B. xxx" / "1. xxx 2. xxx"）却没填 options 数组时，
-// 从正文里解析出候选项渲染成按钮，并把枚举从正文剥掉，保持气泡干净（与图二一致）。
+// 兜底：当 AI 把选项写进了正文却没填 options 数组时，从正文解析出候选项渲染成按钮，
+// 并把这段选项从正文里剥掉，保持气泡干净（与图二一致）。
+// 同时覆盖两种常见写法：
+//   1) 枚举式： "A. xxx B. xxx" / "1. xxx 2. xxx"
+//   2) 自然语言式： "……？是 X，还是 Y（，或者 Z）？"
+function cleanOption(s: string): string {
+  return s
+    .trim()
+    .replace(/^[（(]/, '')
+    .replace(/[)）]$/, '')
+    // 去掉开头的引导词，如 "是/想/要/打算/希望/为了/经常有/有/偏"
+    .replace(/^(?:是|想|要|打算|希望|为了|经常有|有|偏)+/, '')
+    .replace(/^[，,、:：\s]+/, '')
+    .replace(/[，,、。.\s]+$/, '')
+    .trim()
+}
+
 function parseInlineOptions(raw: string): { text: string; options: string[] } {
   const src = (raw || '').trim()
   if (!src) return { text: src, options: [] }
-  // 定位第一个枚举标记（A./A、/A) 或 1./1、/1)），前面需为开头或分隔符
+
+  // —— 形式一：A./B./C. 或 1./2./3. 枚举 ——
   const locate = /(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)]\s+/
   const first = src.search(locate)
-  if (first < 0) return { text: src, options: [] }
-  const region = src.slice(first)
-  const options = region
-    .split(/(?=(?:^|[\s（(])(?:[A-Da-d]|[1-9])[.、)]\s+)/)
-    .map((p) => p.replace(/^[\s（(]*(?:[A-Da-d]|[1-9])[.、)]\s*/, '').trim().replace(/[，。.,；;\s]+$/, ''))
-    .filter((p) => p && p.length <= 40)
-  if (options.length < 2) return { text: src, options: [] }
-  // 正文 = 枚举之前的部分，去掉结尾的"比如/例如/："等引导词
-  let text = src.slice(0, first).trim().replace(/[\s：:，,]*(?:比如|例如|如下)?[\s：:，,]*$/, '').trim()
-  if (!text) text = src.slice(0, first).trim()
-  return { text, options: options.slice(0, 6) }
+  if (first >= 0) {
+    const region = src.slice(first)
+    const options = region
+      .split(/(?=(?:^|[\s（(])(?:[A-Da-d]|[1-9])[.、)]\s+)/)
+      .map((p) => p.replace(/^[\s（(]*(?:[A-Da-d]|[1-9])[.、)]\s*/, '').trim().replace(/[，。.,；;\s]+$/, ''))
+      .filter((p) => p && p.length <= 40)
+    if (options.length >= 2) {
+      let text = src.slice(0, first).trim().replace(/[\s：:，,]*(?:比如|例如|如下)?[\s：:，,]*$/, '').trim()
+      if (!text) text = src.slice(0, first).trim()
+      return { text, options: options.slice(0, 6) }
+    }
+  }
+
+  // —— 形式二：自然语言"……？是 X，还是 Y，或者 Z？" ——
+  // 取结尾处包含 "还是/或者" 的最后一个问句作为选择句
+  const qMatch = src.match(/([^。！!？?]*(?:还是|或者)[^。！!？?]*[？?])\s*$/)
+  if (qMatch) {
+    const clause = qMatch[1].replace(/[？?]\s*$/, '')
+    const segs = clause
+      .split(/还是|或者|，或|,或/)
+      .map(cleanOption)
+      .filter((s) => s && s.length >= 2 && s.length <= 40)
+    if (segs.length >= 2) {
+      const before = src.slice(0, src.length - qMatch[0].length).trim()
+      const text = before || '请选择：'
+      return { text, options: segs.slice(0, 6) }
+    }
+  }
+
+  return { text: src, options: [] }
 }
 
 const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
