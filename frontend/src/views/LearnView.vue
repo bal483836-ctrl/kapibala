@@ -324,6 +324,27 @@ function extractStreamingReplyText(raw: string): string {
   return raw
 }
 
+// 兜底：当 AI 把选项写进了正文（如 "A. xxx B. xxx" / "1. xxx 2. xxx"）却没填 options 数组时，
+// 从正文里解析出候选项渲染成按钮，并把枚举从正文剥掉，保持气泡干净（与图二一致）。
+function parseInlineOptions(raw: string): { text: string; options: string[] } {
+  const src = (raw || '').trim()
+  if (!src) return { text: src, options: [] }
+  // 定位第一个枚举标记（A./A、/A) 或 1./1、/1)），前面需为开头或分隔符
+  const locate = /(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)]\s+/
+  const first = src.search(locate)
+  if (first < 0) return { text: src, options: [] }
+  const region = src.slice(first)
+  const options = region
+    .split(/(?=(?:^|[\s（(])(?:[A-Da-d]|[1-9])[.、)]\s+)/)
+    .map((p) => p.replace(/^[\s（(]*(?:[A-Da-d]|[1-9])[.、)]\s*/, '').trim().replace(/[，。.,；;\s]+$/, ''))
+    .filter((p) => p && p.length <= 40)
+  if (options.length < 2) return { text: src, options: [] }
+  // 正文 = 枚举之前的部分，去掉结尾的"比如/例如/："等引导词
+  let text = src.slice(0, first).trim().replace(/[\s：:，,]*(?:比如|例如|如下)?[\s：:，,]*$/, '').trim()
+  if (!text) text = src.slice(0, first).trim()
+  return { text, options: options.slice(0, 6) }
+}
+
 const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
 
 // 规划对话的附件：用户上传的 PDF/DOC/TXT/代码 / 图片
@@ -2574,12 +2595,23 @@ async function sendPlanMessage() {
       }
       lockedNodeTitles.value = next
     }
+    const baseReply = finalReply || extractStreamingReplyText(streamingReply.value)
+    let displayReply = baseReply
+    let displayOptions = finalOptions
+    // 后端没给 options 时，兜底从正文解析内联选项并剥离枚举，保证选择项始终是按钮
+    if (!displayOptions.length) {
+      const parsed = parseInlineOptions(baseReply)
+      if (parsed.options.length) {
+        displayReply = parsed.text
+        displayOptions = parsed.options
+      }
+    }
     planMessages.value = [
       ...nextMessages,
       {
         role: 'assistant',
-        content: finalReply || extractStreamingReplyText(streamingReply.value),
-        options: finalOptions.length ? finalOptions : undefined
+        content: displayReply,
+        options: displayOptions.length ? displayOptions : undefined
       }
     ]
     streamingReply.value = ''
