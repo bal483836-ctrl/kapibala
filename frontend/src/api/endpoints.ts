@@ -1,5 +1,12 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
 
+// SSE / fetch 直连后端时的基址：统一补上 `/api` 前缀，
+// 避免 VITE_API_BASE 配成 `http://host:4000`（不带 /api）时流式接口 404。
+export const getApiBase = () => {
+  const base = import.meta.env.VITE_API_BASE || '/api'
+  return base.endsWith('/api') ? base : `${base}/api`
+}
+
 // ── Quiz 客户端载荷类型（M4：仅 short / code 两种）──
 export type QuizCodeTestCase = {
   input: string
@@ -395,7 +402,7 @@ export const LearnApi = {
     const form = new FormData()
     form.append('file', file)
     const token = localStorage.getItem('kapibala.accessToken') || ''
-    const res = await fetch(`${(import.meta.env.VITE_API_BASE || '/api')}/learn/attachments/extract`, {
+    const res = await fetch(`${getApiBase()}/learn/attachments/extract`, {
       method: 'POST',
       body: form,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -407,8 +414,8 @@ export const LearnApi = {
     }
     return res.json()
   },
-  proposeStreamUrl: () => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`,
-  nodeContentUrl: (id: string) => `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${id}/content`
+  proposeStreamUrl: () => `${getApiBase()}/learn/tracks/propose/stream`,
+  nodeContentUrl: (id: string) => `${getApiBase()}/learn/nodes/${id}/content`
 }
 
 // -------- Wallet / Payment / Subscriptions --------
@@ -504,11 +511,6 @@ export const ReportApi = {
 }
 
 // -------- AI proxy --------
-const getApiBase = () => {
-  const base = import.meta.env.VITE_API_BASE || '/api'
-  return base.endsWith('/api') ? base : `${base}/api`
-}
-
 export const AiApi = {
   chat: (messages: AiMessage[], model = 'deepseek-v3', scene: AiScene = 'chat') =>
     apiPost<AiChatResponse>('/ai/chat', { messages, model, scene }),

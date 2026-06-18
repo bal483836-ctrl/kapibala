@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AiApi, LearnApi } from '@/api/endpoints'
+import { AiApi, LearnApi, getApiBase } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
@@ -1083,7 +1083,7 @@ async function toggleDeepDiveAnswer(qIdx: number) {
   deepDiveAnswerState.value = startNext
 
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/deepdive`
+  const url = `${getApiBase()}/learn/nodes/${nodeId}/deepdive`
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -2192,7 +2192,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean; sile
   if (!silent) nodeContentLoading.value = true
   setDoc(null)
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/content`
+  const url = `${getApiBase()}/learn/nodes/${nodeId}/content`
   // 优先使用 AI 总结的结构化摘要，其次用对话原文
   const summary = planSummary.value
     || (planMessages.value.length
@@ -2505,7 +2505,7 @@ async function sendPlanMessage() {
   streamingReply.value = ''
   scrollChatToBottom()
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`
+  const url = `${getApiBase()}/learn/tracks/propose/stream`
   try {
     const response = await fetch(url, {
       method: 'POST',
