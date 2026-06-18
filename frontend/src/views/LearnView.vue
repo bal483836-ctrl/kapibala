@@ -326,17 +326,18 @@ function extractStreamingReplyText(raw: string): string {
 
 // 兜底：当 AI 把选项写进了正文却没填 options 数组时，从正文解析出候选项渲染成按钮，
 // 并把这段选项从正文里剥掉，保持气泡干净（与图二一致）。
-// 同时覆盖两种常见写法：
-//   1) 枚举式： "A. xxx B. xxx" / "1. xxx 2. xxx"
-//   2) 自然语言式： "……？是 X，还是 Y（，或者 Z）？"
+// 覆盖大模型常见的几种写法：
+//   1) 枚举式：     "A. xxx B. xxx" / "1. xxx 2. xxx"
+//   2) 项目符号式： "比如： – xxx – yyy – zzz" / "- xxx - yyy" / "• xxx • yyy"
+//   3) 自然语言式： "……？是 X，还是 Y，或者 Z？"
 function cleanOption(s: string): string {
   return s
     .trim()
     .replace(/^[（(]/, '')
     .replace(/[)）]$/, '')
-    // 去掉开头的引导词，如 "是/想/要/打算/希望/为了/经常有/有/偏"
-    .replace(/^(?:是|想|要|打算|希望|为了|经常有|有|偏)+/, '')
-    .replace(/^[，,、:：\s]+/, '')
+    // 去掉开头的引导词，如 "是/想/要/打算/希望/为了/经常有/有/偏/用来"
+    .replace(/^(?:是|想|要|打算|希望|为了|经常有|有|偏|用来)+/, '')
+    .replace(/^[，,、:：\-–—•·*\s]+/, '')
     .replace(/[，,、。.\s]+$/, '')
     .trim()
 }
@@ -345,31 +346,38 @@ function parseInlineOptions(raw: string): { text: string; options: string[] } {
   const src = (raw || '').trim()
   if (!src) return { text: src, options: [] }
 
-  // —— 形式一：A./B./C. 或 1./2./3. 枚举 ——
-  const locate = /(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)]\s+/
-  const first = src.search(locate)
-  if (first >= 0) {
-    const region = src.slice(first)
-    const options = region
-      .split(/(?=(?:^|[\s（(])(?:[A-Da-d]|[1-9])[.、)]\s+)/)
-      .map((p) => p.replace(/^[\s（(]*(?:[A-Da-d]|[1-9])[.、)]\s*/, '').trim().replace(/[，。.,；;\s]+$/, ''))
-      .filter((p) => p && p.length <= 40)
-    if (options.length >= 2) {
-      let text = src.slice(0, first).trim().replace(/[\s：:，,]*(?:比如|例如|如下)?[\s：:，,]*$/, '').trim()
-      if (!text) text = src.slice(0, first).trim()
-      return { text, options: options.slice(0, 6) }
+  // —— 形式一 & 二：统一的"列表项标记" ——
+  //   字母/数字枚举：A. A、 A)  /  1. 1、 1)
+  //   项目符号：     - – — • · *（前后需有空白，避免误伤正文里的连字符）
+  const itemRe = /(?:(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)])|(?:(?:^|\s)[-–—•·*]))\s+/g
+  const marks: Array<{ start: number; contentStart: number }> = []
+  let m: RegExpExecArray | null
+  while ((m = itemRe.exec(src)) !== null) {
+    marks.push({ start: m.index, contentStart: m.index + m[0].length })
+  }
+  if (marks.length >= 2) {
+    const options: string[] = []
+    for (let i = 0; i < marks.length; i++) {
+      const from = marks[i].contentStart
+      const to = i + 1 < marks.length ? marks[i + 1].start : src.length
+      options.push(cleanOption(src.slice(from, to)))
+    }
+    const valid = options.filter((o) => o && o.length <= 50)
+    if (valid.length >= 2) {
+      let text = src.slice(0, marks[0].start).trim().replace(/[\s：:，,]*(?:比如|例如|如下|例如说)?[\s：:，,]*$/, '').trim()
+      if (!text) text = src.slice(0, marks[0].start).trim()
+      return { text, options: valid.slice(0, 6) }
     }
   }
 
-  // —— 形式二：自然语言"……？是 X，还是 Y，或者 Z？" ——
-  // 取结尾处包含 "还是/或者" 的最后一个问句作为选择句
+  // —— 形式三：自然语言"……？是 X，还是 Y，或者 Z？" ——
   const qMatch = src.match(/([^。！!？?]*(?:还是|或者)[^。！!？?]*[？?])\s*$/)
   if (qMatch) {
     const clause = qMatch[1].replace(/[？?]\s*$/, '')
     const segs = clause
       .split(/还是|或者|，或|,或/)
       .map(cleanOption)
-      .filter((s) => s && s.length >= 2 && s.length <= 40)
+      .filter((s) => s && s.length >= 2 && s.length <= 50)
     if (segs.length >= 2) {
       const before = src.slice(0, src.length - qMatch[0].length).trim()
       const text = before || '请选择：'
