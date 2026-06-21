@@ -6,6 +6,25 @@ import { rateLimitCheck, redis } from '../db/redis.js'
 import type { PaymentNotification } from '../services/payment-gateway.js'
 
 /**
+ * 在事务内对钱包行加行级锁（SELECT ... FOR UPDATE），返回最新余额。
+ * 用于消除"读余额 → 校验 → 扣减"之间的并发竞态（防透支/超额）。
+ * 钱包行不存在时返回 null（调用方需先确保 Wallet 行存在）。
+ */
+async function lockWalletForUpdate(
+  prismaTx: Prisma.TransactionClient,
+  userId: string
+): Promise<{ cashCny: number; frozenCny: number; points: number } | null> {
+  const rows = await prismaTx.$queryRaw<Array<{ cashCny: unknown; frozenCny: unknown; points: number }>>`
+    SELECT "cashCny", "frozenCny", "points" FROM "Wallet" WHERE "userId" = ${userId} FOR UPDATE`
+  if (!rows.length) return null
+  return {
+    cashCny: Number(rows[0].cashCny),
+    frozenCny: Number(rows[0].frozenCny),
+    points: Number(rows[0].points),
+  }
+}
+
+/**
  * 统一支付通知处理：更新订单状态、充值钱包、赠送积分
  */
 async function processPaymentNotification(app: FastifyInstance, notification: PaymentNotification): Promise<void> {
@@ -44,8 +63,10 @@ async function processPaymentNotification(app: FastifyInstance, notification: Pa
 
   if (notification.status === 'success') {
     await app.prisma.$transaction(async (prismaTx) => {
-      await prismaTx.transaction.update({
-        where: { id: notification.orderId },
+      // 幂等核心：把订单从 PENDING 原子翻转为 SUCCESS，只有抢到这次翻转（count===1）
+      // 才执行入账。支付方重试或并发回调时 count===0，直接跳过，杜绝重复充值。
+      const flip = await prismaTx.transaction.updateMany({
+        where: { id: notification.orderId, status: 'PENDING' },
         data: {
           status: 'SUCCESS',
           metadata: {
@@ -56,6 +77,7 @@ async function processPaymentNotification(app: FastifyInstance, notification: Pa
           }
         }
       })
+      if (flip.count !== 1) return
       await prismaTx.wallet.upsert({
         where: { userId: tx.userId },
         create: { userId: tx.userId, cashCny: tx.amount },
@@ -624,13 +646,16 @@ export function registerWalletRoutes(app: FastifyInstance) {
     }
 
     const rewardSummary = await app.prisma.$transaction(async (prismaTx) => {
-      const senderWallet = await prismaTx.wallet.upsert({
+      await prismaTx.wallet.upsert({
         where: { userId: senderId },
         create: { userId: senderId },
         update: {},
       })
-      const availableCash = Number(senderWallet.cashCny) - Number(senderWallet.frozenCny)
-      if (senderWallet.points < body.points) throw app.httpErrors.badRequest('投币余额不足')
+      // 行锁后再读取权威余额做校验，避免并发打赏读到旧值导致透支
+      const locked = await lockWalletForUpdate(prismaTx, senderId)
+      const availableCash = locked ? locked.cashCny - locked.frozenCny : 0
+      const currentPoints = locked ? locked.points : 0
+      if (currentPoints < body.points) throw app.httpErrors.badRequest('投币余额不足')
       if (availableCash < body.amount) throw app.httpErrors.badRequest('可用现金余额不足')
 
       if (body.points > 0) {
@@ -789,12 +814,13 @@ export function registerWalletRoutes(app: FastifyInstance) {
       throw app.httpErrors.badRequest('仅支持使用审核通过的银行卡提现')
     }
 
-    const wallet = await app.prisma.wallet.findUnique({ where: { userId: req.user!.sub } })
-    const available = wallet ? Number(wallet.cashCny) - Number(wallet.frozenCny) : 0
-    if (available < body.amount) throw app.httpErrors.badRequest('可用余额不足')
     if (body.amount < 10) throw app.httpErrors.badRequest('最低提现金额为 ¥10')
 
     const result = await app.prisma.$transaction(async (prismaTx) => {
+      // 行锁后在事务内校验可用余额，避免并发提现/打赏读到旧值导致超额冻结
+      const locked = await lockWalletForUpdate(prismaTx, req.user!.sub)
+      const available = locked ? locked.cashCny - locked.frozenCny : 0
+      if (available < body.amount) throw app.httpErrors.badRequest('可用余额不足')
       await prismaTx.wallet.update({
         where: { userId: req.user!.sub },
         data: { frozenCny: { increment: body.amount } }
@@ -944,6 +970,15 @@ export function registerWalletRoutes(app: FastifyInstance) {
     if (!request) throw app.httpErrors.notFound('提现申请不存在')
 
     const result = await app.prisma.$transaction(async (prismaTx) => {
+      // 行锁 + 重新读取状态：防止并发/重复审核导致重复扣款或重复释放冻结。
+      // 处于终态的申请一律拒绝再次操作（资金已经一次性扣减或释放）。
+      const lockRows = await prismaTx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "WithdrawalRequest" WHERE "id" = ${id} FOR UPDATE`
+      const currentStatus = lockRows[0]?.status
+      const TERMINAL_WITHDRAW_STATUSES = ['SUCCESS', 'REJECTED', 'FAILED', 'CANCELLED']
+      if (!currentStatus || TERMINAL_WITHDRAW_STATUSES.includes(currentStatus)) {
+        throw app.httpErrors.conflict('该提现申请已处理，请勿重复操作')
+      }
       if (body.decision === 'approve') {
         const updated = await prismaTx.withdrawalRequest.update({
           where: { id },
