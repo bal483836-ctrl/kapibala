@@ -380,50 +380,59 @@ export function registerPostRoutes(app: FastifyInstance) {
       return { liked: false, likes: updated?.likesCount || 0 }
     }
 
-    const [, updated] = await app.prisma.$transaction([
-      app.prisma.like.create({ data: { userId: req.user!.sub, postId: id } }),
-      app.prisma.post.update({ where: { id }, data: { likesCount: { increment: 1 } } })
-    ])
+    try {
+      const [, updated] = await app.prisma.$transaction([
+        app.prisma.like.create({ data: { userId: req.user!.sub, postId: id } }),
+        app.prisma.post.update({ where: { id }, data: { likesCount: { increment: 1 } } })
+      ])
 
-    if (updated.authorId !== req.user!.sub) {
-      app.prisma.user.findUnique({
-        where: { id: req.user!.sub },
-        select: { id: true, nickname: true, username: true, avatar: true }
-      }).then((actor) => {
-        const actorName = actor?.nickname || actor?.username || '新用户'
-        return app.prisma.notification.create({
-          data: {
-            userId: updated.authorId,
-            type: 'LIKE',
-            title: '收到新点赞',
-            body: `有人喜欢了《${updated.title}》`,
-            refUrl: `/post/${id}`,
-            avatar: actor?.avatar || undefined,
-            metadata: {
-              actorId: actor?.id,
-              actorName,
-              actorAvatar: actor?.avatar,
-              sourceTitle: updated.title,
-              listTitle: '点赞了你的文章',
-              listSummary: `${actorName} 刚刚点赞了《${updated.title}》，建议及时回到评论区互动。`,
-              detailTitle: '内容互动提醒',
-              detailBody: `${actorName} 刚刚点赞了你的文章《${updated.title}》。该内容可继续通过评论区互动提升转化。`
+      if (updated.authorId !== req.user!.sub) {
+        app.prisma.user.findUnique({
+          where: { id: req.user!.sub },
+          select: { id: true, nickname: true, username: true, avatar: true }
+        }).then((actor) => {
+          const actorName = actor?.nickname || actor?.username || '新用户'
+          return app.prisma.notification.create({
+            data: {
+              userId: updated.authorId,
+              type: 'LIKE',
+              title: '收到新点赞',
+              body: `有人喜欢了《${updated.title}》`,
+              refUrl: `/post/${id}`,
+              avatar: actor?.avatar || undefined,
+              metadata: {
+                actorId: actor?.id,
+                actorName,
+                actorAvatar: actor?.avatar,
+                sourceTitle: updated.title,
+                listTitle: '点赞了你的文章',
+                listSummary: `${actorName} 刚刚点赞了《${updated.title}》，建议及时回到评论区互动。`,
+                detailTitle: '内容互动提醒',
+                detailBody: `${actorName} 刚刚点赞了你的文章《${updated.title}》。该内容可继续通过评论区互动提升转化。`
+              }
             }
-          }
-        })
+          })
+        }).catch(() => undefined)
+      }
+
+      // 埋点：点赞帖子
+      publishTrackEvent({
+        eventName: 'community.post.liked',
+        category: 'community',
+        userId: req.user!.sub,
+        properties: { postId: id, authorId: updated.authorId },
+        context: { platform: 'api', ip: req.ip },
       }).catch(() => undefined)
+
+      return { liked: true, likes: updated.likesCount }
+    } catch (err: any) {
+      // 并发/重复点赞撞唯一约束(P2002)：幂等返回当前状态，不重复计数、不报 500
+      if (err?.code === 'P2002') {
+        const cur = await app.prisma.post.findUnique({ where: { id }, select: { likesCount: true } })
+        return { liked: true, likes: cur?.likesCount ?? 0 }
+      }
+      throw err
     }
-
-    // 埋点：点赞帖子
-    publishTrackEvent({
-      eventName: 'community.post.liked',
-      category: 'community',
-      userId: req.user!.sub,
-      properties: { postId: id, authorId: updated.authorId },
-      context: { platform: 'api', ip: req.ip },
-    }).catch(() => undefined)
-
-    return { liked: true, likes: updated.likesCount }
   })
 
   app.post('/posts/:id/bookmark', { preHandler: app.authenticate }, async (req) => {
@@ -641,11 +650,20 @@ export function registerPostRoutes(app: FastifyInstance) {
       const updated = await app.prisma.comment.findUnique({ where: { id: commentId }, select: { likesCount: true } })
       return { liked: false, likes: updated?.likesCount ?? 0 }
     }
-    const [, updated] = await app.prisma.$transaction([
-      app.prisma.like.create({ data: { userId, commentId } }),
-      app.prisma.comment.update({ where: { id: commentId }, data: { likesCount: { increment: 1 } } })
-    ])
-    return { liked: true, likes: updated.likesCount }
+    try {
+      const [, updated] = await app.prisma.$transaction([
+        app.prisma.like.create({ data: { userId, commentId } }),
+        app.prisma.comment.update({ where: { id: commentId }, data: { likesCount: { increment: 1 } } })
+      ])
+      return { liked: true, likes: updated.likesCount }
+    } catch (err: any) {
+      // 并发/重复点赞撞唯一约束(P2002)：幂等返回当前状态
+      if (err?.code === 'P2002') {
+        const cur = await app.prisma.comment.findUnique({ where: { id: commentId }, select: { likesCount: true } })
+        return { liked: true, likes: cur?.likesCount ?? 0 }
+      }
+      throw err
+    }
   })
 
   // ── 删除评论（作者或帖子作者可删除） ──────────────────────────────────────────────────────
