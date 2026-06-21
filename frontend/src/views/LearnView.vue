@@ -349,7 +349,7 @@ function parseInlineOptions(raw: string): { text: string; options: string[] } {
   // —— 形式一 & 二：统一的"列表项标记" ——
   //   字母/数字枚举：A. A、 A)  /  1. 1、 1)
   //   项目符号：     - – — • · *（前后需有空白，避免误伤正文里的连字符）
-  const itemRe = /(?:(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)])|(?:(?:^|\s)[-–—•·*]))\s+/g
+  const itemRe = /(?:(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)]|(?:^|\s)[-–—•·*])\s+/g
   const marks: Array<{ start: number; contentStart: number }> = []
   let m: RegExpExecArray | null
   while ((m = itemRe.exec(src)) !== null) {
