@@ -666,7 +666,13 @@ export function registerUserRoutes(app: FastifyInstance) {
       })
       return { following: false }
     }
-    await app.prisma.follow.create({ data: { fromUserId: req.user!.sub, toUserId: id } })
+    try {
+      await app.prisma.follow.create({ data: { fromUserId: req.user!.sub, toUserId: id } })
+    } catch (err: any) {
+      // 并发/重复关注撞唯一约束(P2002)：幂等返回，已是关注状态，不重复发通知
+      if (err?.code === 'P2002') return { following: true }
+      throw err
+    }
     void publishTrackEvent({
       eventName: 'social.user.followed',
       category: 'social',

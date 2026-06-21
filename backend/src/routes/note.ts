@@ -4,8 +4,8 @@ import { publishNoteEvent } from '../services/note-events.js'
 import { publishTrackEvent } from '../services/community-events.js'
 
 const NoteBody = z.object({
-  title: z.string().max(240).default('未命名笔记'),
-  contentMarkdown: z.string().default(''),
+  title: z.string().max(240).default('未命名笔记').transform((s) => s.replace(/\u0000/g, '')),
+  contentMarkdown: z.string().default('').transform((s) => s.replace(/\u0000/g, '')),
   tags: z.array(z.string()).default([]),
   isPublic: z.boolean().default(false),
   pinned: z.boolean().default(false),

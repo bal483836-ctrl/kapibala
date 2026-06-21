@@ -32,12 +32,24 @@ docker compose exec api npm run prisma:seed
 
 演示账户（种子数据）：
 
+**推荐这三个开箱即用的账号（角色清晰）：**
+
+| 用户名 | 密码 | 角色 |
+| --- | --- | --- |
+| `admin01` | `admin123456` | ADMIN，演示管理员（可进后台 `/admin`） |
+| `creator01` | `creator123456` | CREATOR，演示创作者（发文章/视频/服务） |
+| `user01` | `user123456` | USER，演示普通用户（已预置收藏与笔记） |
+
+其它历史演示账号（仍可用）：
+
 | 用户名 | 密码 | 角色 |
 | --- | --- | --- |
 | `admin12138` | `admin12138` | ADMIN，前端登录弹窗“一键填入”的官方测试账号 |
 | `admin` | `admin` | ADMIN，超级管理员 |
 | `kapibala` | `kapibala123` | ADMIN，官方演示账号 |
 | `linshu` / `antonio` / `wenqing` / `soma` | `kapibala123` | CREATOR，创作者演示账号 |
+
+> 👉 第一次在本地跑、想看「从拉代码到登录」的完整图文步骤，见 [`LOCAL_DEV_VSCODE.md`](./LOCAL_DEV_VSCODE.md)。
 
 如果登录或帖子接口返回 `503 Service Unavailable`，通常不是密码错误，而是数据库连接或结构未就绪。请先确认 `backend/.env` 中 `DATABASE_URL` 指向已启动的服务：默认直连 `localhost:5432`；只有在启动了 `docker compose up -d pgbouncer` 后才应使用 `localhost:6432`。随后在 `backend` 执行 `pnpm db:sync` 并重启 `pnpm dev`。
 
@@ -53,9 +65,11 @@ docker compose up -d postgres redis
 cd backend
 pnpm install
 cp .env.example .env                     # 首次本地开发需要；已有 .env 时请检查 DATABASE_URL 端口
-pnpm db:sync                             # prisma migrate deploy && prisma generate
-pnpm prisma:seed                         # 写入演示账户；已有数据时按需执行
+pnpm db:setup                            # 本地推荐：prisma db push + generate + 写入演示数据（含 3 个账号）
 pnpm dev                                 # 热重载在 :4000
+
+# 说明：本地用 `db push` 直接以 schema 同步表结构，绕过不完整的迁移历史，最省心。
+# （仓库迁移链尚不完整，详见 LOCAL_DEV_VSCODE.md 末尾「迁移说明」。）
 
 # 3 前端
 cd ../frontend

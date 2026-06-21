@@ -167,7 +167,47 @@ async function main() {
     tags: ['Diffusion', '多模态', 'AIGC']
   })
 
-  const allUsers = [admin, linshu, antonio, wenqing, soma, deepai, mlops, diffuser]
+  // ---- 三个开箱即用的演示账号（管理员 / 创作者 / 普通用户）------------------
+  // 这三个账号专门给本地体验与新人快速上手准备，分别覆盖平台的三种核心角色。
+  // 登录页可直接用下面的用户名 + 密码进入：
+  //   admin01   / admin123456    → 管理员（可进入后台 /admin）
+  //   creator01 / creator123456  → 创作者（可发布文章 / 视频 / 服务）
+  //   user01    / user123456     → 普通用户（浏览、收藏、学习、写笔记）
+  const demoAdmin = await upsertUser({
+    username: 'admin01',
+    nickname: '演示管理员',
+    email: 'admin01@kapibala.demo',
+    avatar: 'https://i.pravatar.cc/200?img=68',
+    bio: '演示账号 · 平台管理员，可进入后台管理',
+    role: 'ADMIN',
+    level: 30,
+    tags: ['演示', '管理员'],
+    password: 'admin123456'
+  })
+  const demoCreator = await upsertUser({
+    username: 'creator01',
+    nickname: '演示创作者 · 阿果',
+    email: 'creator01@kapibala.demo',
+    avatar: 'https://i.pravatar.cc/200?img=5',
+    bio: '演示账号 · 内容创作者，分享 LLM 应用与工程实践',
+    role: 'CREATOR',
+    level: 12,
+    tags: ['演示', '创作者', 'AI'],
+    password: 'creator123456'
+  })
+  const demoUser = await upsertUser({
+    username: 'user01',
+    nickname: '演示用户 · 小满',
+    email: 'user01@kapibala.demo',
+    avatar: 'https://i.pravatar.cc/200?img=8',
+    bio: '演示账号 · 普通学习者，正在系统入门大模型',
+    role: 'USER',
+    level: 3,
+    tags: ['演示', '学习者'],
+    password: 'user123456'
+  })
+
+  const allUsers = [admin, linshu, antonio, wenqing, soma, deepai, mlops, diffuser, demoAdmin, demoCreator, demoUser]
 
   // ---- Follow relationships --------------------------------------------------
   const followPairs = [
@@ -192,6 +232,13 @@ async function main() {
     [admin.id, linshu.id],
     [admin.id, antonio.id],
     [admin.id, wenqing.id],
+    // 演示普通用户关注了几位创作者，首页/关注流才有真实内容
+    [demoUser.id, demoCreator.id],
+    [demoUser.id, linshu.id],
+    [demoUser.id, deepai.id],
+    [demoUser.id, wenqing.id],
+    [demoCreator.id, deepai.id],
+    [demoCreator.id, mlops.id],
   ]
   for (const [from, to] of followPairs) {
     await prisma.follow.upsert({
@@ -632,6 +679,22 @@ async function main() {
       publishedAt: daysAgo(14)
     },
 
+    // === 演示创作者的文章 ===
+    {
+      authorId: demoCreator.id,
+      title: '新手如何从 0 搭一个能用的 AI 问答机器人（含完整代码）',
+      excerpt: '不谈高深理论，手把手用 DeepSeek + 一个向量库，带你两小时跑通一个真正能回答你私有资料的问答机器人。',
+      contentMarkdown: '# 从 0 搭一个 AI 问答机器人\n\n## 你会用到什么\n\n- 一个大模型 API（这里用 DeepSeek）\n- 一个向量数据库（本地用 sqlite-vec 就够）\n- 50 行 Python\n\n## 第一步：把资料切片\n\n```python\nchunks = split_text(open("knowledge.md").read(), size=500)\n```\n\n## 第二步：向量化并入库\n\n## 第三步：检索 + 拼 prompt + 调用模型\n\n跑通之后，你就拥有了一个会读你资料的小助手。',
+      category: 'AI',
+      type: 'ARTICLE' as const,
+      tags: ['LLM', 'RAG', '入门', 'DeepSeek'],
+      featured: false,
+      likesCount: 96,
+      commentsCount: 21,
+      collectsCount: 160,
+      viewsCount: 4200,
+      publishedAt: daysAgo(2)
+    },
 
   ]
 
@@ -705,6 +768,60 @@ async function main() {
         })
       }
     }
+  }
+
+  // ---- 演示普通用户的真实活动（收藏 + 笔记）---------------------------------
+  // 让 user01 登录后能立刻看到「我的收藏」和「我的笔记」里有内容，而不是空白页。
+  const bookmarkTargets = await prisma.post.findMany({
+    where: { type: 'ARTICLE' },
+    orderBy: { viewsCount: 'desc' },
+    take: 5,
+  })
+  for (const post of bookmarkTargets) {
+    await prisma.bookmark.upsert({
+      where: { userId_targetType_targetId: { userId: demoUser.id, targetType: 'post', targetId: post.id } },
+      update: { targetTitle: post.title },
+      create: {
+        userId: demoUser.id,
+        targetType: 'post',
+        targetId: post.id,
+        targetTitle: post.title,
+        postId: post.id,
+      },
+    })
+  }
+
+  // 注意：NoteFolder 的复合唯一键含可空的 parentId，Prisma 不允许在唯一选择器里传 null，
+  // 因此这里用 findFirst + create 代替 upsert。
+  const demoFolder =
+    (await prisma.noteFolder.findFirst({ where: { ownerId: demoUser.id, parentId: null, name: '我的 AI 学习笔记' } })) ??
+    (await prisma.noteFolder.create({ data: { ownerId: demoUser.id, name: '我的 AI 学习笔记', orderIndex: 1 } }))
+  const demoNotes = [
+    {
+      title: 'LLM 入门：先搞清楚这几个名词',
+      contentMarkdown: '# LLM 入门名词\n\n- **Token**：模型处理文本的最小单位，约等于 0.75 个英文单词 / 1~2 个汉字。\n- **上下文窗口**：一次能塞进去的最大 token 数。\n- **Embedding**：把文本变成一串数字向量，用来做相似度检索。\n- **RAG**：检索增强生成，让模型先查资料再回答。\n\n> 记住：先会用，再深究原理。',
+      tags: ['LLM', '入门', '笔记'],
+    },
+    {
+      title: 'Prompt 写得好不好，差别真的很大',
+      contentMarkdown: '# 写 Prompt 的几个习惯\n\n1. 给角色：「你是一名资深前端工程师」\n2. 给格式：明确要 Markdown / JSON / 表格\n3. 给例子：一两个示例胜过一段描述\n4. 给约束：字数、语气、要/不要做什么\n\n今天试了一下，加上例子之后输出稳定多了。',
+      tags: ['Prompt', '技巧'],
+    },
+  ]
+  let demoNoteOrder = 1
+  for (const n of demoNotes) {
+    const existing = await prisma.note.findFirst({ where: { ownerId: demoUser.id, title: n.title } })
+    const data = {
+      ownerId: demoUser.id,
+      folderId: demoFolder.id,
+      title: n.title,
+      contentMarkdown: n.contentMarkdown,
+      tags: n.tags,
+      wordCount: n.contentMarkdown.length,
+      orderIndex: demoNoteOrder++,
+    }
+    if (existing) await prisma.note.update({ where: { id: existing.id }, data })
+    else await prisma.note.create({ data })
   }
 
   // ---- Models / Datasets / Tools --------------------------------------------
@@ -873,20 +990,22 @@ async function main() {
     { serviceTitle: 'AI 应用代码审查与性能优化', buyerId: mlops.id, sellerId: antonio.id, amount: 599 as any, status: 'COMPLETED' as const, rating: 5, review: '不仅指出问题，还给了具体的性能优化优先级。', requirement: '需要优化 Node API 的慢查询和前端渲染卡顿。' },
   ]
   for (const order of serviceOrdersData) {
-    const service = seededServices.find((item) => item.title === order.serviceTitle)
+    // `serviceTitle` 只是用来定位 service，并不是 ServiceOrder 的字段，写库前必须剥离
+    const { serviceTitle, ...orderData } = order
+    const service = seededServices.find((item) => item.title === serviceTitle)
     if (!service) continue
     const existing = await prisma.serviceOrder.findFirst({
       where: {
         serviceId: service.id,
-        buyerId: order.buyerId,
-        sellerId: order.sellerId,
-        requirement: order.requirement,
+        buyerId: orderData.buyerId,
+        sellerId: orderData.sellerId,
+        requirement: orderData.requirement,
       }
     })
     if (existing) {
-      await prisma.serviceOrder.update({ where: { id: existing.id }, data: { ...order, serviceId: service.id } })
+      await prisma.serviceOrder.update({ where: { id: existing.id }, data: { ...orderData, serviceId: service.id } })
     } else {
-      await prisma.serviceOrder.create({ data: { ...order, serviceId: service.id } })
+      await prisma.serviceOrder.create({ data: { ...orderData, serviceId: service.id } })
     }
   }
 
@@ -947,7 +1066,7 @@ async function main() {
   }
 
   // ---- Welcome notifications ------------------------------------------------
-  for (const u of [linshu, antonio, wenqing, soma, deepai, mlops, diffuser]) {
+  for (const u of [linshu, antonio, wenqing, soma, deepai, mlops, diffuser, demoCreator, demoUser]) {
     const existing = await prisma.notification.findFirst({ where: { userId: u.id, type: 'SYSTEM', title: '欢迎加入 kapibala' } })
     if (!existing) {
       await prisma.notification.create({

@@ -1,7 +1,8 @@
-import { buildApp } from './index.js'
+import { buildApp, installProcessSafetyNets } from './index.js'
 import { env } from './config/index.js'
 
 const app = await buildApp()
+installProcessSafetyNets(app)
 
 try {
   await app.listen({ port: env.PORT, host: env.HOST })

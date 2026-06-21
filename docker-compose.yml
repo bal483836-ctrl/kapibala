@@ -22,7 +22,10 @@ x-api-env: &api-env
   NOTE_SIDE_EFFECT_RETRY_DELAY_MS: ${NOTE_SIDE_EFFECT_RETRY_DELAY_MS:-1000}
   APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost}
   API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost/api}
-  DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public
+  # 走 PgBouncer transaction 模式时必须带 pgbouncer=true，否则 Prisma 会复用
+  # prepared statement，长时间运行后偶发 "prepared statement sN does not exist"。
+  # connect_timeout / pool_timeout 控制连接获取上限，避免单条慢查询卡死连接池。
+  DATABASE_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@pgbouncer:6432/kapibala?schema=public&pgbouncer=true&connect_timeout=15&pool_timeout=20
   DATABASE_DIRECT_URL: postgresql://kapibala:${POSTGRES_PASSWORD:-kapibala}@postgres:5432/kapibala?schema=public
   REDIS_URL: redis://redis:6379/0
   JWT_SECRET: ${JWT_SECRET:-kapibala-dev-jwt-secret-CHANGE-IN-PRODUCTION}

@@ -9,7 +9,7 @@
  */
 import cluster from 'node:cluster'
 import os from 'node:os'
-import { buildApp } from './index.js'
+import { buildApp, installProcessSafetyNets } from './index.js'
 import { env } from './config/index.js'
 
 if (cluster.isPrimary) {
@@ -22,6 +22,7 @@ if (cluster.isPrimary) {
   })
 } else {
   const app = await buildApp()
+  installProcessSafetyNets(app)
   try {
     await app.listen({ port: env.PORT, host: env.HOST })
     app.log.info({ pid: process.pid }, '🦫 kapibala worker ready')

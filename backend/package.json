@@ -6,8 +6,11 @@
   "type": "module",
   "scripts": {
     "db:sync": "prisma migrate deploy && prisma generate",
-    "dev": "pnpm db:sync && tsx watch src/dev.ts",
-    "dev:worker": "pnpm db:sync && tsx watch src/worker.ts",
+    "db:push": "prisma db push",
+    "db:dev": "prisma db push && prisma generate",
+    "db:setup": "prisma db push && prisma generate && tsx prisma/seed.ts",
+    "dev": "pnpm db:dev && tsx watch src/dev.ts",
+    "dev:worker": "pnpm db:dev && tsx watch src/worker.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node --enable-source-maps dist/index.js",
     "start:worker": "node --enable-source-maps dist/worker.js",
@@ -61,6 +64,7 @@
     "prisma": "^5.14.0",
     "tsx": "^4.11.0",
     "typescript": "^5.4.5",
+    "vite": "^8.0.9",
     "vitest": "^4.1.4"
   },
   "engines": {

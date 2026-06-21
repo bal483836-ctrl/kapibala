@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AiApi, LearnApi } from '@/api/endpoints'
+import { AiApi, LearnApi, getApiBase } from '@/api/endpoints'
 import { useUiStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import type { LearnNode as ApiLearnNode, LearnPlanDraft, LearnTrack as ApiLearnTrack } from '@/types'
@@ -322,6 +322,70 @@ function extractStreamingReplyText(raw: string): string {
   if (/^\s*[\[{]/.test(raw) || /"(ready|title|summary|nodes)"/.test(raw)) return ''
   // AI 没按 JSON 输出，直接显示
   return raw
+}
+
+// 兜底：当 AI 把选项写进了正文却没填 options 数组时，从正文解析出候选项渲染成按钮，
+// 并把这段选项从正文里剥掉，保持气泡干净（与图二一致）。
+// 覆盖大模型常见的几种写法：
+//   1) 枚举式：     "A. xxx B. xxx" / "1. xxx 2. xxx"
+//   2) 项目符号式： "比如： – xxx – yyy – zzz" / "- xxx - yyy" / "• xxx • yyy"
+//   3) 自然语言式： "……？是 X，还是 Y，或者 Z？"
+function cleanOption(s: string): string {
+  return s
+    .trim()
+    .replace(/^[（(]/, '')
+    .replace(/[)）]$/, '')
+    // 去掉开头的引导词，如 "是/想/要/打算/希望/为了/经常有/有/偏/用来"
+    .replace(/^(?:是|想|要|打算|希望|为了|经常有|有|偏|用来)+/, '')
+    .replace(/^[，,、:：\-–—•·*\s]+/, '')
+    .replace(/[，,、。.\s]+$/, '')
+    .trim()
+}
+
+function parseInlineOptions(raw: string): { text: string; options: string[] } {
+  const src = (raw || '').trim()
+  if (!src) return { text: src, options: [] }
+
+  // —— 形式一 & 二：统一的"列表项标记" ——
+  //   字母/数字枚举：A. A、 A)  /  1. 1、 1)
+  //   项目符号：     - – — • · *（前后需有空白，避免误伤正文里的连字符）
+  const itemRe = /(?:(?:^|[\s：:、，,（(])(?:[A-Da-d]|[1-9])[.、)]|(?:^|\s)[-–—•·*])\s+/g
+  const marks: Array<{ start: number; contentStart: number }> = []
+  let m: RegExpExecArray | null
+  while ((m = itemRe.exec(src)) !== null) {
+    marks.push({ start: m.index, contentStart: m.index + m[0].length })
+  }
+  if (marks.length >= 2) {
+    const options: string[] = []
+    for (let i = 0; i < marks.length; i++) {
+      const from = marks[i].contentStart
+      const to = i + 1 < marks.length ? marks[i + 1].start : src.length
+      options.push(cleanOption(src.slice(from, to)))
+    }
+    const valid = options.filter((o) => o && o.length <= 50)
+    if (valid.length >= 2) {
+      let text = src.slice(0, marks[0].start).trim().replace(/[\s：:，,]*(?:比如|例如|如下|例如说)?[\s：:，,]*$/, '').trim()
+      if (!text) text = src.slice(0, marks[0].start).trim()
+      return { text, options: valid.slice(0, 6) }
+    }
+  }
+
+  // —— 形式三：自然语言"……？是 X，还是 Y，或者 Z？" ——
+  const qMatch = src.match(/([^。！!？?]*(?:还是|或者)[^。！!？?]*[？?])\s*$/)
+  if (qMatch) {
+    const clause = qMatch[1].replace(/[？?]\s*$/, '')
+    const segs = clause
+      .split(/还是|或者|，或|,或/)
+      .map(cleanOption)
+      .filter((s) => s && s.length >= 2 && s.length <= 50)
+    if (segs.length >= 2) {
+      const before = src.slice(0, src.length - qMatch[0].length).trim()
+      const text = before || '请选择：'
+      return { text, options: segs.slice(0, 6) }
+    }
+  }
+
+  return { text: src, options: [] }
 }
 
 const streamingReplyDisplay = computed(() => extractStreamingReplyText(streamingReply.value))
@@ -1083,7 +1147,7 @@ async function toggleDeepDiveAnswer(qIdx: number) {
   deepDiveAnswerState.value = startNext
 
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/deepdive`
+  const url = `${getApiBase()}/learn/nodes/${nodeId}/deepdive`
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -2192,7 +2256,7 @@ async function fetchNodeContent(nodeId: string, options: { force?: boolean; sile
   if (!silent) nodeContentLoading.value = true
   setDoc(null)
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/nodes/${nodeId}/content`
+  const url = `${getApiBase()}/learn/nodes/${nodeId}/content`
   // 优先使用 AI 总结的结构化摘要，其次用对话原文
   const summary = planSummary.value
     || (planMessages.value.length
@@ -2505,7 +2569,7 @@ async function sendPlanMessage() {
   streamingReply.value = ''
   scrollChatToBottom()
   const token = localStorage.getItem('kapibala.accessToken') || ''
-  const url = `${(import.meta.env.VITE_API_BASE || '/api')}/learn/tracks/propose/stream`
+  const url = `${getApiBase()}/learn/tracks/propose/stream`
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -2574,12 +2638,23 @@ async function sendPlanMessage() {
       }
       lockedNodeTitles.value = next
     }
+    const baseReply = finalReply || extractStreamingReplyText(streamingReply.value)
+    let displayReply = baseReply
+    let displayOptions = finalOptions
+    // 后端没给 options 时，兜底从正文解析内联选项并剥离枚举，保证选择项始终是按钮
+    if (!displayOptions.length) {
+      const parsed = parseInlineOptions(baseReply)
+      if (parsed.options.length) {
+        displayReply = parsed.text
+        displayOptions = parsed.options
+      }
+    }
     planMessages.value = [
       ...nextMessages,
       {
         role: 'assistant',
-        content: finalReply || extractStreamingReplyText(streamingReply.value),
-        options: finalOptions.length ? finalOptions : undefined
+        content: displayReply,
+        options: displayOptions.length ? displayOptions : undefined
       }
     ]
     streamingReply.value = ''

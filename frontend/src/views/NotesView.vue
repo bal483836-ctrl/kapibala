@@ -94,6 +94,19 @@ const selectedFolderId = ref("");
 const title = ref("");
 const content = ref("");
 const saving = ref(false);
+// 保存状态机：把保存失败/并发冲突显式暴露给用户，杜绝静默丢数据
+type SaveStatus = "idle" | "saving" | "saved" | "error" | "conflict";
+const saveStatus = ref<SaveStatus>("idle");
+const saveError = ref("");
+// 乐观并发：记录本地最后一次与服务端同步到的 updatedAt，保存时回传后端检测冲突
+const lastSyncedUpdatedAt = ref<string>("");
+// 并发冲突详情（服务端最新版本），供用户选择保留哪一份
+const conflict = ref<{
+  serverUpdatedAt: string;
+  serverContentMarkdown: string;
+  serverTitle: string;
+} | null>(null);
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 /* Editor refs */
 const editorWrapRef = ref<HTMLElement | null>(null);
@@ -663,7 +676,7 @@ function renderLatexPreview(input: string) {
   const slot = (kind: Slot["kind"], content: string) => {
     const idx = slots.length;
     slots.push({ kind, content });
-    return ` MATH${idx} `;
+    return `\uE000MATH${idx}\uE000`;
   };
 
   // \begin{equation}...\end{equation} and common display-math environments
@@ -807,7 +820,7 @@ function renderLatexPreview(input: string) {
   if (header.length) md = `${header.join("\n\n")}\n\n${md}`;
 
   // Re-inject math/verbatim slots using the forms renderMarkdown understands
-  md = md.replace(/ MATH(\d+)(?= |\n|$)/gm, (_m, idxStr: string) => {
+  md = md.replace(/\uE000MATH(\d+)\uE000/g, (_m, idxStr: string) => {
     const s = slots[Number(idxStr)];
     if (!s) return "";
     if (s.kind === "display") return `\n\n$$\n${s.content}\n$$\n\n`;
@@ -2011,6 +2024,15 @@ async function openNote(note: Note) {
   }
   suppressAutoSave = true;
   active.value = note;
+  // 记录基线 updatedAt 用于并发冲突检测，并清掉上一篇的保存状态
+  lastSyncedUpdatedAt.value = note.updatedAt || "";
+  conflict.value = null;
+  saveStatus.value = "idle";
+  saveError.value = "";
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
   selectedFolderId.value = note.folderId || "";
   title.value = note.title;
   content.value = note.contentMarkdown;
@@ -2547,26 +2569,87 @@ async function handleRootTreeDrop() {
 /* ═══════════════════════════════════════════════════════════
    Auto save
    ═══════════════════════════════════════════════════════════ */
-async function autoSave() {
+async function autoSave(opts: { force?: boolean } = {}) {
   if (!active.value) return;
+  // 锁定本轮保存目标，避免保存过程中切换笔记导致串改
+  const noteId = active.value.id;
+  const payloadTitle = title.value;
+  const payloadContent = content.value;
   saving.value = true;
+  saveStatus.value = "saving";
+  saveError.value = "";
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
   try {
-    const updated = await NoteApi.update(active.value.id, {
-      title: title.value,
-      contentMarkdown: content.value,
-    });
-    active.value = updated;
+    const updated = await NoteApi.update(noteId, {
+      title: payloadTitle,
+      contentMarkdown: payloadContent,
+      // force（用户选择"保留我的版本"）时不带基线，直接覆盖服务端
+      ...(opts.force
+        ? {}
+        : { expectedUpdatedAt: lastSyncedUpdatedAt.value || undefined }),
+      revisionReason: "autosave",
+    } as any);
+    // 仅当用户仍停留在同一篇笔记时才回写，避免跨笔记污染
+    if (active.value && active.value.id === noteId) {
+      active.value = updated;
+      lastSyncedUpdatedAt.value = updated.updatedAt || "";
+    }
     const idx = notes.value.findIndex((n) => n.id === updated.id);
     if (idx >= 0) notes.value[idx] = updated;
-  } catch {
-    if (active.value) {
-      active.value.title = title.value;
-      active.value.contentMarkdown = content.value;
-      active.value.updatedAt = new Date().toISOString();
+    conflict.value = null;
+    saveStatus.value = "saved";
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status === 409 && err?.response?.data) {
+      // 并发冲突：显式暴露，交给用户决定保留哪一份，绝不静默覆盖
+      const d = err.response.data;
+      conflict.value = {
+        serverUpdatedAt: d.serverUpdatedAt || "",
+        serverContentMarkdown:
+          typeof d.serverContentMarkdown === "string"
+            ? d.serverContentMarkdown
+            : "",
+        serverTitle: typeof d.serverTitle === "string" ? d.serverTitle : "",
+      };
+      saveStatus.value = "conflict";
+    } else {
+      // 其它失败（网络/校验/5xx）：暴露错误并 5 秒后自动重试，不再静默吞掉
+      saveError.value = err?.message || "保存失败";
+      saveStatus.value = "error";
+      retryTimer = setTimeout(() => {
+        if (active.value && active.value.id === noteId) autoSave();
+      }, 5000);
     }
   } finally {
     saving.value = false;
   }
+}
+
+// 冲突：保留我的版本 → 强制覆盖服务端
+async function resolveConflictKeepMine() {
+  conflict.value = null;
+  await autoSave({ force: true });
+}
+
+// 冲突：采用服务端版本 → 用服务端内容重新打开本篇（复用 openNote 的编辑器重建逻辑）
+function resolveConflictUseServer() {
+  if (!conflict.value || !active.value) return;
+  const merged: Note = {
+    ...active.value,
+    title: conflict.value.serverTitle,
+    contentMarkdown: conflict.value.serverContentMarkdown,
+    updatedAt: conflict.value.serverUpdatedAt,
+  };
+  conflict.value = null;
+  void openNote(merged);
+}
+
+// 手动立即重试保存
+function retrySaveNow() {
+  void autoSave();
 }
 
 watch([title, content], () => {
@@ -3988,14 +4071,29 @@ function handleRichSelectionChange() {
   if (el) updateMdMarkerProximity(el);
 }
 
+// 关闭/刷新页面前，若有未保存或保存失败/冲突的内容，提示用户，避免直接丢数据
+function beforeUnloadGuard(e: BeforeUnloadEvent) {
+  const dirty =
+    saveStatus.value === "error" ||
+    saveStatus.value === "conflict" ||
+    saving.value ||
+    saveTimer !== null;
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+}
+
 onMounted(async () => {
   await Promise.all([loadNotes(), loadFolders()]);
   bindOutsideClick();
   unbindGlobalHotkeys = bindGlobalHotkeys();
   document.addEventListener("selectionchange", handleRichSelectionChange);
+  window.addEventListener("beforeunload", beforeUnloadGuard);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", beforeUnloadGuard);
   // Flush any pending debounced save so user typing isn't lost on route change
   if (saveTimer) {
     clearTimeout(saveTimer);
@@ -4396,7 +4494,33 @@ onBeforeUnmount(() => {
               ><span class="kbd" style="font-size: 9px">Alt+I</span> 唤出
               AI</span
             >
-            <span v-if="saving" style="color: var(--amber)">保存中...</span>
+            <span v-if="saveStatus === 'saving'" style="color: var(--amber)"
+              >保存中...</span
+            >
+            <span v-else-if="saveStatus === 'saved'" style="color: var(--tx3)"
+              >已保存</span
+            >
+            <span
+              v-else-if="saveStatus === 'error'"
+              style="color: #e5534b; cursor: pointer"
+              :title="saveError"
+              @click="retrySaveNow"
+              >保存失败，点此重试 ⟳</span
+            >
+            <span v-else-if="saveStatus === 'conflict'" style="color: #e5534b">
+              笔记在别处被改动：
+              <a
+                style="cursor: pointer; text-decoration: underline"
+                @click="resolveConflictKeepMine"
+                >保留我的</a
+              >
+              /
+              <a
+                style="cursor: pointer; text-decoration: underline"
+                @click="resolveConflictUseServer"
+                >用服务器版本</a
+              >
+            </span>
           </div>
         </div>
 
