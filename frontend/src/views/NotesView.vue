@@ -663,7 +663,7 @@ function renderLatexPreview(input: string) {
   const slot = (kind: Slot["kind"], content: string) => {
     const idx = slots.length;
     slots.push({ kind, content });
-    return ` MATH${idx} `;
+    return `\uE000MATH${idx}\uE000`;
   };
 
   // \begin{equation}...\end{equation} and common display-math environments
@@ -807,7 +807,7 @@ function renderLatexPreview(input: string) {
   if (header.length) md = `${header.join("\n\n")}\n\n${md}`;
 
   // Re-inject math/verbatim slots using the forms renderMarkdown understands
-  md = md.replace(/ MATH(\d+)(?= |\n|$)/gm, (_m, idxStr: string) => {
+  md = md.replace(/\uE000MATH(\d+)\uE000/g, (_m, idxStr: string) => {
     const s = slots[Number(idxStr)];
     if (!s) return "";
     if (s.kind === "display") return `\n\n$$\n${s.content}\n$$\n\n`;
